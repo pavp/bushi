@@ -26,7 +26,7 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 
 ## Open decisions
 
-- Config format (M2).
+- Config format (M2): decided 2026-11-27, JSON at `<config dir>/bushi/config.json` (see feature decisions, Thresholds).
 - Task-document grammar (M6).
 - Global record and lock location (M8).
 - Release infrastructure (M10).
