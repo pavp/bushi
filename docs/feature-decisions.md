@@ -106,7 +106,7 @@ Status: decided.
 - The verifier absorbs what the dual review added: an immutable target (baseline commit..HEAD), a causal disposition per finding (introduced, pre-existing, unknown), a precision gate, two severities (blocking, info), no writer self-report as evidence, and one defect sweep beyond the specs only when launched for a high-risk item. No second judge: proving the origin of a defect filters false positives at half the cost.
 - Frontmatter: only `name`, `description` (one line), and tools. Writer: `disallowedTools: Agent` (keeps Skill and MCP tools). Explorer and verifier: `tools: Read, Glob, Grep, Bash`. Not set: `permissionMode` (ignored under acceptEdits/auto/bypass, otherwise overrides the user's mode), `isolation` (a worktree branches from the default branch, not the parent's HEAD), `memory` (enables Read/Write/Edit and keeps state across sessions), `background` (already the default), `maxTurns` (truncates to a partial result), `omitClaudeMd`, `skills`, `mcpServers`, `hooks`.
 - Agent bodies replace the subagent system prompt, so each is self-sufficient: artifact language, failure origin, and the remote-operation boundary are stated in each.
-- Model and effort: fields omitted by default, so agents inherit the session model or `CLAUDE_CODE_SUBAGENT_MODEL` (writing `model: inherit` would override that variable). Optional per-adapter, per-agent override in the Bushi config; a pinned model requires an explicit effort, validated against the model. A verifier on the writer's model shares its blind spots; the override is documented for that case.
+- Model and effort: fields omitted by default, so agents inherit the session model or `CLAUDE_CODE_SUBAGENT_MODEL` (writing `model: inherit` would override that variable). Optional per-adapter, per-agent override in the Bushi config; a pinned model requires an explicit effort when the model supports effort (the session effort does not carry over to another model). See Model and effort override. A verifier on the writer's model shares its blind spots; the override is documented for that case.
 - Ownership: the install manifest stores a content hash per file; no separate ledger. Edited or foreign files are never overwritten and never skipped silently (the instructions name these agents). Collisions are detected by the frontmatter `name`, including a project-level agent of the same name shadowing Bushi's, reported by the SessionStart check.
 - Bushi hooks also fire inside subagents; the task validator and size hook read `agent_type` to decide whether to act.
 - Adapters: core owns each role-contract body and abstract capabilities (edit, run, skills, no delegation); the adapter renders format, tool names and directory.
@@ -240,10 +240,10 @@ Status: decided.
   - Seeded `deny` rules: removed per entry while still present; rules the user added are kept; `deny` is pruned only if empty and created by Bushi.
   - Never deletes a whole object (`permissions`, `hooks`, `mcpServers`): only Bushi entries, pruning containers Bushi created and left empty.
 - Same JSON safety as install: surgical delete, pre-write diff check, fail closed on malformed JSON, symlink write-through, re-read retry, whole-run lock.
-- Order: references before referents. Shared JSON first (`.claude.json`, then `settings.json`, so a running session stops referencing hooks and the output style first), then owned files (skills, agents, output style), then Engram, then the manifest and Bushi's directory, tolerating a hook recreating its state file meanwhile. The report says to restart running Claude sessions (agents are not reloaded live). No session detection.
+- Order: references before referents. Shared JSON first (`.claude.json`, then `settings.json`, so a running session stops referencing hooks and the output style first), then owned files (skills, agents, output style), then Engram, then the manifest and Bushi's directory, tolerating a hook recreating its state file meanwhile. The report says to restart running Claude sessions (settings and the output style; agent files are reloaded live, except under `--add-dir` or `--disable-slash-commands`). No session detection.
 - Engram (changes the Engram decision):
   - The `engram` binary is not uninstalled by default: other harnesses, other agents or the user's CLI may use it, and Bushi cannot detect them. The report prints the removal command for its install method.
-  - Opt-in `--remove-engram`: one-shot, never implied by `--yes`, never persisted; shown as a plan line (also in `--dry-run`). A future TUI may offer it as a checkbox mapped to the same flag.
+  - Opt-in `--remove-engram`: one-shot, never implied by `--yes`, never persisted; shown as a plan line (also in `--dry-run`). The TUI offers it as a checkbox mapped to the same one-shot flag.
     - Allowed only when the global record says Bushi installed the binary and this is the last Bushi install, evaluated after pruning stale installs. Otherwise skipped with the reason and the manual command; the exit code is unaffected.
     - Last Engram sub-step: after plugin uninstall and protocol-mode restore (both need the binary). Skipped if either failed or an Engram plugin remains in this config directory.
     - By recorded method: `brew uninstall` when `engram` on PATH still resolves to the brew formula (tap left in place, never `--zap`); for a download, delete only the symlink-resolved file, refusing on hash mismatch. Detached stdin and a timeout.
@@ -264,7 +264,7 @@ Status: decided.
 
 Status: decided.
 
-- One command, `bushi upgrade`, with `--check` and `--dry-run`; no separate `update`. No version check outside it: no self-update inside other commands, no prompt, no background check, no cooldown state.
+- One command, `bushi upgrade`, with `--check` and `--dry-run`; no separate `update`. No version check in other commands or hooks: no self-update, no prompt, no background check, no cooldown state. Only exception: the TUI checks when it opens (see TUI).
 - Flow: take the global lock; replace the bushi binary; exec the new binary through the stable invocation path (never the old resolved path); the new binary upgrades Engram, then converges every install in the global record (which lists all installs, including those where Engram failed or was opted out), one per `CLAUDE_CONFIG_DIR`. Per-directory locks are non-blocking: a held one marks that directory failed and the rest continue. Any directory failure gives a non-zero exit. When already on the latest version, it still converges if the desired-state digest differs, which repairs an upgrade done outside Bushi.
 - Binary replacement, method detected at run time from the resolved path:
   - brew: `brew upgrade` (detached stdin, generous timeout, process group killed on timeout), then verify the version actually changed; `--check` says when brew lags the release.
@@ -303,10 +303,44 @@ Status: decided (ADR 0006).
 - The adapter describes, core writes. Core owns the runtime-neutral desired state (working instructions and persona text, agent specs, skills, guard list, hook checks, memory and docs capabilities, config) and all machinery (plan, classify, apply, verify, manifest, intent record, surgical JSON writer, locks, upgrade, uninstall, doctor). Every applied artifact is stored in full in the manifest (location, operation, policy outcome, previous value); uninstall never calls the adapter's render.
 - Artifact: two kinds, whole file and JSON entry in a named file (the env var is `env.X` in `settings.json`). Each has a stable ID independent of content; array members (permission rules, hook entries) are addressed by identity (rule value, hook command); an `OnForeign` policy (skip, overwrite-recording-previous, overwrite-if-predicate evaluated at plan time with only its outcome stored); seed-once with a precondition, tracked per element; a container-created flag for pruning. Never claiming an identical foreign entry is the core default.
 - `Render` is pure and ordered: inputs are desired state, config root, the stable bushi invocation path and config; no disk reads. Its order is the install order; uninstall applies the reverse. The skew digest is computed from core desired state plus an adapter render version, not from rendered output (hook commands carry a machine path).
-- Adapter surface (Claude only): identity and runtime id; `ConfigRoot` (resolves `CLAUDE_CONFIG_DIR`, `.claude.json` under it); `claude` on PATH (no version); `Render`; typed Engram pieces (slug `claude-code`, plugin-installed probe, plugin uninstall argv, duplicate-registration check) while core owns the Engram sequence and both records; one `RuntimeChecks` returning neutral findings tagged by consumer (doctor, SessionStart, install); the skill reference form value.
+- Adapter surface (Claude only): identity and runtime id; `ConfigRoot` (resolves `CLAUDE_CONFIG_DIR`, `.claude.json` under it); `claude` on PATH (no version); `Render`; typed Engram pieces (slug `claude-code`, plugin-installed probe, plugin uninstall argv, duplicate-registration check) while core owns the Engram sequence and both records; one `RuntimeChecks` returning neutral findings tagged by consumer (doctor, SessionStart, install); the skill reference form value; the model catalog (aliases and the efforts each supports).
 - Hook codec is a separate small interface (`bushi hook` must not load plan code): decode event stdin, encode the neutral result, parse transcript usage. The neutral result has an audience per message (user-facing `systemMessage`, model-facing `additionalContext`).
 - Instruction text: core hands named sections (persona, working instructions, role contracts) through the thresholds template with strict missing-key failure; the adapter picks the channel (Claude: output style and agent bodies). No placeholder vocabulary until a sentence names a runtime tool. A test checks each rule reaches the parent channel exactly once.
 - The runtime id (`claude-code`) is stored in the manifest and the global record now; the Engram protocol mode is keyed by slug.
 - Not ported: the other 18 adapters, registry and factory, capability manifest, `Supports*` booleans, the RDD contract claim, `InstallCommand` (Bushi never installs Claude Code). Capability gaps are modeled when a second adapter needs them.
 - Product-agnostic: no adapter or core code detects or special-cases any other harness (the base included); existing configuration is handled by the generic classifier and the existing-configuration check.
 - Tests: classifier tables of literal artifacts against fixture JSON and manifests (no fake adapter); Claude golden renders; hook codec round-trips; end-to-end runs in an isolated `CLAUDE_CONFIG_DIR`; render determinism; install then uninstall restores fixture `settings.json` and `.claude.json` byte for byte. The adapter contract suite is written with the second adapter.
+
+## Model and effort override
+
+Status: decided.
+
+- No separate feature: the per-agent override in the Bushi config (see Subagents) is the only source. Frontmatter is the only channel: the parent instructions never tell the model to pass a `model` parameter (it outranks frontmatter), and the base's model table in the routing prompt is not ported. No presets.
+- Set from the CLI with `bushi config set` or from the TUI models screen; validation lives in core and both paths share it. Applying writes the config and runs the install code path (the frontmatter changes only when install renders it), showing the plan first. A user-modified agent file is skipped by the classifier and the result says the override was not applied. Changes apply from the next delegation (agent files reload live).
+- Catalog owned by the adapter: the aliases `sonnet`, `opus`, `haiku`, `fable` plus a free-text full model ID. Effort is required only when the model supports it; an unknown ID accepts any effort with a warning, not a block. "Reset to inherit" removes the override.
+- The models screen and doctor warn when the override has no effect: `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` ignores frontmatter `model`, `CLAUDE_CODE_EFFORT_LEVEL` beats frontmatter `effort` (read from settings `env` only).
+- Phase 2 checks: the per-model effort table (`model-config.md` not in the local docs cache), Claude Code's behavior with an effort the model does not support, whether a running or resumed subagent keeps its old model, live agent reload under a non-default `CLAUDE_CONFIG_DIR`.
+
+## TUI
+
+Status: decided.
+
+- A thin layer over the CLI, in core: no logic of its own; every screen calls the same operation the CLI command calls. Started by `bushi` with no arguments; with no TTY it prints help and exits. Every operation stays available through commands and flags.
+- Screens: main menu (install, upgrade, uninstall, doctor; resolved config directory and installed version); models (see Model and effort override); uninstall (the same plan confirmation as the CLI, plus the one-shot `--remove-engram` checkbox, never persisted); progress and result per operation. Doctor stays read-only: no fix button.
+- Update check on open: asynchronous (the menu renders at once), same code path as `bushi upgrade --check`, no stored state or cooldown; offline shows "could not verify". Upgrading is always an explicit menu action. Cost: one request to GitHub per open.
+- Each action takes its lock itself; the TUI never holds a lock across screens.
+- Tests: screens depend on one operations interface also used by the CLI commands; update and view tested as pure functions against a fake, plus one test per menu action asserting it calls the same operation as its command.
+- Phase 2: library choice (four screens may not need a full TUI framework).
+
+## Dropped accessory features
+
+| Feature | Decision | Reason |
+|---|---|---|
+| Agent Builder | Drop | Generating subagents with AI is a separate feature, not Bushi administration. |
+| GGA (AI commit/PR reviewer binary) | Drop | User decision: a third-party tool outside the Claude Code harness. |
+| Community tools / CodeGraph | Drop | User decision. |
+| Theme | Drop | User decision: base-branded visual theme. |
+| Strict TDD marker | Drop | Retired by the base itself; test-first is the default working rule. |
+| Gentle Shell / Pi | Drop | Separate runtime; Bushi targets Claude Code. |
+| OpenCode / Kilo specifics | Drop | Other runtimes' agents and plugins. |
+| Bench | Drop | Repository-internal tooling, never installed. |
