@@ -183,6 +183,7 @@ func apply(decisions []plan.Decision) error {
 }
 
 func verify(decisions []plan.Decision) error {
+	var errs []error
 	for _, d := range decisions {
 		switch d.State {
 		case plan.Create, plan.Missing, plan.Update, plan.Overwrite, plan.Unchanged:
@@ -195,10 +196,10 @@ func verify(decisions []plan.Decision) error {
 			return err
 		}
 		if !obs.Present || obs.Hash != e.Hash {
-			return fmt.Errorf("verify: %s does not hold what was written; another program may have changed %s", e.ID, e.File)
+			errs = append(errs, fmt.Errorf("verify: %s does not hold what was written; another program may have changed %s", e.ID, e.File))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // removeIfNoManifest drops the Bushi directory a failed first run created only to hold its lock.
