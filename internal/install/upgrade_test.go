@@ -23,7 +23,7 @@ func simulateSkeletonInstall(t *testing.T, opts Options) {
 	var kept []manifest.Entry
 	for _, e := range m.Artifacts {
 		switch e.ID {
-		case "agent.bushi-writer":
+		case "agent.bushi-writer", "agent.bushi-verifier":
 			os.Remove(e.File)
 			continue
 		case "output-style":
@@ -38,7 +38,7 @@ func simulateSkeletonInstall(t *testing.T, opts Options) {
 	}
 }
 
-func TestUpgradeFromSkeletonReplacesStyleAndAddsWriter(t *testing.T) {
+func TestUpgradeFromSkeletonReplacesStyleAndAddsAgents(t *testing.T) {
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -53,10 +53,12 @@ func TestUpgradeFromSkeletonReplacesStyleAndAddsWriter(t *testing.T) {
 	if style := read(t, filepath.Join(dir, "output-styles", "bushi.md")); bytes.Contains(style, []byte("Walking skeleton")) {
 		t.Error("skeleton output style was not replaced")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "agents", "bushi-writer.md")); err != nil {
-		t.Errorf("writer not installed: %v", err)
+	for _, f := range []string{"bushi-writer.md", "bushi-verifier.md"} {
+		if _, err := os.Stat(filepath.Join(dir, "agents", f)); err != nil {
+			t.Errorf("%s not installed: %v", f, err)
+		}
 	}
-	for _, want := range []string{"update", "output-style", "create", "agent.bushi-writer"} {
+	for _, want := range []string{"update", "output-style", "create", "agent.bushi-writer", "agent.bushi-verifier"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("upgrade report lacks %q:\n%s", want, out)
 		}
@@ -65,15 +67,15 @@ func TestUpgradeFromSkeletonReplacesStyleAndAddsWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Artifacts) != 5 {
-		t.Errorf("manifest has %d artifacts after upgrade, want 5", len(m.Artifacts))
+	if want := renderedCount(t); len(m.Artifacts) != want {
+		t.Errorf("manifest has %d artifacts after upgrade, want %d", len(m.Artifacts), want)
 	}
 
 	opts.Out = &bytes.Buffer{}
 	if err := Uninstall(opts); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "bushi"} {
+	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md", "bushi"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
 			t.Errorf("%s left after uninstall", f)
 		}
