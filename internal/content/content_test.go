@@ -162,3 +162,49 @@ func TestOutputStyleTeachesTheTaskDocument(t *testing.T) {
 		}
 	}
 }
+
+func section(t *testing.T, text, heading string) string {
+	t.Helper()
+	start := strings.Index(text, "\n"+heading+"\n")
+	if start < 0 {
+		t.Fatalf("no %q section", heading)
+	}
+	rest := text[start+len(heading)+2:]
+	if end := strings.Index(rest, "\n### "); end >= 0 {
+		rest = rest[:end]
+	}
+	if end := strings.Index(rest, "\n## "); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
+}
+
+func TestBuiltInGuidanceSharesCodeRulesWithWriterAndStaysSmall(t *testing.T) {
+	style, err := OutputStyle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	guidance := section(t, style, "### Code and conduct")
+	if tokens := len(guidance) / 4; tokens > 500 {
+		t.Errorf("built-in guidance is about %d tokens, ceiling 500", tokens)
+	}
+	writer := agentByName(t, "bushi-writer").Body
+	for _, rule := range []string{"Write the minimal code the task needs", "Comment only a non-obvious why", "Never introduce injection-class vulnerabilities"} {
+		if !strings.Contains(guidance, rule) || !strings.Contains(writer, rule) {
+			t.Errorf("rule %q must be in both the guidance and the writer body", rule)
+		}
+	}
+}
+
+func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
+	style, err := OutputStyle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slicing := section(t, style, "### Delivery and slicing")
+	for _, want := range []string{fmt.Sprint(DefaultThresholds.SliceBudget), "budget: exception", "git diff --numstat -M", "itemized forecast", "build", "ceiling"} {
+		if !strings.Contains(slicing, want) {
+			t.Errorf("slicing section lacks %q", want)
+		}
+	}
+}
