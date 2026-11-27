@@ -1,23 +1,33 @@
 package main
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/install"
+	"golang.org/x/term"
 )
 
 // version is set at build time with -ldflags "-X main.version=<tag>".
 var version = "dev"
 
+var (
+	stdin           io.Reader = os.Stdin
+	stdinIsTerminal           = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+)
+
 const usage = `Usage: bushi <command>
 
 Commands:
   install [--dry-run]           Install or converge Bushi in the Claude Code config directory
-  uninstall [--dry-run] --yes   Remove what Bushi installed, restoring overwritten values
+  uninstall [--dry-run] [--yes] Remove what Bushi installed, restoring overwritten values;
+                                asks before changing anything unless --yes is given
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -56,7 +66,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	return runOperation("install", install.Install, flags["--dry-run"], stdout, stderr)
+	return runOperation("install", install.Install, install.Options{DryRun: flags["--dry-run"]}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
@@ -64,11 +74,25 @@ func runUninstall(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	if !flags["--dry-run"] && !flags["--yes"] {
-		fmt.Fprintln(stderr, "bushi uninstall: review the plan with --dry-run, then confirm with --yes")
-		return 2
+	opts := install.Options{DryRun: flags["--dry-run"]}
+	if !opts.DryRun && !flags["--yes"] {
+		if !stdinIsTerminal() {
+			fmt.Fprintln(stderr, "bushi uninstall: no terminal to ask on; review the plan with --dry-run, then confirm with --yes")
+			return 2
+		}
+		opts.Confirm = func() (bool, error) { return confirm(stdin, stdout) }
 	}
-	return runOperation("uninstall", install.Uninstall, flags["--dry-run"], stdout, stderr)
+	return runOperation("uninstall", install.Uninstall, opts, stdout, stderr)
+}
+
+func confirm(in io.Reader, out io.Writer) (bool, error) {
+	fmt.Fprint(out, "Proceed with this uninstall? [y/N] ")
+	answer, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes", nil
 }
 
 func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) (map[string]bool, bool) {
@@ -83,13 +107,14 @@ func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) 
 	return flags, true
 }
 
-func runOperation(cmd string, op func(install.Options) error, dryRun bool, stdout, stderr io.Writer) int {
+func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
 	home, _ := os.UserHomeDir()
 	root, err := claude.ResolveRoot(os.Getenv, home)
 	if err == nil {
 		var self string
 		if self, err = os.Executable(); err == nil {
-			err = op(install.Options{Root: root, BushiPath: self, DryRun: dryRun, Out: stdout})
+			opts.Root, opts.BushiPath, opts.Out = root, self, stdout
+			err = op(opts)
 		}
 	}
 	if err != nil {

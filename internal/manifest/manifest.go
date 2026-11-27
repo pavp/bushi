@@ -44,7 +44,9 @@ type Entry struct {
 	// NewContainers counts the innermost containers on JSONPath that Bushi created, so uninstall prunes only those.
 	NewContainers int `json:"newContainers,omitempty"`
 	// NewDirs counts the parent directories of File that Bushi created, removed again on uninstall once empty.
-	NewDirs  int       `json:"newDirs,omitempty"`
+	NewDirs int `json:"newDirs,omitempty"`
+	// NewFile marks a shared JSON file Bushi created, deleted on uninstall once nothing else remains in it.
+	NewFile  bool      `json:"newFile,omitempty"`
 	Hash     string    `json:"hash"`
 	Previous *Previous `json:"previous,omitempty"`
 }
