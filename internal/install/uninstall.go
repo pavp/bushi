@@ -43,14 +43,19 @@ func Uninstall(opts Options) error {
 	var changes []jsonChange
 	var files []manifest.Entry
 	newFiles := map[string]bool{}
-	for i := len(m.Artifacts) - 1; i >= 0; i-- {
-		e := m.Artifacts[i]
-		if e.NewFile {
-			newFiles[e.File] = true
-		}
-		obs, err := observe(e)
+	known := m.Known()
+	for i := len(known) - 1; i >= 0; i-- {
+		obs, err := observe(known[i])
 		if err != nil {
 			return err
+		}
+		rec := m.Recorded(known[i].ID, obs.Hash)
+		if rec == nil {
+			continue
+		}
+		e := *rec
+		if e.NewFile {
+			newFiles[e.File] = true
 		}
 		action := "keep"
 		switch {

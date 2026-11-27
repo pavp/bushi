@@ -54,23 +54,23 @@ func (d Decision) ID() string {
 
 // Classify compares desired artifacts with the manifest and the disk; it decides, it never writes.
 func Classify(desired []Desired, m *manifest.Manifest, observe func(manifest.Entry) Observed) []Decision {
-	recorded := map[string]*manifest.Entry{}
-	for i := range m.Artifacts {
-		recorded[m.Artifacts[i].ID] = &m.Artifacts[i]
-	}
 	var out []Decision
 	wanted := map[string]bool{}
 	for i := range desired {
 		d := &desired[i]
 		wanted[d.ID] = true
-		out = append(out, classifyOne(d, recorded[d.ID], m, observe(d.Entry)))
+		obs := observe(d.Entry)
+		out = append(out, classifyOne(d, m.Recorded(d.ID, obs.Hash), m, obs))
 	}
-	for i := range m.Artifacts {
-		rec := &m.Artifacts[i]
-		if wanted[rec.ID] {
+	for _, known := range m.Known() {
+		if wanted[known.ID] {
 			continue
 		}
-		obs := observe(*rec)
+		obs := observe(known)
+		rec := m.Recorded(known.ID, obs.Hash)
+		if rec == nil {
+			continue
+		}
 		state := RetiredModified
 		switch {
 		case !obs.Present:

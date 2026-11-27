@@ -10,11 +10,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/pavp/bushi/internal/atomicfile"
 )
 
-const SchemaVersion = 1
+// SchemaVersion 2 adds the desired-state digest, seed tracking and policy outcomes; schema 1 still loads.
+const SchemaVersion = 2
 
 var (
 	ErrNewerSchema = errors.New("manifest was written by a newer bushi: upgrade bushi")
@@ -49,11 +51,16 @@ type Entry struct {
 	NewFile  bool      `json:"newFile,omitempty"`
 	Hash     string    `json:"hash"`
 	Previous *Previous `json:"previous,omitempty"`
+	// Seeded marks a one-time seed: once the user removes it, Bushi never adds it again.
+	Seeded bool `json:"seeded,omitempty"`
+	// Outcome is the policy decision taken at plan time, stored instead of the predicate that produced it.
+	Outcome string `json:"outcome,omitempty"`
 }
 
 type Manifest struct {
 	Schema    int     `json:"schema"`
 	Runtime   string  `json:"runtime"`
+	Digest    string  `json:"digest,omitempty"`
 	Artifacts []Entry `json:"artifacts"`
 	Pending   []Entry `json:"pending,omitempty"`
 }
@@ -87,12 +94,40 @@ func Save(configDir string, m *Manifest) error {
 	if err := os.MkdirAll(filepath.Dir(Path(configDir)), 0o700); err != nil {
 		return err
 	}
+	m.Schema = SchemaVersion
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
 	_, err = atomicfile.Write(Path(configDir), append(data, '\n'), 0o600)
 	return err
+}
+
+// Recorded returns what Bushi knows about id given the disk hash: a pending entry when the disk
+// proves its write landed, else the finalized entry. A pending write that never landed is not Bushi's.
+func (m *Manifest) Recorded(id, diskHash string) *Entry {
+	for i := range m.Pending {
+		if p := &m.Pending[i]; p.ID == id && p.Hash == diskHash {
+			return p
+		}
+	}
+	for i := range m.Artifacts {
+		if a := &m.Artifacts[i]; a.ID == id {
+			return a
+		}
+	}
+	return nil
+}
+
+// Known lists finalized entries, then pending ones a crashed run planned without finalizing.
+func (m *Manifest) Known() []Entry {
+	out := append([]Entry{}, m.Artifacts...)
+	for _, p := range m.Pending {
+		if !slices.ContainsFunc(m.Artifacts, func(a Entry) bool { return a.ID == p.ID }) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // BeginIntent records the planned entries before any write, so a crash mid-apply
