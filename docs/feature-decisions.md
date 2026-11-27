@@ -172,3 +172,22 @@ Status: decided, with a behavioral check pending (see the last bullet).
 - Core vs adapter: core owns the memory capability (present or absent), the rule text, binary acquisition, the floor and ownership; the adapter owns `engram setup <slug>`, plugin detection, tool prefixes and the duplicate check.
 - Risks: slim protocol mode is global per agent slug, so it also affects the user's non-Bushi sessions; whether `engram setup` honors an isolated `CLAUDE_CONFIG_DIR` is unverified; setup likely needs the `claude` CLI and network; the plugin starts `engram serve` (port 7437) and injects up to 16 KB of context per session; check plugin behavior, not its version tag.
 - To review carefully in phase 2: whether the reduced rules (guard, failure rule, one cadence line, task-close save) keep the agent saving and closing as often as the base block does, in sessions with and without a task. If they fall short, fall back to the base Engram block (proactive save after decisions, session summary before done).
+
+## Context7 (documentation MCP)
+
+Status: decided.
+
+- Measured usage before deciding: across the local transcripts (Aug-Nov 2026, 944 main sessions) context7 was called in under 1% of transcripts (exact counts differ between scans; Engram had about 3,800 calls). The base prompts never mention it; MCP tools are deferred behind tool search, and the server's own trigger ("when the user asks about a library") rarely matches coding tasks.
+- Installed by default with no prompt, as a user-scope remote HTTP entry (`{"type":"http","url":"https://mcp.context7.com/mcp"}`, no key). No npx and no Node dependency (the base pinned npx 2.2.5; the remote server works anonymously). Privacy is the same as npx: both send queries to the Context7 API.
+- Existing entries:
+  - user-scope entry in the known base shape (`npx ... @upstash/context7-mcp@<version>` with no key, headers or env): replaced by the remote entry; the previous value is recorded in the manifest and restored at uninstall;
+  - entry with an API key, headers, env or an unknown shape: not touched; `bushi doctor` reports it as customized;
+  - project or local scope entry: not touched (it takes precedence anyway);
+  - Context7 plugin: not touched.
+- Bushi's entry is hashed in the manifest; uninstall removes it only when unmodified, otherwise reports it. The legacy `~/.claude/mcp/context7.json` is reported, never deleted.
+- An API key is the user's choice and is documented; Bushi never stores one. Opt-out flag: `--no-context7`.
+- Guidance line in the output style and the `bushi-writer` body (explorer and verifier have no MCP tools): "Before writing code against a library API you have not already seen used in this repo, or when a library error or version change is the problem, look up its docs with context7 (resolve the id once, then one specific query); skip it when the repo already shows the usage. Queries name public libraries only: no proprietary code, internal identifiers, or secrets."
+- `bushi doctor` reports ownership, customized or duplicate entries, project shadowing, the legacy file and reachability (warn only). Failures are warnings.
+- Core vs adapter: core owns the docs-lookup capability, the rule text, the endpoint and ownership; the adapter owns the entry shape, config path, scope detection and tool names.
+- Risks: anonymous limits are per IP (shared behind a corporate NAT); the remote server version floats, so tool names could change; the server's instructions are third-party text; a corporate proxy may block the host.
+- Phase 2: call rate with the guidance line, anonymous 429 rate, and whether `CLAUDE_CONFIG_DIR` relocates `.claude.json`.
