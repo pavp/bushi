@@ -105,7 +105,7 @@ func classifyOne(d *Desired, rec *manifest.Entry, m *manifest.Manifest, obs Obse
 		dec.Previous = rec.Previous
 	}
 	switch {
-	case d.SeedIf != nil && !obs.Present && rec != nil && rec.Seeded:
+	case d.SeedIf != nil && rec != nil && (rec.Outcome == manifest.OutcomeSeedRemoved || rec.Seeded && !obs.Present):
 		dec.State = SeedRemoved
 	case d.SeedIf != nil && !obs.Present && rec == nil && !d.SeedIf(obs.Doc):
 		dec.State = SeedSkipped

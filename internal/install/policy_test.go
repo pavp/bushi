@@ -69,11 +69,67 @@ func TestSeedIsAddedOnceAndNeverAgainAfterTheUserRemovesIt(t *testing.T) {
 	if !strings.Contains(out.String(), "seed-removed") {
 		t.Errorf("report:\n%s", out)
 	}
+}
+
+func seedAdapter(t *testing.T, opts Options) (Options, string) {
+	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
+	opts.Adapter = withExtra{opts.Adapter, func(dir string) []plan.Desired {
+		d := jsonDesired(t, "deny.ssh", manifest.KindJSONElement, settings, []string{"permissions", "deny"}, "Read(~/.ssh/*)", `"Read(~/.ssh/*)"`)
+		d.SeedIf = func(doc []byte) bool {
+			_, ok, _ := jsonedit.Get(doc, []string{"permissions", "deny"})
+			return !ok
+		}
+		return []plan.Desired{d}
+	}}
+	return opts, settings
+}
+
+func editSettings(t *testing.T, settings string, ops ...jsonedit.Op) {
+	t.Helper()
+	data, err := jsonedit.Apply(read(t, settings), ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUninstallKeepsAnEmptyContainerTheUserRecreated(t *testing.T) {
+	opts, settings := seedAdapter(t, setup(t))
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	editSettings(t, settings, jsonedit.DeleteOp([]string{"permissions", "deny"}))
+	editSettings(t, settings, jsonedit.SetOp([]string{"permissions", "deny"}, []byte("[]")))
 	if err := Uninstall(opts); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, settings); string(got) != fixtureSettings {
-		t.Errorf("empty deny Bushi created not pruned on uninstall:\n%s", got)
+	if _, ok, _ := jsonedit.Get(read(t, settings), []string{"permissions", "deny"}); !ok {
+		t.Error("the user's empty deny was deleted")
+	}
+}
+
+func TestSeedTheUserReAddedIsNeverClaimed(t *testing.T) {
+	opts, settings := seedAdapter(t, setup(t))
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	editSettings(t, settings, jsonedit.DeleteAtOp([]string{"permissions", "deny"}, 0))
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	editSettings(t, settings, jsonedit.AppendOp([]string{"permissions", "deny"}, []byte(`"Read(~/.ssh/*)"`)))
+	for i := 0; i < 2; i++ {
+		if err := Install(opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(read(t, settings), []byte("Read(~/.ssh/*)")) {
+		t.Error("uninstall removed the rule the user added back")
 	}
 }
 

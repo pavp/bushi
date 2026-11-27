@@ -164,8 +164,12 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 				}
 			}
 			out = append(out, e)
-		case plan.Modified, plan.SeedRemoved:
+		case plan.Modified:
 			out = append(out, *d.Recorded)
+		case plan.SeedRemoved:
+			e := *d.Recorded
+			e.Outcome = manifest.OutcomeSeedRemoved
+			out = append(out, e)
 		}
 	}
 	return out, nil
