@@ -20,6 +20,9 @@ func TestRun(t *testing.T) {
 		{"unknown command fails with usage", []string{"frobnicate"}, 2, "", "unknown command \"frobnicate\""},
 		{"install rejects unknown flags", []string{"install", "--force"}, 2, "", "unknown flag \"--force\""},
 		{"uninstall requires confirmation", []string{"uninstall"}, 2, "", "confirm with --yes"},
+		{"hook for a known event exits quietly", []string{"hook", "session-start"}, 0, "", ""},
+		{"hook for an unknown event exits quietly", []string{"hook", "retired-event"}, 0, "", ""},
+		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
