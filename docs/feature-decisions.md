@@ -116,7 +116,7 @@ Status: decided.
 
 Status: decided.
 
-- All base hooks are dropped (review stop hook, telemetry, registry refresh), with the uninstaller's exact-command list.
+- All base hooks are dropped (review stop hook, telemetry, registry refresh), together with the base uninstaller's exact-command list for them. Bushi never removes base hooks: an existing base install is detected and warned about (see Install pipeline).
 - Entries go in the user `settings.json` of the config directory, each running `<absolute path>/bushi hook <event>`:
   - `SessionStart`, no matcher (a source list would miss `fork`), branching on `source`: announces the active task document and runs the validator; warns when the effective output style is not Bushi's, when `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT` is not off, and when a project agent shadows a Bushi agent.
   - `PostToolUse` `Write|Edit`, path filter in Go: task document validator.
@@ -190,4 +190,42 @@ Status: decided.
 - `bushi doctor` reports ownership, customized or duplicate entries, project shadowing, the legacy file and reachability (warn only). Failures are warnings.
 - Core vs adapter: core owns the docs-lookup capability, the rule text, the endpoint and ownership; the adapter owns the entry shape, config path, scope detection and tool names.
 - Risks: anonymous limits are per IP (shared behind a corporate NAT); the remote server version floats, so tool names could change; the server's instructions are third-party text; a corporate proxy may block the host.
-- Phase 2: call rate with the guidance line, anonymous 429 rate, and whether `CLAUDE_CONFIG_DIR` relocates `.claude.json`.
+- Phase 2: call rate with the guidance line, anonymous 429 rate, and a live test of `.claude.json` under `CLAUDE_CONFIG_DIR` (documented as relocated).
+
+## Install pipeline
+
+Status: decided.
+
+- One convergent command, `bushi install`: it computes the desired state and converges; running it again is the sync. No separate `sync` command. Upgrade re-runs it with the new binary (exec), never deferred to a later launch.
+- No component selection, presets, persona picker or scope flag. Desired state = binary + the Bushi config (thresholds, opt-outs). Opt-outs such as `--no-context7` are persisted in that config, otherwise the next convergent run would undo them. The manifest stays a pure ownership record.
+- Fixed ordered step list in code, no planner graph: Bushi-owned files first (output style, agents, skills), then `settings.json` (Claude Code reloads it live in running sessions, so it must never point at files not yet on disk), then `.claude.json`, then external steps (Engram).
+- Plan before apply. Every Bushi-owned artifact (whole files, JSON entries, env var) is classified against manifest and disk:
+  - create; update (disk matches manifest); unchanged;
+  - user-modified (disk differs from manifest): skipped and reported;
+  - foreign (exists, not in manifest): skipped and reported, except the overwrites decided per feature (env var, base-shape context7 entry) and `outputStyle`, which follows the env var rule: overwritten, previous value recorded and reported;
+  - retired (in manifest, no longer desired): removed when unmodified, else reported;
+  - missing (in manifest, deleted on disk): recreated; this is also how a user resets a modified artifact.
+  - A foreign entry identical to Bushi's (for example a permission rule the user already had) is never claimed.
+  - One-time seeds (`deny` when absent) are recorded as seeded and not re-added if the user removes them.
+  - A previous value is captured once; a re-run never replaces it with Bushi's own value.
+  - Env var changed by the user after install: skipped and reported on re-run (the SessionStart hook already warns).
+  - JSON entries are hashed by canonical value, not bytes (Claude Code rewrites `.claude.json`).
+  - `--dry-run` prints this real plan.
+- Manifest: the only state. One per config directory, inside it, keyed by the absolute symlink-resolved path; a different `CLAUDE_CONFIG_DIR` is an independent install. It has a schema version; an older binary refuses a newer manifest. An intent record (planned entries and hashes) is written before apply and finalized after, so a crash never leaves Bushi's own artifacts looking foreign: a pending entry whose disk hash equals the planned hash is owned. Engram ownership (binary, plugin, previous protocol mode) is global and lives in one user-level record, never reverted while another install still uses it; the previous mode is read before `engram setup`.
+- Whole-run lock next to the manifest, non-blocking with a clear message. New and small (the base `filecoord`/`statecoord` primitive is cut). It guards Bushi against Bushi only.
+- JSON: malformed `settings.json` or `.claude.json` fails the plan before any write (the base silently treated it as `{}`). Edits are surgical set/delete at a path, leaving other bytes intact. Both files use re-read, compare and retry, since Claude Code writes them too. Existing file mode is kept (`.claude.json` 0600), writes are atomic with fsync of the file and parent directory, and equal bytes are not rewritten. Symlinked files are written through to the resolved target.
+- `.claude.json` is resolved under `CLAUDE_CONFIG_DIR` when set (documented in `claude-directory.md`; the base hardcodes `~/.claude.json`).
+- No rollback: atomic per-file writes plus the intent record make a failed run a valid partial state that the next run converges; hooks fail open. Whole-file restore of `settings.json` or `.claude.json` would erase what Claude Code wrote meanwhile (trust, `/config`, MCP entries).
+- Verify after apply: owned files by hash; shared JSON per entry (present with the planned value). A mismatch in shared JSON means a concurrent writer: reported, non-zero exit, nothing reverted.
+- Existing base install (`~/.gentle-ai/state.json`, `gentle-ai:` markers in `CLAUDE.md`, its hooks, agents and output style): detected and warned prominently, never migrated or removed. The warning recommends uninstalling the base or using an isolated config directory (ADR 0003).
+- `doctor` and `uninstall` reuse the same plan and classification (decided in their parts).
+- Port from base: atomic writer, symlink and parent-directory checks, the `.claude.json` merge with its retry, 0600 handling and `isManaged` predicate. Drop: planner, pipeline runner (a fixed list is a loop), `state.json`, the unused manifest design, multi-OS package-manager resolution beyond what the Engram install needs.
+- Phase 2: live-test `.claude.json` under `CLAUDE_CONFIG_DIR`; check that Claude Code tolerates Bushi's directory inside the config dir; check the manifest design against the base uninstall before freezing it.
+
+## Backup and rollback
+
+Status: decided (drop).
+
+- No backup directory, retention or `restore` command, and no automatic rollback (see Install pipeline).
+- Why: Bushi-owned files are regenerated from the binary; shared JSON is edited surgically; overwritten values are kept in the manifest and restored by uninstall; malformed files fail before any write. Claude Code keeps its own copies of `.claude.json` in `backups/` (five newest, made when Claude Code rewrites it), a partial net only.
+- Replacement: a pre-write check for shared JSON. Before the atomic rename, Bushi parses the original and the result and aborts without writing unless the difference is exactly the planned operations. It prevents damage from a Bushi bug instead of recovering from it.
