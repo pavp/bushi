@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
@@ -37,7 +38,11 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	desired, err := claude.Render(opts.Root, opts.BushiPath)
+	cfg, err := config.Load(opts.Root.Dir)
+	if err != nil {
+		return err
+	}
+	desired, err := claude.Render(opts.Root, opts.BushiPath, cfg.Resolve(nil))
 	if err != nil {
 		return err
 	}

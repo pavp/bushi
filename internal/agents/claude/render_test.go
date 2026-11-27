@@ -7,13 +7,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
 func TestRenderGolden(t *testing.T) {
-	got, err := Render(Root{Dir: "/cfg", ClaudeJSON: "/cfg/.claude.json"}, "/opt/bin/bushi")
+	got, err := Render(Root{Dir: "/cfg", ClaudeJSON: "/cfg/.claude.json"}, "/opt/bin/bushi", content.DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestRenderGolden(t *testing.T) {
 }
 
 func TestRenderOrdersOwnedFilesBeforeSettings(t *testing.T) {
-	got, err := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi")
+	got, err := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestRenderOrdersOwnedFilesBeforeSettings(t *testing.T) {
 }
 
 func TestRenderHashesMatchContent(t *testing.T) {
-	got, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi")
+	got, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
 	for _, d := range got {
 		want := manifest.HashBytes(d.Content)
 		if d.Kind != manifest.KindFile {
@@ -75,8 +76,8 @@ func TestRenderHashesMatchContent(t *testing.T) {
 }
 
 func TestRenderIsDeterministic(t *testing.T) {
-	a, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi")
-	b, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi")
+	a, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
+	b, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)
 	if string(ja) != string(jb) {

@@ -12,7 +12,7 @@ import (
 const styleName = "Bushi"
 
 // Render is pure: owned files come first, so settings.json never points at a file not yet on disk.
-func Render(root Root, bushiPath string) ([]plan.Desired, error) {
+func Render(root Root, bushiPath string, th content.Thresholds) ([]plan.Desired, error) {
 	settings := filepath.Join(root.Dir, "settings.json")
 	command := bushiPath + " hook session-start"
 	hookEntry, err := json.Marshal(map[string]any{
@@ -22,13 +22,13 @@ func Render(root Root, bushiPath string) ([]plan.Desired, error) {
 		return nil, err
 	}
 	styleValue, _ := json.Marshal(styleName)
-	body, err := content.OutputStyle()
+	body, err := content.OutputStyle(th)
 	if err != nil {
 		return nil, err
 	}
 	outputStyle := "---\nname: " + styleName + "\ndescription: " + content.StyleDescription + "\n---\n\n" + body
 
-	agents, err := content.Agents()
+	agents, err := content.Agents(th)
 	if err != nil {
 		return nil, err
 	}
