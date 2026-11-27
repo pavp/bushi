@@ -13,8 +13,17 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
+func defaultState(t *testing.T) content.DesiredState {
+	t.Helper()
+	s, err := content.Desired(content.DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func TestRenderGolden(t *testing.T) {
-	got, err := Render(Root{Dir: "/cfg", ClaudeJSON: "/cfg/.claude.json"}, "/opt/bin/bushi", content.DefaultThresholds)
+	got, err := Render(Root{Dir: "/cfg", ClaudeJSON: "/cfg/.claude.json"}, defaultState(t), "/opt/bin/bushi")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +56,7 @@ func TestRenderGolden(t *testing.T) {
 }
 
 func TestRenderOrdersOwnedFilesBeforeSettings(t *testing.T) {
-	got, err := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
+	got, err := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +72,7 @@ func TestRenderOrdersOwnedFilesBeforeSettings(t *testing.T) {
 }
 
 func TestRenderHashesMatchContent(t *testing.T) {
-	got, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
+	got, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	for _, d := range got {
 		want := manifest.HashBytes(d.Content)
 		if d.Kind != manifest.KindFile {
@@ -76,8 +85,8 @@ func TestRenderHashesMatchContent(t *testing.T) {
 }
 
 func TestRenderIsDeterministic(t *testing.T) {
-	a, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
-	b, _ := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
+	a, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
+	b, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)
 	if string(ja) != string(jb) {
