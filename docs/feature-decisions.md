@@ -129,7 +129,7 @@ Status: decided.
 - Subagents (`agent_type`): `SessionStart` checks, size hook and backstop run in the main thread only (git belongs to the parent; a subagent's `transcript_path` is the parent's). The validator runs in the main thread and in `bushi-writer`.
 - The effective output style is not in any hook input: the check re-implements settings precedence (user, project, local, managed) and is best-effort.
 - Ownership: the manifest records each entry's command and a hash. Uninstall removes entries whose command matches and reports, instead of removing, an edited entry. User hooks are never touched.
-- Limits: `disableAllHooks` at a higher level, or `allowManagedHooksOnly`, silences Bushi (reported by `bushi doctor`); project hooks merge with Bushi's; a moved binary fails without blocking, and the installer rewrites the path on upgrade.
+- Limits: `disableAllHooks` at a higher level, or `allowManagedHooksOnly`, silences Bushi (reported by `bushi doctor`); project hooks merge with Bushi's; a moved binary fails without blocking. Hook commands store the stable invocation path (for brew, the prefix `bin` symlink), never the symlink-resolved one, so an upgrade outside Bushi does not break them (see Upgrade).
 - Core vs adapter: core owns the checks (validator, slice measure, usage threshold, state) and returns a neutral result `{errors, warnings, context}`; the adapter owns event names, matchers, stdin parsing, output encoding, the settings merge and transcript parsing.
 - Push, PR, destructive git, ssh/scp/rsync: `permissions.ask` rules, not hooks (`if` is best-effort); decided with the permissions feature.
 - Phase 2 checks: Go start-up cost per batch; whether `PostToolBatch` fires inside subagents; the subagent `transcript_path` outside `SubagentStop`; whether settings `env` reaches hook processes; absolute paths under a Desktop app launch.
@@ -161,7 +161,7 @@ Status: decided.
 Status: decided, with a behavioral check pending (see the last bullet).
 
 - Bushi uses Engram by default, fully integrated. Installation is transparent, with no confirmation prompt.
-- Install: an existing `engram` on PATH is reused and never replaced or upgraded. Otherwise brew when present, else a release download with a mandatory checksum, failing closed. Version floor 1.4.0 (clean `X.Y.Z`); below it, warn without forcing an upgrade. Then `engram setup claude-code --protocol=slim --allow-memory-writes` with stdin detached; it installs or updates the official plugin, which registers the MCP server. Any Engram failure is a warning and never fails the Bushi install.
+- Install: `bushi install` reuses an existing `engram` on PATH without replacing or upgrading it. Otherwise brew when present, else a release download with a mandatory checksum, failing closed. Version floor 1.4.0 (clean `X.Y.Z`); below it, warn and point to `bushi upgrade`. `bushi upgrade` always upgrades Engram (see Upgrade). Then `engram setup claude-code --protocol=slim --allow-memory-writes` with stdin detached; it installs or updates the official plugin, which registers the MCP server. Any Engram failure is a warning and never fails the Bushi install.
 - Bushi never writes a direct `mcpServers.engram` entry and never edits one it does not own; `bushi doctor` reports a duplicate registration (plugin plus direct entry).
 - `bushi doctor` health: `engram version`, `engram protocol-mode claude-code` is `slim`, plugin version, and `jq`/`curl` present (the plugin hooks need them).
 - Manifest: records whether Bushi installed the plugin (per config directory); the global record holds the previous protocol mode and, when Bushi installed the binary, its install method (brew formula, or download path and hash). Uninstall reverts only those, removes the `engram` binary only with the opt-in `--remove-engram`, and never deletes memory data (`~/.engram`); see Uninstall.
@@ -260,3 +260,39 @@ Status: decided.
 - After success: the manifest, the Bushi config (opt-outs, thresholds) and hook runtime state under the config directory are deleted. The report says that opt-outs such as `--no-context7` are lost, and lists kept modified artifacts as now the user's, to delete before reinstalling (otherwise install skips them as foreign).
 - Not removed: the `bushi` binary (the report lists remaining installs from the global record and suggests removing the binary only when none remain; if the binary was already deleted, reinstall it and run uninstall, or follow the manual list); project state (`.bushi/tasks`, `$(git rev-parse --git-dir)/bushi/`, `.git/info/exclude` lines), mentioned as a note.
 - Dropped from the base: `legacyassets` (Bushi has no legacy), backup snapshots, per-component and per-agent flags. A base install is never touched.
+
+## Upgrade
+
+Status: decided.
+
+- One command, `bushi upgrade`, with `--check` and `--dry-run`; no separate `update`. No version check outside it: no self-update inside other commands, no prompt, no background check, no cooldown state.
+- Flow: take the global lock; replace the bushi binary; exec the new binary through the stable invocation path (never the old resolved path); the new binary upgrades Engram, then converges every install in the global record (which lists all installs, including those where Engram failed or was opted out), one per `CLAUDE_CONFIG_DIR`. Per-directory locks are non-blocking: a held one marks that directory failed and the rest continue. Any directory failure gives a non-zero exit. When already on the latest version, it still converges if the desired-state digest differs, which repairs an upgrade done outside Bushi.
+- Binary replacement, method detected at run time from the resolved path:
+  - brew: `brew upgrade` (detached stdin, generous timeout, process group killed on timeout), then verify the version actually changed; `--check` says when brew lags the release.
+  - release download: `releases/latest` redirect and `releases/latest/download/checksums.txt` (no GitHub API, no token lookup); minisign-signed checksums plus sha256 (port of the base download path); refuse a tag not newer than the running version (tag from the signed trusted comment); stage beside the target, rename to a new inode (an arm64 binary modified in place is killed on macOS), read back, fsync; clean a stale `.new` at start.
+  - unwritable target or unknown manager (nix, mise, go install): print the command, never sudo.
+  - Signing keys: current and next embedded; a binary holding only retired keys fails closed and prints the install.sh or brew command.
+  - Stable channel only; Windows not supported initially.
+- `install.sh`: fetched from a tag, not `main`; verifies minisign when available, else sha256 with a notice; accepts a version, which is also the rollback route (uninstall with the new binary, then install the old version, since an older binary refuses a newer manifest).
+- Engram (user decision: always upgraded, whoever installed it; `bushi install` still only reuses it):
+  - Runs in the new binary after the exec, under the global lock, before convergence.
+  - brew-owned: `brew upgrade engram`; "latest" is brew's target (`brew outdated`), pins respected, verified as at or above that target. No `brew tap`/`brew trust` calls.
+  - Release binary: only a regular, user-owned file whose `engram version` is a clean `X.Y.Z` below the latest `^vX.Y.Z$` tag with a platform asset. Checksum verified (integrity only, same origin). Staged beside it; the old file is kept until the new `engram version` equals the target, restored on failure.
+  - Anything else (dev build, shim, go install, root-owned): print the command. Several `engram` on PATH: upgrade the first, warn about shadowed ones, print the resolved path.
+  - Upgrading never creates ownership: the global record's method, path and hash change only for a binary Bushi installed, the hash written after the rename (a crash in between makes `--remove-engram` refuse, the safe failure).
+  - Each manifest records the Engram version used by its last `engram setup`; convergence re-runs setup when it differs from the installed binary, otherwise skips it when the plugin is present and the mode is `slim`.
+  - Failures are warnings. The report prints the previous version and prominently says to restart Claude sessions (a running `engram serve` keeps the old binary).
+- Transition contract: an unknown or retired `bushi hook <event>` exits 0 with empty output; hooks read the N-1 manifest schema read-only; only `install` migrates the manifest, under the lock; doctor and uninstall read old schemas without migrating.
+- Skew: the SessionStart hook compares the build-time desired-state digest with the manifest's (no disk hashing, no version strings) and warns "run bushi install"; a manifest newer than the binary warns "upgrade bushi". Only on `source=startup`, main thread only. Hooks never converge config and take no lock.
+- `--check` and `--dry-run` write nothing (including the global record); offline or rate-limited is reported as unknown with a distinct non-zero exit and "nothing changed"; "manual" is reported apart from "failed".
+- No backup on upgrade.
+
+## Doctor
+
+Status: decided.
+
+- `bushi doctor` = the install plan in read-only mode (missing, modified, foreign, retired, pending intent, skew) plus a registry of checks, each landing with its feature: Engram, context7, hooks, permissions, effective `outputStyle` and `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`, project agent shadowing, base install, `claude` on PATH, bushi duplicates on PATH. Added checks: recent entries in the Bushi hook log, manifest schema newer than the binary, a hook command path that differs from the running binary while both exist, stale installs in the global record, a leftover `.new` or stale lock, upgrade method and writability.
+- Scope: the current config directory by default, `--all` for every recorded install. Truly read-only: no intent record, no global-record pruning, non-blocking on the lock. `dontAsk` is read from settings only, not from live sessions.
+- Output: one line per check (ok, warn, fail) with a remedy; `--json` with a schema version and stable check ids. Fail means Bushi cannot work as installed (missing owned artifact, hooks disabled, dead hook path, unreadable or newer manifest); everything else is a warning. Exit 0 without fails, 1 with any fail, 2 on internal error.
+- No fix mode: owned artifacts are fixed by `bushi install`; the rest prints manual steps.
+- Network: context7 reachability is warn-only with a short timeout, any HTTP response counts as reachable; `--offline` skips it. Engram health uses `engram version` and protocol mode, not an MCP handshake.
