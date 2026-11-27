@@ -73,3 +73,15 @@ Status: decided.
 
 - Each rule is stated once in the output style. The artifact-language rule (generated artifacts in English unless the user or the project convention says otherwise) lives in the working instructions, not in the persona section, so swapping the persona cannot drop it. The one-question-at-a-time rule is also stated once.
 - Non-Bushi writer subagents get the artifact-language rule through one line the parent adds to the delegation prompt; Bushi agents carry it in their role contract.
+
+## Skills
+
+Status: decided.
+
+- Bushi ships only the skills its own workflow invokes: `bushi-slice-plan`, `bushi-slice-diff`, `bushi-work-unit-commits` (see Delivery and slicing). Generic skills (testing, skill authoring, docs, comments, review) are not shipped; the user installs them if wanted.
+- Dropped base skills: the review-lifecycle defect workflow, the base benchmark, the single-runtime delegation skill, and the base project's own contribution skills (PR, issue creation, issue triage). The base `work-unit-commits` and `chained-pr` are replaced by the Bushi copies.
+- `bushi-work-unit-commits` keeps two base rules: Conventional Commit messages, and branch first when on the default branch.
+- Deferred: the dual-review skill goes with the subagents feature; the registry skill goes with the skill registry feature.
+- No shared reference files are shipped. The static part of the base verification method (own probes, one verdict per spec item, evidence by change kind) goes into the verifier agent definition; the other shared references are review-lifecycle or orchestrator contracts already covered by other decisions.
+- Bushi is unaware of other skill libraries: no precedence rule and no mention of them in its instructions. The `bushi-*` copies reference only each other; a Go test fails on a reference to a skill name without the `bushi-` prefix. The user changes Bushi's behavior through `CLAUDE.md`, which Claude Code delivers as instructions that override defaults; a conflicting skill trigger there is the user's choice.
+- Installed under `<config dir>/skills/`. Ownership is the install manifest, not a name glob: retired or renamed Bushi skills are removed from the manifest. The installer never touches `~/.agents/skills` or skills it does not own; when installing into a directory with same-purpose skills it only warns. Testing uses an isolated `CLAUDE_CONFIG_DIR` (ADR 0003), where the user's `~/.claude` skills and `CLAUDE.md` are not loaded.
