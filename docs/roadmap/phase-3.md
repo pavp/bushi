@@ -32,6 +32,16 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 - Release infrastructure (M10).
 - TUI library (M11).
 
+## Follow-ups found in M2
+
+Found while verifying M2 (2026-11-27); none blocks M2.
+
+- Hook identity includes the absolute binary path (M7, M10). An upgrade that moves the binary (new install prefix, versioned path) leaves Bushi's old `SessionStart` hook in `settings.json`; the existing-configuration warning reports it as a foreign hook, and uninstall never removes it. Fix with the stable invocation path, or recognize any `<path>/bushi hook <event>` command as Bushi's.
+- Uninstall deletes the user's `bushi/config.json` with the `bushi/` directory (Uninstall). Documented behavior, but it loses the user's thresholds and opt-outs; decide whether uninstall keeps it or reports it.
+- A failed install leaves an empty `bushi/lock` when `bushi/` already existed (for example a config file was there).
+- The newer-schema config error does not name the file or the schema numbers.
+- A write by another program landing between Bushi's re-read of a shared JSON file and its rename is lost; the re-read, compare and retry only covers changes before the compare.
+
 ## Proposed: milestone support in Bushi
 
 Status: proposal, not designed. Bushi plans and slices one task at a time; nothing tracks a roadmap of milestones above task documents, and the slicing skill has no milestone concept. Bushi should support milestones officially: a versioned roadmap, each milestone linked to its task document and chain, re-forecast and sliced when it starts. Candidate homes: M3 (Bushi's own skills) or M6 (task-document grammar).

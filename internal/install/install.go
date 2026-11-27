@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
@@ -19,6 +20,7 @@ type Adapter interface {
 	RuntimeID() string
 	ConfigDir() string
 	RenderVersion() int
+	RuntimeChecks(bushiPath string) []check.Finding
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
 }
 
@@ -61,6 +63,9 @@ func Install(opts Options) (err error) {
 	decisions, err := classify(desired, m)
 	if err != nil {
 		return err
+	}
+	for _, f := range check.For(opts.Adapter.RuntimeChecks(opts.BushiPath), check.Install) {
+		fmt.Fprintf(opts.Out, "warning: %s\n", f.Message)
 	}
 	printPlan(opts.Out, decisions)
 	if opts.DryRun {
