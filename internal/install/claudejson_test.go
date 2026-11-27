@@ -90,6 +90,26 @@ func TestDanglingSymlinkIsWrittenThroughNotReplaced(t *testing.T) {
 	}
 }
 
+func TestUninstallKeepsTheUsersDanglingSymlink(t *testing.T) {
+	opts, path := withClaudeJSONEntry(t, setup(t))
+	target := filepath.Join(t.TempDir(), "real.json")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Error("uninstall deleted the user's symlink")
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Error("the file Bushi created behind the symlink was left behind")
+	}
+}
+
 func TestApplyRetriesWhenAnotherWriterChangesTheFile(t *testing.T) {
 	opts, path := withClaudeJSONEntry(t, setup(t))
 	if err := os.WriteFile(path, []byte(fixtureClaudeJSON), 0o600); err != nil {

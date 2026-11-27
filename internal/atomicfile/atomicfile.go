@@ -12,7 +12,7 @@ import (
 // A symlink is written through to its target; an existing file keeps its mode,
 // otherwise mode applies.
 func Write(path string, data []byte, mode os.FileMode) (bool, error) {
-	target, err := resolveTarget(path)
+	target, err := Target(path)
 	if err != nil {
 		return false, err
 	}
@@ -46,7 +46,8 @@ func Write(path string, data []byte, mode os.FileMode) (bool, error) {
 	return true, syncDir(dir)
 }
 
-func resolveTarget(path string) (string, error) {
+// Target is the file a write to path lands in: symlinks, dangling ones included, are followed.
+func Target(path string) (string, error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err == nil {
 		return real, nil
