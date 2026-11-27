@@ -60,7 +60,9 @@ func Uninstall(opts Options) error {
 		action := "keep"
 		switch {
 		case !obs.Present:
+			// Containers are not pruned here: an empty one may be the user's own, recreated after the entry went.
 			action = "gone"
+		case e.Outcome == manifest.OutcomeSeedRemoved:
 		case !m.Owns(e.ID, obs.Hash):
 		case e.Kind == manifest.KindFile:
 			action = "remove"

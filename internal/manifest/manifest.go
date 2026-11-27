@@ -32,6 +32,10 @@ const (
 	KindJSONElement Kind = "json-element"
 )
 
+// OutcomeSeedRemoved marks a seed the user removed: Bushi no longer owns it and never adds it again,
+// even when the user later adds an identical value.
+const OutcomeSeedRemoved = "seed-removed"
+
 type Previous struct {
 	Present bool            `json:"present"`
 	Value   json.RawMessage `json:"value,omitempty"`
@@ -147,7 +151,7 @@ func (m *Manifest) Finalize(configDir string, applied []Entry) error {
 func (m *Manifest) Owns(id, diskHash string) bool {
 	for _, set := range [][]Entry{m.Artifacts, m.Pending} {
 		for _, e := range set {
-			if e.ID == id && e.Hash == diskHash {
+			if e.ID == id && e.Hash == diskHash && e.Outcome != OutcomeSeedRemoved {
 				return true
 			}
 		}

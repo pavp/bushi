@@ -37,7 +37,7 @@ func TestApplyJSONCreatesMissingFileAndReplacesElements(t *testing.T) {
 	if !ok {
 		t.Fatalf("element missing:\n%s", data)
 	}
-	if obs, _ := observedJSON(raw); obs.Hash != mustHash(t, `{"command":"cmd","v":2}`) {
+	if obs, _ := observedJSON(raw, data); obs.Hash != mustHash(t, `{"command":"cmd","v":2}`) {
 		t.Errorf("element not replaced:\n%s", data)
 	}
 	if err := applyJSON([]jsonChange{elementChange(hook, nil)}); err != nil {

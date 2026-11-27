@@ -34,21 +34,21 @@ func observe(e manifest.Entry) (plan.Observed, error) {
 	case manifest.KindJSON:
 		raw, ok, err := jsonedit.Get(data, e.JSONPath)
 		if err != nil || !ok {
-			return plan.Observed{}, wrap(e.File, err)
+			return plan.Observed{Doc: data}, wrap(e.File, err)
 		}
-		return observedJSON(raw)
+		return observedJSON(raw, data)
 	default:
 		_, raw, ok, err := findElement(data, e.JSONPath, e.Match)
 		if err != nil || !ok {
-			return plan.Observed{}, wrap(e.File, err)
+			return plan.Observed{Doc: data}, wrap(e.File, err)
 		}
-		return observedJSON(raw)
+		return observedJSON(raw, data)
 	}
 }
 
-func observedJSON(raw []byte) (plan.Observed, error) {
+func observedJSON(raw, doc []byte) (plan.Observed, error) {
 	hash, err := manifest.HashJSON(raw)
-	return plan.Observed{Present: true, Hash: hash, Raw: raw}, err
+	return plan.Observed{Present: true, Hash: hash, Raw: raw, Doc: doc}, err
 }
 
 func wrap(file string, err error) error {
