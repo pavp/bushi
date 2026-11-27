@@ -42,6 +42,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInstall(args[1:], stdout, stderr)
 	case "uninstall":
 		return runUninstall(args[1:], stdout, stderr)
+	case "hook":
+		// Hooks fail open: an event this binary does not know, such as one retired after an upgrade, must never break a session.
+		return 0
 	default:
 		fmt.Fprintf(stderr, "bushi: unknown command %q\n\n%s", args[0], usage)
 		return 2
