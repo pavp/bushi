@@ -164,7 +164,7 @@ Status: decided, with a behavioral check pending (see the last bullet).
 - Install: an existing `engram` on PATH is reused and never replaced or upgraded. Otherwise brew when present, else a release download with a mandatory checksum, failing closed. Version floor 1.4.0 (clean `X.Y.Z`); below it, warn without forcing an upgrade. Then `engram setup claude-code --protocol=slim --allow-memory-writes` with stdin detached; it installs or updates the official plugin, which registers the MCP server. Any Engram failure is a warning and never fails the Bushi install.
 - Bushi never writes a direct `mcpServers.engram` entry and never edits one it does not own; `bushi doctor` reports a duplicate registration (plugin plus direct entry).
 - `bushi doctor` health: `engram version`, `engram protocol-mode claude-code` is `slim`, plugin version, and `jq`/`curl` present (the plugin hooks need them).
-- Manifest: records whether Bushi installed the binary and the plugin, and the previous protocol mode. Uninstall reverts only those and never deletes memory data (`~/.engram`).
+- Manifest: records whether Bushi installed the plugin (per config directory) and the previous protocol mode (global record). Uninstall reverts only those, never uninstalls the `engram` binary, and never deletes memory data (`~/.engram`); see Uninstall.
 - No mirror of the task document in Engram. At task close, one `mem_save` (what was built, decisions, document locator, commits) under a stable topic key, skipped silently when Engram is unavailable.
 - The task document is the only source of task state; memory never overrides it. Resume: announcer, task document, then `mem_search` only for a named gap.
 - The delegation Key Learnings block is dropped. `bushi-writer` performs no memory writes and returns learnings in its handoff; the parent saves them. Explorer and verifier have no Engram tools.
@@ -229,3 +229,27 @@ Status: decided (drop).
 - No backup directory, retention or `restore` command, and no automatic rollback (see Install pipeline).
 - Why: Bushi-owned files are regenerated from the binary; shared JSON is edited surgically; overwritten values are kept in the manifest and restored by uninstall; malformed files fail before any write. Claude Code keeps its own copies of `.claude.json` in `backups/` (five newest, made when Claude Code rewrites it), a partial net only.
 - Replacement: a pre-write check for shared JSON. Before the atomic rename, Bushi parses the original and the result and aborts without writing unless the difference is exactly the planned operations. It prevents damage from a Bushi bug instead of recovering from it.
+
+## Uninstall
+
+Status: decided.
+
+- `bushi uninstall` is full only, per config directory. No per-component uninstall: opting out of a component is a config change plus a re-run of install (the classifier removes retired artifacts). Flags: `--dry-run` (real plan; takes the lock and writes nothing, including the global Engram record) and `--yes`. The interactive confirmation shows the plan; without a TTY, `--yes` is required.
+- Driven only by the manifest and the install classifier. "Unmodified" and "still Bushi's" compare against the hash or value recorded in the manifest, never against the running binary's content or path (a newer or moved binary must not see everything as modified). Intent-record entries whose disk hash equals the planned hash count as owned.
+  - Owned and unmodified: removed. Modified: kept and reported. Missing: nothing.
+  - Overwritten values (`CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`, `outputStyle`, base-shape context7 entry): the previous value is restored only if the current value is still Bushi's, else left and reported; a previous "absent" deletes the key. A restored `outputStyle` naming a style that no longer exists is restored anyway and reported.
+  - Seeded `deny` rules: removed per entry while still present; rules the user added are kept; `deny` is pruned only if empty and created by Bushi.
+  - Never deletes a whole object (`permissions`, `hooks`, `mcpServers`): only Bushi entries, pruning containers Bushi created and left empty.
+- Same JSON safety as install: surgical delete, pre-write diff check, fail closed on malformed JSON, symlink write-through, re-read retry, whole-run lock.
+- Order: references before referents. Shared JSON first (`.claude.json`, then `settings.json`, so a running session stops referencing hooks and the output style first), then owned files (skills, agents, output style), then Engram, then the manifest and Bushi's directory, tolerating a hook recreating its state file meanwhile. The report says to restart running Claude sessions (agents are not reloaded live). No session detection.
+- Engram (changes the Engram decision):
+  - The `engram` binary is never uninstalled: a base install, other agents or the user's CLI may use it, and Bushi cannot detect them. The report prints the removal command for its install method.
+  - Plugin ownership is per config directory (plugins live under it) and is recorded in that directory's manifest; it is uninstalled with `--keep-data` (plain uninstall deletes the plugin data). Needs the `claude` CLI; a failure is a warning. Pending the phase-2 check that `engram setup` honors `CLAUDE_CONFIG_DIR`.
+  - The protocol mode is restored only when the last Bushi install leaves and it is still `slim`.
+  - The global record drops installs whose manifest no longer exists, at install and uninstall.
+  - Engram failures are warnings and do not keep the manifest; the global record keeps the remainder.
+- Missing or corrupt manifest: if the global Engram record still lists this directory, the Engram step is finished. If Bushi artifacts are detected (doctor's detection: `bushi hook` commands, `bushi-*` files, `outputStyle`, the env var), they are listed with manual removal steps, nothing is deleted (no ownership proof), and the exit is non-zero. An older binary than the manifest refuses with an "upgrade bushi" message.
+- Partial failure: each step is atomic; a failed non-Engram step keeps its manifest entries so a re-run finishes the job. Non-zero exit with the list.
+- After success: the manifest, the Bushi config (opt-outs, thresholds) and hook runtime state under the config directory are deleted. The report says that opt-outs such as `--no-context7` are lost, and lists kept modified artifacts as now the user's, to delete before reinstalling (otherwise install skips them as foreign).
+- Not removed: the `bushi` binary (the report lists remaining installs from the global record and suggests removing the binary only when none remain; if the binary was already deleted, reinstall it and run uninstall, or follow the manual list); project state (`.bushi/tasks`, `$(git rev-parse --git-dir)/bushi/`, `.git/info/exclude` lines), mentioned as a note.
+- Dropped from the base: `legacyassets` (Bushi has no legacy), backup snapshots, per-component and per-agent flags. A base install is never touched.
