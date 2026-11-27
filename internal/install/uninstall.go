@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
@@ -112,7 +113,7 @@ func Uninstall(opts Options) error {
 
 // reportUnrecorded lists what looks like Bushi's without a manifest to prove ownership, and deletes nothing.
 func reportUnrecorded(opts Options) error {
-	desired, err := claude.Render(opts.Root, opts.BushiPath)
+	desired, err := claude.Render(opts.Root, opts.BushiPath, content.DefaultThresholds)
 	if err != nil {
 		return err
 	}

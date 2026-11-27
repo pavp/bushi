@@ -22,7 +22,7 @@ type Thresholds struct {
 	ContextBackstopTokensK int
 }
 
-// DefaultThresholds are heuristics still to calibrate against behavioral scenarios; templates render them, never hardcode them.
+// DefaultThresholds are heuristics still to calibrate against behavioral scenarios; templates render the resolved thresholds, never hardcode them.
 var DefaultThresholds = Thresholds{
 	InvestigationCalls:     3,
 	InvestigationTokensK:   10,
@@ -70,8 +70,8 @@ var TaskFrontmatter = []TaskField{
 const StyleDescription = "Bushi working instructions"
 
 // OutputStyle returns the body of the single Bushi output style, without runtime frontmatter.
-func OutputStyle() (string, error) {
-	return renderFS(templates, "style.md.tmpl")
+func OutputStyle(th Thresholds) (string, error) {
+	return renderFS(templates, "style.md.tmpl", th)
 }
 
 type templateData struct {
@@ -80,13 +80,13 @@ type templateData struct {
 	TaskFrontmatter []TaskField
 }
 
-func renderFS(fsys fs.FS, name string) (string, error) {
+func renderFS(fsys fs.FS, name string, th Thresholds) (string, error) {
 	t, err := template.New("").Option("missingkey=error").ParseFS(fsys, "templates/*.tmpl")
 	if err != nil {
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, templateData{DefaultThresholds, Sections, TaskFrontmatter}); err != nil {
+	if err := t.ExecuteTemplate(&b, name, templateData{th, Sections, TaskFrontmatter}); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil

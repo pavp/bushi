@@ -14,7 +14,7 @@ import (
 const startupBudgetEstimate = 6070
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
-	got, err := OutputStyle()
+	got, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 }
 
 func TestOutputStyleHasPersonaSection(t *testing.T) {
-	got, err := OutputStyle()
+	got, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestOutputStyleHasPersonaSection(t *testing.T) {
 }
 
 func TestOutputStyleStatesEachRuleOnce(t *testing.T) {
-	got, err := OutputStyle()
+	got, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,11 +57,11 @@ func assertEachRuleOnce(t *testing.T, name, text string) {
 }
 
 func TestStartupContentFitsTheBudget(t *testing.T) {
-	got, err := OutputStyle()
+	got, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
-	agents, err := Agents()
+	agents, err := Agents(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,13 +112,13 @@ func TestTemplatesHaveNoThresholdLiterals(t *testing.T) {
 
 func TestRenderRejectsUnknownData(t *testing.T) {
 	fsys := fstest.MapFS{"templates/x.md.tmpl": {Data: []byte("{{.Thresholds.Missing}}")}}
-	if _, err := renderFS(fsys, "x.md.tmpl"); err == nil {
+	if _, err := renderFS(fsys, "x.md.tmpl", DefaultThresholds); err == nil {
 		t.Error("want an error for an unknown threshold")
 	}
 }
 
 func TestOutputStyleRoutesToBushiAgentsWithLaunchSections(t *testing.T) {
-	got, err := OutputStyle()
+	got, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestOutputStyleRoutesToBushiAgentsWithLaunchSections(t *testing.T) {
 }
 
 func TestOutputStyleListsEveryHighRiskItem(t *testing.T) {
-	got, err := OutputStyle()
+	got, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestTaskFrontmatterGrammarIsPinned(t *testing.T) {
 }
 
 func TestOutputStyleTeachesTheTaskDocument(t *testing.T) {
-	got, err := OutputStyle()
+	got, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func section(t *testing.T, text, heading string) string {
 }
 
 func TestBuiltInGuidanceSharesCodeRulesWithWriterAndStaysSmall(t *testing.T) {
-	style, err := OutputStyle()
+	style, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestBuiltInGuidanceSharesCodeRulesWithWriterAndStaysSmall(t *testing.T) {
 }
 
 func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
-	style, err := OutputStyle()
+	style, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
 }
 
 func TestMultiUnitTaskOverBudgetIsLarge(t *testing.T) {
-	style, err := OutputStyle()
+	style, err := OutputStyle(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
 	}
