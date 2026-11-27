@@ -84,11 +84,18 @@ func TestTemplatesHaveNoThresholdLiterals(t *testing.T) {
 		DefaultThresholds.SliceBudget,
 		DefaultThresholds.ContextBackstopTokensK,
 	}
-	err := fs.WalkDir(templates, ".", func(path string, d fs.DirEntry, err error) error {
+	for _, fsys := range []fs.FS{templates, skillFiles} {
+		assertNoThresholdLiterals(t, fsys, values)
+	}
+}
+
+func assertNoThresholdLiterals(t *testing.T, fsys fs.FS, values []int) {
+	t.Helper()
+	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		body, err := fs.ReadFile(templates, path)
+		body, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			return err
 		}

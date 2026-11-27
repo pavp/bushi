@@ -1,0 +1,156 @@
+package content
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func skillByName(t *testing.T, skills []Skill, name string) Skill {
+	t.Helper()
+	for _, s := range skills {
+		if s.Name == name {
+			return s
+		}
+	}
+	t.Fatalf("no skill %q", name)
+	return Skill{}
+}
+
+func skillText(s Skill) string {
+	var b strings.Builder
+	for _, f := range s.Files {
+		b.WriteString(f.Content)
+	}
+	return b.String()
+}
+
+func TestSkillsAreBushiPrefixedAndModelInvocable(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range skills {
+		entry := s.Files[len(s.Files)-1]
+		if entry.Path != "SKILL.md" {
+			t.Errorf("%s: last file = %s, want SKILL.md", s.Name, entry.Path)
+		}
+		name, err := frontmatterValue(entry.Content, "name")
+		if err != nil || name != s.Name || !strings.HasPrefix(name, "bushi-") {
+			t.Errorf("%s: frontmatter name = %q (%v), want the bushi- directory name", s.Name, name, err)
+		}
+		if s.Description == "" || strings.Contains(s.Description, "\n") {
+			t.Errorf("%s: description must be one non-empty line, got %q", s.Name, s.Description)
+		}
+		if strings.Contains(entry.Content, "disable-model-invocation") {
+			t.Errorf("%s sets disable-model-invocation; the workflow invokes it through the model", s.Name)
+		}
+		if strings.Contains(skillText(s), "{{") || strings.Contains(skillText(s), "}}") {
+			t.Errorf("%s keeps template syntax", s.Name)
+		}
+	}
+}
+
+// notSkillNames are backticked kebab-case words in the skills that name no skill; task-document keys are added in the test.
+var notSkillNames = map[string]bool{"linguist-generated": true, "cherry-pick": true}
+
+func TestSkillsReferenceOnlyBushiSkills(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notSkill := map[string]bool{}
+	for k := range notSkillNames {
+		notSkill[k] = true
+	}
+	for _, f := range TaskFrontmatter {
+		notSkill[f.Key] = true
+	}
+	kebab := `([a-z][a-z0-9]*(?:-[a-z0-9]+)+)`
+	refs := []*regexp.Regexp{regexp.MustCompile("`" + kebab + "`"), regexp.MustCompile(`→ \*{0,2}` + kebab)}
+	for _, s := range skills {
+		for _, f := range s.Files {
+			for _, re := range refs {
+				for _, m := range re.FindAllStringSubmatch(f.Content, -1) {
+					if !strings.HasPrefix(m[1], "bushi-") && !notSkill[m[1]] {
+						t.Errorf("%s/%s references %q, which is not a bushi- skill", s.Name, f.Path, m[1])
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSkillsRenderTheSliceBudget(t *testing.T) {
+	th := DefaultThresholds
+	th.SliceBudget = 777
+	skills, err := Skills(th)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"bushi-slice-plan", "bushi-slice-diff"} {
+		text := skillText(skillByName(t, skills, s))
+		if !strings.Contains(text, "default **777") || strings.Contains(text, fmt.Sprint(DefaultThresholds.SliceBudget)) {
+			t.Errorf("%s does not render the configured slice budget", s)
+		}
+	}
+}
+
+// TestSkillsKeepTheUpstreamInvariants pins the passages that must not diverge from the upstream skills.
+func TestSkillsKeepTheUpstreamInvariants(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := fmt.Sprint(DefaultThresholds.SliceBudget)
+	anchors := map[string][]string{
+		"bushi-slice-plan": {
+			"The forecast MUST be itemized: every file or area to touch, its own estimated `additions + deletions` as a low–high range, and a one-line basis",
+			"Gate on the HIGH end of a range, never the average — for the total and for each slice alike. Over budget means **strictly above** the active number; landing exactly on it passes.",
+			"The review budget defaults to **" + budget + " changed lines** (binaries and generated files excluded — lockfiles, snapshots, codegen output; forecast them as their own item, outside the total)",
+			"Each slice is one deliverable work unit that builds and passes tests on its own",
+			"Label the two options literally `Stacked` and `Chain`",
+			"Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits.",
+		},
+		"bushi-slice-diff": {
+			"Never coerce `-` to 0: exclude those rows from the `additions + deletions` sum",
+			"Decide \"generated\" by path only, never by guessing from content",
+			"Keep each PR one deliverable work unit that builds independently",
+			"Label the two options literally `Stacked` and `Chain`",
+			"Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits.",
+		},
+	}
+	for name, want := range anchors {
+		text := skillText(skillByName(t, skills, name))
+		for _, a := range want {
+			if !strings.Contains(text, a) {
+				t.Errorf("%s lost the passage %q", name, a)
+			}
+		}
+	}
+}
+
+func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slices string
+	for _, f := range TaskFrontmatter {
+		if f.Key == "slices" {
+			slices = f.Value[strings.Index(f.Value, "\"")+1 : strings.LastIndex(f.Value, "\"")]
+		}
+	}
+	for name, want := range map[string][]string{
+		"bushi-slice-plan": {"## Bushi task documents", slices, "budget: exception", "`delivery`"},
+		"bushi-slice-diff": {"## Bushi task documents", "budget: exception", "plan only", "`delivery`"},
+	} {
+		text := skillText(skillByName(t, skills, name))
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%s lacks %q", name, w)
+			}
+		}
+	}
+}

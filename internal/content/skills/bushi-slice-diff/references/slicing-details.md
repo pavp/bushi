@@ -38,7 +38,7 @@ Domain grouping: take the first path segment after conventional container prefix
 
 Terms used in the Decision Gates: a range is **focused** when its files share one leading path segment; commits **split cleanly** when they map to slices with no hunks crossing a cut point.
 
-1. **By commit boundary.** Group existing commits into PRs up to the active budget (default 400 changed lines) each, preserving order and dependencies. First screen the range: `git log --merges <base>..HEAD` — if non-empty, frame with `--first-parent` or cut by path instead (cherry-picking a merge needs `-m <parent>`). Collapse revert pairs (commit + its later revert) before budgeting so they don't double-count. A cut is valid only if each slice builds independently; if a later commit fixes an earlier one across a cut point, keep them together or fall to step 2.
+1. **By commit boundary.** Group existing commits into PRs up to the active budget (default {{.Thresholds.SliceBudget}} changed lines) each, preserving order and dependencies. First screen the range: `git log --merges <base>..HEAD` — if non-empty, frame with `--first-parent` or cut by path instead (cherry-picking a merge needs `-m <parent>`). Collapse revert pairs (commit + its later revert) before budgeting so they don't double-count. A cut is valid only if each slice builds independently; if a later commit fixes an earlier one across a cut point, keep them together or fall to step 2.
 2. **By layer/domain.** Only when a single commit alone exceeds the budget: subdivide that commit's hunks by the path segments above (e.g. types → logic → ui → tests, or `auth` vs `db`). If this collapses to one bucket or no slice drops under budget, fall to step 3 or cut mechanically by file/hunk count.
 3. **size:exception.** Any diff that cannot split into independent reviewable units — generated/vendor/migration or genuinely indivisible authored logic: keep as one PR, label `size:exception`, state why.
 
@@ -140,7 +140,7 @@ Each row is a capability the execution needs; the command column is one forge's 
 
 ## Native Stacks
 
-A forge that groups a PR chain into a first-class stack retargets and merges it for you. GitHub does; it requires the `gh-stack` extension (`gh extension list` → `gh stack`) and all branches in one repository.
+A forge that groups a PR chain into a first-class stack retargets and merges it for you. GitHub does; it requires the `github/gh-stack` extension (`gh extension list` → `gh stack`) and all branches in one repository.
 
 `gh stack link` takes the already-created PRs bottom-to-top — run it after the last PR is open, never instead of creating them. It leaves branches and commits alone but DOES rewrite each PR's base to the one before it (`✓ Updated base branch for PR #N`), imposing one linear order. Group only a chain that is already that line: every PR building on its immediate predecessor. Force a tree into it — two PRs on the same parent — and the reparented PR is measured against a branch missing what it builds on, so its diff swells with the other slice's files. Measured: a PR went 88 → 310 lines that way.
 

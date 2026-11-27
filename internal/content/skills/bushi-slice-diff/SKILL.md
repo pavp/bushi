@@ -1,6 +1,6 @@
 ---
-name: slice-diff
-description: "Slices a diff too big to review into a chain of reviewable PRs, then executes on confirmation. Use whenever one change should ship as several: 'split this PR', 'chain these PRs', a reviewer complains about size, a 1500-line branch about to become one PR. Sizing work before code exists → slice-plan; reviewing the diff's content → review-6-lens."
+name: bushi-slice-diff
+description: "Slices a diff too big to review into a chain of reviewable PRs, then executes on confirmation. Use whenever one change should ship as several: 'split this PR', 'chain these PRs', a reviewer complains about size, a 1500-line branch about to become one PR. Sizing work before code exists → bushi-slice-plan."
 license: Apache-2.0
 metadata:
   author: pedro-villarreal(pavp)
@@ -9,12 +9,12 @@ metadata:
 
 ## Activation Contract
 
-Load this skill when a diff over a git range (`<base>...HEAD`, a tag, or a branch) may exceed the review budget (default **400 changed lines**), or the user asks to split a PR, cut review slices, chain/stack PRs, or reduce reviewer load. Operate on git alone for measurement — `git diff`, `git log`, `git diff --stat` are the only sources of truth. Do not read external forecasts, planning config, or delivery strategy; the sole non-git input is an explicitly named review budget (per Hard Rules).
+Load this skill when a diff over a git range (`<base>...HEAD`, a tag, or a branch) may exceed the review budget (default **{{.Thresholds.SliceBudget}} changed lines**), or the user asks to split a PR, cut review slices, chain/stack PRs, or reduce reviewer load. Operate on git alone for measurement — `git diff`, `git log`, `git diff --stat` are the only sources of truth. Do not read external forecasts, planning config, or delivery strategy; the sole non-git input is an explicitly named review budget (per Hard Rules).
 
 ## Hard Rules
 
 - Resolve the base branch from git via the fallback chain, never assume `main`; if it cannot resolve, STOP and ask. `main` here is an illustrative placeholder. See references → "Resolving the Base".
-- The review budget defaults to **400 changed lines** (`additions + deletions` over the range, binary and generated files excluded — lockfiles, snapshots, codegen output, surfaced as "N generated files" beside the binaries) and is the hard gate: over it — **strictly above** the active number; landing exactly on it passes — split unless the user accepts `size:exception`. Use a different number ONLY when the user names one explicitly — in the invocation ("budget 800", including one carried by a confirmed `slice-plan` checkpoint), or in the project's agent-instruction files (AGENTS.md or the runtime's equivalent) explicitly designated as the PR/review size budget — a stray line count is not a budget; when non-default, quote the exact source line in the output. Invocation beats project context. NEVER infer a budget from repo size, history, or diff feel, and never adjust it mid-run; no explicit number → 400. A named budget must be a positive integer; under 50 or over 5000, restate it and STOP for confirmation before applying. Read every "budget" in this skill as the active number. See references → "Measuring the Range".
+- The review budget defaults to **{{.Thresholds.SliceBudget}} changed lines** (`additions + deletions` over the range, binary and generated files excluded — lockfiles, snapshots, codegen output, surfaced as "N generated files" beside the binaries) and is the hard gate: over it — **strictly above** the active number; landing exactly on it passes — split unless the user accepts `size:exception`. Use a different number ONLY when the user names one explicitly — in the invocation ("budget 800", including one carried by a confirmed `bushi-slice-plan` checkpoint), or in the project's agent-instruction files (AGENTS.md or the runtime's equivalent) explicitly designated as the PR/review size budget — a stray line count is not a budget; when non-default, quote the exact source line in the output. Invocation beats project context. NEVER infer a budget from repo size, history, or diff feel, and never adjust it mid-run; no explicit number → {{.Thresholds.SliceBudget}}. A named budget must be a positive integer; under 50 or over 5000, restate it and STOP for confirmation before applying. Read every "budget" in this skill as the active number. See references → "Measuring the Range".
 - Use domain/layer only as a soft signal for WHERE to cut, never as a second blocking gate; infer it from path segments, no config file. When grouping collapses to one bucket, fall through to `size:exception`.
 - Keep each PR one deliverable work unit that builds independently; the active budget is the binding gate (a ~≤60-minute review is a non-binding heuristic under it).
 - Screen the range for merge commits before cutting; if any exist, cut by `--first-parent` or path — never naively cherry-pick a merge (it silently drops a parent's changes). See references → "Cut Priority".
@@ -51,7 +51,15 @@ Terms ("focused", "splits cleanly") are defined in references → "Cut Priority"
 
 ## Output Contract
 
-Before confirmation, return the cut plan opening with the active budget and its source (`default 400` or the user's explicit number, quoting its source line): the strategy choice offering `Stacked` (Stacked PRs to base) and `Chain` (Feature Branch Chain) under those exact labels, one recommended by shippability; the branch name per PR; PR order, files/commits per PR, dependency diagram, per-PR measured lines (`additions + deletions`), whether the chain will be grouped into a native stack, and any `size:exception` rationale. After execution, return the created branches/PRs, whether the chain was grouped into a native stack, and each PR's verification result.
+Before confirmation, return the cut plan opening with the active budget and its source (`default {{.Thresholds.SliceBudget}}` or the user's explicit number, quoting its source line): the strategy choice offering `Stacked` (Stacked PRs to base) and `Chain` (Feature Branch Chain) under those exact labels, one recommended by shippability; the branch name per PR; PR order, files/commits per PR, dependency diagram, per-PR measured lines (`additions + deletions`), whether the chain will be grouped into a native stack, and any `size:exception` rationale. After execution, return the created branches/PRs, whether the chain was grouped into a native stack, and each PR's verification result.
+
+## Bushi task documents
+
+This section is Bushi's own; where it conflicts with the rules above, it wins.
+
+- In a Bushi task, two inputs besides git come from its task document at `.bushi/tasks/<name>.md`: `budget` is the explicitly named budget, and `budget: exception` means the user accepted `size:exception`, so stop measuring; the range starts at the current slice's start sha in `slices`, or at `base-commit` while there is one slice. Measure it with `git diff --numstat -M <start sha>`.
+- Mid-task, when the current slice exceeds the budget, plan only: show the cut plan of the accumulated work and STOP. Create no branches, cherry-picks, pushes or PRs unless the user asks, and skip the strategy question until the user wants to deliver; then record the answer in `delivery` as `stacked` or `chain`, and the new slice boundaries in `slices`.
+- Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits.
 
 ## References
 
