@@ -89,7 +89,7 @@ func TestSkillsRenderTheSliceBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"bushi-slice-plan", "bushi-slice-diff"} {
+	for _, s := range []string{"bushi-slice-plan", "bushi-slice-diff", "bushi-work-unit-commits"} {
 		text := skillText(skillByName(t, skills, s))
 		if !strings.Contains(text, "default **777") || strings.Contains(text, fmt.Sprint(DefaultThresholds.SliceBudget)) {
 			t.Errorf("%s does not render the configured slice budget", s)
@@ -143,8 +143,9 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 		}
 	}
 	for name, want := range map[string][]string{
-		"bushi-slice-plan": {"## Bushi task documents", slices, "budget: exception", "`delivery`"},
-		"bushi-slice-diff": {"## Bushi task documents", "budget: exception", "plan only", "`delivery`"},
+		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`"},
+		"bushi-slice-diff":        {"## Bushi task documents", "budget: exception", "plan only", "`delivery`"},
+		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit"},
 	} {
 		text := skillText(skillByName(t, skills, name))
 		for _, w := range want {
