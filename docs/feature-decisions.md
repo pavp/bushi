@@ -131,4 +131,26 @@ Status: decided.
 - Limits: `disableAllHooks` at a higher level, or `allowManagedHooksOnly`, silences Bushi (reported by `bushi doctor`); project hooks merge with Bushi's; a moved binary fails without blocking, and the installer rewrites the path on upgrade.
 - Core vs adapter: core owns the checks (validator, slice measure, usage threshold, state) and returns a neutral result `{errors, warnings, context}`; the adapter owns event names, matchers, stdin parsing, output encoding, the settings merge and transcript parsing.
 - Push, PR, destructive git, ssh/scp/rsync: `permissions.ask` rules, not hooks (`if` is best-effort); decided with the permissions feature.
-- Phase 2 checks: Go start-up cost per batch; whether `PostToolBatch` fires inside subagents; the subagent `transcript_path` outside `SubagentStop`; whether settings `env` reaches hook processes; `ask` rules under bypass or auto mode; absolute paths under a Desktop app launch.
+- Phase 2 checks: Go start-up cost per batch; whether `PostToolBatch` fires inside subagents; the subagent `transcript_path` outside `SubagentStop`; whether settings `env` reaches hook processes; absolute paths under a Desktop app launch.
+
+## Permissions
+
+Status: decided.
+
+- Bushi never sets `permissions.defaultMode`; the user chooses it. In an isolated config directory the mode starts as `default` unless the user sets another.
+- Guards are `permissions.ask` rules in the user settings of the config directory. Per the current docs they prompt in every mode, including `bypassPermissions` and auto, and deny under `dontAsk` or where nobody can answer. No PreToolUse hook.
+- Rules (they guard against accidents; they are not a security boundary, since forms like `sh -c '...'` or `/usr/bin/git push` are not matched):
+  - `Bash(git push *)`, `Bash(git -C * push *)`
+  - `Bash(git reset --hard *)`, `Bash(git -C * reset --hard *)`
+  - `Bash(git clean *)`, `Bash(git -C * clean *)`
+  - `Bash(git branch -D *)`, `Bash(git -C * branch -D *)`
+  - `Bash(git checkout -- *)`, `Bash(git restore *)`
+  - `Bash(gh pr create *)`, `Bash(gh pr merge *)`
+  - `Bash(ssh *)`, `Bash(scp *)`, `Bash(sftp *)`, `Bash(rsync *)`
+- Precedence: deny, then ask, then allow; rule lists merge across settings files, so a user or project allow cannot silence a Bushi ask rule, and a user deny still wins.
+- Ownership: each rule is recorded in the install manifest; a rule the user already had is not claimed, so uninstall never removes it.
+- Secret and destructive-path denies (from the base list) are seeded only when `deny` is absent, with home-anchored paths (`~/.ssh/*`, `~/.aws/credentials`, ...); bare paths are relative to the working directory and protect nothing in `$HOME`. Read/Edit denies also cover recognized Bash file commands but not `grep -r` or scripts; the sandbox `filesystem.denyRead` option is documented as opt-in.
+- The remote-operation rule (no ambient SSH, credentials or remote sessions without explicit authorization) stays in the prompt, without the claim that automation modes suppress prompts.
+- `bushi doctor` reports missing Bushi rules, user allows shadowed by Bushi asks, cwd-relative secret rules, and `dontAsk` or headless sessions (where ask means deny).
+- Core vs adapter: core owns the abstract guard list (publish, destructive git, remote, secret paths) and ownership; the adapter renders the syntax (Claude ask/deny arrays, OpenCode last-match-wins patterns).
+- Unverified (phase 2): actual prompting under bypass on a live session, background subagents and `-p` runs, and whether "don't ask again" can silence an ask rule.
