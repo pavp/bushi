@@ -90,6 +90,50 @@ func Delete(doc []byte, path []string) ([]byte, bool, error) {
 	return doc, false, nil
 }
 
+// Append adds value (raw JSON) to the array at path, creating the array when missing.
+func Append(doc []byte, path []string, value []byte) ([]byte, error) {
+	if err := validate(doc); err != nil {
+		return nil, err
+	}
+	if !json.Valid(value) {
+		return nil, fmt.Errorf("jsonedit: value: %w", ErrMalformed)
+	}
+	if !isBlank(doc) {
+		s, ok, err := find(doc, path)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if doc[s.start] != '[' {
+				return nil, fmt.Errorf("jsonedit: %s is not an array", strings.Join(path, "."))
+			}
+			return insertElement(doc, s.start, value), nil
+		}
+	}
+	var compact bytes.Buffer
+	json.Compact(&compact, value)
+	return Set(doc, path, []byte("["+compact.String()+"]"))
+}
+
+// DeleteAt removes the element at index from the array at path.
+func DeleteAt(doc []byte, path []string, index int) ([]byte, error) {
+	if err := validate(doc); err != nil {
+		return nil, err
+	}
+	s, ok, err := find(doc, path)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || doc[s.start] != '[' {
+		return nil, fmt.Errorf("jsonedit: %s is not an array", strings.Join(path, "."))
+	}
+	els := elements(doc, s.start)
+	if index < 0 || index >= len(els) {
+		return nil, fmt.Errorf("jsonedit: index %d out of range for %s", index, strings.Join(path, "."))
+	}
+	return removeItem(doc, s, els, index), nil
+}
+
 func validate(doc []byte) error {
 	if isBlank(doc) || json.Valid(doc) {
 		return nil
@@ -141,6 +185,20 @@ func members(doc []byte, obj int) []member {
 	return out
 }
 
+func elements(doc []byte, arr int) []span {
+	var out []span
+	i := skipWS(doc, arr+1)
+	for doc[i] != ']' {
+		e := scanValue(doc, i)
+		out = append(out, span{i, e})
+		i = skipWS(doc, e)
+		if doc[i] == ',' {
+			i = skipWS(doc, i+1)
+		}
+	}
+	return out
+}
+
 func insertMember(doc []byte, obj int, key string, value []byte) []byte {
 	k, _ := json.Marshal(key)
 	colon := ": "
@@ -149,6 +207,12 @@ func insertMember(doc []byte, obj int, key string, value []byte) []byte {
 	}
 	return insert(doc, obj, spansOf(members(doc, obj)), func(indent string, multi bool) string {
 		return string(k) + colon + string(format(value, indent, unit(doc), multi))
+	})
+}
+
+func insertElement(doc []byte, arr int, value []byte) []byte {
+	return insert(doc, arr, elements(doc, arr), func(indent string, multi bool) string {
+		return string(format(value, indent, unit(doc), multi))
 	})
 }
 
