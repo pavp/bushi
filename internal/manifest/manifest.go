@@ -26,6 +26,8 @@ type Kind string
 const (
 	KindFile Kind = "file"
 	KindJSON Kind = "json"
+	// KindJSONElement is one member of a JSON array, found by Match instead of by position.
+	KindJSONElement Kind = "json-element"
 )
 
 type Previous struct {
@@ -38,6 +40,7 @@ type Entry struct {
 	Kind     Kind      `json:"kind"`
 	File     string    `json:"file"`
 	JSONPath []string  `json:"jsonPath,omitempty"`
+	Match    string    `json:"match,omitempty"`
 	Hash     string    `json:"hash"`
 	Previous *Previous `json:"previous,omitempty"`
 }
