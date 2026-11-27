@@ -18,5 +18,5 @@ CLAUDE_CONFIG_DIR="$HOME/.claude-baseline" claude
 
 ## Consequences
 
-- No per-project files are written by default.
+- The installer writes no per-project files. At runtime, large tasks create `.bushi/tasks/` in the project, excluded from git through `.git/info/exclude`.
 - `CLAUDE_CONFIG_DIR` does not isolate a repository's own `CLAUDE.md` or `.claude/settings.json`; comparisons use separate worktrees when that matters.
