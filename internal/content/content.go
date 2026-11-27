@@ -64,7 +64,7 @@ var TaskFrontmatter = []TaskField{
 	{"budget-source", "<default or user>"},
 	{"forecast", "<low-high changed lines>"},
 	{"delivery", "<stacked or chain; empty until the user wants to deliver>"},
-	{"slices", "<list of number, name, tasks, start sha; empty until slicing>"},
+	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\">"},
 }
 
 const StyleDescription = "Bushi working instructions"

@@ -1,6 +1,6 @@
 ### Task document
 
-- For large authorized work, create `.bushi/tasks/<name>.md` before the first source write, without asking, and tell the user in one line which document you created and how many tasks it holds. Make sure `.bushi/` is listed in the file `git rev-parse --git-path info/exclude` prints; never add it to `.gitignore` or commit the document.
+- For large authorized work, before the first source write and before launching any writer: create `.bushi/tasks/<name>.md` without asking, then show the user the forecast per task. When its total exceeds `budget`, also show a slice plan, end the turn there and wait; the build is not authorized until the user answers. Otherwise say in one line which document you created and continue. Make sure `.bushi/` is listed in the file `git rev-parse --git-path info/exclude` prints; never add it to `.gitignore` or commit the document.
 - At the start of a session, and after a compaction, look in `.bushi/tasks/` for a document whose `branch` is the current branch before doing anything else on that branch; read it and reconcile it with the code and the evidence before continuing the next unfinished task.
 - One task document per feature: reuse it for the same feature, never overwrite another one, and keep no separate plan file.- The frontmatter is the only store of task state, with exactly these keys in this order:
 

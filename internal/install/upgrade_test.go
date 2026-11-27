@@ -67,8 +67,8 @@ func TestUpgradeFromSkeletonReplacesStyleAndAddsAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := renderedCount(t); len(m.Artifacts) != want {
-		t.Errorf("manifest has %d artifacts after upgrade, want %d", len(m.Artifacts), want)
+	if len(m.Artifacts) != len(wantIDs) {
+		t.Errorf("manifest has %d artifacts after upgrade, want %d", len(m.Artifacts), len(wantIDs))
 	}
 
 	opts.Out = &bytes.Buffer{}
