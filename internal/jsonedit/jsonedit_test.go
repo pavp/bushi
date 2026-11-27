@@ -81,6 +81,35 @@ func TestDelete(t *testing.T) {
 	}
 }
 
+func TestArrays(t *testing.T) {
+	doc := []byte("{\n  \"ask\": [\n    \"Bash(git push *)\"\n  ]\n}\n")
+	got, err := Append(doc, []string{"ask"}, []byte(`"Bash(ssh *)"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"ask\": [\n    \"Bash(git push *)\",\n    \"Bash(ssh *)\"\n  ]\n}\n"
+	if string(got) != want {
+		t.Fatalf("Append got\n%s\nwant\n%s", got, want)
+	}
+	back, err := DeleteAt(got, []string{"ask"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(back) != string(doc) {
+		t.Errorf("DeleteAt did not restore the document:\n%s", back)
+	}
+	created, err := Append([]byte("{}"), []string{"hooks", "Stop"}, []byte(`{"x": 1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, _ := Get(created, []string{"hooks", "Stop"}); !ok || string(v) != "[\n      {\n        \"x\": 1\n      }\n    ]" {
+		t.Errorf("Append on a missing array: got %q", v)
+	}
+	if _, err := DeleteAt(doc, []string{"ask"}, 5); err == nil {
+		t.Error("DeleteAt accepted an out-of-range index")
+	}
+}
+
 func TestGet(t *testing.T) {
 	v, ok, err := Get([]byte(settings), []string{"env", "A"})
 	if err != nil || !ok || string(v) != `"1"` {
@@ -100,5 +129,8 @@ func TestErrors(t *testing.T) {
 	}
 	if _, err := Set([]byte(settings), []string{"theme", "x"}, []byte("1")); err == nil {
 		t.Error("Set through a string value did not fail")
+	}
+	if _, err := Append([]byte(settings), []string{"theme"}, []byte("1")); err == nil {
+		t.Error("Append to a non-array did not fail")
 	}
 }
