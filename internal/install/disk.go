@@ -60,6 +60,10 @@ func wrap(file string, err error) error {
 
 // findElement locates the array element holding match as one of its string values.
 func findElement(doc []byte, path []string, match string) (int, []byte, bool, error) {
+	return findElementWhere(doc, path, func(s string) bool { return s == match })
+}
+
+func findElementWhere(doc []byte, path []string, pred func(string) bool) (int, []byte, bool, error) {
 	raw, ok, err := jsonedit.Get(doc, path)
 	if err != nil || !ok {
 		return 0, nil, false, err
@@ -71,26 +75,26 @@ func findElement(doc []byte, path []string, match string) (int, []byte, bool, er
 	for i, item := range items {
 		var v any
 		json.Unmarshal(item, &v)
-		if containsString(v, match) {
+		if containsString(v, pred) {
 			return i, item, true, nil
 		}
 	}
 	return 0, nil, false, nil
 }
 
-func containsString(v any, s string) bool {
+func containsString(v any, pred func(string) bool) bool {
 	switch x := v.(type) {
 	case string:
-		return x == s
+		return pred(x)
 	case []any:
 		for _, e := range x {
-			if containsString(e, s) {
+			if containsString(e, pred) {
 				return true
 			}
 		}
 	case map[string]any:
 		for _, e := range x {
-			if containsString(e, s) {
+			if containsString(e, pred) {
 				return true
 			}
 		}

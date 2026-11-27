@@ -7,16 +7,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
+	"github.com/pavp/bushi/internal/plan"
+)
+
+var (
+	ErrUnrecorded = errors.New("found Bushi artifacts but no readable manifest; nothing was removed")
+	ErrCancelled  = errors.New("cancelled; nothing was changed")
 )
 
 // Uninstall removes only what the manifest proves Bushi wrote and still holds Bushi's content.
 func Uninstall(opts Options) error {
 	if _, err := os.Stat(manifest.Path(opts.Root.Dir)); errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(opts.Out, "no Bushi install found in %s\n", opts.Root.Dir)
-		return nil
+		return reportUnrecorded(opts)
+	}
+	if _, err := manifest.Load(opts.Root.Dir); errors.Is(err, manifest.ErrCorrupt) {
+		return reportUnrecorded(opts)
 	}
 	if !opts.DryRun {
 		release, _, err := lock(opts.Root.Dir)
@@ -32,8 +42,12 @@ func Uninstall(opts Options) error {
 
 	var changes []jsonChange
 	var files []manifest.Entry
+	newFiles := map[string]bool{}
 	for i := len(m.Artifacts) - 1; i >= 0; i-- {
 		e := m.Artifacts[i]
+		if e.NewFile {
+			newFiles[e.File] = true
+		}
 		obs, err := observe(e)
 		if err != nil {
 			return err
@@ -63,8 +77,22 @@ func Uninstall(opts Options) error {
 	if opts.DryRun {
 		return nil
 	}
+	if opts.Confirm != nil {
+		ok, err := opts.Confirm()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrCancelled
+		}
+	}
 	if err := applyJSON(changes); err != nil {
 		return err
+	}
+	for f := range newFiles {
+		if err := removeIfEmpty(f); err != nil {
+			return err
+		}
 	}
 	for _, e := range files {
 		if err := os.Remove(e.File); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -80,6 +108,64 @@ func Uninstall(opts Options) error {
 	}
 	fmt.Fprintln(opts.Out, "Restart running Claude Code sessions so they drop Bushi's settings and output style.")
 	return nil
+}
+
+// reportUnrecorded lists what looks like Bushi's without a manifest to prove ownership, and deletes nothing.
+func reportUnrecorded(opts Options) error {
+	desired, err := claude.Render(opts.Root, opts.BushiPath)
+	if err != nil {
+		return err
+	}
+	var found []plan.Desired
+	for _, d := range desired {
+		ok, err := looksLikeBushi(d)
+		if err != nil {
+			return err
+		}
+		if ok {
+			found = append(found, d)
+		}
+	}
+	if len(found) == 0 {
+		fmt.Fprintf(opts.Out, "no Bushi install found in %s\n", opts.Root.Dir)
+		return nil
+	}
+	fmt.Fprintf(opts.Out, "No readable Bushi manifest in %s, so Bushi cannot prove it owns these. Remove them by hand:\n", opts.Root.Dir)
+	for _, d := range found {
+		fmt.Fprintf(opts.Out, "  %-28s %s\n", d.ID, d.File)
+	}
+	return ErrUnrecorded
+}
+
+// looksLikeBushi matches hooks by a bushi binary running "hook", not the exact path, because the binary may have moved.
+func looksLikeBushi(d plan.Desired) (bool, error) {
+	data, err := readOptional(d.File)
+	if err != nil || data == nil {
+		return false, err
+	}
+	switch d.Kind {
+	case manifest.KindFile:
+		return true, nil
+	case manifest.KindJSON:
+		obs, err := observe(d.Entry)
+		return obs.Present && obs.Hash == d.Hash, err
+	default:
+		_, _, ok, err := findElementWhere(data, d.JSONPath, isBushiHookCommand)
+		return ok, wrap(d.File, err)
+	}
+}
+
+func isBushiHookCommand(s string) bool {
+	fields := strings.Fields(s)
+	return len(fields) >= 2 && strings.HasPrefix(filepath.Base(fields[0]), "bushi") && fields[1] == "hook"
+}
+
+func removeIfEmpty(path string) error {
+	data, err := readOptional(path)
+	if err != nil || data == nil || !emptyContainer(data) {
+		return err
+	}
+	return os.Remove(path)
 }
 
 // pruneChanges deletes, innermost first, the containers Bushi created on path once they are empty.

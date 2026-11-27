@@ -18,6 +18,8 @@ type Options struct {
 	BushiPath string
 	DryRun    bool
 	Out       io.Writer
+	// Confirm is asked after the uninstall plan is shown; nil means the user already confirmed.
+	Confirm func() (bool, error)
 }
 
 func Install(opts Options) (err error) {
@@ -99,9 +101,8 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 			e.Previous = d.Previous
 			if d.Recorded != nil {
 				e.NewContainers = d.Recorded.NewContainers
-			}
-			if d.Recorded != nil {
 				e.NewDirs = d.Recorded.NewDirs
+				e.NewFile = d.Recorded.NewFile
 			}
 			if (d.State == plan.Create || d.State == plan.Missing) && e.Kind == manifest.KindFile {
 				e.NewDirs = missingDirs(filepath.Dir(e.File))
@@ -112,6 +113,10 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 					return nil, err
 				}
 				e.NewContainers = n
+				if e.Kind != manifest.KindFile {
+					_, statErr := os.Stat(e.File)
+					e.NewFile = e.NewFile || errors.Is(statErr, fs.ErrNotExist)
+				}
 			}
 			out = append(out, e)
 		case plan.Modified:
