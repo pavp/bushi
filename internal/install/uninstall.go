@@ -61,6 +61,12 @@ func Uninstall(opts Options) error {
 		switch {
 		case !obs.Present:
 			action = "gone"
+			switch e.Kind {
+			case manifest.KindJSON:
+				changes = append(changes, pruneChanges(e, e.JSONPath[:len(e.JSONPath)-1])...)
+			case manifest.KindJSONElement:
+				changes = append(changes, pruneChanges(e, e.JSONPath)...)
+			}
 		case !m.Owns(e.ID, obs.Hash):
 		case e.Kind == manifest.KindFile:
 			action = "remove"

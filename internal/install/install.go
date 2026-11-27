@@ -137,7 +137,13 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 		case plan.Create, plan.Missing, plan.Update, plan.Overwrite, plan.Unchanged:
 			e := d.Desired.Entry
 			e.Previous = d.Previous
+			e.Seeded = d.Desired.SeedIf != nil
+			e.Outcome = d.Outcome
 			if d.Recorded != nil {
+				e.Seeded = e.Seeded || d.Recorded.Seeded
+				if e.Outcome == "" {
+					e.Outcome = d.Recorded.Outcome
+				}
 				e.NewContainers = d.Recorded.NewContainers
 				e.NewDirs = d.Recorded.NewDirs
 				e.NewFile = d.Recorded.NewFile
@@ -158,7 +164,7 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 				}
 			}
 			out = append(out, e)
-		case plan.Modified:
+		case plan.Modified, plan.SeedRemoved:
 			out = append(out, *d.Recorded)
 		}
 	}
