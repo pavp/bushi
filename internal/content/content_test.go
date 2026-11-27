@@ -208,3 +208,14 @@ func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiUnitTaskOverBudgetIsLarge(t *testing.T) {
+	style, err := OutputStyle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("two or more units whose estimated total exceeds the slice budget of %d changed lines", DefaultThresholds.SliceBudget)
+	if !strings.Contains(style, want) {
+		t.Errorf("output style lacks %q", want)
+	}
+}
