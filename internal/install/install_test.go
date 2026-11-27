@@ -31,6 +31,15 @@ func setup(t *testing.T) Options {
 	return Options{Root: claude.Root{Dir: dir, ClaudeJSON: filepath.Join(dir, ".claude.json")}, BushiPath: "/opt/bin/bushi", Out: &bytes.Buffer{}}
 }
 
+func renderedCount(t *testing.T) int {
+	t.Helper()
+	desired, err := claude.Render(claude.Root{Dir: t.TempDir()}, "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(desired)
+}
+
 func read(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -46,7 +55,7 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 		t.Fatalf("Install: %v", err)
 	}
 	dir := opts.Root.Dir
-	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md"} {
+	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("%s not written: %v", f, err)
 		}
@@ -65,7 +74,7 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Artifacts) != 5 || m.Pending != nil || m.Runtime != "claude-code" {
+	if len(m.Artifacts) != renderedCount(t) || m.Pending != nil || m.Runtime != "claude-code" {
 		t.Fatalf("manifest = %+v", m)
 	}
 	for _, e := range m.Artifacts {
@@ -89,7 +98,7 @@ func TestInstallTwiceIsUnchanged(t *testing.T) {
 	if after := read(t, filepath.Join(opts.Root.Dir, "settings.json")); !bytes.Equal(before, after) {
 		t.Errorf("second install changed settings.json:\n%s", after)
 	}
-	if strings.Count(out.String(), "unchanged") != 5 {
+	if strings.Count(out.String(), "unchanged") != renderedCount(t) {
 		t.Errorf("second run report:\n%s", out)
 	}
 }

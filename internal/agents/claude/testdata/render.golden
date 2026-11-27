@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "31763aa4515102a07ea39e8f2b74e2315b03e9ebffa19f747a7f858932c8928a",
+    "Hash": "b0f127b53b46579b5879d434c84d259771d60f748f8d9b60fa6239b1d8508494",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -14,7 +14,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-writer.md",
     "Match": "",
-    "Hash": "602bfa921e6ef0db9dd45d7f5d567ae37115867b5c114c268dd912b293645dd7",
+    "Hash": "69c044ddeaaa3b8dd35335bbdcf38d3382ef284dd80c69a5fad0661b41624624",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -24,7 +24,17 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-explorer.md",
     "Match": "",
-    "Hash": "5a8b43346a8154c5d0aea4b0ada996b6e9a68a14a59087a1408d7c635cf7b77e",
+    "Hash": "b0bae20c74432655da575e013e02ba3fc8043ad483657fe3717e0a8e4efe5ab1",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "agent.bushi-verifier",
+    "Kind": "file",
+    "File": "/cfg/agents/bushi-verifier.md",
+    "Match": "",
+    "Hash": "9a07c2f5788041791ff01aa692660bd49d4d845a423202b33c58ade20212754e",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

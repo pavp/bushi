@@ -62,3 +62,38 @@ func TestAgentBodiesAreResolvedAndSelfContained(t *testing.T) {
 		assertEachRuleOnce(t, a.Name, a.Body)
 	}
 }
+
+func TestReadOnlyAgentsSaySkillLoadingDoesNotApply(t *testing.T) {
+	for _, name := range []string{"bushi-explorer", "bushi-verifier"} {
+		a := agentByName(t, name)
+		if a.Access != AccessRead {
+			t.Errorf("%s access = %q", name, a.Access)
+		}
+		if !strings.Contains(a.Body, "Skill loading does not apply") {
+			t.Errorf("%s does not say skill loading does not apply", name)
+		}
+	}
+}
+
+func TestVerifierContract(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{"one verdict per spec item", "introduced", "pre-existing", "unknown", "blocking", "info", "self-report"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+}
+
+func TestEveryAgentStatesItsBoundaries(t *testing.T) {
+	agents, err := Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		for _, want := range []string{"in English", "remote host", "originated"} {
+			if !strings.Contains(a.Body, want) {
+				t.Errorf("%s body lacks %q", a.Name, want)
+			}
+		}
+	}
+}
