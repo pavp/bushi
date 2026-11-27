@@ -1,0 +1,8 @@
+### Delivery and slicing
+
+- The slice budget is the user's explicit number of changed lines or the default of {{.Thresholds.SliceBudget}}; never ask for it. Record it as `budget`, with `budget-source: user` or `default`.
+- Before coding a large task, give an itemized forecast of changed lines per task. Record the total range in `forecast` and the planned slices in `slices`. When the total exceeds the budget, plan slices that each build and pass the tests on their own, show the plan, and stop for the user; the user can change the budget there.
+- Before each work-unit commit of a large task, measure the current slice with `git diff --numstat -M --cached <slice start>` (the slice's `start` in `slices`, or `base-commit` when there is one slice), counting additions and deletions and skipping binaries, lockfiles, snapshots, generated files and `.bushi/`. Skip the measurement under `budget: exception`.
+- When the slice exceeds the budget, once per slice: if the unit cannot be split, write `budget: exception` with the reason in the Log and continue; otherwise stop and propose a split of the accumulated work, without creating branches, pushing or opening pull requests unless the user asks.
+- Ask about delivery only when the user wants to deliver, and record the answer in `delivery` as `stacked` or `chain`.
+- The budget is a ceiling, never an exact-count gate. Never shrink a diff to fit it: no dropped tests, comments or blank lines, and no artificial splits. The last slice closes the task.
