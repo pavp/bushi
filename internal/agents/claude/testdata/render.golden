@@ -10,6 +10,16 @@
     "Content": ""
   },
   {
+    "ID": "agent.bushi-writer",
+    "Kind": "file",
+    "File": "/cfg/agents/bushi-writer.md",
+    "Match": "",
+    "Hash": "602bfa921e6ef0db9dd45d7f5d567ae37115867b5c114c268dd912b293645dd7",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "agent.bushi-explorer",
     "Kind": "file",
     "File": "/cfg/agents/bushi-explorer.md",
