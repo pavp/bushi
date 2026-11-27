@@ -1,0 +1,158 @@
+package install
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/jsonedit"
+	"github.com/pavp/bushi/internal/manifest"
+)
+
+const fixtureSettings = `{
+  "theme": "auto",
+  "outputStyle": "Neutral",
+  "permissions": {
+    "allow": ["Bash(ls)"]
+  }
+}
+`
+
+func setup(t *testing.T) Options {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(fixtureSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Options{Root: claude.Root{Dir: dir, ClaudeJSON: filepath.Join(dir, ".claude.json")}, BushiPath: "/opt/bin/bushi", Out: &bytes.Buffer{}}
+}
+
+func read(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	dir := opts.Root.Dir
+	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-explorer.md"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("%s not written: %v", f, err)
+		}
+	}
+	settings := read(t, filepath.Join(dir, "settings.json"))
+	if v, _, _ := jsonedit.Get(settings, []string{"outputStyle"}); string(v) != `"Bushi"` {
+		t.Errorf("outputStyle = %s", v)
+	}
+	if !bytes.Contains(settings, []byte(`"/opt/bin/bushi hook session-start"`)) {
+		t.Error("SessionStart hook missing")
+	}
+	if !bytes.HasPrefix(settings, []byte("{\n  \"theme\": \"auto\",\n")) || !bytes.Contains(settings, []byte("\"allow\": [\"Bash(ls)\"]")) {
+		t.Errorf("unrelated bytes changed:\n%s", settings)
+	}
+	m, err := manifest.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Artifacts) != 4 || m.Pending != nil || m.Runtime != "claude-code" {
+		t.Fatalf("manifest = %+v", m)
+	}
+	for _, e := range m.Artifacts {
+		if e.ID == "settings.outputStyle" && (e.Previous == nil || string(e.Previous.Value) != `"Neutral"`) {
+			t.Errorf("previous outputStyle not recorded: %+v", e.Previous)
+		}
+	}
+}
+
+func TestInstallTwiceIsUnchanged(t *testing.T) {
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, filepath.Join(opts.Root.Dir, "settings.json"))
+	out := &bytes.Buffer{}
+	opts.Out = out
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if after := read(t, filepath.Join(opts.Root.Dir, "settings.json")); !bytes.Equal(before, after) {
+		t.Errorf("second install changed settings.json:\n%s", after)
+	}
+	if strings.Count(out.String(), "unchanged") != 4 {
+		t.Errorf("second run report:\n%s", out)
+	}
+}
+
+func TestDryRunPrintsPlanAndWritesNothing(t *testing.T) {
+	opts := setup(t)
+	out := &bytes.Buffer{}
+	opts.Out, opts.DryRun = out, true
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(opts.Root.Dir, "settings.json")); string(got) != fixtureSettings {
+		t.Error("dry run changed settings.json")
+	}
+	if _, err := os.Stat(filepath.Join(opts.Root.Dir, "bushi")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("dry run created Bushi's directory")
+	}
+	for _, want := range []string{"create", "output-style", "overwrite", "settings.outputStyle"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("plan lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestUserModifiedArtifactIsSkippedAndKept(t *testing.T) {
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(opts.Root.Dir, "agents", "bushi-explorer.md")
+	os.WriteFile(agent, []byte("my edit"), 0o644)
+	out := &bytes.Buffer{}
+	opts.Out = out
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if string(read(t, agent)) != "my edit" {
+		t.Error("user edit overwritten")
+	}
+	if !strings.Contains(out.String(), "modified") {
+		t.Errorf("report does not mention the modified artifact:\n%s", out)
+	}
+}
+
+func TestMalformedSettingsFailsBeforeAnyWrite(t *testing.T) {
+	opts := setup(t)
+	os.WriteFile(filepath.Join(opts.Root.Dir, "settings.json"), []byte(`{"theme":`), 0o644)
+	if err := Install(opts); !errors.Is(err, jsonedit.ErrMalformed) {
+		t.Fatalf("err = %v, want ErrMalformed", err)
+	}
+	if _, err := os.Stat(filepath.Join(opts.Root.Dir, "output-styles")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("files written although settings.json is malformed")
+	}
+}
+
+func TestConcurrentInstallIsRefused(t *testing.T) {
+	opts := setup(t)
+	release, err := lock(opts.Root.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := Install(opts); !errors.Is(err, ErrLocked) {
+		t.Errorf("err = %v, want ErrLocked", err)
+	}
+}

@@ -1,0 +1,156 @@
+package install
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/manifest"
+	"github.com/pavp/bushi/internal/plan"
+)
+
+type Options struct {
+	Root      claude.Root
+	BushiPath string
+	DryRun    bool
+	Out       io.Writer
+}
+
+func Install(opts Options) error {
+	if !opts.DryRun {
+		release, err := lock(opts.Root.Dir)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	m, err := manifest.Load(opts.Root.Dir)
+	if err != nil {
+		return err
+	}
+	desired, err := claude.Render(opts.Root, opts.BushiPath)
+	if err != nil {
+		return err
+	}
+	decisions, err := classify(desired, m)
+	if err != nil {
+		return err
+	}
+	printPlan(opts.Out, decisions)
+	if opts.DryRun {
+		return nil
+	}
+
+	m.Runtime = "claude-code"
+	entries := recordedEntries(decisions)
+	if err := m.BeginIntent(opts.Root.Dir, entries); err != nil {
+		return err
+	}
+	if err := apply(decisions); err != nil {
+		return err
+	}
+	if err := verify(decisions); err != nil {
+		return err
+	}
+	return m.Finalize(opts.Root.Dir, entries)
+}
+
+// classify observes the disk first, so a malformed settings file stops the run before any write.
+func classify(desired []plan.Desired, m *manifest.Manifest) ([]plan.Decision, error) {
+	var firstErr error
+	decisions := plan.Classify(desired, m, func(e manifest.Entry) plan.Observed {
+		obs, err := observe(e)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		return obs
+	})
+	return decisions, firstErr
+}
+
+func printPlan(out io.Writer, decisions []plan.Decision) {
+	for _, d := range decisions {
+		file := ""
+		if d.Desired != nil {
+			file = d.Desired.File
+		} else {
+			file = d.Recorded.File
+		}
+		fmt.Fprintf(out, "%-16s %-28s %s\n", d.State, d.ID(), file)
+	}
+}
+
+func recordedEntries(decisions []plan.Decision) []manifest.Entry {
+	var out []manifest.Entry
+	for _, d := range decisions {
+		switch d.State {
+		case plan.Create, plan.Missing, plan.Update, plan.Overwrite, plan.Unchanged:
+			e := d.Desired.Entry
+			e.Previous = d.Previous
+			out = append(out, e)
+		case plan.Modified:
+			out = append(out, *d.Recorded)
+		}
+	}
+	return out
+}
+
+func apply(decisions []plan.Decision) error {
+	var changes []jsonChange
+	var retiredFiles []string
+	for _, d := range decisions {
+		switch d.State {
+		case plan.Create, plan.Missing, plan.Update, plan.Overwrite:
+			e := d.Desired.Entry
+			switch e.Kind {
+			case manifest.KindFile:
+				if err := writeOwnedFile(e.File, d.Desired.Content); err != nil {
+					return err
+				}
+			case manifest.KindJSON:
+				changes = append(changes, setChange(e, d.Desired.Content))
+			default:
+				changes = append(changes, elementChange(e, d.Desired.Content))
+			}
+		case plan.Retire:
+			e := *d.Recorded
+			switch e.Kind {
+			case manifest.KindFile:
+				retiredFiles = append(retiredFiles, e.File)
+			case manifest.KindJSON:
+				changes = append(changes, deleteChange(e))
+			default:
+				changes = append(changes, elementChange(e, nil))
+			}
+		}
+	}
+	if err := applyJSON(changes); err != nil {
+		return err
+	}
+	for _, f := range retiredFiles {
+		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func verify(decisions []plan.Decision) error {
+	for _, d := range decisions {
+		switch d.State {
+		case plan.Create, plan.Missing, plan.Update, plan.Overwrite, plan.Unchanged:
+		default:
+			continue
+		}
+		e := d.Desired.Entry
+		obs, err := observe(e)
+		if err != nil {
+			return err
+		}
+		if !obs.Present || obs.Hash != e.Hash {
+			return fmt.Errorf("verify: %s does not hold what was written; another program may have changed %s", e.ID, e.File)
+		}
+	}
+	return nil
+}
