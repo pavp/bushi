@@ -12,6 +12,8 @@ import (
 const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
+	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
+	RenderVersion = 1
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -19,8 +21,9 @@ type Adapter struct {
 	Root Root
 }
 
-func (a Adapter) RuntimeID() string { return RuntimeID }
-func (a Adapter) ConfigDir() string { return a.Root.Dir }
+func (a Adapter) RuntimeID() string  { return RuntimeID }
+func (a Adapter) ConfigDir() string  { return a.Root.Dir }
+func (a Adapter) RenderVersion() int { return RenderVersion }
 func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
 	return Render(a.Root, state, bushiPath)
 }

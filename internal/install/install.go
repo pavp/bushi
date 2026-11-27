@@ -18,6 +18,7 @@ import (
 type Adapter interface {
 	RuntimeID() string
 	ConfigDir() string
+	RenderVersion() int
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
 }
 
@@ -81,6 +82,9 @@ func Install(opts Options) (err error) {
 		return err
 	}
 	if err := verify(decisions); err != nil {
+		return err
+	}
+	if m.Digest, err = content.Digest(opts.Adapter.RenderVersion()); err != nil {
 		return err
 	}
 	return m.Finalize(opts.Adapter.ConfigDir(), entries)
