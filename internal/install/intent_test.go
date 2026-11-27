@@ -2,11 +2,13 @@ package install
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
@@ -81,6 +83,51 @@ func TestRerunAfterCrashBeforeAnyWriteStillOverwritesForeignValue(t *testing.T) 
 		t.Errorf("rerun report:\n%s", out)
 	}
 	opts.Out = &bytes.Buffer{}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	assertCleanlyUninstalled(t, opts)
+}
+
+func TestRetiredPendingEntrySurvivesSecondCrash(t *testing.T) {
+	opts := setup(t)
+	simulateCrashAfterApply(t, opts)
+	dir := opts.Adapter.ConfigDir()
+	old := filepath.Join(dir, "agents", "bushi-old.md")
+	os.WriteFile(old, []byte("old agent"), 0o644)
+	m, _ := manifest.Load(dir)
+	m.Pending = append(m.Pending, manifest.Entry{ID: "agent.bushi-old", Kind: manifest.KindFile, File: old, Hash: manifest.HashBytes([]byte("old agent"))})
+	manifest.Save(dir, m)
+
+	crashAfterIntent = func() error { return errors.New("crash") }
+	err := Install(opts)
+	crashAfterIntent = func() error { return nil }
+	if err == nil {
+		t.Fatal("simulated crash did not stop the run")
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("Bushi file left after uninstall")
+	}
+}
+
+func TestDeletedArtifactKeepsCreatedCounts(t *testing.T) {
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
+	out, err := jsonedit.Apply(read(t, settings), []jsonedit.Op{jsonedit.DeleteOp([]string{"hooks", "SessionStart"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(settings, out, 0o644)
+	os.Remove(filepath.Join(opts.Adapter.ConfigDir(), "output-styles", "bushi.md"))
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
 	if err := Uninstall(opts); err != nil {
 		t.Fatal(err)
 	}

@@ -71,7 +71,10 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := m.BeginIntent(opts.Adapter.ConfigDir(), entries); err != nil {
+	if err := m.BeginIntent(opts.Adapter.ConfigDir(), append(entries, retiring(decisions)...)); err != nil {
+		return err
+	}
+	if err := crashAfterIntent(); err != nil {
 		return err
 	}
 	if err := apply(decisions); err != nil {
@@ -108,6 +111,21 @@ func printPlan(out io.Writer, decisions []plan.Decision) {
 	}
 }
 
+// crashAfterIntent lets tests stop a run between the intent record and the first write.
+var crashAfterIntent = func() error { return nil }
+
+// retiring keeps entries about to be removed in the intent, so a crash before their removal
+// leaves them owned instead of foreign; Finalize drops them.
+func retiring(decisions []plan.Decision) []manifest.Entry {
+	var out []manifest.Entry
+	for _, d := range decisions {
+		if d.State == plan.Retire {
+			out = append(out, *d.Recorded)
+		}
+	}
+	return out
+}
+
 func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 	var out []manifest.Entry
 	for _, d := range decisions {
@@ -121,14 +139,15 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 				e.NewFile = d.Recorded.NewFile
 			}
 			if (d.State == plan.Create || d.State == plan.Missing) && e.Kind == manifest.KindFile {
-				e.NewDirs = missingDirs(filepath.Dir(e.File))
+				e.NewDirs = max(e.NewDirs, missingDirs(filepath.Dir(e.File)))
 			}
 			if d.State == plan.Create || d.State == plan.Missing {
 				n, err := newContainers(e)
 				if err != nil {
 					return nil, err
 				}
-				e.NewContainers = n
+				// A recreated artifact keeps the containers Bushi created first, even if they still exist.
+				e.NewContainers = max(e.NewContainers, n)
 				if e.Kind != manifest.KindFile {
 					_, statErr := os.Stat(e.File)
 					e.NewFile = e.NewFile || errors.Is(statErr, fs.ErrNotExist)
