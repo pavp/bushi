@@ -4,21 +4,12 @@ import (
 	"encoding/json"
 	"path/filepath"
 
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
 
 const styleName = "Bushi"
-
-const outputStyle = `---
-name: Bushi
-description: Bushi working instructions
----
-
-# Bushi
-
-Walking skeleton: the working instructions are not written yet.
-`
 
 const explorerAgent = `---
 name: bushi-explorer
@@ -40,6 +31,11 @@ func Render(root Root, bushiPath string) ([]plan.Desired, error) {
 		return nil, err
 	}
 	styleValue, _ := json.Marshal(styleName)
+	body, err := content.OutputStyle()
+	if err != nil {
+		return nil, err
+	}
+	outputStyle := "---\nname: " + styleName + "\ndescription: " + content.StyleDescription + "\n---\n\n" + body
 
 	out := []plan.Desired{
 		file("output-style", filepath.Join(root.Dir, "output-styles", "bushi.md"), outputStyle),

@@ -4,10 +4,10 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "261a750608eb66bc97e2bc599a69c922dfeb975f11fa692b34dad8ffb5957323",
+    "Hash": "31763aa4515102a07ea39e8f2b74e2315b03e9ebffa19f747a7f858932c8928a",
     "OnForeign": "",
     "JSONPath": null,
-    "Content": "---\nname: Bushi\ndescription: Bushi working instructions\n---\n\n# Bushi\n\nWalking skeleton: the working instructions are not written yet.\n"
+    "Content": ""
   },
   {
     "ID": "agent.bushi-explorer",
@@ -17,7 +17,7 @@
     "Hash": "5a8b43346a8154c5d0aea4b0ada996b6e9a68a14a59087a1408d7c635cf7b77e",
     "OnForeign": "",
     "JSONPath": null,
-    "Content": "---\nname: bushi-explorer\ndescription: Read-only explorer that maps code and returns path:line evidence.\ntools: Read, Glob, Grep, Bash\n---\n\nYou explore the repository and never edit files. Return a handoff of about 2K tokens with path:line evidence, separating what you verified from what you assumed.\n"
+    "Content": ""
   },
   {
     "ID": "settings.outputStyle",
