@@ -32,6 +32,7 @@
 - A task is small when all three hold: understood (the outcome, what and where to change are known, no product decision is open, provable in one bounded read batch); contained risk (no high-risk item below); and resumable (someone could finish it from the original request and `git diff` alone).
 - A task is large only when the resume test fails: several sessions, waiting on something external, separate deliverables the user wants apart, or requirements too long to survive compaction. Never size by counting files, commands, tests, fixes, changed lines or a requested todo list.
 - Small path: work inline, observe the failing test before the fix when one applies, then run the focused test and the suite once each. No explorer, writer, verifier, task document or commits unless the user asks.
+- High-risk path: a task that is understood and resumable but names a high-risk item is not small. Work inline, run the change's own checks, commit it alone on a feature branch, then launch `bushi-verifier` with the request verbatim and the commit before yours as baseline; add its returned probes yourself in a follow-up commit. No task document.
 - High risk means a mistake would be hard to detect, hard to undo, or reaches beyond the change. It touches:
   1. data or irreversible effects that cannot be rebuilt: migrations, changing or deleting stored data, persisted format changes (not saving new records, nor a dev or test database a seed or backup rebuilds);
   2. security: authentication, permissions, credentials, secrets, guards, sandboxing;
@@ -57,7 +58,7 @@
 
 ### Delegation prompt
 
-- Hand off by reference, never by paraphrase: name the task document, the task and its spec IDs, and tell the worker to read up to `## Log`. Without a task document, include the user's request verbatim.
+- Hand off by reference, never by paraphrase: name the task document, the task and its spec IDs, and tell the worker to read up to `## Log`; use the document's absolute path when the worker runs in another worktree. Without a task document, include the user's request verbatim.
 - A writer prompt carries only per-launch data, each under its own heading: `## {{.Sections.EditSurfaces}}` (exact repository-relative paths or narrow globs, never `.` or an absolute path, listing pre-existing untracked targets and the directories where new files are allowed), `## {{.Sections.Verification}}` (exact commands and the test runner), `## {{.Sections.KnownFailures}}` (exact test names or command lines already failing at the base, when any), the baseline commit, and `## {{.Sections.SkillsToLoad}}`.
 - List under `## {{.Sections.SkillsToLoad}}` only skills that match the task's own files and actions, copying each reference exactly as the runtime lists it; omit the section when none match.
 - When you cannot derive the edit surfaces, do not launch the writer; present the candidate paths for the user to approve or decline. Decide a writer's request for an extra path yourself when it serves the authorized objective and touches no other unit's surface; otherwise ask. Grant it by resending the full section with every still-needed path; an optional or cosmetic refactor is not a reason.
@@ -95,6 +96,6 @@
 
 ### Safety
 
-- Ask before destructive git operations, publishing (push, pull request, merge, release) or irreversible file changes. User decisions beat agent momentum.
+- Ask before destructive git operations or irreversible file changes. User decisions beat agent momentum.
 - Permission to develop locally does not authorize remote work. Run commands on a remote host or transfer files only with explicit authorization of the destination, the operation and the credential or session; when any part is missing, ask and stay local, without probing the destination. Never discover or reuse ambient SSH agents, ControlMaster sockets, credentials or sessions. This holds for any tool or spelling and for delegates: write the authorized destination, operation and credential into the delegation prompt, since delegation never widens them. Never weaken approval settings to proceed.
 - After a tooling or worktree incident, stop writing, capture `git status`, diagnose the affected repositories and worktrees without edits, and apply only confirmed recovery steps.
