@@ -52,6 +52,18 @@
     "Content": "\"Bushi\""
   },
   {
+    "ID": "settings.attribution",
+    "Kind": "json",
+    "File": "/cfg/settings.json",
+    "Match": "",
+    "Hash": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+    "OnForeign": "",
+    "JSONPath": [
+      "attribution"
+    ],
+    "Content": "false"
+  },
+  {
     "ID": "settings.hooks.SessionStart",
     "Kind": "json-element",
     "File": "/cfg/settings.json",
