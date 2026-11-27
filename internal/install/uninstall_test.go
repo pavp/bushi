@@ -1,0 +1,122 @@
+package install
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestUninstallRestoresSettingsByteForByte(t *testing.T) {
+	fixtures := map[string]string{
+		"style overwritten, hooks created":  fixtureSettings,
+		"no style, empty hooks object kept": "{\n  \"hooks\": {},\n  \"theme\": \"auto\"\n}\n",
+		"existing hook arrays kept":         "{\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"mine\"}]}]}}",
+	}
+	for name, fixture := range fixtures {
+		t.Run(name, func(t *testing.T) {
+			opts := setup(t)
+			settings := filepath.Join(opts.Root.Dir, "settings.json")
+			os.WriteFile(settings, []byte(fixture), 0o644)
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			if err := Uninstall(opts); err != nil {
+				t.Fatalf("Uninstall: %v", err)
+			}
+			if got := read(t, settings); string(got) != fixture {
+				t.Errorf("settings.json not restored:\ngot\n%s\nwant\n%s", got, fixture)
+			}
+			for _, f := range []string{"output-styles/bushi.md", "agents/bushi-explorer.md", "bushi"} {
+				if _, err := os.Stat(filepath.Join(opts.Root.Dir, f)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s still present", f)
+				}
+			}
+		})
+	}
+}
+
+func TestUninstallRemovesOnlyDirectoriesItCreated(t *testing.T) {
+	opts := setup(t)
+	dir := opts.Root.Dir
+	os.MkdirAll(filepath.Join(dir, "agents"), 0o755)
+	os.WriteFile(filepath.Join(dir, "agents", "mine.md"), []byte("x"), 0o644)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "output-styles")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("output-styles/, created by install, still present")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agents", "mine.md")); err != nil {
+		t.Error("pre-existing agents/ or its file removed")
+	}
+}
+
+func TestUninstallKeepsWhatTheUserChanged(t *testing.T) {
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	dir := opts.Root.Dir
+	agent := filepath.Join(dir, "agents", "bushi-explorer.md")
+	os.WriteFile(agent, []byte("mine now"), 0o644)
+	settings := filepath.Join(dir, "settings.json")
+	os.WriteFile(settings, bytes.Replace(read(t, settings), []byte(`"outputStyle": "Bushi"`), []byte(`"outputStyle": "Mine"`), 1), 0o644)
+	out := &bytes.Buffer{}
+	opts.Out = out
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if string(read(t, agent)) != "mine now" {
+		t.Error("modified agent removed")
+	}
+	if !bytes.Contains(read(t, settings), []byte(`"outputStyle": "Mine"`)) {
+		t.Error("outputStyle the user changed was restored over")
+	}
+	if bytes.Contains(read(t, settings), []byte("bushi hook")) {
+		t.Error("hook entry left behind")
+	}
+	if strings.Count(out.String(), "keep") != 2 {
+		t.Errorf("report should list two kept artifacts:\n%s", out)
+	}
+}
+
+func TestUninstallDryRunWritesNothing(t *testing.T) {
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(opts.Root.Dir, "settings.json")
+	before := read(t, settings)
+	out := &bytes.Buffer{}
+	opts.Out, opts.DryRun = out, true
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, read(t, settings)) {
+		t.Error("dry run changed settings.json")
+	}
+	if !strings.Contains(out.String(), "restore") || !strings.Contains(out.String(), "remove") {
+		t.Errorf("plan:\n%s", out)
+	}
+}
+
+func TestUninstallWithoutInstallIsANoOp(t *testing.T) {
+	opts := setup(t)
+	out := &bytes.Buffer{}
+	opts.Out = out
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(opts.Root.Dir, "settings.json")); string(got) != fixtureSettings {
+		t.Error("settings.json changed")
+	}
+	if !strings.Contains(out.String(), "no Bushi install") {
+		t.Errorf("output: %s", out)
+	}
+}

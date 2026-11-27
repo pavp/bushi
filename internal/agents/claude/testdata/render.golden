@@ -1,0 +1,47 @@
+[
+  {
+    "ID": "output-style",
+    "Kind": "file",
+    "File": "/cfg/output-styles/bushi.md",
+    "Match": "",
+    "Hash": "261a750608eb66bc97e2bc599a69c922dfeb975f11fa692b34dad8ffb5957323",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": "---\nname: Bushi\ndescription: Bushi working instructions\n---\n\n# Bushi\n\nWalking skeleton: the working instructions are not written yet.\n"
+  },
+  {
+    "ID": "agent.bushi-explorer",
+    "Kind": "file",
+    "File": "/cfg/agents/bushi-explorer.md",
+    "Match": "",
+    "Hash": "5a8b43346a8154c5d0aea4b0ada996b6e9a68a14a59087a1408d7c635cf7b77e",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": "---\nname: bushi-explorer\ndescription: Read-only explorer that maps code and returns path:line evidence.\ntools: Read, Glob, Grep, Bash\n---\n\nYou explore the repository and never edit files. Return a handoff of about 2K tokens with path:line evidence, separating what you verified from what you assumed.\n"
+  },
+  {
+    "ID": "settings.outputStyle",
+    "Kind": "json",
+    "File": "/cfg/settings.json",
+    "Match": "",
+    "Hash": "824ad382e7f7f1ed06c01bad5f14ea06eb9e28270b328b671c5167ea9bb58da5",
+    "OnForeign": "overwrite",
+    "JSONPath": [
+      "outputStyle"
+    ],
+    "Content": "\"Bushi\""
+  },
+  {
+    "ID": "settings.hooks.SessionStart",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook session-start",
+    "Hash": "016122535588e4fb7821193b7d37edb1fc59133d3bc189f8530ad110cdb9aca0",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "SessionStart"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook session-start\",\"type\":\"command\"}]}"
+  }
+]
