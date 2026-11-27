@@ -226,7 +226,7 @@ func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	slicing := section(t, style, "### Delivery and slicing")
-	for _, want := range []string{fmt.Sprint(DefaultThresholds.SliceBudget), "budget: exception", "git diff --numstat -M", "itemized forecast", "build", "ceiling"} {
+	for _, want := range []string{fmt.Sprint(DefaultThresholds.SliceBudget), "bushi-slice-plan", "bushi-work-unit-commits", "bushi-slice-diff", "git diff --numstat -M", "itemized forecast", "build", "ceiling"} {
 		if !strings.Contains(slicing, want) {
 			t.Errorf("slicing section lacks %q", want)
 		}
