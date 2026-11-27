@@ -110,3 +110,25 @@ Status: decided.
 - Bushi hooks also fire inside subagents; the task validator and size hook read `agent_type` to decide whether to act.
 - Adapters: core owns each role-contract body and abstract capabilities (edit, run, skills, no delegation); the adapter renders format, tool names and directory.
 - Unverified: hard read-only enforcement for explorer and verifier (for example `permissionMode: plan`), behavior of an effort value invalid for the model, and whether other runtimes scan agent subfolders.
+
+## Hooks
+
+Status: decided.
+
+- All base hooks are dropped (review stop hook, telemetry, registry refresh), with the uninstaller's exact-command list.
+- Entries go in the user `settings.json` of the config directory, each running `<absolute path>/bushi hook <event>`:
+  - `SessionStart`, no matcher (a source list would miss `fork`), branching on `source`: announces the active task document and runs the validator; warns when the effective output style is not Bushi's, when `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT` is not off, and when a project agent shadows a Bushi agent.
+  - `PostToolUse` `Write|Edit`, path filter in Go: task document validator.
+  - `PostToolUse` `Bash` with `if: "Bash(git *)"`: size hook.
+  - `PostToolBatch`: context backstop; it catches crossings inside a long turn. Fallback to `UserPromptSubmit` if phase 2 measures the per-batch process cost as too high.
+- All entries are synchronous (async output arrives a turn late and carries no decision). Timeouts: 5 s for tool events, 10 s for `SessionStart` (the default is 600 s).
+- Output: always exit 0 with one JSON object on stdout. Validator: `decision: "block"` with `reason` for errors, `additionalContext` for warnings. Size hook and backstop: `additionalContext`, worded as facts. `SessionStart`: `additionalContext` for the task announcement and validation, `systemMessage` for warnings meant for the user; each field under 10,000 characters.
+- Fail-open: an internal error exits 0 with empty stdout and writes to a Bushi log. Validation findings are not internal errors. `bushi task check`, `bushi task status` and `SessionStart` run the same validator, which covers documents written through Bash (PostToolUse does not fire for them).
+- State: the size hook keeps the last HEAD and the warned `(slice-start, budget)` pairs under `$(git rev-parse --git-dir)/bushi/`, written atomically (PostToolUse runs concurrently for parallel calls). The backstop keeps state per `session_id` under the config directory, warns once per crossing, and re-arms on `SessionStart` `compact`/`clear` or when usage drops below the threshold.
+- Subagents (`agent_type`): `SessionStart` checks, size hook and backstop run in the main thread only (git belongs to the parent; a subagent's `transcript_path` is the parent's). The validator runs in the main thread and in `bushi-writer`.
+- The effective output style is not in any hook input: the check re-implements settings precedence (user, project, local, managed) and is best-effort.
+- Ownership: the manifest records each entry's command and a hash. Uninstall removes entries whose command matches and reports, instead of removing, an edited entry. User hooks are never touched.
+- Limits: `disableAllHooks` at a higher level, or `allowManagedHooksOnly`, silences Bushi (reported by `bushi doctor`); project hooks merge with Bushi's; a moved binary fails without blocking, and the installer rewrites the path on upgrade.
+- Core vs adapter: core owns the checks (validator, slice measure, usage threshold, state) and returns a neutral result `{errors, warnings, context}`; the adapter owns event names, matchers, stdin parsing, output encoding, the settings merge and transcript parsing.
+- Push, PR, destructive git, ssh/scp/rsync: `permissions.ask` rules, not hooks (`if` is best-effort); decided with the permissions feature.
+- Phase 2 checks: Go start-up cost per batch; whether `PostToolBatch` fires inside subagents; the subagent `transcript_path` outside `SubagentStop`; whether settings `env` reaches hook processes; `ask` rules under bypass or auto mode; absolute paths under a Desktop app launch.
