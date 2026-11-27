@@ -51,10 +51,31 @@ func resolveTarget(path string) (string, error) {
 	if err == nil {
 		return real, nil
 	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return path, nil
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
 	}
-	return "", err
+	// A dangling symlink points at the file the user wants; renaming over the link would replace it.
+	for hops := 0; hops < 40; hops++ {
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			return path, nil
+		}
+		link, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(path), link)
+		}
+		path = link
+	}
+	return "", errors.New(path + ": too many levels of symbolic links")
 }
 
 func writeAndSync(f *os.File, data []byte, mode os.FileMode) error {
