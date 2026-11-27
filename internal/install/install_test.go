@@ -40,6 +40,10 @@ var wantIDs = []string{
 	"settings.attribution",
 	"settings.hooks.SessionStart",
 	"settings.outputStyle",
+	"skill.bushi-slice-diff/SKILL.md",
+	"skill.bushi-slice-diff/references/slicing-details.md",
+	"skill.bushi-slice-plan/SKILL.md",
+	"skill.bushi-work-unit-commits/SKILL.md",
 }
 
 func read(t *testing.T, path string) []byte {
@@ -57,7 +61,7 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 		t.Fatalf("Install: %v", err)
 	}
 	dir := opts.Adapter.ConfigDir()
-	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md"} {
+	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md", "skills/bushi-slice-plan/SKILL.md", "skills/bushi-slice-diff/references/slicing-details.md", "skills/bushi-work-unit-commits/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("%s not written: %v", f, err)
 		}

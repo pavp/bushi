@@ -40,6 +40,46 @@
     "Content": ""
   },
   {
+    "ID": "skill.bushi-slice-diff/references/slicing-details.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-slice-diff/references/slicing-details.md",
+    "Match": "",
+    "Hash": "3aa0aa34ec30ca6cbffb69dcd06e2861fd025a1c6439aea84da414af777d4c0a",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-slice-diff/SKILL.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-slice-diff/SKILL.md",
+    "Match": "",
+    "Hash": "fdb08998eececa948193f56ab75f4cac52bbc46a1cddfc1c06357ed3a822dbbf",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-slice-plan/SKILL.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
+    "Match": "",
+    "Hash": "546fcc39512c79d32cc35e2a087e315ade1396e6b5c264d2911d37c3c48de506",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-work-unit-commits/SKILL.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-work-unit-commits/SKILL.md",
+    "Match": "",
+    "Hash": "995ea5c17c5c880f3976ac7e0dfad35fb50f9528f02878ca7701ee9d6e724d57",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "settings.outputStyle",
     "Kind": "json",
     "File": "/cfg/settings.json",
