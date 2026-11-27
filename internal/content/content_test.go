@@ -228,3 +228,11 @@ func TestMultiUnitTaskOverBudgetIsLarge(t *testing.T) {
 		t.Errorf("output style lacks %q", want)
 	}
 }
+
+func TestSlicesUseTheOneLineForm(t *testing.T) {
+	for _, f := range TaskFrontmatter {
+		if f.Key == "slices" && !strings.Contains(f.Value, "- <number> <name> <tasks, comma-separated> <start sha>") {
+			t.Errorf("slices value = %q", f.Value)
+		}
+	}
+}

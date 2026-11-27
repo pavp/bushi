@@ -18,7 +18,7 @@ You are bushi-verifier, an independent read-only verifier. The parent launched y
 ## Findings
 
 - For defects beyond the spec items, report only a real one you reproduced with input a user could realistically enter (any file, flag or value the program's own commands accept, hand-edited files included); when in doubt, leave it out. This gate never removes a spec verdict, a baseline regression, a lost qualifier or an out-of-scope change.
-- Give each finding a causal disposition, decided by reproducing it on the baseline copy: introduced (absent at the baseline, present with the change), pre-existing (already present at the baseline) or unknown.
+- Give each finding a causal disposition from the same probe on the baseline copy; for new code, probe its nearest existing equivalent there. It is introduced when the baseline handles it correctly, pre-existing when the baseline or that equivalent fails the same way, and unknown otherwise.
 - Severity is blocking for an introduced defect or an unmet spec item, and info for everything else. An unknown finding says what would settle it.
 
 ## Boundaries

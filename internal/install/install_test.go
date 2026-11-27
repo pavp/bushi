@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -31,13 +32,14 @@ func setup(t *testing.T) Options {
 	return Options{Root: claude.Root{Dir: dir, ClaudeJSON: filepath.Join(dir, ".claude.json")}, BushiPath: "/opt/bin/bushi", Out: &bytes.Buffer{}}
 }
 
-func renderedCount(t *testing.T) int {
-	t.Helper()
-	desired, err := claude.Render(claude.Root{Dir: t.TempDir()}, "/opt/bin/bushi")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(desired)
+var wantIDs = []string{
+	"agent.bushi-explorer",
+	"agent.bushi-verifier",
+	"agent.bushi-writer",
+	"output-style",
+	"settings.attribution",
+	"settings.hooks.SessionStart",
+	"settings.outputStyle",
 }
 
 func read(t *testing.T, path string) []byte {
@@ -74,8 +76,16 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Artifacts) != renderedCount(t) || m.Pending != nil || m.Runtime != "claude-code" {
+	if m.Pending != nil || m.Runtime != "claude-code" {
 		t.Fatalf("manifest = %+v", m)
+	}
+	var ids []string
+	for _, e := range m.Artifacts {
+		ids = append(ids, e.ID)
+	}
+	sort.Strings(ids)
+	if strings.Join(ids, ",") != strings.Join(wantIDs, ",") {
+		t.Fatalf("manifest artifacts = %v, want %v", ids, wantIDs)
 	}
 	for _, e := range m.Artifacts {
 		if e.ID == "settings.outputStyle" && (e.Previous == nil || string(e.Previous.Value) != `"Neutral"`) {
@@ -98,7 +108,7 @@ func TestInstallTwiceIsUnchanged(t *testing.T) {
 	if after := read(t, filepath.Join(opts.Root.Dir, "settings.json")); !bytes.Equal(before, after) {
 		t.Errorf("second install changed settings.json:\n%s", after)
 	}
-	if strings.Count(out.String(), "unchanged") != renderedCount(t) {
+	if strings.Count(out.String(), "unchanged") != len(wantIDs) {
 		t.Errorf("second run report:\n%s", out)
 	}
 }
