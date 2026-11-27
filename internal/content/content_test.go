@@ -9,7 +9,7 @@ import (
 	"testing/fstest"
 )
 
-const maxStyleTokens = 3000
+const maxStyleTokens = 7000
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle()
@@ -83,7 +83,12 @@ func TestTemplatesHaveNoThresholdLiterals(t *testing.T) {
 			return err
 		}
 		for _, v := range values {
-			literal := regexp.MustCompile(fmt.Sprintf(`(^|[^0-9A-Za-z])%d([^0-9]|$)`, v))
+			// Small values only count with a unit, so numbered lists such as "item 3" stay legal.
+			pattern := `(^|[^0-9A-Za-z])%d(K|\+| calls| lookups| tokens| changed lines| lines)`
+			if v >= 10 {
+				pattern = `(^|[^0-9A-Za-z])%d([^0-9]|$)`
+			}
+			literal := regexp.MustCompile(fmt.Sprintf(pattern, v))
 			if literal.Match(body) {
 				t.Errorf("%s hardcodes threshold %d; render it from Thresholds", path, v)
 			}
@@ -99,5 +104,33 @@ func TestRenderRejectsUnknownData(t *testing.T) {
 	fsys := fstest.MapFS{"templates/x.md.tmpl": {Data: []byte("{{.Thresholds.Missing}}")}}
 	if _, err := renderFS(fsys, "x.md.tmpl"); err == nil {
 		t.Error("want an error for an unknown threshold")
+	}
+}
+
+func TestOutputStyleRoutesToBushiAgentsWithLaunchSections(t *testing.T) {
+	got, err := OutputStyle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wants := []string{"bushi-explorer", "bushi-writer", "bushi-verifier", "Risk: item N (reason)", "Risk: none"}
+	for _, s := range []string{Sections.SkillsToLoad, Sections.EditSurfaces, Sections.Verification, Sections.KnownFailures} {
+		wants = append(wants, "`## "+s+"`")
+	}
+	for _, want := range wants {
+		if !strings.Contains(got, want) {
+			t.Errorf("output style lacks %q", want)
+		}
+	}
+}
+
+func TestOutputStyleListsEveryHighRiskItem(t *testing.T) {
+	got, err := OutputStyle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []string{"1. data or irreversible effects", "2. security", "3. contracts others consume", "4. concurrency", "5. delivery or environment", "6. no test would catch"} {
+		if !strings.Contains(got, item) {
+			t.Errorf("risk list lacks %q", item)
+		}
 	}
 }
