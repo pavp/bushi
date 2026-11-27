@@ -36,14 +36,19 @@ func TestOutputStyleStatesEachRuleOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertEachRuleOnce(t, "output style", got)
+}
+
+func assertEachRuleOnce(t *testing.T, name, text string) {
+	t.Helper()
 	seen := map[string]bool{}
-	for _, line := range strings.Split(got, "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if seen[line] {
-			t.Errorf("line stated twice: %q", line)
+			t.Errorf("%s states a line twice: %q", name, line)
 		}
 		seen[line] = true
 	}

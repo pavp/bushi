@@ -33,11 +33,31 @@ var DefaultThresholds = Thresholds{
 	ContextBackstopTokensK: 150,
 }
 
+type sectionNames struct {
+	SkillsToLoad  string
+	EditSurfaces  string
+	Verification  string
+	KnownFailures string
+}
+
+// Sections names the per-launch sections of a delegation prompt; parent instructions and agent contracts render the same names.
+var Sections = sectionNames{
+	SkillsToLoad:  "Skills to load",
+	EditSurfaces:  "Edit surfaces",
+	Verification:  "Verification",
+	KnownFailures: "Known failures",
+}
+
 const StyleDescription = "Bushi working instructions"
 
 // OutputStyle returns the body of the single Bushi output style, without runtime frontmatter.
 func OutputStyle() (string, error) {
 	return renderFS(templates, "style.md.tmpl")
+}
+
+type templateData struct {
+	Thresholds Thresholds
+	Sections   sectionNames
 }
 
 func renderFS(fsys fs.FS, name string) (string, error) {
@@ -46,7 +66,7 @@ func renderFS(fsys fs.FS, name string) (string, error) {
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, struct{ Thresholds Thresholds }{DefaultThresholds}); err != nil {
+	if err := t.ExecuteTemplate(&b, name, templateData{DefaultThresholds, Sections}); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil
