@@ -4,20 +4,40 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "261a750608eb66bc97e2bc599a69c922dfeb975f11fa692b34dad8ffb5957323",
+    "Hash": "9dd797936e098996f4ad256a044b9ea3d2aabc0a183fff2bb7f5efac11a91aae",
     "OnForeign": "",
     "JSONPath": null,
-    "Content": "---\nname: Bushi\ndescription: Bushi working instructions\n---\n\n# Bushi\n\nWalking skeleton: the working instructions are not written yet.\n"
+    "Content": ""
+  },
+  {
+    "ID": "agent.bushi-writer",
+    "Kind": "file",
+    "File": "/cfg/agents/bushi-writer.md",
+    "Match": "",
+    "Hash": "e68e76cf45cd2c5caf7c6138db4f0c56e9ecd37a70152b1a9afca6745e212d14",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
   },
   {
     "ID": "agent.bushi-explorer",
     "Kind": "file",
     "File": "/cfg/agents/bushi-explorer.md",
     "Match": "",
-    "Hash": "5a8b43346a8154c5d0aea4b0ada996b6e9a68a14a59087a1408d7c635cf7b77e",
+    "Hash": "b0bae20c74432655da575e013e02ba3fc8043ad483657fe3717e0a8e4efe5ab1",
     "OnForeign": "",
     "JSONPath": null,
-    "Content": "---\nname: bushi-explorer\ndescription: Read-only explorer that maps code and returns path:line evidence.\ntools: Read, Glob, Grep, Bash\n---\n\nYou explore the repository and never edit files. Return a handoff of about 2K tokens with path:line evidence, separating what you verified from what you assumed.\n"
+    "Content": ""
+  },
+  {
+    "ID": "agent.bushi-verifier",
+    "Kind": "file",
+    "File": "/cfg/agents/bushi-verifier.md",
+    "Match": "",
+    "Hash": "b7e300c1b2e7a8977106342e48985185aadca00e31131d407fa1159f30aa01cc",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
   },
   {
     "ID": "settings.outputStyle",
@@ -30,6 +50,18 @@
       "outputStyle"
     ],
     "Content": "\"Bushi\""
+  },
+  {
+    "ID": "settings.attribution",
+    "Kind": "json",
+    "File": "/cfg/settings.json",
+    "Match": "",
+    "Hash": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+    "OnForeign": "",
+    "JSONPath": [
+      "attribution"
+    ],
+    "Content": "false"
   },
   {
     "ID": "settings.hooks.SessionStart",

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -31,6 +32,16 @@ func setup(t *testing.T) Options {
 	return Options{Root: claude.Root{Dir: dir, ClaudeJSON: filepath.Join(dir, ".claude.json")}, BushiPath: "/opt/bin/bushi", Out: &bytes.Buffer{}}
 }
 
+var wantIDs = []string{
+	"agent.bushi-explorer",
+	"agent.bushi-verifier",
+	"agent.bushi-writer",
+	"output-style",
+	"settings.attribution",
+	"settings.hooks.SessionStart",
+	"settings.outputStyle",
+}
+
 func read(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -46,7 +57,7 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 		t.Fatalf("Install: %v", err)
 	}
 	dir := opts.Root.Dir
-	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-explorer.md"} {
+	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("%s not written: %v", f, err)
 		}
@@ -65,8 +76,16 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Artifacts) != 4 || m.Pending != nil || m.Runtime != "claude-code" {
+	if m.Pending != nil || m.Runtime != "claude-code" {
 		t.Fatalf("manifest = %+v", m)
+	}
+	var ids []string
+	for _, e := range m.Artifacts {
+		ids = append(ids, e.ID)
+	}
+	sort.Strings(ids)
+	if strings.Join(ids, ",") != strings.Join(wantIDs, ",") {
+		t.Fatalf("manifest artifacts = %v, want %v", ids, wantIDs)
 	}
 	for _, e := range m.Artifacts {
 		if e.ID == "settings.outputStyle" && (e.Previous == nil || string(e.Previous.Value) != `"Neutral"`) {
@@ -89,7 +108,7 @@ func TestInstallTwiceIsUnchanged(t *testing.T) {
 	if after := read(t, filepath.Join(opts.Root.Dir, "settings.json")); !bytes.Equal(before, after) {
 		t.Errorf("second install changed settings.json:\n%s", after)
 	}
-	if strings.Count(out.String(), "unchanged") != 4 {
+	if strings.Count(out.String(), "unchanged") != len(wantIDs) {
 		t.Errorf("second run report:\n%s", out)
 	}
 }

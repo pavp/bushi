@@ -1,0 +1,40 @@
+package content
+
+// Access is an agent's abstract capability; each adapter maps it to its own tool names.
+type Access string
+
+const (
+	// AccessWrite edits and runs commands but never delegates.
+	AccessWrite Access = "write"
+	// AccessRead reads and runs commands without file-editing tools.
+	AccessRead Access = "read"
+)
+
+type Agent struct {
+	Name        string
+	Description string
+	Access      Access
+	Body        string
+}
+
+var agentSpecs = []struct {
+	name, description, template string
+	access                      Access
+}{
+	{"bushi-writer", "Bounded implementation worker that edits only its declared surfaces and reports observed checks.", "writer.md.tmpl", AccessWrite},
+	{"bushi-explorer", "Read-only explorer that maps code and returns path:line evidence.", "explorer.md.tmpl", AccessRead},
+	{"bushi-verifier", "Independent read-only verifier that gives one verdict per spec item with reproduced evidence.", "verifier.md.tmpl", AccessRead},
+}
+
+// Agents returns Bushi's agent definitions in install order.
+func Agents() ([]Agent, error) {
+	out := make([]Agent, 0, len(agentSpecs))
+	for _, s := range agentSpecs {
+		body, err := renderFS(templates, s.template)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Agent{Name: s.name, Description: s.description, Access: s.access, Body: body})
+	}
+	return out, nil
+}

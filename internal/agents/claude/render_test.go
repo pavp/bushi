@@ -24,7 +24,11 @@ func TestRenderGolden(t *testing.T) {
 	}
 	var views []view
 	for _, d := range got {
-		views = append(views, view{d.ID, string(d.Kind), d.File, d.Match, d.Hash, string(d.OnForeign), d.JSONPath, string(d.Content)})
+		content := string(d.Content)
+		if d.Kind == manifest.KindFile {
+			content = ""
+		}
+		views = append(views, view{d.ID, string(d.Kind), d.File, d.Match, d.Hash, string(d.OnForeign), d.JSONPath, content})
 	}
 	data, _ := json.MarshalIndent(views, "", "  ")
 	golden := filepath.Join("testdata", "render.golden")

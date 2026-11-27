@@ -1,0 +1,93 @@
+// Package content holds Bushi's runtime-neutral working instructions; adapters add each runtime's format.
+package content
+
+import (
+	"bytes"
+	"embed"
+	"io/fs"
+	"strings"
+	"text/template"
+)
+
+//go:embed templates/*.tmpl
+var templates embed.FS
+
+type Thresholds struct {
+	InvestigationCalls     int
+	InvestigationTokensK   int
+	SequentialLookups      int
+	ExplorerHandoffTokensK int
+	InlineWriteFloorLines  int
+	SliceBudget            int
+	ContextBackstopTokensK int
+}
+
+// DefaultThresholds are heuristics still to calibrate against behavioral scenarios; templates render them, never hardcode them.
+var DefaultThresholds = Thresholds{
+	InvestigationCalls:     3,
+	InvestigationTokensK:   10,
+	SequentialLookups:      5,
+	ExplorerHandoffTokensK: 2,
+	InlineWriteFloorLines:  100,
+	SliceBudget:            400,
+	ContextBackstopTokensK: 150,
+}
+
+type sectionNames struct {
+	SkillsToLoad  string
+	EditSurfaces  string
+	Verification  string
+	KnownFailures string
+}
+
+// Sections names the per-launch sections of a delegation prompt; parent instructions and agent contracts render the same names.
+var Sections = sectionNames{
+	SkillsToLoad:  "Skills to load",
+	EditSurfaces:  "Edit surfaces",
+	Verification:  "Verification",
+	KnownFailures: "Known failures",
+}
+
+type TaskField struct {
+	Key, Value string
+}
+
+// TaskFrontmatter is the one grammar of a task document's frontmatter; the instructions render it and later validators must parse it.
+var TaskFrontmatter = []TaskField{
+	{"task", "<name, as in the file name>"},
+	{"branch", "<feature branch>"},
+	{"base", "<branch the feature branch starts from>"},
+	{"base-commit", "<sha of base when the branch was created>"},
+	{"test", "<command that runs the test suite>"},
+	{"created", "<YYYY-MM-DD>"},
+	{"budget", "<changed lines per slice, or exception>"},
+	{"budget-source", "<default or user>"},
+	{"forecast", "<low-high changed lines>"},
+	{"delivery", "<stacked or chain; empty until the user wants to deliver>"},
+	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\">"},
+}
+
+const StyleDescription = "Bushi working instructions"
+
+// OutputStyle returns the body of the single Bushi output style, without runtime frontmatter.
+func OutputStyle() (string, error) {
+	return renderFS(templates, "style.md.tmpl")
+}
+
+type templateData struct {
+	Thresholds      Thresholds
+	Sections        sectionNames
+	TaskFrontmatter []TaskField
+}
+
+func renderFS(fsys fs.FS, name string) (string, error) {
+	t, err := template.New("").Option("missingkey=error").ParseFS(fsys, "templates/*.tmpl")
+	if err != nil {
+		return "", err
+	}
+	var b bytes.Buffer
+	if err := t.ExecuteTemplate(&b, name, templateData{DefaultThresholds, Sections, TaskFrontmatter}); err != nil {
+		return "", err
+	}
+	return strings.TrimRight(b.String(), "\n") + "\n", nil
+}

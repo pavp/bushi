@@ -4,30 +4,12 @@ import (
 	"encoding/json"
 	"path/filepath"
 
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
 
 const styleName = "Bushi"
-
-const outputStyle = `---
-name: Bushi
-description: Bushi working instructions
----
-
-# Bushi
-
-Walking skeleton: the working instructions are not written yet.
-`
-
-const explorerAgent = `---
-name: bushi-explorer
-description: Read-only explorer that maps code and returns path:line evidence.
-tools: Read, Glob, Grep, Bash
----
-
-You explore the repository and never edit files. Return a handoff of about 2K tokens with path:line evidence, separating what you verified from what you assumed.
-`
 
 // Render is pure: owned files come first, so settings.json never points at a file not yet on disk.
 func Render(root Root, bushiPath string) ([]plan.Desired, error) {
@@ -40,21 +22,42 @@ func Render(root Root, bushiPath string) ([]plan.Desired, error) {
 		return nil, err
 	}
 	styleValue, _ := json.Marshal(styleName)
+	body, err := content.OutputStyle()
+	if err != nil {
+		return nil, err
+	}
+	outputStyle := "---\nname: " + styleName + "\ndescription: " + content.StyleDescription + "\n---\n\n" + body
 
-	out := []plan.Desired{
-		file("output-style", filepath.Join(root.Dir, "output-styles", "bushi.md"), outputStyle),
-		file("agent.bushi-explorer", filepath.Join(root.Dir, "agents", "bushi-explorer.md"), explorerAgent),
+	agents, err := content.Agents()
+	if err != nil {
+		return nil, err
+	}
+	out := []plan.Desired{file("output-style", filepath.Join(root.Dir, "output-styles", "bushi.md"), outputStyle)}
+	for _, a := range agents {
+		out = append(out, file("agent."+a.Name, filepath.Join(root.Dir, "agents", a.Name+".md"), agentFile(a)))
 	}
 	style, err := jsonEntry("settings.outputStyle", manifest.KindJSON, settings, []string{"outputStyle"}, "", styleValue)
 	if err != nil {
 		return nil, err
 	}
 	style.OnForeign = plan.OverwritePrevious
+	attribution, err := jsonEntry("settings.attribution", manifest.KindJSON, settings, []string{"attribution"}, "", []byte("false"))
+	if err != nil {
+		return nil, err
+	}
 	hook, err := jsonEntry("settings.hooks.SessionStart", manifest.KindJSONElement, settings, []string{"hooks", "SessionStart"}, command, hookEntry)
 	if err != nil {
 		return nil, err
 	}
-	return append(out, style, hook), nil
+	return append(out, style, attribution, hook), nil
+}
+
+func agentFile(a content.Agent) string {
+	tools := "tools: Read, Glob, Grep, Bash"
+	if a.Access == content.AccessWrite {
+		tools = "disallowedTools: Agent"
+	}
+	return "---\nname: " + a.Name + "\ndescription: " + a.Description + "\n" + tools + "\n---\n\n" + a.Body
 }
 
 func file(id, path, content string) plan.Desired {
