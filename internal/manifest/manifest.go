@@ -42,9 +42,11 @@ type Entry struct {
 	JSONPath []string `json:"jsonPath,omitempty"`
 	Match    string   `json:"match,omitempty"`
 	// NewContainers counts the innermost containers on JSONPath that Bushi created, so uninstall prunes only those.
-	NewContainers int       `json:"newContainers,omitempty"`
-	Hash          string    `json:"hash"`
-	Previous      *Previous `json:"previous,omitempty"`
+	NewContainers int `json:"newContainers,omitempty"`
+	// NewDirs counts the parent directories of File that Bushi created, removed again on uninstall once empty.
+	NewDirs  int       `json:"newDirs,omitempty"`
+	Hash     string    `json:"hash"`
+	Previous *Previous `json:"previous,omitempty"`
 }
 
 type Manifest struct {

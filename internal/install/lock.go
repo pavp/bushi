@@ -10,24 +10,28 @@ import (
 var ErrLocked = errors.New("another bushi run holds the lock for this config directory; wait for it to finish")
 
 // lock takes a non-blocking whole-run lock; the kernel releases it if the process dies.
-func lock(configDir string) (func(), error) {
+// created reports whether Bushi's directory did not exist before, so a failed first run can remove it.
+func lock(configDir string) (release func(), created bool, err error) {
 	dir := filepath.Join(configDir, "bushi")
+	if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
+		created = true
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrLocked
+			return nil, false, ErrLocked
 		}
-		return nil, err
+		return nil, false, err
 	}
 	return func() {
 		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		f.Close()
-	}, nil
+	}, created, nil
 }
