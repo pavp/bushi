@@ -15,7 +15,7 @@ const skeletonStyle = "---\nname: Bushi\ndescription: Bushi working instructions
 // simulateSkeletonInstall rewrites a fresh install into what the walking-skeleton release left on disk.
 func simulateSkeletonInstall(t *testing.T, opts Options) {
 	t.Helper()
-	dir := opts.Root.Dir
+	dir := opts.Adapter.ConfigDir()
 	m, err := manifest.Load(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestUpgradeFromSkeletonReplacesStyleAndAddsAgents(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	dir := opts.Root.Dir
+	dir := opts.Adapter.ConfigDir()
 	if style := read(t, filepath.Join(dir, "output-styles", "bushi.md")); bytes.Contains(style, []byte("Walking skeleton")) {
 		t.Error("skeleton output style was not replaced")
 	}

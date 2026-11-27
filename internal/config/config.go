@@ -1,0 +1,180 @@
+// Package config reads and writes the Bushi config: threshold overrides and persisted opt-outs.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+
+	"github.com/pavp/bushi/internal/atomicfile"
+	"github.com/pavp/bushi/internal/content"
+)
+
+const SchemaVersion = 1
+
+var (
+	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
+	ErrInvalid     = errors.New("config is invalid")
+)
+
+// OptOutContext7 is persisted by --no-context7 so the next convergent run does not undo it.
+const OptOutContext7 = "context7"
+
+var knownOptOuts = []string{OptOutContext7}
+
+// Thresholds overrides built-in thresholds; a nil field keeps the value of the layer below.
+type Thresholds struct {
+	InvestigationCalls     *int `json:"investigationCalls,omitempty"`
+	InvestigationTokensK   *int `json:"investigationTokensK,omitempty"`
+	SequentialLookups      *int `json:"sequentialLookups,omitempty"`
+	ExplorerHandoffTokensK *int `json:"explorerHandoffTokensK,omitempty"`
+	InlineWriteFloorLines  *int `json:"inlineWriteFloorLines,omitempty"`
+	SliceBudget            *int `json:"sliceBudget,omitempty"`
+	ContextBackstopTokensK *int `json:"contextBackstopTokensK,omitempty"`
+}
+
+type Config struct {
+	Schema     int        `json:"schema"`
+	Thresholds Thresholds `json:"thresholds,omitzero"`
+	OptOuts    []string   `json:"optOuts,omitempty"`
+}
+
+func Path(configDir string) string { return filepath.Join(configDir, "bushi", "config.json") }
+
+// Load returns an empty config when none exists. Anything it cannot fully understand is an
+// error, so install fails before writing instead of silently dropping a mistyped setting.
+func Load(configDir string) (*Config, error) {
+	data, err := os.ReadFile(Path(configDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return &Config{Schema: SchemaVersion}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var probe struct {
+		Schema int `json:"schema"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrInvalid, Path(configDir), err)
+	}
+	if probe.Schema > SchemaVersion {
+		return nil, ErrNewerSchema
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var c Config
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrInvalid, Path(configDir), err)
+	}
+	if err := c.validate(); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrInvalid, Path(configDir), err)
+	}
+	return &c, nil
+}
+
+func (c *Config) validate() error {
+	if c.Schema < 1 {
+		return fmt.Errorf("schema must be %d", SchemaVersion)
+	}
+	for _, f := range c.Thresholds.fields() {
+		if f.value != nil && *f.value < 1 {
+			return fmt.Errorf("thresholds.%s must be at least 1, got %d", f.name, *f.value)
+		}
+	}
+	for _, o := range c.OptOuts {
+		if !slices.Contains(knownOptOuts, o) {
+			return fmt.Errorf("unknown opt-out %q (known: %v)", o, knownOptOuts)
+		}
+	}
+	return nil
+}
+
+type field struct {
+	name  string
+	value *int
+	base  *int
+}
+
+func (t *Thresholds) fields() []field {
+	return t.against(&content.Thresholds{})
+}
+
+func (t *Thresholds) against(b *content.Thresholds) []field {
+	return []field{
+		{"investigationCalls", t.InvestigationCalls, &b.InvestigationCalls},
+		{"investigationTokensK", t.InvestigationTokensK, &b.InvestigationTokensK},
+		{"sequentialLookups", t.SequentialLookups, &b.SequentialLookups},
+		{"explorerHandoffTokensK", t.ExplorerHandoffTokensK, &b.ExplorerHandoffTokensK},
+		{"inlineWriteFloorLines", t.InlineWriteFloorLines, &b.InlineWriteFloorLines},
+		{"sliceBudget", t.SliceBudget, &b.SliceBudget},
+		{"contextBackstopTokensK", t.ContextBackstopTokensK, &b.ContextBackstopTokensK},
+	}
+}
+
+// Resolve applies precedence: task frontmatter, then config, then the built-in default.
+// frontmatter may be nil until task documents carry thresholds.
+func (c *Config) Resolve(frontmatter *Thresholds) content.Thresholds {
+	out := content.DefaultThresholds
+	for _, layer := range []*Thresholds{&c.Thresholds, frontmatter} {
+		if layer == nil {
+			continue
+		}
+		for _, f := range layer.against(&out) {
+			if f.value != nil {
+				*f.base = *f.value
+			}
+		}
+	}
+	return out
+}
+
+func (c *Config) OptedOut(name string) bool { return slices.Contains(c.OptOuts, name) }
+
+func (c *Config) SetOptOut(name string, on bool) error {
+	if !slices.Contains(knownOptOuts, name) {
+		return fmt.Errorf("unknown opt-out %q", name)
+	}
+	c.OptOuts = slices.DeleteFunc(c.OptOuts, func(o string) bool { return o == name })
+	if on {
+		c.OptOuts = append(c.OptOuts, name)
+		sort.Strings(c.OptOuts)
+	}
+	return nil
+}
+
+func (c *Config) isDefault() bool {
+	for _, f := range c.Thresholds.fields() {
+		if f.value != nil {
+			return false
+		}
+	}
+	return len(c.OptOuts) == 0
+}
+
+// Save writes the config, but never creates the file just to hold defaults.
+func Save(configDir string, c *Config) error {
+	c.Schema = SchemaVersion
+	if err := c.validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if c.isDefault() {
+		if _, err := os.Stat(Path(configDir)); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(Path(configDir)), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = atomicfile.Write(Path(configDir), append(data, '\n'), 0o600)
+	return err
+}

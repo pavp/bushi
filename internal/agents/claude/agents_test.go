@@ -23,7 +23,7 @@ func frontmatter(t *testing.T, doc string) map[string]string {
 }
 
 func TestAgentFrontmatterKeys(t *testing.T) {
-	got, err := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi")
+	got, err := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	if err != nil {
 		t.Fatal(err)
 	}

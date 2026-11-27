@@ -18,7 +18,7 @@ func TestUninstallRestoresSettingsByteForByte(t *testing.T) {
 	for name, fixture := range fixtures {
 		t.Run(name, func(t *testing.T) {
 			opts := setup(t)
-			settings := filepath.Join(opts.Root.Dir, "settings.json")
+			settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 			os.WriteFile(settings, []byte(fixture), 0o644)
 			if err := Install(opts); err != nil {
 				t.Fatal(err)
@@ -30,7 +30,7 @@ func TestUninstallRestoresSettingsByteForByte(t *testing.T) {
 				t.Errorf("settings.json not restored:\ngot\n%s\nwant\n%s", got, fixture)
 			}
 			for _, f := range []string{"output-styles/bushi.md", "agents/bushi-explorer.md", "bushi"} {
-				if _, err := os.Stat(filepath.Join(opts.Root.Dir, f)); !errors.Is(err, os.ErrNotExist) {
+				if _, err := os.Stat(filepath.Join(opts.Adapter.ConfigDir(), f)); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("%s still present", f)
 				}
 			}
@@ -40,7 +40,7 @@ func TestUninstallRestoresSettingsByteForByte(t *testing.T) {
 
 func TestUninstallRemovesOnlyDirectoriesItCreated(t *testing.T) {
 	opts := setup(t)
-	dir := opts.Root.Dir
+	dir := opts.Adapter.ConfigDir()
 	os.MkdirAll(filepath.Join(dir, "agents"), 0o755)
 	os.WriteFile(filepath.Join(dir, "agents", "mine.md"), []byte("x"), 0o644)
 	if err := Install(opts); err != nil {
@@ -62,7 +62,7 @@ func TestUninstallKeepsWhatTheUserChanged(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	dir := opts.Root.Dir
+	dir := opts.Adapter.ConfigDir()
 	agent := filepath.Join(dir, "agents", "bushi-explorer.md")
 	os.WriteFile(agent, []byte("mine now"), 0o644)
 	settings := filepath.Join(dir, "settings.json")
@@ -91,7 +91,7 @@ func TestUninstallDryRunWritesNothing(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	settings := filepath.Join(opts.Root.Dir, "settings.json")
+	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	before := read(t, settings)
 	out := &bytes.Buffer{}
 	opts.Out, opts.DryRun = out, true
@@ -113,7 +113,7 @@ func TestUninstallWithoutInstallIsANoOp(t *testing.T) {
 	if err := Uninstall(opts); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, filepath.Join(opts.Root.Dir, "settings.json")); string(got) != fixtureSettings {
+	if got := read(t, filepath.Join(opts.Adapter.ConfigDir(), "settings.json")); string(got) != fixtureSettings {
 		t.Error("settings.json changed")
 	}
 	if !strings.Contains(out.String(), "no Bushi install") {

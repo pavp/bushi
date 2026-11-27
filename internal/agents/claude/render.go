@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 
@@ -9,10 +10,29 @@ import (
 	"github.com/pavp/bushi/internal/plan"
 )
 
-const styleName = "Bushi"
+const (
+	styleName = "Bushi"
+	RuntimeID = "claude-code"
+	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
+	RenderVersion = 1
+)
+
+// Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
+type Adapter struct {
+	Root Root
+	// Version reads the installed Claude Code version; nil skips the minimum-version check.
+	Version func(context.Context) (string, error)
+}
+
+func (a Adapter) RuntimeID() string  { return RuntimeID }
+func (a Adapter) ConfigDir() string  { return a.Root.Dir }
+func (a Adapter) RenderVersion() int { return RenderVersion }
+func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
+	return Render(a.Root, state, bushiPath)
+}
 
 // Render is pure: owned files come first, so settings.json never points at a file not yet on disk.
-func Render(root Root, bushiPath string) ([]plan.Desired, error) {
+func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
 	settings := filepath.Join(root.Dir, "settings.json")
 	command := bushiPath + " hook session-start"
 	hookEntry, err := json.Marshal(map[string]any{
@@ -22,18 +42,10 @@ func Render(root Root, bushiPath string) ([]plan.Desired, error) {
 		return nil, err
 	}
 	styleValue, _ := json.Marshal(styleName)
-	body, err := content.OutputStyle()
-	if err != nil {
-		return nil, err
-	}
-	outputStyle := "---\nname: " + styleName + "\ndescription: " + content.StyleDescription + "\n---\n\n" + body
+	outputStyle := "---\nname: " + styleName + "\ndescription: " + content.StyleDescription + "\n---\n\n" + state.OutputStyle
 
-	agents, err := content.Agents()
-	if err != nil {
-		return nil, err
-	}
 	out := []plan.Desired{file("output-style", filepath.Join(root.Dir, "output-styles", "bushi.md"), outputStyle)}
-	for _, a := range agents {
+	for _, a := range state.Agents {
 		out = append(out, file("agent."+a.Name, filepath.Join(root.Dir, "agents", a.Name+".md"), agentFile(a)))
 	}
 	style, err := jsonEntry("settings.outputStyle", manifest.KindJSON, settings, []string{"outputStyle"}, "", styleValue)

@@ -8,13 +8,24 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
 
+// Adapter is what core needs from a runtime: it describes, core plans, writes and records.
+type Adapter interface {
+	RuntimeID() string
+	ConfigDir() string
+	RenderVersion() int
+	RuntimeChecks(bushiPath string) []check.Finding
+	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
+}
+
 type Options struct {
-	Root      claude.Root
+	Adapter   Adapter
 	BushiPath string
 	DryRun    bool
 	Out       io.Writer
@@ -24,20 +35,28 @@ type Options struct {
 
 func Install(opts Options) (err error) {
 	if !opts.DryRun {
-		release, created, lockErr := lock(opts.Root.Dir)
+		release, created, lockErr := lock(opts.Adapter.ConfigDir())
 		if lockErr != nil {
 			return lockErr
 		}
 		defer release()
 		if created {
-			defer removeIfNoManifest(opts.Root.Dir, &err)
+			defer removeIfNoManifest(opts.Adapter.ConfigDir(), &err)
 		}
 	}
-	m, err := manifest.Load(opts.Root.Dir)
+	m, err := manifest.Load(opts.Adapter.ConfigDir())
 	if err != nil {
 		return err
 	}
-	desired, err := claude.Render(opts.Root, opts.BushiPath)
+	cfg, err := config.Load(opts.Adapter.ConfigDir())
+	if err != nil {
+		return err
+	}
+	state, err := content.Desired(cfg.Resolve(nil))
+	if err != nil {
+		return err
+	}
+	desired, err := opts.Adapter.Render(state, opts.BushiPath)
 	if err != nil {
 		return err
 	}
@@ -45,17 +64,23 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
+	for _, f := range check.For(opts.Adapter.RuntimeChecks(opts.BushiPath), check.Install) {
+		fmt.Fprintf(opts.Out, "warning: %s\n", f.Message)
+	}
 	printPlan(opts.Out, decisions)
 	if opts.DryRun {
 		return nil
 	}
 
-	m.Runtime = "claude-code"
+	m.Runtime = opts.Adapter.RuntimeID()
 	entries, err := recordedEntries(decisions)
 	if err != nil {
 		return err
 	}
-	if err := m.BeginIntent(opts.Root.Dir, entries); err != nil {
+	if err := m.BeginIntent(opts.Adapter.ConfigDir(), append(entries, retiring(decisions)...)); err != nil {
+		return err
+	}
+	if err := crashAfterIntent(); err != nil {
 		return err
 	}
 	if err := apply(decisions); err != nil {
@@ -64,7 +89,10 @@ func Install(opts Options) (err error) {
 	if err := verify(decisions); err != nil {
 		return err
 	}
-	return m.Finalize(opts.Root.Dir, entries)
+	if m.Digest, err = content.Digest(opts.Adapter.RenderVersion()); err != nil {
+		return err
+	}
+	return m.Finalize(opts.Adapter.ConfigDir(), entries)
 }
 
 // classify observes the disk first, so a malformed settings file stops the run before any write.
@@ -92,6 +120,21 @@ func printPlan(out io.Writer, decisions []plan.Decision) {
 	}
 }
 
+// crashAfterIntent lets tests stop a run between the intent record and the first write.
+var crashAfterIntent = func() error { return nil }
+
+// retiring keeps entries about to be removed in the intent, so a crash before their removal
+// leaves them owned instead of foreign; Finalize drops them.
+func retiring(decisions []plan.Decision) []manifest.Entry {
+	var out []manifest.Entry
+	for _, d := range decisions {
+		if d.State == plan.Retire {
+			out = append(out, *d.Recorded)
+		}
+	}
+	return out
+}
+
 func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 	var out []manifest.Entry
 	for _, d := range decisions {
@@ -99,20 +142,27 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 		case plan.Create, plan.Missing, plan.Update, plan.Overwrite, plan.Unchanged:
 			e := d.Desired.Entry
 			e.Previous = d.Previous
+			e.Seeded = d.Desired.SeedIf != nil
+			e.Outcome = d.Outcome
 			if d.Recorded != nil {
+				e.Seeded = e.Seeded || d.Recorded.Seeded
+				if e.Outcome == "" {
+					e.Outcome = d.Recorded.Outcome
+				}
 				e.NewContainers = d.Recorded.NewContainers
 				e.NewDirs = d.Recorded.NewDirs
 				e.NewFile = d.Recorded.NewFile
 			}
 			if (d.State == plan.Create || d.State == plan.Missing) && e.Kind == manifest.KindFile {
-				e.NewDirs = missingDirs(filepath.Dir(e.File))
+				e.NewDirs = max(e.NewDirs, missingDirs(filepath.Dir(e.File)))
 			}
 			if d.State == plan.Create || d.State == plan.Missing {
 				n, err := newContainers(e)
 				if err != nil {
 					return nil, err
 				}
-				e.NewContainers = n
+				// A recreated artifact keeps the containers Bushi created first, even if they still exist.
+				e.NewContainers = max(e.NewContainers, n)
 				if e.Kind != manifest.KindFile {
 					_, statErr := os.Stat(e.File)
 					e.NewFile = e.NewFile || errors.Is(statErr, fs.ErrNotExist)
@@ -121,6 +171,10 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 			out = append(out, e)
 		case plan.Modified:
 			out = append(out, *d.Recorded)
+		case plan.SeedRemoved:
+			e := *d.Recorded
+			e.Outcome = manifest.OutcomeSeedRemoved
+			out = append(out, e)
 		}
 	}
 	return out, nil
@@ -167,6 +221,7 @@ func apply(decisions []plan.Decision) error {
 }
 
 func verify(decisions []plan.Decision) error {
+	var errs []error
 	for _, d := range decisions {
 		switch d.State {
 		case plan.Create, plan.Missing, plan.Update, plan.Overwrite, plan.Unchanged:
@@ -179,10 +234,10 @@ func verify(decisions []plan.Decision) error {
 			return err
 		}
 		if !obs.Present || obs.Hash != e.Hash {
-			return fmt.Errorf("verify: %s does not hold what was written; another program may have changed %s", e.ID, e.File)
+			errs = append(errs, fmt.Errorf("verify: %s does not hold what was written; another program may have changed %s", e.ID, e.File))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // removeIfNoManifest drops the Bushi directory a failed first run created only to hold its lock.

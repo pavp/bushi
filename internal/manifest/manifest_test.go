@@ -44,6 +44,26 @@ func TestSaveThenLoadRoundTrips(t *testing.T) {
 	}
 }
 
+func TestLoadReadsSchemaOneAndSavesCurrent(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "bushi"), 0o700)
+	os.WriteFile(Path(dir), []byte(`{"schema": 1, "runtime": "claude-code", "artifacts": [{"id": "output-style", "kind": "file", "file": "/c/o.md", "hash": "h"}]}`), 0o600)
+	m, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Artifacts) != 1 || m.Artifacts[0].ID != "output-style" {
+		t.Fatalf("schema 1 manifest = %+v", m)
+	}
+	if err := Save(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(dir)
+	if err != nil || again.Schema != 2 {
+		t.Errorf("saved schema = %d, err %v; want 2", again.Schema, err)
+	}
+}
+
 func TestLoadRefusesNewerSchema(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "bushi"), 0o700)

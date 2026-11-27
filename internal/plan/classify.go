@@ -15,7 +15,14 @@ const (
 	Retire          State = "retire"
 	RetiredModified State = "retired-modified"
 	RetiredGone     State = "retired-gone"
+	// SeedSkipped: a one-time seed whose precondition failed; nothing is written or recorded.
+	SeedSkipped State = "seed-skipped"
+	// SeedRemoved: the user removed a seed Bushi added; it stays recorded so it is never added again.
+	SeedRemoved State = "seed-removed"
 )
+
+// OutcomeOverwritten is stored when an overwrite-if predicate held, since the predicate itself is not recorded.
+const OutcomeOverwritten = "overwritten"
 
 type ForeignPolicy string
 
@@ -23,6 +30,8 @@ const (
 	Skip ForeignPolicy = ""
 	// OverwritePrevious replaces a value Bushi does not own and records the previous one for uninstall.
 	OverwritePrevious ForeignPolicy = "overwrite"
+	// OverwriteIf overwrites a foreign value, recording the previous one, only when Overwritable holds for it.
+	OverwriteIf ForeignPolicy = "overwrite-if"
 )
 
 // Desired is one artifact the adapter rendered; Entry.Hash is the hash of Content.
@@ -30,12 +39,18 @@ type Desired struct {
 	manifest.Entry
 	Content   []byte
 	OnForeign ForeignPolicy
+	// Overwritable is evaluated at plan time on the foreign value under OverwriteIf.
+	Overwritable func(foreign []byte) bool
+	// SeedIf makes the artifact a one-time seed, added only when it holds for the whole target file (nil when absent).
+	SeedIf func(doc []byte) bool
 }
 
 type Observed struct {
 	Present bool
 	Hash    string
 	Raw     []byte
+	// Doc is the whole target file, read for seed preconditions.
+	Doc []byte
 }
 
 type Decision struct {
@@ -43,6 +58,7 @@ type Decision struct {
 	Desired  *Desired
 	Recorded *manifest.Entry
 	Previous *manifest.Previous
+	Outcome  string
 }
 
 func (d Decision) ID() string {
@@ -54,23 +70,23 @@ func (d Decision) ID() string {
 
 // Classify compares desired artifacts with the manifest and the disk; it decides, it never writes.
 func Classify(desired []Desired, m *manifest.Manifest, observe func(manifest.Entry) Observed) []Decision {
-	recorded := map[string]*manifest.Entry{}
-	for i := range m.Artifacts {
-		recorded[m.Artifacts[i].ID] = &m.Artifacts[i]
-	}
 	var out []Decision
 	wanted := map[string]bool{}
 	for i := range desired {
 		d := &desired[i]
 		wanted[d.ID] = true
-		out = append(out, classifyOne(d, recorded[d.ID], m, observe(d.Entry)))
+		obs := observe(d.Entry)
+		out = append(out, classifyOne(d, m.Recorded(d.ID, obs.Hash), m, obs))
 	}
-	for i := range m.Artifacts {
-		rec := &m.Artifacts[i]
-		if wanted[rec.ID] {
+	for _, known := range m.Known() {
+		if wanted[known.ID] {
 			continue
 		}
-		obs := observe(*rec)
+		obs := observe(known)
+		rec := m.Recorded(known.ID, obs.Hash)
+		if rec == nil {
+			continue
+		}
 		state := RetiredModified
 		switch {
 		case !obs.Present:
@@ -89,6 +105,10 @@ func classifyOne(d *Desired, rec *manifest.Entry, m *manifest.Manifest, obs Obse
 		dec.Previous = rec.Previous
 	}
 	switch {
+	case d.SeedIf != nil && rec != nil && (rec.Outcome == manifest.OutcomeSeedRemoved || rec.Seeded && !obs.Present):
+		dec.State = SeedRemoved
+	case d.SeedIf != nil && !obs.Present && rec == nil && !d.SeedIf(obs.Doc):
+		dec.State = SeedSkipped
 	case !obs.Present && rec != nil:
 		dec.State = Missing
 	case !obs.Present:
@@ -104,6 +124,10 @@ func classifyOne(d *Desired, rec *manifest.Entry, m *manifest.Manifest, obs Obse
 		dec.State = Modified
 	case d.OnForeign == OverwritePrevious:
 		dec.State = Overwrite
+		dec.Previous = &manifest.Previous{Present: true, Value: obs.Raw}
+	case d.OnForeign == OverwriteIf && obs.Hash != d.Hash && d.Overwritable != nil && d.Overwritable(obs.Raw):
+		dec.State = Overwrite
+		dec.Outcome = OutcomeOverwritten
 		dec.Previous = &manifest.Previous{Present: true, Value: obs.Raw}
 	default:
 		dec.State = Foreign

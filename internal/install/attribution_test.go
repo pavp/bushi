@@ -15,7 +15,7 @@ func TestInstallHidesAttributionAndUninstallRemovesIt(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	settings := filepath.Join(opts.Root.Dir, "settings.json")
+	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	if v, _, _ := jsonedit.Get(read(t, settings), []string{"attribution"}); string(v) != "false" {
 		t.Errorf("attribution = %s, want false", v)
 	}
@@ -29,7 +29,7 @@ func TestInstallHidesAttributionAndUninstallRemovesIt(t *testing.T) {
 
 func TestInstallKeepsTheUsersOwnAttribution(t *testing.T) {
 	opts := setup(t)
-	settings := filepath.Join(opts.Root.Dir, "settings.json")
+	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	own := strings.Replace(fixtureSettings, "\"theme\": \"auto\",", "\"theme\": \"auto\",\n  \"attribution\": {\"commit\": \"Signed-off-by: me\"},", 1)
 	if err := os.WriteFile(settings, []byte(own), 0o644); err != nil {
 		t.Fatal(err)
