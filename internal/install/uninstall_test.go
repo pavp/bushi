@@ -38,6 +38,25 @@ func TestUninstallRestoresSettingsByteForByte(t *testing.T) {
 	}
 }
 
+func TestUninstallRemovesOnlyDirectoriesItCreated(t *testing.T) {
+	opts := setup(t)
+	dir := opts.Root.Dir
+	os.MkdirAll(filepath.Join(dir, "agents"), 0o755)
+	os.WriteFile(filepath.Join(dir, "agents", "mine.md"), []byte("x"), 0o644)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "output-styles")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("output-styles/, created by install, still present")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agents", "mine.md")); err != nil {
+		t.Error("pre-existing agents/ or its file removed")
+	}
+}
+
 func TestUninstallKeepsWhatTheUserChanged(t *testing.T) {
 	opts := setup(t)
 	if err := Install(opts); err != nil {

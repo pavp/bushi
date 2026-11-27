@@ -19,7 +19,7 @@ func Uninstall(opts Options) error {
 		return nil
 	}
 	if !opts.DryRun {
-		release, err := lock(opts.Root.Dir)
+		release, _, err := lock(opts.Root.Dir)
 		if err != nil {
 			return err
 		}
@@ -31,7 +31,7 @@ func Uninstall(opts Options) error {
 	}
 
 	var changes []jsonChange
-	var files []string
+	var files []manifest.Entry
 	for i := len(m.Artifacts) - 1; i >= 0; i-- {
 		e := m.Artifacts[i]
 		obs, err := observe(e)
@@ -45,7 +45,7 @@ func Uninstall(opts Options) error {
 		case !m.Owns(e.ID, obs.Hash):
 		case e.Kind == manifest.KindFile:
 			action = "remove"
-			files = append(files, e.File)
+			files = append(files, e)
 		case e.Kind == manifest.KindJSON && e.Previous != nil && e.Previous.Present:
 			action = "restore"
 			changes = append(changes, setChange(e, e.Previous.Value))
@@ -66,9 +66,13 @@ func Uninstall(opts Options) error {
 	if err := applyJSON(changes); err != nil {
 		return err
 	}
-	for _, f := range files {
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for _, e := range files {
+		if err := os.Remove(e.File); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
+		}
+		dir := filepath.Dir(e.File)
+		for k := 0; k < e.NewDirs && os.Remove(dir) == nil; k++ {
+			dir = filepath.Dir(dir)
 		}
 	}
 	if err := os.RemoveAll(filepath.Dir(manifest.Path(opts.Root.Dir))); err != nil {

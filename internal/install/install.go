@@ -1,9 +1,12 @@
 package install
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/manifest"
@@ -17,13 +20,16 @@ type Options struct {
 	Out       io.Writer
 }
 
-func Install(opts Options) error {
+func Install(opts Options) (err error) {
 	if !opts.DryRun {
-		release, err := lock(opts.Root.Dir)
-		if err != nil {
-			return err
+		release, created, lockErr := lock(opts.Root.Dir)
+		if lockErr != nil {
+			return lockErr
 		}
 		defer release()
+		if created {
+			defer removeIfNoManifest(opts.Root.Dir, &err)
+		}
 	}
 	m, err := manifest.Load(opts.Root.Dir)
 	if err != nil {
@@ -93,6 +99,12 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 			e.Previous = d.Previous
 			if d.Recorded != nil {
 				e.NewContainers = d.Recorded.NewContainers
+			}
+			if d.Recorded != nil {
+				e.NewDirs = d.Recorded.NewDirs
+			}
+			if (d.State == plan.Create || d.State == plan.Missing) && e.Kind == manifest.KindFile {
+				e.NewDirs = missingDirs(filepath.Dir(e.File))
 			}
 			if d.State == plan.Create || d.State == plan.Missing {
 				n, err := newContainers(e)
@@ -166,4 +178,29 @@ func verify(decisions []plan.Decision) error {
 		}
 	}
 	return nil
+}
+
+// removeIfNoManifest drops the Bushi directory a failed first run created only to hold its lock.
+func removeIfNoManifest(configDir string, err *error) {
+	if *err == nil {
+		return
+	}
+	if _, statErr := os.Stat(manifest.Path(configDir)); errors.Is(statErr, fs.ErrNotExist) {
+		os.RemoveAll(filepath.Dir(manifest.Path(configDir)))
+	}
+}
+
+func missingDirs(dir string) int {
+	n := 0
+	for {
+		if _, err := os.Stat(dir); err == nil {
+			return n
+		}
+		n++
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return n
+		}
+		dir = parent
+	}
 }

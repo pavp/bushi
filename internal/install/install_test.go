@@ -140,14 +140,16 @@ func TestMalformedSettingsFailsBeforeAnyWrite(t *testing.T) {
 	if err := Install(opts); !errors.Is(err, jsonedit.ErrMalformed) {
 		t.Fatalf("err = %v, want ErrMalformed", err)
 	}
-	if _, err := os.Stat(filepath.Join(opts.Root.Dir, "output-styles")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("files written although settings.json is malformed")
+	for _, d := range []string{"output-styles", "bushi"} {
+		if _, err := os.Stat(filepath.Join(opts.Root.Dir, d)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s/ left behind although settings.json is malformed", d)
+		}
 	}
 }
 
 func TestConcurrentInstallIsRefused(t *testing.T) {
 	opts := setup(t)
-	release, err := lock(opts.Root.Dir)
+	release, _, err := lock(opts.Root.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
