@@ -1,0 +1,83 @@
+package atomicfile
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// Write replaces path with data and reports whether the bytes on disk changed.
+// A symlink is written through to its target; an existing file keeps its mode,
+// otherwise mode applies.
+func Write(path string, data []byte, mode os.FileMode) (bool, error) {
+	target, err := resolveTarget(path)
+	if err != nil {
+		return false, err
+	}
+	if info, err := os.Stat(target); err == nil {
+		current, err := os.ReadFile(target)
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(current, data) {
+			return false, nil
+		}
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+
+	dir := filepath.Dir(target)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".bushi-*")
+	if err != nil {
+		return false, err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	if err := writeAndSync(tmp, data, mode); err != nil {
+		return false, err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return false, err
+	}
+	return true, syncDir(dir)
+}
+
+func resolveTarget(path string) (string, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return real, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return path, nil
+	}
+	return "", err
+}
+
+func writeAndSync(f *os.File, data []byte, mode os.FileMode) error {
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
