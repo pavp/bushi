@@ -11,7 +11,7 @@ One entry per base-project feature: keep, simplify, or drop, and why. Source ana
 
 ## Working instructions (orchestrator + workflow routing)
 
-Status: decided, pending the persona feature for the delivery channel. Analyses (local): `docs/analysis/working-instructions-rules.md`, `task-document-design.md`, `slicing-decision-review.md`, `skills-source-review.md`, `working-instructions-joint-review.md`.
+Status: decided. Analyses (local): `docs/analysis/working-instructions-rules.md`, `task-document-design.md`, `slicing-decision-review.md`, `skills-source-review.md`, `working-instructions-joint-review.md`.
 
 ### Scope and process
 
@@ -20,7 +20,8 @@ Status: decided, pending the persona feature for the delivery channel. Analyses 
 
 ### Delivery to the main session and to subagents
 
-- Proposed channel (pending the persona feature): one output style rendered by Bushi that composes persona and working instructions, with `keep-coding-instructions: true`. `~/.claude/CLAUDE.md` reaches subagents; SessionStart `additionalContext` is capped at 10,000 characters. Conditions: a SessionStart check warns when the effective output style is not Bushi's (a project `outputStyle`, `/config` or another plugin's forced style can displace it); `keep-coding-instructions` has no effect on the shorter system prompt, so Bushi sets `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=0` or documents the limitation; style changes apply from the next session.
+- Channel: one output style rendered by Bushi that composes persona and working instructions, with `keep-coding-instructions: true`. `~/.claude/CLAUDE.md` reaches subagents; SessionStart `additionalContext` is capped at 10,000 characters. A SessionStart check warns when the effective output style is not Bushi's (a project `outputStyle`, `/config` or another plugin's forced style can displace it). Style changes apply from the next session.
+- Full system prompt: newer models use Claude Code's shorter system prompt by default, where `keep-coding-instructions` has no effect. The installer sets `env.CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT = "0"` in the user `settings.json` of the config directory, overwriting any previous value; the previous value is recorded in the install manifest, reported at install, and restored at uninstall only if the variable still holds Bushi's value. Project and local settings are never touched (they take precedence): the SessionStart hook warns when the effective value is not an off value. Settings `env` replaces the shell value; a Desktop app or self-hosted runner launch environment wins over settings `env` (documented limitation). Token cost and behavior impact of the full prompt are measured in phase 2. If the working instructions turn out not to depend on the built-in coding section, drop both the field and the variable.
 - Subagents do not receive the working instructions. Bushi ships its own agent definitions with the static role contract:
   - writer: refuses edits outside its edit surfaces, test discipline, scratch outside the worktree, no git or repo-wide tools, preserves unrelated changes, reports each verification command with its observed result, returns questions to the parent, never edits the task document, English artifacts, no Agent tool;
   - explorer: read-only, handoff of about 2K tokens with path:line evidence, verified vs assumed;
@@ -58,3 +59,17 @@ Status: decided, pending the persona feature for the delivery channel. Analyses 
 ### Mechanisms and prompt fallbacks
 
 - Until a mechanism ships, the prompt keeps the full rule it replaces; the reduced rule ships together with the mechanism. Build order of the mechanisms (task validator and SessionStart announcer, size hook, `bushi risk`, context hook, permission blocks for push/PR/destructive git/ssh/scp/rsync) is deferred to phases 2-3.
+
+## Persona
+
+Status: decided.
+
+- One fixed neutral persona, no selector. It covers reply tone and register (warm, professional, no regional slang), reply language and teaching behavior. It ships as a section of the single Bushi output style. A regional voice can be added later as a small config option that swaps only that section; not built now.
+- Reply language: the language of the user's latest own message; harness messages (task notifications, tool results, subagent reports, hook output, pasted content) never switch it, and subagent findings are translated before they reach the user.
+- Not ported from the base persona: emphasis in capitals, and pushing back when the user asks for code without context (it conflicts with continuing authorized work without asking).
+- No persona block in `~/.claude/CLAUDE.md`. The base block only points to the output style and repeats its rules; Explore, Plan and web-fetch skip CLAUDE.md, and conversational rules (short replies, one question then wait) are wrong for subagents, whose reader is the parent. A displaced output style is handled by the planned SessionStart warning, not by a fallback.
+
+### Composition with the working instructions
+
+- Each rule is stated once in the output style. The artifact-language rule (generated artifacts in English unless the user or the project convention says otherwise) lives in the working instructions, not in the persona section, so swapping the persona cannot drop it. The one-question-at-a-time rule is also stated once.
+- Non-Bushi writer subagents get the artifact-language rule through one line the parent adds to the delegation prompt; Bushi agents carry it in their role contract.
