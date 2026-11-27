@@ -233,6 +233,23 @@ func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
 	}
 }
 
+func TestTaskDocumentKeepsThePlanWhetherOrNotTheSkillLoads(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskdoc := section(t, style, "### Task document")
+	if !strings.Contains(taskdoc, "then call the Skill tool with `bushi-slice-plan`") || strings.Contains(taskdoc, "`slices` empty when unknown") {
+		t.Error("task document section must route the forecast through bushi-slice-plan and fill slices with the plan")
+	}
+	slicing := section(t, style, "### Delivery and slicing")
+	for _, want := range []string{"Whether or not a skill loaded", "`budget`, `budget-source`, `forecast` and `slices`", "budget: exception"} {
+		if !strings.Contains(slicing, want) {
+			t.Errorf("slicing section lacks %q", want)
+		}
+	}
+}
+
 func TestMultiUnitTaskOverBudgetIsLarge(t *testing.T) {
 	style, err := OutputStyle(DefaultThresholds)
 	if err != nil {
