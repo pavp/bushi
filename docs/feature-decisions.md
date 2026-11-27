@@ -26,7 +26,7 @@ Status: decided. Analyses (local): `docs/analysis/working-instructions-rules.md`
   - writer: refuses edits outside its edit surfaces, test discipline, scratch outside the worktree, no git or repo-wide tools, preserves unrelated changes, reports each verification command with its observed result, returns questions to the parent, never edits the task document, English artifacts, no Agent tool;
   - explorer: read-only, handoff of about 2K tokens with path:line evidence, verified vs assumed;
   - verifier: read-only, one verdict per spec item.
-- The delegation prompt carries only per-launch data: task document path with task and spec IDs, edit surfaces, verification commands and runner, known failures, helpers and invariants to reuse, baseline commit. The parent instructions name the Bushi agent types.
+- The delegation prompt carries only per-launch data: task document path with task and spec IDs, edit surfaces, verification commands and runner, known failures, helpers and invariants to reuse, baseline commit, skills to load (see Skill loading). The parent instructions name the Bushi agent types.
 
 ### Autonomy and risk
 
@@ -81,7 +81,18 @@ Status: decided.
 - Bushi ships only the skills its own workflow invokes: `bushi-slice-plan`, `bushi-slice-diff`, `bushi-work-unit-commits` (see Delivery and slicing). Generic skills (testing, skill authoring, docs, comments, review) are not shipped; the user installs them if wanted.
 - Dropped base skills: the review-lifecycle defect workflow, the base benchmark, the single-runtime delegation skill, and the base project's own contribution skills (PR, issue creation, issue triage). The base `work-unit-commits` and `chained-pr` are replaced by the Bushi copies.
 - `bushi-work-unit-commits` keeps two base rules: Conventional Commit messages, and branch first when on the default branch.
-- Deferred: the dual-review skill goes with the subagents feature; the registry skill goes with the skill registry feature.
+- Deferred: the dual-review skill goes with the subagents feature. The base registry skill is dropped (see Skill loading).
 - No shared reference files are shipped. The static part of the base verification method (own probes, one verdict per spec item, evidence by change kind) goes into the verifier agent definition; the other shared references are review-lifecycle or orchestrator contracts already covered by other decisions.
 - Bushi is unaware of other skill libraries: no precedence rule and no mention of them in its instructions. The `bushi-*` copies reference only each other; a Go test fails on a reference to a skill name without the `bushi-` prefix. The user changes Bushi's behavior through `CLAUDE.md`, which Claude Code delivers as instructions that override defaults; a conflicting skill trigger there is the user's choice.
 - Installed under `<config dir>/skills/`. Ownership is the install manifest, not a name glob: retired or renamed Bushi skills are removed from the manifest. The installer never touches `~/.agents/skills` or skills it does not own; when installing into a directory with same-purpose skills it only warns. Testing uses an isolated `CLAUDE_CONFIG_DIR` (ADR 0003), where the user's `~/.claude` skills and `CLAUDE.md` are not loaded.
+
+## Skill loading (base skill registry)
+
+Status: decided. The base per-prompt registry hook, the project `.atl/` index, its skill and its orchestrator sections are dropped for Claude Code; the approach is kept as a core contract.
+
+- The parent lists the skills a delegated task needs under `## Skills to load`; the subagent loads them before task work. The section name is core and pinned by a test; the "load before work" sentence lives in the writer role contract.
+- Entries are runtime skill references copied verbatim from what the runtime lists, never shortened (plugin skills are namespaced). Each adapter declares its reference form: `native` (Claude Code and OpenCode: the native skill tool identifier) or `indexed-path` (exact `SKILL.md` paths from an adapter-owned index). The index is built with the first adapter that declares `indexed-path`.
+- Selection: only skills matching the delegated task's own files and actions, never a fixed set; no numeric cap; the section is omitted when none match.
+- The writer keeps the Skill tool and `CLAUDE.md` (no `omitClaudeMd`) and reports `Skills: loaded [...]; unavailable [...]`; an unavailable skill is reported, never searched for on disk. Explorer and verifier have no Skill tool, and their contracts say skill loading does not apply. No `skills:` preload.
+- Lost versus the base: skills only in directories Claude Code does not load (for example `~/.copilot/skills`, or `~/.agents/skills` entries not linked into the config directory).
+- Phase 2: with a fixture skill in the isolated config directory, test whether a Claude writer subagent sees the skill listing and can load a named skill. Unverified: native subagent skill loading on other runtimes, and loading of `context: fork` or `disable-model-invocation` skills inside a writer.
