@@ -1,0 +1,9 @@
+# Skill provenance
+
+Upstream sources of Bushi's skills. Generic improvements go upstream first, then are pulled here by hand; Bushi-only behavior stays in bounded sections.
+
+| Skill | Upstream repository | Upstream path | Version | Commit |
+|---|---|---|---|---|
+| bushi-slice-plan | https://github.com/pavp/skillkit | skills/workflow/slice-plan | 1.8.1 (frontmatter) | fa2b26bfbdcc14bbf91c312418e22e4a861a1f67 |
+| bushi-slice-diff | https://github.com/pavp/skillkit | skills/workflow/slice-diff | 1.8.1 (frontmatter) | fa2b26bfbdcc14bbf91c312418e22e4a861a1f67 |
+| bushi-work-unit-commits | gentleman-programming work-unit-commits skill (Apache-2.0) | work-unit-commits/SKILL.md | 1.0 (frontmatter) | rewritten for Bushi; no upstream commit pinned |
