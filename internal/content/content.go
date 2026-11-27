@@ -48,6 +48,25 @@ var Sections = sectionNames{
 	KnownFailures: "Known failures",
 }
 
+type TaskField struct {
+	Key, Value string
+}
+
+// TaskFrontmatter is the one grammar of a task document's frontmatter; the instructions render it and later validators must parse it.
+var TaskFrontmatter = []TaskField{
+	{"task", "<name, as in the file name>"},
+	{"branch", "<feature branch>"},
+	{"base", "<branch the feature branch starts from>"},
+	{"base-commit", "<sha of base when the branch was created>"},
+	{"test", "<command that runs the test suite>"},
+	{"created", "<YYYY-MM-DD>"},
+	{"budget", "<changed lines per slice, or exception>"},
+	{"budget-source", "<default or user>"},
+	{"forecast", "<low-high changed lines>"},
+	{"delivery", "<stacked or chain; empty until the user wants to deliver>"},
+	{"slices", "<list of number, name, tasks, start sha; empty until slicing>"},
+}
+
 const StyleDescription = "Bushi working instructions"
 
 // OutputStyle returns the body of the single Bushi output style, without runtime frontmatter.
@@ -56,8 +75,9 @@ func OutputStyle() (string, error) {
 }
 
 type templateData struct {
-	Thresholds Thresholds
-	Sections   sectionNames
+	Thresholds      Thresholds
+	Sections        sectionNames
+	TaskFrontmatter []TaskField
 }
 
 func renderFS(fsys fs.FS, name string) (string, error) {
@@ -66,7 +86,7 @@ func renderFS(fsys fs.FS, name string) (string, error) {
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, templateData{DefaultThresholds, Sections}); err != nil {
+	if err := t.ExecuteTemplate(&b, name, templateData{DefaultThresholds, Sections, TaskFrontmatter}); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil

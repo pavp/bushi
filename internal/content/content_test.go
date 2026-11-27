@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"unicode"
 )
 
 const maxStyleTokens = 7000
@@ -44,7 +45,7 @@ func assertEachRuleOnce(t *testing.T, name, text string) {
 	seen := map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || strings.HasPrefix(line, "#") || !strings.ContainsFunc(line, unicode.IsLetter) {
 			continue
 		}
 		if seen[line] {
@@ -131,6 +132,33 @@ func TestOutputStyleListsEveryHighRiskItem(t *testing.T) {
 	for _, item := range []string{"1. data or irreversible effects", "2. security", "3. contracts others consume", "4. concurrency", "5. delivery or environment", "6. no test would catch"} {
 		if !strings.Contains(got, item) {
 			t.Errorf("risk list lacks %q", item)
+		}
+	}
+}
+
+func TestTaskFrontmatterGrammarIsPinned(t *testing.T) {
+	var got []string
+	for _, f := range TaskFrontmatter {
+		got = append(got, f.Key)
+	}
+	want := []string{"task", "branch", "base", "base-commit", "test", "created", "budget", "budget-source", "forecast", "delivery", "slices"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("task frontmatter keys = %v, want %v", got, want)
+	}
+}
+
+func TestOutputStyleTeachesTheTaskDocument(t *testing.T) {
+	got, err := OutputStyle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wants := []string{".bushi/tasks/<name>.md", "git rev-parse --git-path info/exclude", "## Specs", "## Scope", "## Tasks", "## Notes", "## Log", "Never push"}
+	for _, f := range TaskFrontmatter {
+		wants = append(wants, f.Key+": ")
+	}
+	for _, want := range wants {
+		if !strings.Contains(got, want) {
+			t.Errorf("output style lacks %q", want)
 		}
 	}
 }
