@@ -152,6 +152,9 @@ func applyJSON(changes []jsonChange) error {
 	return nil
 }
 
+// beforeCompare lets tests act as a concurrent writer between the edit and the re-read.
+var beforeCompare = func(string) {}
+
 func applyFile(path string, changes []jsonChange) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		original, err := readOptional(path)
@@ -168,6 +171,7 @@ func applyFile(path string, changes []jsonChange) error {
 				return err
 			}
 		}
+		beforeCompare(path)
 		current, err := readOptional(path)
 		if err != nil {
 			return err
@@ -178,7 +182,8 @@ func applyFile(path string, changes []jsonChange) error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		_, err = atomicfile.Write(path, doc, 0o644)
+		// Shared JSON can hold credentials (.claude.json does), so a file Bushi creates is private.
+		_, err = atomicfile.Write(path, doc, 0o600)
 		return err
 	}
 	return errors.New("file kept changing during the edit; run again")

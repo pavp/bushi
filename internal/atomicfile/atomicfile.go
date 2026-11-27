@@ -12,7 +12,7 @@ import (
 // A symlink is written through to its target; an existing file keeps its mode,
 // otherwise mode applies.
 func Write(path string, data []byte, mode os.FileMode) (bool, error) {
-	target, err := resolveTarget(path)
+	target, err := Target(path)
 	if err != nil {
 		return false, err
 	}
@@ -46,15 +46,37 @@ func Write(path string, data []byte, mode os.FileMode) (bool, error) {
 	return true, syncDir(dir)
 }
 
-func resolveTarget(path string) (string, error) {
+// Target is the file a write to path lands in: symlinks, dangling ones included, are followed.
+func Target(path string) (string, error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err == nil {
 		return real, nil
 	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return path, nil
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
 	}
-	return "", err
+	// A dangling symlink points at the file the user wants; renaming over the link would replace it.
+	for hops := 0; hops < 40; hops++ {
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			return path, nil
+		}
+		link, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(path), link)
+		}
+		path = link
+	}
+	return "", errors.New(path + ": too many levels of symbolic links")
 }
 
 func writeAndSync(f *os.File, data []byte, mode os.FileMode) error {

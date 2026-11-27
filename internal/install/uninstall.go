@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
@@ -172,6 +173,10 @@ func isBushiHookCommand(s string) bool {
 }
 
 func removeIfEmpty(path string) error {
+	path, err := atomicfile.Target(path)
+	if err != nil {
+		return err
+	}
 	data, err := readOptional(path)
 	if err != nil || data == nil || !emptyContainer(data) {
 		return err
