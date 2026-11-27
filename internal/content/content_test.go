@@ -239,8 +239,9 @@ func TestTaskDocumentKeepsThePlanWhetherOrNotTheSkillLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskdoc := section(t, style, "### Task document")
-	if !strings.Contains(taskdoc, "then call the Skill tool with `bushi-slice-plan`") || strings.Contains(taskdoc, "`slices` empty when unknown") {
-		t.Error("task document section must route the forecast through bushi-slice-plan and fill slices with the plan")
+	skill, doc, exclude := strings.Index(taskdoc, "call the Skill tool with `bushi-slice-plan`"), strings.Index(taskdoc, "write `.bushi/tasks/<name>.md`"), strings.Index(taskdoc, "git check-ignore -q .bushi/")
+	if skill < 0 || doc < skill || exclude < doc || !strings.Contains(taskdoc, "never stopping for it") || strings.Contains(taskdoc, "`slices` empty when unknown") {
+		t.Error("task document section must call bushi-slice-plan, then write the document, then keep it out of git without ever stopping for that step")
 	}
 	slicing := section(t, style, "### Delivery and slicing")
 	for _, want := range []string{"Whether or not a skill loaded", "`budget`, `budget-source`, `forecast` and `slices`", "budget: exception"} {
