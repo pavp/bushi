@@ -116,7 +116,7 @@ Status: decided.
 
 Status: decided.
 
-- All base hooks are dropped (review stop hook, telemetry, registry refresh), together with the base uninstaller's exact-command list for them. Bushi never removes base hooks: an existing base install is detected and warned about (see Install pipeline).
+- All base hooks are dropped (review stop hook, telemetry, registry refresh), together with the base uninstaller's exact-command list for them. Bushi never removes hooks it does not own; foreign hooks are reported by the generic existing-configuration check (see Install pipeline).
 - Entries go in the user `settings.json` of the config directory, each running `<absolute path>/bushi hook <event>`:
   - `SessionStart`, no matcher (a source list would miss `fork`), branching on `source`: announces the active task document and runs the validator; warns when the effective output style is not Bushi's, when `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT` is not off, and when a project agent shadows a Bushi agent.
   - `PostToolUse` `Write|Edit`, path filter in Go: task document validator.
@@ -180,14 +180,13 @@ Status: decided.
 - Measured usage before deciding: across the local transcripts (Aug-Nov 2026, 944 main sessions) context7 was called in under 1% of transcripts (exact counts differ between scans; Engram had about 3,800 calls). The base prompts never mention it; MCP tools are deferred behind tool search, and the server's own trigger ("when the user asks about a library") rarely matches coding tasks.
 - Installed by default with no prompt, as a user-scope remote HTTP entry (`{"type":"http","url":"https://mcp.context7.com/mcp"}`, no key). No npx and no Node dependency (the base pinned npx 2.2.5; the remote server works anonymously). Privacy is the same as npx: both send queries to the Context7 API.
 - Existing entries:
-  - user-scope entry in the known base shape (`npx ... @upstash/context7-mcp@<version>` with no key, headers or env): replaced by the remote entry; the previous value is recorded in the manifest and restored at uninstall;
-  - entry with an API key, headers, env or an unknown shape: not touched; `bushi doctor` reports it as customized;
+  - any existing user-scope `context7` entry, whatever its shape: foreign, not touched; `bushi doctor` reports it (no migration from another product's entry shape);
   - project or local scope entry: not touched (it takes precedence anyway);
   - Context7 plugin: not touched.
-- Bushi's entry is hashed in the manifest; uninstall removes it only when unmodified, otherwise reports it. The legacy `~/.claude/mcp/context7.json` is reported, never deleted.
+- Bushi's entry is hashed in the manifest; uninstall removes it only when unmodified, otherwise reports it.
 - An API key is the user's choice and is documented; Bushi never stores one. Opt-out flag: `--no-context7`.
 - Guidance line in the output style and the `bushi-writer` body (explorer and verifier have no MCP tools): "Before writing code against a library API you have not already seen used in this repo, or when a library error or version change is the problem, look up its docs with context7 (resolve the id once, then one specific query); skip it when the repo already shows the usage. Queries name public libraries only: no proprietary code, internal identifiers, or secrets."
-- `bushi doctor` reports ownership, customized or duplicate entries, project shadowing, the legacy file and reachability (warn only). Failures are warnings.
+- `bushi doctor` reports ownership, foreign or duplicate entries, project shadowing and reachability (warn only). Failures are warnings.
 - Core vs adapter: core owns the docs-lookup capability, the rule text, the endpoint and ownership; the adapter owns the entry shape, config path, scope detection and tool names.
 - Risks: anonymous limits are per IP (shared behind a corporate NAT); the remote server version floats, so tool names could change; the server's instructions are third-party text; a corporate proxy may block the host.
 - Phase 2: call rate with the guidance line, anonymous 429 rate, and a live test of `.claude.json` under `CLAUDE_CONFIG_DIR` (documented as relocated).
@@ -202,7 +201,7 @@ Status: decided.
 - Plan before apply. Every Bushi-owned artifact (whole files, JSON entries, env var) is classified against manifest and disk:
   - create; update (disk matches manifest); unchanged;
   - user-modified (disk differs from manifest): skipped and reported;
-  - foreign (exists, not in manifest): skipped and reported, except the overwrites decided per feature (env var, base-shape context7 entry) and `outputStyle`, which follows the env var rule: overwritten, previous value recorded and reported;
+  - foreign (exists, not in manifest): skipped and reported, except the overwrites decided per feature (env var) and `outputStyle`, which follows the env var rule: overwritten, previous value recorded and reported;
   - retired (in manifest, no longer desired): removed when unmodified, else reported;
   - missing (in manifest, deleted on disk): recreated; this is also how a user resets a modified artifact.
   - A foreign entry identical to Bushi's (for example a permission rule the user already had) is never claimed.
@@ -217,7 +216,7 @@ Status: decided.
 - `.claude.json` is resolved under `CLAUDE_CONFIG_DIR` when set (documented in `claude-directory.md`; the base hardcodes `~/.claude.json`).
 - No rollback: atomic per-file writes plus the intent record make a failed run a valid partial state that the next run converges; hooks fail open. Whole-file restore of `settings.json` or `.claude.json` would erase what Claude Code wrote meanwhile (trust, `/config`, MCP entries).
 - Verify after apply: owned files by hash; shared JSON per entry (present with the planned value). A mismatch in shared JSON means a concurrent writer: reported, non-zero exit, nothing reverted.
-- Existing base install (`~/.gentle-ai/state.json`, `gentle-ai:` markers in `CLAUDE.md`, its hooks, agents and output style): detected and warned prominently, never migrated or removed. The warning recommends uninstalling the base or using an isolated config directory (ADR 0003).
+- Existing configuration, product-agnostic (no detection of any specific harness, the base included): when the config directory already has instructions in `CLAUDE.md` (size reported in approximate tokens) or hooks Bushi does not own, install warns prominently, never migrates or removes them, and recommends an isolated config directory (ADR 0003).
 - `doctor` and `uninstall` reuse the same plan and classification (decided in their parts).
 - Port from base: atomic writer, symlink and parent-directory checks, the `.claude.json` merge with its retry, 0600 handling and `isManaged` predicate. Drop: planner, pipeline runner (a fixed list is a loop), `state.json`, the unused manifest design, multi-OS package-manager resolution beyond what the Engram install needs.
 - Phase 2: live-test `.claude.json` under `CLAUDE_CONFIG_DIR`; check that Claude Code tolerates Bushi's directory inside the config dir; check the manifest design against the base uninstall before freezing it.
@@ -237,18 +236,18 @@ Status: decided.
 - `bushi uninstall` is full only, per config directory. No per-component uninstall: opting out of a component is a config change plus a re-run of install (the classifier removes retired artifacts). Flags: `--dry-run` (real plan; takes the lock and writes nothing, including the global Engram record) and `--yes`. The interactive confirmation shows the plan; without a TTY, `--yes` is required.
 - Driven only by the manifest and the install classifier. "Unmodified" and "still Bushi's" compare against the hash or value recorded in the manifest, never against the running binary's content or path (a newer or moved binary must not see everything as modified). Intent-record entries whose disk hash equals the planned hash count as owned.
   - Owned and unmodified: removed. Modified: kept and reported. Missing: nothing.
-  - Overwritten values (`CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`, `outputStyle`, base-shape context7 entry): the previous value is restored only if the current value is still Bushi's, else left and reported; a previous "absent" deletes the key. A restored `outputStyle` naming a style that no longer exists is restored anyway and reported.
+  - Overwritten values (`CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`, `outputStyle`): the previous value is restored only if the current value is still Bushi's, else left and reported; a previous "absent" deletes the key. A restored `outputStyle` naming a style that no longer exists is restored anyway and reported.
   - Seeded `deny` rules: removed per entry while still present; rules the user added are kept; `deny` is pruned only if empty and created by Bushi.
   - Never deletes a whole object (`permissions`, `hooks`, `mcpServers`): only Bushi entries, pruning containers Bushi created and left empty.
 - Same JSON safety as install: surgical delete, pre-write diff check, fail closed on malformed JSON, symlink write-through, re-read retry, whole-run lock.
 - Order: references before referents. Shared JSON first (`.claude.json`, then `settings.json`, so a running session stops referencing hooks and the output style first), then owned files (skills, agents, output style), then Engram, then the manifest and Bushi's directory, tolerating a hook recreating its state file meanwhile. The report says to restart running Claude sessions (agents are not reloaded live). No session detection.
 - Engram (changes the Engram decision):
-  - The `engram` binary is not uninstalled by default: a base install, other agents or the user's CLI may use it, and Bushi cannot detect them. The report prints the removal command for its install method.
+  - The `engram` binary is not uninstalled by default: other harnesses, other agents or the user's CLI may use it, and Bushi cannot detect them. The report prints the removal command for its install method.
   - Opt-in `--remove-engram`: one-shot, never implied by `--yes`, never persisted; shown as a plan line (also in `--dry-run`). A future TUI may offer it as a checkbox mapped to the same flag.
     - Allowed only when the global record says Bushi installed the binary and this is the last Bushi install, evaluated after pruning stale installs. Otherwise skipped with the reason and the manual command; the exit code is unaffected.
     - Last Engram sub-step: after plugin uninstall and protocol-mode restore (both need the binary). Skipped if either failed or an Engram plugin remains in this config directory.
     - By recorded method: `brew uninstall` when `engram` on PATH still resolves to the brew formula (tap left in place, never `--zap`); for a download, delete only the symlink-resolved file, refusing on hash mismatch. Detached stdin and a timeout.
-    - The plan shows, before confirmation: a detected base install (`~/.gentle-ai/state.json`), a direct `mcpServers.engram` entry, and the fixed line "other tools using engram will break; Bushi cannot detect them all".
+    - The plan shows, before confirmation: a direct `mcpServers.engram` entry, and the fixed line "other tools using engram will break; Bushi cannot detect them all".
     - `~/.engram` is never deleted; the report prints its path and notes that a running `engram serve` is left alive. A failure is a warning with the manual command.
     - Applies under the same rules on the missing-manifest path, which is driven by the global record.
   - Plugin ownership is per config directory (plugins live under it) and is recorded in that directory's manifest; it is uninstalled with `--keep-data` (plain uninstall deletes the plugin data). Needs the `claude` CLI; a failure is a warning. Pending the phase-2 check that `engram setup` honors `CLAUDE_CONFIG_DIR`.
@@ -259,7 +258,7 @@ Status: decided.
 - Partial failure: each step is atomic; a failed non-Engram step keeps its manifest entries so a re-run finishes the job. Non-zero exit with the list.
 - After success: the manifest, the Bushi config (opt-outs, thresholds) and hook runtime state under the config directory are deleted. The report says that opt-outs such as `--no-context7` are lost, and lists kept modified artifacts as now the user's, to delete before reinstalling (otherwise install skips them as foreign).
 - Not removed: the `bushi` binary (the report lists remaining installs from the global record and suggests removing the binary only when none remain; if the binary was already deleted, reinstall it and run uninstall, or follow the manual list); project state (`.bushi/tasks`, `$(git rev-parse --git-dir)/bushi/`, `.git/info/exclude` lines), mentioned as a note.
-- Dropped from the base: `legacyassets` (Bushi has no legacy), backup snapshots, per-component and per-agent flags. A base install is never touched.
+- Dropped from the base: `legacyassets` (Bushi has no legacy), backup snapshots, per-component and per-agent flags. Configuration Bushi does not own is never touched.
 
 ## Upgrade
 
@@ -291,8 +290,23 @@ Status: decided.
 
 Status: decided.
 
-- `bushi doctor` = the install plan in read-only mode (missing, modified, foreign, retired, pending intent, skew) plus a registry of checks, each landing with its feature: Engram, context7, hooks, permissions, effective `outputStyle` and `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`, project agent shadowing, base install, `claude` on PATH, bushi duplicates on PATH. Added checks: recent entries in the Bushi hook log, manifest schema newer than the binary, a hook command path that differs from the running binary while both exist, stale installs in the global record, a leftover `.new` or stale lock, upgrade method and writability.
+- `bushi doctor` = the install plan in read-only mode (missing, modified, foreign, retired, pending intent, skew) plus a registry of checks, each landing with its feature: Engram, context7, hooks, permissions, effective `outputStyle` and `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`, project agent shadowing, existing configuration (`CLAUDE.md` instructions, foreign hooks), `claude` on PATH, bushi duplicates on PATH. Added checks: recent entries in the Bushi hook log, manifest schema newer than the binary, a hook command path that differs from the running binary while both exist, stale installs in the global record, a leftover `.new` or stale lock, upgrade method and writability.
 - Scope: the current config directory by default, `--all` for every recorded install. Truly read-only: no intent record, no global-record pruning, non-blocking on the lock. `dontAsk` is read from settings only, not from live sessions.
 - Output: one line per check (ok, warn, fail) with a remedy; `--json` with a schema version and stable check ids. Fail means Bushi cannot work as installed (missing owned artifact, hooks disabled, dead hook path, unreadable or newer manifest); everything else is a warning. Exit 0 without fails, 1 with any fail, 2 on internal error.
 - No fix mode: owned artifacts are fixed by `bushi install`; the rest prints manual steps.
 - Network: context7 reachability is warn-only with a short timeout, any HTTP response counts as reachable; `--offline` skips it. Engram health uses `engram version` and protocol mode, not an MCP handshake.
+
+## Adapters
+
+Status: decided (ADR 0006).
+
+- The adapter describes, core writes. Core owns the runtime-neutral desired state (working instructions and persona text, agent specs, skills, guard list, hook checks, memory and docs capabilities, config) and all machinery (plan, classify, apply, verify, manifest, intent record, surgical JSON writer, locks, upgrade, uninstall, doctor). Every applied artifact is stored in full in the manifest (location, operation, policy outcome, previous value); uninstall never calls the adapter's render.
+- Artifact: two kinds, whole file and JSON entry in a named file (the env var is `env.X` in `settings.json`). Each has a stable ID independent of content; array members (permission rules, hook entries) are addressed by identity (rule value, hook command); an `OnForeign` policy (skip, overwrite-recording-previous, overwrite-if-predicate evaluated at plan time with only its outcome stored); seed-once with a precondition, tracked per element; a container-created flag for pruning. Never claiming an identical foreign entry is the core default.
+- `Render` is pure and ordered: inputs are desired state, config root, the stable bushi invocation path and config; no disk reads. Its order is the install order; uninstall applies the reverse. The skew digest is computed from core desired state plus an adapter render version, not from rendered output (hook commands carry a machine path).
+- Adapter surface (Claude only): identity and runtime id; `ConfigRoot` (resolves `CLAUDE_CONFIG_DIR`, `.claude.json` under it); `claude` on PATH (no version); `Render`; typed Engram pieces (slug `claude-code`, plugin-installed probe, plugin uninstall argv, duplicate-registration check) while core owns the Engram sequence and both records; one `RuntimeChecks` returning neutral findings tagged by consumer (doctor, SessionStart, install); the skill reference form value.
+- Hook codec is a separate small interface (`bushi hook` must not load plan code): decode event stdin, encode the neutral result, parse transcript usage. The neutral result has an audience per message (user-facing `systemMessage`, model-facing `additionalContext`).
+- Instruction text: core hands named sections (persona, working instructions, role contracts) through the thresholds template with strict missing-key failure; the adapter picks the channel (Claude: output style and agent bodies). No placeholder vocabulary until a sentence names a runtime tool. A test checks each rule reaches the parent channel exactly once.
+- The runtime id (`claude-code`) is stored in the manifest and the global record now; the Engram protocol mode is keyed by slug.
+- Not ported: the other 18 adapters, registry and factory, capability manifest, `Supports*` booleans, the RDD contract claim, `InstallCommand` (Bushi never installs Claude Code). Capability gaps are modeled when a second adapter needs them.
+- Product-agnostic: no adapter or core code detects or special-cases any other harness (the base included); existing configuration is handled by the generic classifier and the existing-configuration check.
+- Tests: classifier tables of literal artifacts against fixture JSON and manifests (no fake adapter); Claude golden renders; hook codec round-trips; end-to-end runs in an isolated `CLAUDE_CONFIG_DIR`; render determinism; install then uninstall restores fixture `settings.json` and `.claude.json` byte for byte. The adapter contract suite is written with the second adapter.

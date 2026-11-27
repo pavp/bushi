@@ -1,6 +1,6 @@
 # 0004. Repository layout and adapter model
 
-- Status: Accepted
+- Status: Accepted; adapter model superseded by 0006
 - Date: 2026-11-27
 
 ## Context
