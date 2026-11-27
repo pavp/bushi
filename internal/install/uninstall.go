@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
@@ -23,20 +22,20 @@ var (
 
 // Uninstall removes only what the manifest proves Bushi wrote and still holds Bushi's content.
 func Uninstall(opts Options) error {
-	if _, err := os.Stat(manifest.Path(opts.Root.Dir)); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(manifest.Path(opts.Adapter.ConfigDir())); errors.Is(err, fs.ErrNotExist) {
 		return reportUnrecorded(opts)
 	}
-	if _, err := manifest.Load(opts.Root.Dir); errors.Is(err, manifest.ErrCorrupt) {
+	if _, err := manifest.Load(opts.Adapter.ConfigDir()); errors.Is(err, manifest.ErrCorrupt) {
 		return reportUnrecorded(opts)
 	}
 	if !opts.DryRun {
-		release, _, err := lock(opts.Root.Dir)
+		release, _, err := lock(opts.Adapter.ConfigDir())
 		if err != nil {
 			return err
 		}
 		defer release()
 	}
-	m, err := manifest.Load(opts.Root.Dir)
+	m, err := manifest.Load(opts.Adapter.ConfigDir())
 	if err != nil {
 		return err
 	}
@@ -104,7 +103,7 @@ func Uninstall(opts Options) error {
 			dir = filepath.Dir(dir)
 		}
 	}
-	if err := os.RemoveAll(filepath.Dir(manifest.Path(opts.Root.Dir))); err != nil {
+	if err := os.RemoveAll(filepath.Dir(manifest.Path(opts.Adapter.ConfigDir()))); err != nil {
 		return err
 	}
 	fmt.Fprintln(opts.Out, "Restart running Claude Code sessions so they drop Bushi's settings and output style.")
@@ -113,7 +112,11 @@ func Uninstall(opts Options) error {
 
 // reportUnrecorded lists what looks like Bushi's without a manifest to prove ownership, and deletes nothing.
 func reportUnrecorded(opts Options) error {
-	desired, err := claude.Render(opts.Root, opts.BushiPath, content.DefaultThresholds)
+	state, err := content.Desired(content.DefaultThresholds)
+	if err != nil {
+		return err
+	}
+	desired, err := opts.Adapter.Render(state, opts.BushiPath)
 	if err != nil {
 		return err
 	}
@@ -128,10 +131,10 @@ func reportUnrecorded(opts Options) error {
 		}
 	}
 	if len(found) == 0 {
-		fmt.Fprintf(opts.Out, "no Bushi install found in %s\n", opts.Root.Dir)
+		fmt.Fprintf(opts.Out, "no Bushi install found in %s\n", opts.Adapter.ConfigDir())
 		return nil
 	}
-	fmt.Fprintf(opts.Out, "No readable Bushi manifest in %s, so Bushi cannot prove it owns these. Remove them by hand:\n", opts.Root.Dir)
+	fmt.Fprintf(opts.Out, "No readable Bushi manifest in %s, so Bushi cannot prove it owns these. Remove them by hand:\n", opts.Adapter.ConfigDir())
 	for _, d := range found {
 		fmt.Fprintf(opts.Out, "  %-28s %s\n", d.ID, d.File)
 	}

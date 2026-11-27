@@ -24,7 +24,7 @@ func TestUninstallDeletesSettingsItCreated(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			opts := setup(t)
-			settings := filepath.Join(opts.Root.Dir, "settings.json")
+			settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 			os.Remove(settings)
 			if err := Install(opts); err != nil {
 				t.Fatal(err)
@@ -62,7 +62,7 @@ func TestUninstallWithoutManifestReportsLeftoversAndDeletesNothing(t *testing.T)
 			if err := Install(opts); err != nil {
 				t.Fatal(err)
 			}
-			dir := opts.Root.Dir
+			dir := opts.Adapter.ConfigDir()
 			tt.break_(dir)
 			settings := filepath.Join(dir, "settings.json")
 			before := read(t, settings)
@@ -122,7 +122,7 @@ func TestUninstallAsksBeforeChangingAnything(t *testing.T) {
 			if !planShown {
 				t.Error("confirmation asked before the plan was shown")
 			}
-			_, err := os.Stat(filepath.Join(opts.Root.Dir, "output-styles", "bushi.md"))
+			_, err := os.Stat(filepath.Join(opts.Adapter.ConfigDir(), "output-styles", "bushi.md"))
 			if removed := errors.Is(err, os.ErrNotExist); removed != tt.removed {
 				t.Errorf("output style removed = %v, want %v", removed, tt.removed)
 			}

@@ -29,7 +29,7 @@ func setup(t *testing.T) Options {
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(fixtureSettings), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Options{Root: claude.Root{Dir: dir, ClaudeJSON: filepath.Join(dir, ".claude.json")}, BushiPath: "/opt/bin/bushi", Out: &bytes.Buffer{}}
+	return Options{Adapter: claude.Adapter{Root: claude.Root{Dir: dir, ClaudeJSON: filepath.Join(dir, ".claude.json")}}, BushiPath: "/opt/bin/bushi", Out: &bytes.Buffer{}}
 }
 
 var wantIDs = []string{
@@ -56,7 +56,7 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	dir := opts.Root.Dir
+	dir := opts.Adapter.ConfigDir()
 	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("%s not written: %v", f, err)
@@ -99,13 +99,13 @@ func TestInstallTwiceIsUnchanged(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	before := read(t, filepath.Join(opts.Root.Dir, "settings.json"))
+	before := read(t, filepath.Join(opts.Adapter.ConfigDir(), "settings.json"))
 	out := &bytes.Buffer{}
 	opts.Out = out
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	if after := read(t, filepath.Join(opts.Root.Dir, "settings.json")); !bytes.Equal(before, after) {
+	if after := read(t, filepath.Join(opts.Adapter.ConfigDir(), "settings.json")); !bytes.Equal(before, after) {
 		t.Errorf("second install changed settings.json:\n%s", after)
 	}
 	if strings.Count(out.String(), "unchanged") != len(wantIDs) {
@@ -120,10 +120,10 @@ func TestDryRunPrintsPlanAndWritesNothing(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, filepath.Join(opts.Root.Dir, "settings.json")); string(got) != fixtureSettings {
+	if got := read(t, filepath.Join(opts.Adapter.ConfigDir(), "settings.json")); string(got) != fixtureSettings {
 		t.Error("dry run changed settings.json")
 	}
-	if _, err := os.Stat(filepath.Join(opts.Root.Dir, "bushi")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(opts.Adapter.ConfigDir(), "bushi")); !errors.Is(err, os.ErrNotExist) {
 		t.Error("dry run created Bushi's directory")
 	}
 	for _, want := range []string{"create", "output-style", "overwrite", "settings.outputStyle"} {
@@ -138,7 +138,7 @@ func TestUserModifiedArtifactIsSkippedAndKept(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	agent := filepath.Join(opts.Root.Dir, "agents", "bushi-explorer.md")
+	agent := filepath.Join(opts.Adapter.ConfigDir(), "agents", "bushi-explorer.md")
 	os.WriteFile(agent, []byte("my edit"), 0o644)
 	out := &bytes.Buffer{}
 	opts.Out = out
@@ -155,12 +155,12 @@ func TestUserModifiedArtifactIsSkippedAndKept(t *testing.T) {
 
 func TestMalformedSettingsFailsBeforeAnyWrite(t *testing.T) {
 	opts := setup(t)
-	os.WriteFile(filepath.Join(opts.Root.Dir, "settings.json"), []byte(`{"theme":`), 0o644)
+	os.WriteFile(filepath.Join(opts.Adapter.ConfigDir(), "settings.json"), []byte(`{"theme":`), 0o644)
 	if err := Install(opts); !errors.Is(err, jsonedit.ErrMalformed) {
 		t.Fatalf("err = %v, want ErrMalformed", err)
 	}
 	for _, d := range []string{"output-styles", "bushi"} {
-		if _, err := os.Stat(filepath.Join(opts.Root.Dir, d)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(opts.Adapter.ConfigDir(), d)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s/ left behind although settings.json is malformed", d)
 		}
 	}
@@ -168,7 +168,7 @@ func TestMalformedSettingsFailsBeforeAnyWrite(t *testing.T) {
 
 func TestConcurrentInstallIsRefused(t *testing.T) {
 	opts := setup(t)
-	release, _, err := lock(opts.Root.Dir)
+	release, _, err := lock(opts.Adapter.ConfigDir())
 	if err != nil {
 		t.Fatal(err)
 	}

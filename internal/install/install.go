@@ -8,14 +8,21 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
 
+// Adapter is what core needs from a runtime: it describes, core plans, writes and records.
+type Adapter interface {
+	RuntimeID() string
+	ConfigDir() string
+	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
+}
+
 type Options struct {
-	Root      claude.Root
+	Adapter   Adapter
 	BushiPath string
 	DryRun    bool
 	Out       io.Writer
@@ -25,24 +32,28 @@ type Options struct {
 
 func Install(opts Options) (err error) {
 	if !opts.DryRun {
-		release, created, lockErr := lock(opts.Root.Dir)
+		release, created, lockErr := lock(opts.Adapter.ConfigDir())
 		if lockErr != nil {
 			return lockErr
 		}
 		defer release()
 		if created {
-			defer removeIfNoManifest(opts.Root.Dir, &err)
+			defer removeIfNoManifest(opts.Adapter.ConfigDir(), &err)
 		}
 	}
-	m, err := manifest.Load(opts.Root.Dir)
+	m, err := manifest.Load(opts.Adapter.ConfigDir())
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(opts.Root.Dir)
+	cfg, err := config.Load(opts.Adapter.ConfigDir())
 	if err != nil {
 		return err
 	}
-	desired, err := claude.Render(opts.Root, opts.BushiPath, cfg.Resolve(nil))
+	state, err := content.Desired(cfg.Resolve(nil))
+	if err != nil {
+		return err
+	}
+	desired, err := opts.Adapter.Render(state, opts.BushiPath)
 	if err != nil {
 		return err
 	}
@@ -55,12 +66,12 @@ func Install(opts Options) (err error) {
 		return nil
 	}
 
-	m.Runtime = "claude-code"
+	m.Runtime = opts.Adapter.RuntimeID()
 	entries, err := recordedEntries(decisions)
 	if err != nil {
 		return err
 	}
-	if err := m.BeginIntent(opts.Root.Dir, entries); err != nil {
+	if err := m.BeginIntent(opts.Adapter.ConfigDir(), entries); err != nil {
 		return err
 	}
 	if err := apply(decisions); err != nil {
@@ -69,7 +80,7 @@ func Install(opts Options) (err error) {
 	if err := verify(decisions); err != nil {
 		return err
 	}
-	return m.Finalize(opts.Root.Dir, entries)
+	return m.Finalize(opts.Adapter.ConfigDir(), entries)
 }
 
 // classify observes the disk first, so a malformed settings file stops the run before any write.

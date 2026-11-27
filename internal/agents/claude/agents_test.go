@@ -6,8 +6,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/pavp/bushi/internal/content"
 )
 
 func frontmatter(t *testing.T, doc string) map[string]string {
@@ -25,7 +23,7 @@ func frontmatter(t *testing.T, doc string) map[string]string {
 }
 
 func TestAgentFrontmatterKeys(t *testing.T) {
-	got, err := Render(Root{Dir: "/cfg"}, "/opt/bin/bushi", content.DefaultThresholds)
+	got, err := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	if err != nil {
 		t.Fatal(err)
 	}
