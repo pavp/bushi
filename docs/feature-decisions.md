@@ -21,7 +21,7 @@ Status: decided. Analyses (local): `docs/analysis/working-instructions-rules.md`
 ### Delivery to the main session and to subagents
 
 - Channel: one output style rendered by Bushi that composes persona and working instructions, with `keep-coding-instructions: true`. `~/.claude/CLAUDE.md` reaches subagents; SessionStart `additionalContext` is capped at 10,000 characters. A SessionStart check warns when the effective output style is not Bushi's (a project `outputStyle`, `/config` or another plugin's forced style can displace it). Style changes apply from the next session.
-- Full system prompt: newer models use Claude Code's shorter system prompt by default, where `keep-coding-instructions` has no effect. The installer sets `env.CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT = "0"` in the user `settings.json` of the config directory, overwriting any previous value; the previous value is recorded in the install manifest, reported at install, and restored at uninstall only if the variable still holds Bushi's value. Project and local settings are never touched (they take precedence): the SessionStart hook warns when the effective value is not an off value. Settings `env` replaces the shell value; a Desktop app or self-hosted runner launch environment wins over settings `env` (documented limitation). Token cost and behavior impact of the full prompt are measured in phase 2. If the working instructions turn out not to depend on the built-in coding section, drop both the field and the variable.
+- Full system prompt: newer models use Claude Code's shorter system prompt by default, where `keep-coding-instructions` has no effect. The installer sets `env.CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT = "0"` in the user `settings.json` of the config directory, overwriting any previous value; the previous value is recorded in the install manifest, reported at install, and restored at uninstall only if the variable still holds Bushi's value. Project and local settings are never touched (they take precedence): the SessionStart hook warns when the effective value is not an off value. Settings `env` replaces the shell value (docs check 2026-11-27: settings-reference, "How `env` values interact with your shell"); a Desktop app or self-hosted runner launch environment wins over settings `env` (documented limitation). Token cost and behavior impact of the full prompt are measured in phase 2 (first spike, before any code). If the working instructions turn out not to depend on the built-in coding section, drop both the field and the variable.
 - Subagents do not receive the working instructions. Bushi ships its own agent definitions with the static role contract:
   - writer: refuses edits outside its edit surfaces, test discipline, scratch outside the worktree, no git or repo-wide tools, preserves unrelated changes, reports each verification command with its observed result, returns questions to the parent, never edits the task document, English artifacts, no Agent tool;
   - explorer: no Edit/Write tools and no source edits by contract (Bash can still change files), handoff of about 2K tokens with path:line evidence, verified vs assumed;
@@ -96,7 +96,7 @@ Status: decided. The base per-prompt registry hook, the project `.atl/` index, i
 - Selection: only skills matching the delegated task's own files and actions, never a fixed set; no numeric cap; the section is omitted when none match.
 - The writer keeps the Skill tool and `CLAUDE.md` (no `omitClaudeMd`) and reports `Skills: loaded [...]; unavailable [...]`; an unavailable skill is reported, never searched for on disk. Explorer and verifier have no Skill tool, and their contracts say skill loading does not apply. No `skills:` preload.
 - Lost versus the base: skills only in directories Claude Code does not load (for example `~/.copilot/skills`, or `~/.agents/skills` entries not linked into the config directory).
-- Phase 2: with a fixture skill in the isolated config directory, test whether a Claude writer subagent sees the skill listing and can load a named skill. Unverified: native subagent skill loading on other runtimes, and loading of `context: fork` or `disable-model-invocation` skills inside a writer.
+- Docs check 2026-11-27: subagents can invoke unlisted user, project and plugin skills through the Skill tool (sub-agents, `skills` field); `disable-model-invocation` skills are not model-invocable, so the workflow skills must not set it. Phase 2 smoke test: the writer sees the listing and loads a named skill. Unverified: native subagent skill loading on other runtimes, and `context: fork` skills inside a writer without the Agent tool.
 
 ## Subagents
 
@@ -110,7 +110,7 @@ Status: decided.
 - Ownership: the install manifest stores a content hash per file; no separate ledger. Edited or foreign files are never overwritten and never skipped silently (the instructions name these agents). Collisions are detected by the frontmatter `name`, including a project-level agent of the same name shadowing Bushi's, reported by the SessionStart check.
 - Bushi hooks also fire inside subagents; the task validator and size hook read `agent_type` to decide whether to act.
 - Adapters: core owns each role-contract body and abstract capabilities (edit, run, skills, no delegation); the adapter renders format, tool names and directory.
-- Unverified: hard read-only enforcement for explorer and verifier (for example `permissionMode: plan`), behavior of an effort value invalid for the model, and whether other runtimes scan agent subfolders.
+- Docs check 2026-11-27: `permissionMode` is ignored when the main conversation is in `bypassPermissions`, `acceptEdits` or auto (sub-agents, permission modes), and plan mode's blocks are not to be relied on, so there is no hard read-only enforcement; read-only stays a tool list plus prompt rule. An effort the model does not support falls back to the highest supported level at or below it (model-config). Unverified: whether other runtimes scan agent subfolders.
 
 ## Hooks
 
@@ -126,20 +126,20 @@ Status: decided.
 - Output: always exit 0 with one JSON object on stdout. Validator: `decision: "block"` with `reason` for errors, `additionalContext` for warnings. Size hook and backstop: `additionalContext`, worded as facts. `SessionStart`: `additionalContext` for the task announcement and validation, `systemMessage` for warnings meant for the user; each field under 10,000 characters.
 - Fail-open: an internal error exits 0 with empty stdout and writes to a Bushi log. Validation findings are not internal errors. `bushi task check`, `bushi task status` and `SessionStart` run the same validator, which covers documents written through Bash (PostToolUse does not fire for them).
 - State: the size hook keeps the last HEAD and the warned `(slice-start, budget)` pairs under `$(git rev-parse --git-dir)/bushi/`, written atomically (PostToolUse runs concurrently for parallel calls). The backstop keeps state per `session_id` under the config directory, warns once per crossing, and re-arms on `SessionStart` `compact`/`clear` or when usage drops below the threshold.
-- Subagents (`agent_type`): `SessionStart` checks, size hook and backstop run in the main thread only (git belongs to the parent; a subagent's `transcript_path` is the parent's). The validator runs in the main thread and in `bushi-writer`.
+- Subagents (`agent_type`): `SessionStart` checks, size hook and backstop run in the main thread only (git belongs to the parent; a subagent's `transcript_path` is the parent's, documented only for `SubagentStop`). The validator runs in the main thread and in `bushi-writer`.
 - The effective output style is not in any hook input: the check re-implements settings precedence (user, project, local, managed) and is best-effort.
 - Ownership: the manifest records each entry's command and a hash. Uninstall removes entries whose command matches and reports, instead of removing, an edited entry. User hooks are never touched.
 - Limits: `disableAllHooks` at a higher level, or `allowManagedHooksOnly`, silences Bushi (reported by `bushi doctor`); project hooks merge with Bushi's; a moved binary fails without blocking. Hook commands store the stable invocation path (for brew, the prefix `bin` symlink), never the symlink-resolved one, so an upgrade outside Bushi does not break them (see Upgrade).
 - Core vs adapter: core owns the checks (validator, slice measure, usage threshold, state) and returns a neutral result `{errors, warnings, context}`; the adapter owns event names, matchers, stdin parsing, output encoding, the settings merge and transcript parsing.
 - Push, PR, destructive git, ssh/scp/rsync: `permissions.ask` rules, not hooks (`if` is best-effort); decided with the permissions feature.
-- Phase 2 checks: Go start-up cost per batch; whether `PostToolBatch` fires inside subagents; the subagent `transcript_path` outside `SubagentStop`; whether settings `env` reaches hook processes; absolute paths under a Desktop app launch.
+- Docs check 2026-11-27: settings `env` reaches hook processes (settings-reference `env`: "every session and its subprocesses"; hooks: a hook inherits the parent environment); the transcript is written asynchronously and may lag the current turn, so the backstop reads at most the previous turn's usage. Hooks in subagents are documented for tool events (`PreToolUse`, `PostToolUse`), not for `PostToolBatch`. Phase 2 (walking skeleton and smoke suite): Go start-up cost per batch; whether `PostToolBatch` fires inside subagents; the subagent `transcript_path` outside `SubagentStop`; absolute paths under a Desktop app launch.
 
 ## Permissions
 
 Status: decided.
 
 - Bushi never sets `permissions.defaultMode`; the user chooses it. In an isolated config directory the mode starts as `default` unless the user sets another.
-- Guards are `permissions.ask` rules in the user settings of the config directory. Per the current docs they prompt in every mode, including `bypassPermissions` and auto, and deny under `dontAsk` or where nobody can answer. No PreToolUse hook.
+- Guards are `permissions.ask` rules in the user settings of the config directory. Per the docs (checked 2026-11-27: permission-modes, permissions) they prompt in every mode, including `bypassPermissions` and auto, and deny under `dontAsk` or where nobody can answer (`claude -p` without a mode starts in Manual mode and denies calls needing approval). No PreToolUse hook.
 - Rules (they guard against accidents; they are not a security boundary, since forms like `sh -c '...'` or `/usr/bin/git push` are not matched):
   - `Bash(git push *)`, `Bash(git -C * push *)`
   - `Bash(git reset --hard *)`, `Bash(git -C * reset --hard *)`
@@ -154,7 +154,7 @@ Status: decided.
 - The remote-operation rule (no ambient SSH, credentials or remote sessions without explicit authorization) stays in the prompt, without the claim that automation modes suppress prompts.
 - `bushi doctor` reports missing Bushi rules, user allows shadowed by Bushi asks, cwd-relative secret rules, and `dontAsk` or headless sessions (where ask means deny).
 - Core vs adapter: core owns the abstract guard list (publish, destructive git, remote, secret paths) and ownership; the adapter renders the syntax (Claude ask/deny arrays, OpenCode last-match-wins patterns).
-- Unverified (phase 2): actual prompting under bypass on a live session, background subagents and `-p` runs, and whether "don't ask again" can silence an ask rule.
+- Docs check 2026-11-27: a background subagent's prompt surfaces in the main session; "don't ask again" saves an allow rule and rules evaluate deny, then ask, then allow, so it cannot silence an ask rule. Phase 2 smoke test: actual prompting under bypass on a live session.
 
 ## Engram (persistent memory)
 
@@ -189,7 +189,7 @@ Status: decided.
 - `bushi doctor` reports ownership, foreign or duplicate entries, project shadowing and reachability (warn only). Failures are warnings.
 - Core vs adapter: core owns the docs-lookup capability, the rule text, the endpoint and ownership; the adapter owns the entry shape, config path, scope detection and tool names.
 - Risks: anonymous limits are per IP (shared behind a corporate NAT); the remote server version floats, so tool names could change; the server's instructions are third-party text; a corporate proxy may block the host.
-- Phase 2: call rate with the guidance line, anonymous 429 rate, and a live test of `.claude.json` under `CLAUDE_CONFIG_DIR` (documented as relocated).
+- Phase 2: call rate with the guidance line, anonymous 429 rate, and a live test of `.claude.json` under `CLAUDE_CONFIG_DIR` (documented as relocated: claude-directory, checked 2026-11-27).
 
 ## Install pipeline
 
@@ -219,7 +219,7 @@ Status: decided.
 - Existing configuration, product-agnostic (no detection of any specific harness, the base included): when the config directory already has instructions in `CLAUDE.md` (size reported in approximate tokens) or hooks Bushi does not own, install warns prominently, never migrates or removes them, and recommends an isolated config directory (ADR 0003).
 - `doctor` and `uninstall` reuse the same plan and classification (decided in their parts).
 - Port from base: atomic writer, symlink and parent-directory checks, the `.claude.json` merge with its retry, 0600 handling and `isManaged` predicate. Drop: planner, pipeline runner (a fixed list is a loop), `state.json`, the unused manifest design, multi-OS package-manager resolution beyond what the Engram install needs.
-- Phase 2: live-test `.claude.json` under `CLAUDE_CONFIG_DIR`; check that Claude Code tolerates Bushi's directory inside the config dir; check the manifest design against the base uninstall before freezing it.
+- Phase 2: live-test `.claude.json` under `CLAUDE_CONFIG_DIR`; check that Claude Code tolerates Bushi's directory inside the config dir; check the manifest design against the base uninstall before freezing it. The isolated config directory needs its own login: on macOS the Keychain entry is keyed per config directory (authentication, checked 2026-11-27). Record the minimum supported Claude Code version (several relied-on behaviors are version-gated).
 
 ## Backup and rollback
 
@@ -319,7 +319,7 @@ Status: decided.
 - Set from the CLI with `bushi config set` or from the TUI models screen; validation lives in core and both paths share it. Applying writes the config and runs the install code path (the frontmatter changes only when install renders it), showing the plan first. A user-modified agent file is skipped by the classifier and the result says the override was not applied. Changes apply from the next delegation (agent files reload live).
 - Catalog owned by the adapter: the aliases `sonnet`, `opus`, `haiku`, `fable` plus a free-text full model ID. Effort is required only when the model supports it; an unknown ID accepts any effort with a warning, not a block. "Reset to inherit" removes the override.
 - The models screen and doctor warn when the override has no effect: `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` ignores frontmatter `model`, `CLAUDE_CODE_EFFORT_LEVEL` beats frontmatter `effort` (read from settings `env` only).
-- Phase 2 checks: the per-model effort table (`model-config.md` not in the local docs cache), Claude Code's behavior with an effort the model does not support, whether a running or resumed subagent keeps its old model, live agent reload under a non-default `CLAUDE_CONFIG_DIR`.
+- Docs check 2026-11-27 (model-config): Fable models and Opus 5.5, Sonnet 5.5, Haiku 5.5, Opus 5, Sonnet 5, Opus 4.8, Opus 4.7 support `low` to `max`; Opus 4.6 and Sonnet 4.6 lack `xhigh`; an unsupported level falls back to the highest supported one at or below it, so the catalog warns and never blocks. Phase 2 checks: whether a running or resumed subagent keeps its old model, live agent reload under a non-default `CLAUDE_CONFIG_DIR`.
 
 ## TUI
 
