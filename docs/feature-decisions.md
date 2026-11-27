@@ -57,6 +57,7 @@ Status: decided. Analyses (local): `docs/analysis/working-instructions-rules.md`
 - All numeric thresholds live in one Bushi config and are rendered from it into the prompt, the skill copies and the hooks. Precedence: task frontmatter, then config, then the built-in default.
 - Investigation budget (3 calls, ~10K tokens, ~5 sequential lookups), explorer handoff (~2K tokens) and the inline-write floor (~100 lines) stay in the prompt as heuristics, not limits. The slice budget (default 400) is used by `bushi-slice-plan` and the size hook.
 - Context backstop (~150K): a hook. Hook input has no context usage field (only `transcript_path`; `context_window` is a status line field), so the hook sums `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` of the last assistant entry in the transcript, and stays silent when it cannot parse it (the transcript format is not a documented contract).
+- Start-up budget (user decision 2026-11-27): Bushi's output style plus agent descriptions may add at most 7,500 measured start-up tokens per session. M1 measured +7,057 (Claude Code 2.1.332, Haiku, isolated config dir) against 5,712 estimated by characters / 4; the Go test enforces the budget as 6,070 estimated tokens using that ratio. A new rule must displace another; re-measure when the ratio is in doubt.
 - All thresholds are marked "to calibrate", against behavioral scenarios (routing and delegation cases run on old and new instructions), not against startup-token measurements.
 
 ### Mechanisms and prompt fallbacks

@@ -10,7 +10,8 @@ import (
 	"unicode"
 )
 
-const maxStyleTokens = 7000
+// startupBudgetEstimate is the user's 7,500 measured start-up tokens divided by 1.235, the measured/estimated ratio observed on 2026-11-27.
+const startupBudgetEstimate = 6070
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle()
@@ -55,13 +56,21 @@ func assertEachRuleOnce(t *testing.T, name, text string) {
 	}
 }
 
-func TestOutputStyleSize(t *testing.T) {
+func TestStartupContentFitsTheBudget(t *testing.T) {
 	got, err := OutputStyle()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tokens := len(got) / 4; tokens > maxStyleTokens {
-		t.Errorf("style is about %d tokens, ceiling %d", tokens, maxStyleTokens)
+	agents, err := Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chars := len(got)
+	for _, a := range agents {
+		chars += len(a.Description)
+	}
+	if tokens := chars / 4; tokens > startupBudgetEstimate {
+		t.Errorf("start-up content is about %d estimated tokens, budget %d", tokens, startupBudgetEstimate)
 	}
 }
 
