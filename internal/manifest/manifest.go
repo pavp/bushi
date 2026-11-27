@@ -36,13 +36,15 @@ type Previous struct {
 }
 
 type Entry struct {
-	ID       string    `json:"id"`
-	Kind     Kind      `json:"kind"`
-	File     string    `json:"file"`
-	JSONPath []string  `json:"jsonPath,omitempty"`
-	Match    string    `json:"match,omitempty"`
-	Hash     string    `json:"hash"`
-	Previous *Previous `json:"previous,omitempty"`
+	ID       string   `json:"id"`
+	Kind     Kind     `json:"kind"`
+	File     string   `json:"file"`
+	JSONPath []string `json:"jsonPath,omitempty"`
+	Match    string   `json:"match,omitempty"`
+	// NewContainers counts the innermost containers on JSONPath that Bushi created, so uninstall prunes only those.
+	NewContainers int       `json:"newContainers,omitempty"`
+	Hash          string    `json:"hash"`
+	Previous      *Previous `json:"previous,omitempty"`
 }
 
 type Manifest struct {

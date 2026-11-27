@@ -19,6 +19,7 @@ func TestRun(t *testing.T) {
 		{"version prints the version", []string{"version"}, 0, "bushi dev", ""},
 		{"unknown command fails with usage", []string{"frobnicate"}, 2, "", "unknown command \"frobnicate\""},
 		{"install rejects unknown flags", []string{"install", "--force"}, 2, "", "unknown flag \"--force\""},
+		{"uninstall requires confirmation", []string{"uninstall"}, 2, "", "confirm with --yes"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

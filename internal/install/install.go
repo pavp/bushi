@@ -43,7 +43,10 @@ func Install(opts Options) error {
 	}
 
 	m.Runtime = "claude-code"
-	entries := recordedEntries(decisions)
+	entries, err := recordedEntries(decisions)
+	if err != nil {
+		return err
+	}
 	if err := m.BeginIntent(opts.Root.Dir, entries); err != nil {
 		return err
 	}
@@ -81,19 +84,29 @@ func printPlan(out io.Writer, decisions []plan.Decision) {
 	}
 }
 
-func recordedEntries(decisions []plan.Decision) []manifest.Entry {
+func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 	var out []manifest.Entry
 	for _, d := range decisions {
 		switch d.State {
 		case plan.Create, plan.Missing, plan.Update, plan.Overwrite, plan.Unchanged:
 			e := d.Desired.Entry
 			e.Previous = d.Previous
+			if d.Recorded != nil {
+				e.NewContainers = d.Recorded.NewContainers
+			}
+			if d.State == plan.Create || d.State == plan.Missing {
+				n, err := newContainers(e)
+				if err != nil {
+					return nil, err
+				}
+				e.NewContainers = n
+			}
 			out = append(out, e)
 		case plan.Modified:
 			out = append(out, *d.Recorded)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func apply(decisions []plan.Decision) error {
