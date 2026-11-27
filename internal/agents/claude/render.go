@@ -41,11 +41,15 @@ func Render(root Root, bushiPath string) ([]plan.Desired, error) {
 		return nil, err
 	}
 	style.OnForeign = plan.OverwritePrevious
+	attribution, err := jsonEntry("settings.attribution", manifest.KindJSON, settings, []string{"attribution"}, "", []byte("false"))
+	if err != nil {
+		return nil, err
+	}
 	hook, err := jsonEntry("settings.hooks.SessionStart", manifest.KindJSONElement, settings, []string{"hooks", "SessionStart"}, command, hookEntry)
 	if err != nil {
 		return nil, err
 	}
-	return append(out, style, hook), nil
+	return append(out, style, attribution, hook), nil
 }
 
 func agentFile(a content.Agent) string {
