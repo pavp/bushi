@@ -113,7 +113,7 @@ func runOperation(cmd string, op func(install.Options) error, opts install.Optio
 	if err == nil {
 		var self string
 		if self, err = os.Executable(); err == nil {
-			opts.Adapter, opts.BushiPath, opts.Out = claude.Adapter{Root: root}, self, stdout
+			opts.Adapter, opts.BushiPath, opts.Out = claude.Adapter{Root: root, Version: claude.CommandVersion}, self, stdout
 			err = op(opts)
 		}
 	}

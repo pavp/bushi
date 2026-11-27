@@ -1,0 +1,76 @@
+package claude
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func stubVersion(out string, err error) func(context.Context) (string, error) {
+	return func(context.Context) (string, error) { return out, err }
+}
+
+func TestVersionFinding(t *testing.T) {
+	tests := []struct {
+		name    string
+		version func(context.Context) (string, error)
+		want    string
+	}{
+		{"at the minimum", stubVersion("2.1.328 (Claude Code)\n", nil), ""},
+		{"above the minimum", stubVersion("2.10.0 (Claude Code)", nil), ""},
+		{"below the minimum", stubVersion("2.1.327 (Claude Code)", nil), "older than 2.1.328"},
+		{"claude missing", stubVersion("", errors.New("executable file not found")), "could not read the Claude Code version"},
+		{"unparseable", stubVersion("garbage", nil), "could not parse"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Adapter{Root: Root{Dir: t.TempDir()}, Version: tt.version}.RuntimeChecks("/opt/bin/bushi")
+			if tt.want == "" {
+				if len(got) != 0 {
+					t.Errorf("findings = %+v, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0].Message, tt.want) {
+				t.Errorf("findings = %+v, want one mentioning %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNilVersionSkipsTheCheck(t *testing.T) {
+	if got := (Adapter{Root: Root{Dir: t.TempDir()}}).RuntimeChecks("/opt/bin/bushi"); len(got) != 0 {
+		t.Errorf("findings = %+v", got)
+	}
+}
+
+func TestExistingConfigurationFindings(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte(strings.Repeat("x", 4000)), 0o644)
+	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"hooks": {
+		"SessionStart": [{"hooks": [{"type": "command", "command": "/opt/bin/bushi hook session-start"}]}],
+		"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "other-tool check"}]}]
+	}}`), 0o644)
+	got := Adapter{Root: Root{Dir: dir}}.RuntimeChecks("/opt/bin/bushi")
+	if len(got) != 2 {
+		t.Fatalf("findings = %+v, want CLAUDE.md and one foreign hook", got)
+	}
+	if !strings.Contains(got[0].Message, "about 1000 tokens") || !strings.Contains(got[0].Message, "CLAUDE_CONFIG_DIR") {
+		t.Errorf("CLAUDE.md finding = %q", got[0].Message)
+	}
+	if !strings.Contains(got[1].Message, "1 hook command(s) Bushi does not own") {
+		t.Errorf("hook finding = %q", got[1].Message)
+	}
+}
+
+func TestOnlyBushiHooksAndNoInstructionsFindNothing(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("\n  \n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/opt/bin/bushi hook session-start"}]}]}}`), 0o644)
+	if got := (Adapter{Root: Root{Dir: dir}}).RuntimeChecks("/opt/bin/bushi"); len(got) != 0 {
+		t.Errorf("findings = %+v", got)
+	}
+}

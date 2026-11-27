@@ -1,0 +1,133 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pavp/bushi/internal/check"
+)
+
+// MinVersion is advisory: install warns below it and proceeds. Bump it only together with the
+// evidence in docs/feature-decisions.md (Install pipeline).
+const MinVersion = "2.1.328"
+
+const versionTimeout = 3 * time.Second
+
+// CommandVersion runs `claude --version` with a short timeout.
+func CommandVersion(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "claude", "--version").Output()
+	return string(out), err
+}
+
+var semver = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)\b`)
+
+func parseVersion(s string) ([3]int, bool) {
+	m := semver.FindStringSubmatch(s)
+	if m == nil {
+		return [3]int{}, false
+	}
+	var v [3]int
+	for i := range v {
+		v[i], _ = strconv.Atoi(m[i+1])
+	}
+	return v, true
+}
+
+func less(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
+
+// RuntimeChecks reports conditions Bushi warns about but never blocks on.
+func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
+	var out []check.Finding
+	if a.Version != nil {
+		if f, ok := versionFinding(a.Version); ok {
+			out = append(out, f)
+		}
+	}
+	return append(out, existingConfigFindings(a.Root.Dir, bushiPath)...)
+}
+
+func versionFinding(version func(context.Context) (string, error)) (check.Finding, bool) {
+	consumers := []check.Consumer{check.Install, check.Doctor}
+	raw, err := version(context.Background())
+	if err != nil {
+		return check.Finding{Consumers: consumers, Message: fmt.Sprintf("could not read the Claude Code version (claude --version: %v); Bushi needs %s or later", err, MinVersion)}, true
+	}
+	got, ok := parseVersion(raw)
+	if !ok {
+		return check.Finding{Consumers: consumers, Message: fmt.Sprintf("could not parse the Claude Code version from %q; Bushi needs %s or later", strings.TrimSpace(raw), MinVersion)}, true
+	}
+	min, _ := parseVersion(MinVersion)
+	if less(got, min) {
+		return check.Finding{Consumers: consumers, Message: fmt.Sprintf("Claude Code %d.%d.%d is older than %s, the minimum Bushi supports; update Claude Code", got[0], got[1], got[2], MinVersion)}, true
+	}
+	return check.Finding{}, false
+}
+
+const isolationAdvice = "Bushi does not migrate or remove them; for a clean setup, install into an isolated config directory: CLAUDE_CONFIG_DIR=~/.claude-bushi bushi install"
+
+func existingConfigFindings(dir, bushiPath string) []check.Finding {
+	consumers := []check.Consumer{check.Install, check.Doctor}
+	var out []check.Finding
+	if data, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+		out = append(out, check.Finding{Consumers: consumers, Message: fmt.Sprintf(
+			"%s already holds instructions (about %d tokens) that load alongside Bushi's. %s",
+			filepath.Join(dir, "CLAUDE.md"), len(data)/4, isolationAdvice)})
+	}
+	if n, err := foreignHooks(filepath.Join(dir, "settings.json"), bushiPath); err == nil && n > 0 {
+		out = append(out, check.Finding{Consumers: consumers, Message: fmt.Sprintf(
+			"%s has %d hook command(s) Bushi does not own. %s", filepath.Join(dir, "settings.json"), n, isolationAdvice)})
+	}
+	return out
+}
+
+// foreignHooks counts hook commands that are not `<bushi> hook ...`; an unreadable file counts none,
+// since install reports malformed settings on its own.
+func foreignHooks(path, bushiPath string) (int, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, groups := range settings.Hooks {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				if !strings.HasPrefix(h.Command, bushiPath+" hook ") {
+					n++
+				}
+			}
+		}
+	}
+	return n, nil
+}

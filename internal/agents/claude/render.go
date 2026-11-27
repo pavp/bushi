@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 
@@ -19,6 +20,8 @@ const (
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
 type Adapter struct {
 	Root Root
+	// Version reads the installed Claude Code version; nil skips the minimum-version check.
+	Version func(context.Context) (string, error)
 }
 
 func (a Adapter) RuntimeID() string  { return RuntimeID }
