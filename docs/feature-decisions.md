@@ -30,7 +30,8 @@ Proposed, pending:
 
 - Delivery channel: an output style with `keep-coding-instructions: true` (main session and forks only; subagents do not receive it; survives compaction). `~/.claude/CLAUDE.md` reaches subagents; SessionStart `additionalContext` is capped at 10,000 characters. Conflicts with the persona feature, which also uses the single active output style.
 
+- Thresholds: all numeric thresholds live in one Bushi config and are rendered into the prompt and read by hooks from there; all are marked "to calibrate" against ADR 0005 measurements. Investigation budget (3 calls, ~10K tokens, ~5 sequential lookups), explorer handoff (~2K tokens) and the inline-write floor (~100 lines) stay in the prompt as heuristics, not limits. The slice budget (400) is used by `bushi-slice-plan` and the size hook. The context backstop (~150K) becomes a hook: hook input has no context usage field (only `transcript_path`; `context_window` is a status line field), so the hook sums `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` of the last assistant entry in the transcript. The transcript format is not a documented contract, so the hook fails silent when it cannot parse it, and the prompt rule shrinks to "when the context notice appears, delegate the next unit".
+
 Open questions:
 
-1. Numeric thresholds: keep or restate qualitatively.
-2. Which deterministic mechanisms to build first.
+1. Which deterministic mechanisms to build first.
