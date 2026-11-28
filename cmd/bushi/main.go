@@ -67,6 +67,12 @@ Commands:
   task compact [<path>]         Move the current branch's task document Log entries L2 to the
                                 tenth-last into .bushi/tasks/archive/<name>.md, keeping L1 and the
                                 last ten; exits 1 when the document has errors
+  config set <agent> [--model <model>] [--effort <level>] [--dry-run]
+                                Pin a Bushi agent's model, effort or both (agent: writer, explorer
+                                or verifier), replacing its previous override, and apply it like
+                                install; a model that supports effort needs --effort
+  config reset <agent> [--dry-run]
+                                Remove an agent's override so it inherits the session model again
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
@@ -100,6 +106,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runRisk(args[1:], stdout, stderr)
 	case "task":
 		return runTask(args[1:], stdout, stderr)
+	case "config":
+		return runConfig(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdout)
 	default:
