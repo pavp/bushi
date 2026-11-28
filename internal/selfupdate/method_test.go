@@ -77,7 +77,7 @@ func TestBrewUpgradeRunsTheFormula(t *testing.T) {
 
 func TestBrewTargetReadsTheStableVersion(t *testing.T) {
 	f := &fakeRun{out: map[string]string{"info --json=v2 " + Formula: `{"formulae":[{"versions":{"stable":"1.3.0"}}]}`}}
-	v, err := BrewTarget(context.Background(), f.run, "brew")
+	v, err := BrewTarget(context.Background(), f.run, "brew", Formula)
 	if err != nil || v != (Version{1, 3, 0}) {
 		t.Errorf("BrewTarget = %v, %v; want 1.3.0", v, err)
 	}
