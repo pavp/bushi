@@ -35,7 +35,7 @@ func checkSpecs(r *Result, lines []bodyLine) map[string]bool {
 	return specs
 }
 
-func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) {
+func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) map[string]bool {
 	seen := map[string]bool{}
 	for _, l := range lines {
 		if strings.HasPrefix(l.text, " ") || strings.HasPrefix(l.text, "\t") {
@@ -67,6 +67,7 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) {
 			r.errorf(l.n, "%s is [x] without a commit; append Commit <sha>. once its outcome and checks were observed, or set it back to [ ]", id)
 		}
 	}
+	return seen
 }
 
 // specRefs expands "S1,S3-S5" into S1, S3, S4, S5.
