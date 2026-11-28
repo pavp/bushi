@@ -28,6 +28,7 @@ type fakeOps struct {
 	updateErr   error
 	checkCtx    context.Context
 	models      ops.Models
+	installs    []install.Options
 }
 
 func (f *fakeOps) Status() (ops.Status, error) {
@@ -36,8 +37,13 @@ func (f *fakeOps) Status() (ops.Status, error) {
 }
 func (f *fakeOps) Install(o install.Options) error {
 	f.calls = append(f.calls, "install")
-	if o.Out == nil || o.DryRun || o.Confirm != nil {
+	f.installs = append(f.installs, o)
+	if o.Out == nil || o.Confirm != nil {
 		return errors.New("install called without a plain Out writer")
+	}
+	if o.DryRun {
+		fmt.Fprintln(o.Out, "would write agents/bushi-writer.md")
+		return f.planErr
 	}
 	if f.install != nil {
 		return f.install(o)
