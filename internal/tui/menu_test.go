@@ -27,6 +27,7 @@ type fakeOps struct {
 	update      selfupdate.Report
 	updateErr   error
 	checkCtx    context.Context
+	models      ops.Models
 }
 
 func (f *fakeOps) Status() (ops.Status, error) {
@@ -61,6 +62,7 @@ func (f *fakeOps) Doctor(offline bool) (doctor.Report, error) {
 func (f *fakeOps) DoctorAll(bool) (ops.DoctorAll, error) {
 	return ops.DoctorAll{}, nil
 }
+func (f *fakeOps) Models() (ops.Models, error) { return f.models, nil }
 func (f *fakeOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
 	f.calls = append(f.calls, "check-update")
 	f.checkCtx = ctx

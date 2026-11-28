@@ -4,6 +4,8 @@ package ops
 import (
 	"context"
 
+	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/selfupdate"
@@ -22,6 +24,18 @@ type DoctorAll struct {
 	Reports    []doctor.InstallReport
 }
 
+type Agent struct {
+	Name     string
+	Override config.AgentOverride
+}
+
+// Models is what the models screen shows; Warning is doctor's model-override warning, empty when none.
+type Models struct {
+	Agents  []Agent
+	Catalog []content.Model
+	Warning string
+}
+
 // Ops callers set only the request fields of install.Options (DryRun, opt-outs, Agent, Confirm, Out);
 // the implementation fills the adapter, paths and Engram dependencies.
 type Ops interface {
@@ -31,4 +45,5 @@ type Ops interface {
 	Doctor(offline bool) (doctor.Report, error)
 	DoctorAll(offline bool) (DoctorAll, error)
 	CheckUpdate(ctx context.Context) (selfupdate.Report, error)
+	Models() (Models, error)
 }
