@@ -208,18 +208,11 @@ func runDoctorAll(flags map[string]bool, stdout, stderr io.Writer) int {
 	}
 	var reports []doctor.InstallReport
 	for _, i := range record.Installs {
-		getenv := func(k string) string {
-			if k == "CLAUDE_CONFIG_DIR" {
-				return i.ConfigDir
-			}
-			return os.Getenv(k)
-		}
-		a := base
-		if a.Root, err = claude.ResolveRoot(getenv, home); err != nil {
+		a, err := adapterFor(base, i.ConfigDir, home)
+		if err != nil {
 			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
 			return 2
 		}
-		a.Getenv = getenv
 		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
 		reports = append(reports, doctor.InstallReport{ConfigDir: i.ConfigDir, Report: report})
 	}
@@ -589,4 +582,42 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return selfupdate.WriteDryRun(stdout, report, err, installs)
+}
+
+// adapterFor points the adapter at one recorded config directory, as if CLAUDE_CONFIG_DIR named it.
+func adapterFor(base claude.Adapter, configDir, home string) (claude.Adapter, error) {
+	getenv := func(k string) string {
+		if k == "CLAUDE_CONFIG_DIR" {
+			return configDir
+		}
+		return os.Getenv(k)
+	}
+	a := base
+	root, err := claude.ResolveRoot(getenv, home)
+	a.Root, a.Getenv = root, getenv
+	return a, err
+}
+
+// convergeRecorded converges every install the global record lists, under the global lock the caller holds.
+func convergeRecorded(recordDir string, stdout io.Writer) (failed int, err error) {
+	record, err := globalrecord.Load(recordDir)
+	if err != nil {
+		return 0, err
+	}
+	base, self, err := resolve()
+	if err != nil {
+		return 0, err
+	}
+	home, _ := os.UserHomeDir()
+	var dirs []string
+	for _, i := range record.Installs {
+		dirs = append(dirs, i.ConfigDir)
+	}
+	return selfupdate.ConvergeAll(stdout, dirs, func(dir string) error {
+		a, err := adapterFor(base, dir, home)
+		if err != nil {
+			return err
+		}
+		return install.Install(install.Options{Adapter: a, BushiPath: self, RecordDir: recordDir, RecordLocked: true, Engram: engramDeps(home), Out: io.Discard})
+	}), nil
 }
