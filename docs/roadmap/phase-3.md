@@ -73,7 +73,7 @@ Found while verifying M8 (2026-11-28); none blocks M8 unless marked.
 
 Found while verifying M2 (2026-11-27); none blocks M2.
 
-- Hook identity includes the absolute binary path (M7, M10). An upgrade that moves the binary (new install prefix, versioned path) leaves Bushi's old `SessionStart` hook in `settings.json`; the existing-configuration warning reports it as a foreign hook, and uninstall never removes it. Fix with the stable invocation path, or recognize any `<path>/bushi hook <event>` command as Bushi's.
+- Hook identity includes the absolute binary path (M7, M10). An upgrade that moves the binary (new install prefix, versioned path) leaves Bushi's old `SessionStart` hook in `settings.json`; the existing-configuration warning reports it as a foreign hook, and uninstall never removes it. Fix with the stable invocation path, or recognize any `<path>/bushi hook <event>` command as Bushi's. Fixed: M7 recognizes any path; M10 stores the stable invocation path and a reinstall from a new path replaces the recorded hook instead of adding a second one.
 - Uninstall deletes the user's `bushi/config.json` with the `bushi/` directory (Uninstall). Documented behavior, but it loses the user's thresholds and opt-outs; decide whether uninstall keeps it or reports it.
 - A failed install leaves an empty `bushi/lock` when `bushi/` already existed (for example a config file was there).
 - The newer-schema config error does not name the file or the schema numbers.

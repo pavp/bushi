@@ -26,6 +26,7 @@ import (
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/selfpath"
 	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"golang.org/x/term"
@@ -517,6 +518,9 @@ func resolve() (claude.Adapter, string, error) {
 		return claude.Adapter{}, "", err
 	}
 	self, err := os.Executable()
+	if err == nil {
+		self = selfpath.Stable(os.Args[0], self, exec.LookPath)
+	}
 	cwd, _ := os.Getwd()
 	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS, Cwd: cwd, ManagedDir: claude.ManagedDir(runtime.GOOS)}, self, err
 }
