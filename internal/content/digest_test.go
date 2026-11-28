@@ -18,7 +18,7 @@ func TestDigestIsStableAndKeyedByRenderVersion(t *testing.T) {
 }
 
 func TestDigestCoversSkillFiles(t *testing.T) {
-	state, err := Desired(DefaultThresholds)
+	state, err := Desired(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}

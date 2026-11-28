@@ -192,6 +192,8 @@ Status: decided.
   - Context7 plugin: not touched.
 - Bushi's entry is hashed in the manifest; uninstall removes it only when unmodified, otherwise reports it.
 - An API key is the user's choice and is documented; Bushi never stores one. Opt-out flag: `--no-context7`.
+- Opting out means no Bushi Context7 at all: the next run removes Bushi's entry (and the `.claude.json` Bushi created for it, once empty) and the guidance lines. An entry the user modified is left in place and forgotten, so after opting back in it is foreign and never reclaimed. To opt back in, remove `"context7"` from `optOuts` in `<config dir>/bushi/config.json` and run `bushi install` again; there is no flag for it (decided 2026-11-28, M4).
+- Live check 2026-11-28 (Claude Code 2.1.332): with `CLAUDE_CONFIG_DIR` set, `bushi install` wrote the entry to that directory's `.claude.json` (mode 600) and `claude mcp list` showed `context7: https://mcp.context7.com/mcp (HTTP) - ✔ Connected`.
 - Guidance line in the output style and the `bushi-writer` body (explorer and verifier have no MCP tools): "Before writing code against a library API you have not already seen used in this repo, or when a library error or version change is the problem, look up its docs with context7 (resolve the id once, then one specific query); skip it when the repo already shows the usage. Queries name public libraries only: no proprietary code, internal identifiers, or secrets."
 - `bushi doctor` reports ownership, foreign or duplicate entries, project shadowing and reachability (warn only). Failures are warnings.
 - Core vs adapter: core owns the docs-lookup capability, the rule text, the endpoint and ownership; the adapter owns the entry shape, config path, scope detection and tool names.

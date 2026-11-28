@@ -117,6 +117,19 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook session-start\",\"type\":\"command\"}]}"
   },
   {
+    "ID": "claude.mcpServers.context7",
+    "Kind": "json",
+    "File": "/cfg/.claude.json",
+    "Match": "",
+    "Hash": "5a8d11ebb31b04408cf61c65cc2af4a6af54ef706671ae4292a87c223a2bd904",
+    "OnForeign": "",
+    "JSONPath": [
+      "mcpServers",
+      "context7"
+    ],
+    "Content": "{\"type\":\"http\",\"url\":\"https://mcp.context7.com/mcp\"}"
+  },
+  {
     "ID": "settings.permissions.ask.Bash(git push *)",
     "Kind": "json-element",
     "File": "/cfg/settings.json",

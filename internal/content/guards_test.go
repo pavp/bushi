@@ -24,7 +24,7 @@ func TestGuardsCoverEveryCategoryOnce(t *testing.T) {
 }
 
 func TestDesiredStateCarriesTheGuards(t *testing.T) {
-	s, err := Desired(DefaultThresholds)
+	s, err := Desired(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}

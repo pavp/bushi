@@ -17,7 +17,7 @@ var update = flag.Bool("update", false, "rewrite golden files")
 
 func defaultState(t *testing.T) content.DesiredState {
 	t.Helper()
-	s, err := content.Desired(content.DefaultThresholds)
+	s, err := content.Desired(content.DefaultThresholds, content.Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +138,40 @@ func TestRenderAddsEveryGuardAsAnAskRule(t *testing.T) {
 	}
 	if !slices.Equal(rules, specAskRules) {
 		t.Errorf("ask rules = %v\nwant %v", rules, specAskRules)
+	}
+}
+
+func TestRenderAddsContext7AsAUserScopeHTTPServer(t *testing.T) {
+	root := Root{Dir: "/cfg", ClaudeJSON: "/home/.claude.json"}
+	got, err := Render(root, defaultState(t), "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, d := range got {
+		if d.ID != "claude.mcpServers.context7" {
+			continue
+		}
+		found = true
+		if d.Kind != manifest.KindJSON || d.File != "/home/.claude.json" || strings.Join(d.JSONPath, ".") != "mcpServers.context7" || d.OnForeign != "" {
+			t.Errorf("entry = %+v", d.Entry)
+		}
+		if string(d.Content) != `{"type":"http","url":"https://mcp.context7.com/mcp"}` {
+			t.Errorf("content = %s", d.Content)
+		}
+	}
+	if !found {
+		t.Fatal("no context7 entry rendered")
+	}
+	off, err := content.Desired(content.DefaultThresholds, content.Features{NoDocsLookup: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ = Render(root, off, "/opt/bin/bushi")
+	for _, d := range got {
+		if d.File == root.ClaudeJSON {
+			t.Errorf("opted out, yet rendered %s", d.ID)
+		}
 	}
 }
 
