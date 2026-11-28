@@ -286,7 +286,7 @@ Status: decided.
   - No signing (user decision 2026-11-28, replacing minisign-signed checksums and embedded keys): the same trust as brew and the user's other tools; signing can be added later if Bushi gains users.
   - Stable channel only; Windows not supported initially.
 - Release infrastructure (user decision 2026-11-28): the repository is public; GoReleaser builds darwin and linux, amd64 and arm64, archives `bushi_<version>_<os>_<arch>.tar.gz` and `checksums.txt` on a `v*` tag, and pushes the `bushi` formula to `pavp/homebrew-tap` with the `BUSHI_HOMEBREW_TAP_TOKEN` secret; without the secret the workflow publishes nothing. MIT license.
-- `install.sh`: fetched from a tag, not `main`; verifies sha256 from `checksums.txt`; accepts a version, which is also the rollback route (uninstall with the new binary, then install the old version, since an older binary refuses a newer manifest).
+- `install.sh`: fetched from a tag, not `main`; verifies sha256 from `checksums.txt`; accepts a version, which is also the rollback route (uninstall with the new binary, then install the old version, since an older binary refuses a newer manifest). Built in M10: installs to `~/.local/bin` unless `BUSHI_INSTALL_DIR` is set (never sudo), the version comes from the first argument or `BUSHI_VERSION`, and `BUSHI_RELEASE_BASE` replaces the GitHub repository URL (tests, mirrors).
 - Engram (user decision: always upgraded, whoever installed it; `bushi install` still only reuses it):
   - Runs in the new binary after the exec, under the global lock, before convergence.
   - brew-owned: `brew upgrade engram`; "latest" is brew's target (`brew outdated`), pins respected, verified as at or above that target. No `brew tap`/`brew trust` calls.

@@ -2,4 +2,24 @@
 
 An engineering harness for AI coding agents. Targets Claude Code first, with a runtime adapter model so other agents can be added later.
 
-Status: design phase.
+## Install
+
+With Homebrew:
+
+```sh
+brew install pavp/tap/bushi
+```
+
+Or with the install script of a release (replace `<tag>` with a release tag, for example `v0.1.0`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/pavp/bushi/<tag>/install.sh | sh
+```
+
+The script installs to `~/.local/bin` (`BUSHI_INSTALL_DIR` changes it), verifies the sha256 checksum, and installs the latest release unless you pass a version (`sh install.sh 0.1.0`), which is also how to go back to an older one. Then set Bushi up in Claude Code:
+
+```sh
+bushi install
+```
+
+`bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.

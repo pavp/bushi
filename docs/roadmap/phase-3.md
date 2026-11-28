@@ -15,7 +15,7 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 | M7 | Hooks, plus `bushi task status`, `bushi task compact` and the task document backup copy moved from M6 (2026-11-28) | 1,870-3,130 |
 | M8 | Engram, global record and uninstall steps (re-forecast 2026-11-28: 3,489-4,689) | 1,315-2,180 |
 | M9 | Model override (re-forecast 2026-11-28: 490-860) | 355-615 |
-| M10 | Upgrade and `install.sh` | 1,400-2,280 |
+| M10 | Upgrade and `install.sh` (re-forecast 2026-11-28: 1,730-2,960; built in 15 slices, 2,827 changed lines with the roadmap update) | 1,400-2,280 |
 | M11 | TUI | 600-1,100 |
 
 ## Delivery
