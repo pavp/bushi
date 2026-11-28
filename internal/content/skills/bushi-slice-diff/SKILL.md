@@ -1,6 +1,6 @@
 ---
 name: bushi-slice-diff
-description: "Slices a diff too big to review into a chain of reviewable PRs, then executes on confirmation. Use whenever one change should ship as several: 'split this PR', 'chain these PRs', a reviewer complains about size, a 1500-line branch about to become one PR. Sizing work before code exists → bushi-slice-plan."
+description: "Splits a diff over the budget into a chain of reviewable PRs. Use when a slice exceeds the budget."
 license: Apache-2.0
 metadata:
   author: pedro-villarreal(pavp)

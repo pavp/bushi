@@ -1,6 +1,6 @@
 ---
 name: bushi-work-unit-commits
-description: "Shapes each commit of a Bushi task as one reviewable work unit and measures the current slice against the budget before committing. Use before every work-unit commit of a large task."
+description: "Shapes each commit as one work unit and checks the slice budget. Use before each work-unit commit."
 license: Apache-2.0
 ---
 
