@@ -4,7 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -16,6 +21,7 @@ const fieldLimit = 9500
 
 type hookInput struct {
 	Cwd       string `json:"cwd"`
+	AgentType string `json:"agent_type"`
 	ToolInput struct {
 		FilePath string `json:"file_path"`
 	} `json:"tool_input"`
@@ -74,6 +80,64 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	return json.NewEncoder(out).Encode(o)
+}
+
+// SessionStart announces the task document of the current branch, with its validation findings,
+// so a fresh, resumed or compacted session knows it exists. Sessions started as an agent get nothing.
+func SessionStart(in io.Reader, out io.Writer) error {
+	var input hookInput
+	if err := json.NewDecoder(in).Decode(&input); err != nil {
+		return err
+	}
+	if input.AgentType != "" {
+		return nil
+	}
+	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil
+	}
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return nil
+	}
+	dir := filepath.Join(root, taskdoc.Dir)
+	results, err := taskdoc.CheckDir(dir)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	for _, path := range slices.Sorted(maps.Keys(results)) {
+		src, err := os.ReadFile(path)
+		if err != nil || !ownsBranch(taskdoc.FrontmatterValue(src, "branch"), branch) {
+			continue
+		}
+		r := results[path]
+		fmt.Fprintf(&b, "Active task document for branch %s: %s. Read it and reconcile it with the code and the evidence before continuing the next unfinished task.\n", branch, path)
+		if len(r.Errors) > 0 {
+			fmt.Fprintf(&b, "It is invalid; fix it first:\n%s", r.Report(strings.TrimSuffix(filepath.Base(path), ".md")))
+		}
+		for _, w := range r.Warnings {
+			fmt.Fprintf(&b, "warning: %s\n", w)
+		}
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	_ = taskdoc.EnsureExcluded(root)
+	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "SessionStart", AdditionalContext: limit(b.String())}})
+}
+
+var sliceSuffix = regexp.MustCompile(`^-\d+-`)
+
+// ownsBranch also matches a chain's slice branches, named <feature branch>-<n>-<slug>.
+func ownsBranch(feature, current string) bool {
+	rest, ok := strings.CutPrefix(current, feature)
+	return feature != "" && ok && (rest == "" || sliceSuffix.MatchString(rest))
+}
+
+func gitOutput(dir string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	return strings.TrimSpace(string(out)), err
 }
 
 func limit(s string) string {
