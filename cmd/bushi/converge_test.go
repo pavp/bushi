@@ -1,0 +1,58 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/pavp/bushi/internal/globalrecord"
+)
+
+func installIn(t *testing.T, configDir string) {
+	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("install in %s: exit %d: %s", configDir, code, stderr.String())
+	}
+}
+
+func TestConvergeRecordedRepairsEveryInstallAndSkipsALockedOne(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, home)
+	a, _ := filepath.EvalSymlinks(t.TempDir())
+	b, _ := filepath.EvalSymlinks(t.TempDir())
+	installIn(t, a)
+	installIn(t, b)
+	agent := filepath.Join(a, "agents", "bushi-writer.md")
+	if err := os.Remove(agent); err != nil {
+		t.Fatal(err)
+	}
+	release, err := globalrecord.Lock(home, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	held, err := os.OpenFile(filepath.Join(b, "bushi", "lock"), os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	failed, err := convergeRecorded(home, &out)
+	if err != nil || failed != 1 {
+		t.Fatalf("failed = %d, err = %v, output:\n%s", failed, err, out.String())
+	}
+	if _, err := os.Stat(agent); err != nil {
+		t.Errorf("the removed agent was not restored in %s: %v", a, err)
+	}
+	if !strings.Contains(out.String(), "converged "+a) || !strings.Contains(out.String(), "failed "+b) {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
