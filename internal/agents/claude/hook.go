@@ -106,6 +106,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return nil
 	}
+	seedFingerprint(root, input.SessionID)
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return nil
