@@ -169,6 +169,18 @@ func TestOutputStyleListsEveryHighRiskItem(t *testing.T) {
 	}
 }
 
+func TestRiskLineRunsBushiRiskFirst(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"run `bushi risk`", "never lowers it", "when it cannot run"} {
+		if !strings.Contains(style, want) {
+			t.Errorf("output style lacks %q", want)
+		}
+	}
+}
+
 func TestTaskFrontmatterGrammarIsPinned(t *testing.T) {
 	var got []string
 	for _, f := range TaskFrontmatter {

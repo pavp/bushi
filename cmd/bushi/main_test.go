@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,6 +34,8 @@ func TestRun(t *testing.T) {
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
 		{"usage documents task check", []string{"help"}, 0, "task check [<path>]", ""},
 		{"usage documents task new", []string{"help"}, 0, "task new <name> [--test <command>]", ""},
+		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
+		{"risk rejects unknown flags", []string{"risk", "--lower"}, 2, "", "unknown flag"},
 		{"task new without a name fails", []string{"task", "new"}, 2, "", "task new <name>"},
 		{"task without a subcommand fails with usage", []string{"task"}, 2, "", "bushi task: unknown subcommand"},
 		{"task check of a missing file fails", []string{"task", "check", "missing.md"}, 2, "", "missing.md"},
@@ -182,5 +185,43 @@ func TestHookFailsOpen(t *testing.T) {
 	hooks["post-tool-use"] = func(_ io.Reader, w io.Writer) error { io.WriteString(w, "{partial"); return errors.New("failed") }
 	if code := run([]string{"hook", "post-tool-use"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
 		t.Fatalf("failing hook: exit %d, stdout %q", code, stdout.String())
+	}
+}
+
+func TestRisk(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	gitIn("init", "-q", "-b", "main")
+	gitIn("commit", "-q", "--allow-empty", "-m", "base")
+	gitIn("switch", "-q", "-c", "feat/x")
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"risk"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "no high-risk paths") {
+		t.Fatalf("clean branch: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "db", "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "db", "migrations", "001.sql"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := run([]string{"risk"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Risk: item 1 (migration: db/migrations/001.sql)") || !strings.Contains(stdout.String(), "Risk: item 5 (dependency manifest: go.mod)") {
+		t.Fatalf("migration and manifest: exit %d, stdout %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"risk", "--base", "HEAD"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "item 1") {
+		t.Fatalf("--base: exit %d, stdout %q", code, stdout.String())
 	}
 }
