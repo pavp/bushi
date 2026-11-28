@@ -128,6 +128,19 @@ func (r *Record) Add(configDir, runtime string) bool {
 	return true
 }
 
+// Prune drops installs whose manifest no longer exists and returns them, in record order.
+func (r *Record) Prune(manifestExists func(configDir string) bool) []Install {
+	var dropped []Install
+	r.Installs = slices.DeleteFunc(r.Installs, func(i Install) bool {
+		if manifestExists(i.ConfigDir) {
+			return false
+		}
+		dropped = append(dropped, i)
+		return true
+	})
+	return dropped
+}
+
 // Remove drops an install and reports whether the record changed.
 func (r *Record) Remove(configDir string) bool {
 	i := r.index(configDir)
