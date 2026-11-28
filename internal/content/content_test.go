@@ -10,8 +10,9 @@ import (
 	"unicode"
 )
 
-// startupBudgetEstimate is the user's 7,500 measured start-up tokens (output style, agent and skill descriptions) divided by 1.235, the measured/estimated ratio observed on 2026-11-27.
-const startupBudgetEstimate = 6070
+// startupBudgetEstimate is the user's 7,500 measured start-up tokens (output style, agent and skill descriptions) divided by 1.27,
+// rounded up from the measured/estimated ratios 1.235 (2026-11-27) and 1.264 (2026-11-28, skill listing overhead included).
+const startupBudgetEstimate = 5900
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds)

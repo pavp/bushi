@@ -1,6 +1,6 @@
 ---
 name: bushi-slice-plan
-description: "Sizes work BEFORE coding it: forecasts changed lines and, over the budget (default {{.Thresholds.SliceBudget}}), plans slice boundaries and how they ship — stacked PRs or a feature branch chain. Use whenever implementation is about to start unsized, or planned slices need a delivery call: 'plan this feature', 'will this fit one PR', 'stacked or chained?'. Diff already too big → bushi-slice-diff."
+description: "Forecasts changed lines and plans slices over the budget. Use before a large task's first edit."
 license: Apache-2.0
 metadata:
   author: pedro-villarreal(pavp)

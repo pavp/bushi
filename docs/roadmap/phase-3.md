@@ -49,3 +49,4 @@ Found while verifying M2 (2026-11-27); none blocks M2.
 - `.git` is a protected path: Claude Code prompts for (or, under `claude -p`, denies) the `.bushi/` exclude edit, and `permissions.allow` cannot pre-approve it. M3 made the step last and non-blocking; the fix belongs to `bushi task new` (M6), which must be checked live against the protected-path check.
 - Models write placeholders (`pending`, `(pending confirmation)`, `<start sha pending>`) in `slices` rows for slices not yet started; the task-document grammar (M6) should say what an unstarted slice records.
 - Rendered prompt joins some bullets on one line ("...unless the user asks.- The slice budget is..."); present on main too.
+- Bushi's skill descriptions were shortened to fit the start-up budget (2026-11-28); shorten the upstream skillkit descriptions of `slice-plan` and `slice-diff` the same way, so a manual pull keeps them short.
