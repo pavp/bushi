@@ -54,6 +54,9 @@ Commands:
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task, the current slice's committed size
                                 against its budget, and the check result; exits 1 when it has errors
+  task compact [<path>]         Move the current branch's task document Log entries L2 to the
+                                tenth-last into .bushi/tasks/archive/<name>.md, keeping L1 and the
+                                last ten; exits 1 when the document has errors
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
@@ -213,8 +216,11 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "status" && len(args) <= 2 {
 		return runTaskStatus(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "compact" && len(args) <= 2 {
+		return runTaskCompact(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
-		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>] or task status [<path>]\n")
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>], task status [<path>] or task compact [<path>]\n")
 		return 2
 	}
 	var results map[string]taskdoc.Result
@@ -290,28 +296,55 @@ func runTaskNew(args []string, stdout, stderr io.Writer) int {
 }
 
 // checkOne validates path together with its sibling documents, so a shared branch is reported too.
-func runTaskStatus(args []string, stdout, stderr io.Writer) int {
-	root := repoRoot()
-	branch, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	in := status.Input{Repo: root, Branch: strings.TrimSpace(string(branch))}
-	var results map[string]taskdoc.Result
-	var err error
+// branchDocument returns the given path, or the task document owning the current branch, with the
+// check results of its directory.
+func branchDocument(args []string) (root, branch, path string, results map[string]taskdoc.Result, err error) {
+	root = repoRoot()
+	out, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	branch = strings.TrimSpace(string(out))
 	if len(args) == 1 {
-		in.Path = args[0]
-		results, err = checkOne(in.Path)
-	} else {
-		results, err = taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), taskLimits())
-		for _, p := range slices.Sorted(maps.Keys(results)) {
-			src, _ := os.ReadFile(p)
-			if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), in.Branch) {
-				in.Path = p
-				break
-			}
-		}
-		if err == nil && in.Path == "" {
-			err = fmt.Errorf("no task document in %s owns branch %s", taskdoc.Dir, in.Branch)
+		results, err = checkOne(args[0])
+		return root, branch, args[0], results, err
+	}
+	results, err = taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), taskLimits())
+	for _, p := range slices.Sorted(maps.Keys(results)) {
+		src, _ := os.ReadFile(p)
+		if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
+			return root, branch, p, results, err
 		}
 	}
+	if err == nil {
+		err = fmt.Errorf("no task document in %s owns branch %s", taskdoc.Dir, branch)
+	}
+	return root, branch, "", results, err
+}
+
+func runTaskCompact(args []string, stdout, stderr io.Writer) int {
+	root, _, path, results, err := branchDocument(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task compact: %v\n", err)
+		return 2
+	}
+	if len(results[path].Errors) > 0 {
+		fmt.Fprintf(stderr, "bushi task compact: %s has errors; run bushi task check %s and fix them first\n", path, path)
+		return 1
+	}
+	moved, archive, err := taskdoc.Compact(root, path)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task compact: %v\n", err)
+		return 1
+	}
+	if moved == 0 {
+		fmt.Fprintf(stdout, "%s: nothing to compact; L1 and the last 10 Log entries always stay\n", path)
+		return 0
+	}
+	fmt.Fprintf(stdout, "%s: moved %d Log entries to %s\n", path, moved, archive)
+	return 0
+}
+
+func runTaskStatus(args []string, stdout, stderr io.Writer) int {
+	root, branch, path, results, err := branchDocument(args)
+	in := status.Input{Repo: root, Branch: branch, Path: path}
 	if err == nil {
 		in.Src, err = os.ReadFile(in.Path)
 	}

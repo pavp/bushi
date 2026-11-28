@@ -39,6 +39,8 @@ func TestRun(t *testing.T) {
 		{"usage documents task new", []string{"help"}, 0, "task new <name> [--test <command>]", ""},
 		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
 		{"usage documents task status", []string{"help"}, 0, "task status [<path>]", ""},
+		{"usage documents task compact", []string{"help"}, 0, "task compact [<path>]", ""},
+		{"task compact of a missing file fails", []string{"task", "compact", "missing.md"}, 2, "", "missing.md"},
 		{"task status of a missing file fails", []string{"task", "status", "missing.md"}, 2, "", "missing.md"},
 		{"risk rejects unknown flags", []string{"risk", "--lower"}, 2, "", "unknown flag"},
 		{"task new without a name fails", []string{"task", "new"}, 2, "", "task new <name>"},
