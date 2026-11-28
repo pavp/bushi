@@ -16,19 +16,20 @@ import (
 )
 
 type fakeOps struct {
-	status      ops.Status
-	statusErr   error
-	statusReads int
-	calls       []string
-	install     func(install.Options) error
-	doctor      doctor.Report
-	uninstalls  []install.Options
-	planErr     error
-	update      selfupdate.Report
-	updateErr   error
-	checkCtx    context.Context
-	models      ops.Models
-	installs    []install.Options
+	status       ops.Status
+	statusErr    error
+	statusReads  int
+	calls        []string
+	install      func(install.Options) error
+	doctor       doctor.Report
+	uninstalls   []install.Options
+	planErr      error
+	update       selfupdate.Report
+	updateErr    error
+	checkCtx     context.Context
+	models       ops.Models
+	installs     []install.Options
+	uninstallOut func(install.Options)
 }
 
 func (f *fakeOps) Status() (ops.Status, error) {
@@ -56,6 +57,10 @@ func (f *fakeOps) Uninstall(o install.Options) error {
 		return errors.New("uninstall called without a plain Out writer")
 	}
 	if o.DryRun {
+		if f.uninstallOut != nil {
+			f.uninstallOut(o)
+			return nil
+		}
 		fmt.Fprintln(o.Out, "would remove agents")
 		return f.planErr
 	}
