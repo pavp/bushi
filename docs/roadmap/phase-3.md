@@ -11,8 +11,8 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 | M3 | Skills | 600-1,250 |
 | M4 | Permissions and Context7 | 430-775 |
 | M5 | Doctor | 900-1,700 |
-| M6 | Task document and `bushi risk` | 1,160-1,920 |
-| M7 | Hooks | 1,500-2,500 |
+| M6 | Task document and `bushi risk` (re-forecast 2026-11-28: 2,570-3,850) | 1,160-1,920 |
+| M7 | Hooks, plus `bushi task status`, `bushi task compact` and the task document backup copy moved from M6 (2026-11-28) | 1,870-3,130 |
 | M8 | Engram, global record and uninstall steps | 1,315-2,180 |
 | M9 | Model override | 355-615 |
 | M10 | Upgrade and `install.sh` | 1,400-2,280 |
@@ -62,8 +62,8 @@ Found while verifying M2 (2026-11-27); none blocks M2.
 
 - Milestone support (user decision 2026-11-28): build it first in skillkit's slicing skills (a versioned roadmap of milestones above task documents, each milestone re-forecast and sliced when it starts), then bring it to Bushi once Bushi is more mature. Not in M3 or M6.
 - Add `work-unit-commits` to skillkit, then record its upstream commit in `internal/content/skills/PROVENANCE.md`.
-- `.git` is a protected path: Claude Code prompts for (or, under `claude -p`, denies) the `.bushi/` exclude edit, and `permissions.allow` cannot pre-approve it. M3 made the step last and non-blocking; the fix belongs to `bushi task new` (M6), which must be checked live against the protected-path check.
-- Models write placeholders (`pending`, `(pending confirmation)`, `<start sha pending>`) in `slices` rows for slices not yet started; the task-document grammar (M6) should say what an unstarted slice records.
+- `.git` is a protected path: Claude Code prompts for (or, under `claude -p`, denies) the `.bushi/` exclude edit, and `permissions.allow` cannot pre-approve it. M3 made the step last and non-blocking; the fix belongs to `bushi task new` (M6), which must be checked live against the protected-path check. M6: the hooks and `bushi task new` make the edit as a Bushi process; checked live by the task-document-exclude scenario.
+- Models write placeholders (`pending`, `(pending confirmation)`, `<start sha pending>`) in `slices` rows for slices not yet started; the task-document grammar (M6) should say what an unstarted slice records. M6: an unstarted row omits its start sha, and the validator rejects a placeholder.
 - Rendered prompt joins some bullets on one line ("...unless the user asks.- The slice budget is..."); present on main too.
 - Bushi's skill descriptions were shortened to fit the start-up budget (2026-11-28); shorten the upstream skillkit descriptions of `slice-plan` and `slice-diff` the same way, so a manual pull keeps them short.
 
@@ -75,3 +75,16 @@ Found while verifying M5 (2026-11-28); none blocks M5.
 - With `CLAUDE_CONFIG_DIR` pointing at a regular file, the context7 and foreign-hooks lines drop out of the report (the manifest line still fails).
 - `doctor.Run` never returns an error today, so exit 2 is reachable only through bad usage.
 - Allow rules in the legacy `Bash(cmd:*)` form are not reported as shadowed (outside the narrow definition chosen in M5).
+
+## Follow-ups found in M6
+
+Found while verifying M6 (2026-11-28).
+
+- Risk check from a Stop hook (M7): run `risk.Classify` on the changed paths and block with a reason when a raised item is missing from the Risk line, or a non-empty diff has none (Risk line present in 10/20 small Haiku runs, 12/20 on the old text).
+- Explorer mapping (M7): neither the generic mapping trigger nor the restored M4 recap made Haiku launch `bushi-explorer` (0/20 each); a `PostToolBatch` hook could count read-only lookups before the first edit. Test it with a harder fixture than testdata/scenarios/routing-explorer-bugfix.md (40+ files, no single grep finds the cause), which one grep solves today.
+- `bushi task new` asks for approval once per large task in default mode (no allow rule); hand-written documents work (18/20 vs 19/20 on the old text). Document "don't ask again" in the user docs.
+- Haiku writes a valid task document first time (0 validator blocks in 40 runs), so the block-then-repair path is only probed (a block reaches the model), not observed in a natural run.
+- The uninstall downgrade probe (new install, then an older binary) is checked by hand but not pinned by a test.
+- A hand-written Bushi-shaped PostToolUse hook is reported foreign and kept, without the timeout.
+- Earlier task documents in this repository predate the grammar (no `## Scope` or `## Notes`) and fail `bushi task check`.
+- Hook errors are silent: no Bushi log yet (M7).

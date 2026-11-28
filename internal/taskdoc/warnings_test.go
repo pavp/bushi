@@ -1,0 +1,100 @@
+package taskdoc
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/pavp/bushi/internal/content"
+)
+
+func TestScaffoldPassesUnfilled(t *testing.T) {
+	src := Scaffold{Name: "demo", Branch: "feat/demo", Base: "main", BaseCommit: "b850a76", Test: "go test ./...", Created: "2026-11-28", Budget: "400", BudgetSource: "default"}.Render()
+	r := Check("demo", []byte(src))
+	if len(r.Errors) != 0 {
+		t.Fatalf("errors %v", r.Errors)
+	}
+	if len(r.Warnings) == 0 {
+		t.Error("an unfilled scaffold should warn about its empty sections")
+	}
+	for _, want := range []string{"- S1: ", "- [ ] T1 S1 <name>: <what>. Route: inline.", "Commit <sha>.", "- L1 <YYYY-MM-DD> user: "} {
+		if !strings.Contains(src, want) {
+			t.Errorf("scaffold lacks %q", want)
+		}
+	}
+}
+
+func TestScaffoldCarriesTheWholeGrammar(t *testing.T) {
+	src := Scaffold{Name: "demo"}.Render()
+	for _, f := range content.TaskFrontmatter {
+		if !strings.Contains(src, "\n"+f.Key+":") {
+			t.Errorf("scaffold lacks frontmatter key %q", f.Key)
+		}
+	}
+	for _, s := range Sections {
+		if !strings.Contains(src, "\n## "+s+"\n") {
+			t.Errorf("scaffold lacks ## %s", s)
+		}
+	}
+}
+
+func TestStructuralErrorsCarryTheSkeleton(t *testing.T) {
+	tests := []struct{ name, src string }{
+		{"no frontmatter", "just some notes\n"},
+		{"missing section", strings.Replace(validFrontmatter+validBody, "## Scope\n", "", 1)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Check("demo", []byte(tt.src)).Report("demo")
+			if !strings.Contains(got, "## Specs") || !strings.Contains(got, "task: demo") || !strings.Contains(got, "Route: inline.") {
+				t.Errorf("report lacks the skeleton:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestLineErrorsDoNotRepeatTheSkeleton(t *testing.T) {
+	src := strings.Replace(validFrontmatter+validBody, "Route: inline.", "", 1)
+	if got := Check("demo", []byte(src)).Report("demo"); strings.Contains(got, "task: demo") {
+		t.Errorf("a line error should not carry the skeleton:\n%s", got)
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	tests := []struct {
+		name, old, new string
+		want           string
+	}{
+		{"status subsection in notes", "### Forecast basis", "### Progress 2026-11-28", "record it as a Log entry"},
+		{"spec no task references", "- S1: \"the user's words\"", "- S1: \"the user's words\"\n- S2: \"more words\"", "S2 is not referenced by any task"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := strings.Replace(validFrontmatter+validBody, tt.old, tt.new, 1)
+			if src == validFrontmatter+validBody {
+				t.Fatalf("replacement %q not found", tt.old)
+			}
+			r := Check("demo", []byte(src))
+			if len(r.Errors) != 0 {
+				t.Fatalf("errors %v", r.Errors)
+			}
+			if !strings.Contains(texts(r.Warnings), tt.want) {
+				t.Errorf("warnings %q lack %q", texts(r.Warnings), tt.want)
+			}
+		})
+	}
+}
+
+func TestAllDoneWithoutClosingEvidenceWarns(t *testing.T) {
+	src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [x] T1 S1 parse: parse the document. Route: inline. Commit 1a2b3c4.", 1) + "- L2 2026-11-28 decision [T1]: closed\n"
+	r := Check("demo", []byte(src))
+	if len(r.Errors) != 0 || !strings.Contains(texts(r.Warnings), "closing proof") {
+		t.Fatalf("errors %v warnings %v", r.Errors, r.Warnings)
+	}
+}
+
+func TestClosingEvidenceSilencesTheWarning(t *testing.T) {
+	src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [x] T1 S1 parse: parse the document. Route: inline. Commit 1a2b3c4.", 1) + "- L2 2026-11-28 evidence [T1]: go test ./... ok\n"
+	if r := Check("demo", []byte(src)); len(r.Errors) != 0 || len(r.Warnings) != 0 {
+		t.Fatalf("errors %v warnings %v", r.Errors, r.Warnings)
+	}
+}

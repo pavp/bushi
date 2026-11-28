@@ -2,17 +2,26 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/taskdoc"
 	"golang.org/x/term"
 )
 
@@ -35,6 +44,14 @@ Commands:
   doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
                                 --offline skips the Context7 reachability check
+  task new <name> [--test <command>]
+                                Write the unfilled task document .bushi/tasks/<name>.md for the
+                                current feature branch and keep .bushi/ out of git
+  task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
+                                exits 1 when a document has errors
+  risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
+                                CI, dependency manifests) since the task document's base-commit,
+                                or the merge-base with the default branch
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -61,13 +78,39 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runUninstall(args[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
+	case "risk":
+		return runRisk(args[1:], stdout, stderr)
+	case "task":
+		return runTask(args[1:], stdout, stderr)
 	case "hook":
-		// Hooks fail open: an event this binary does not know, such as one retired after an upgrade, must never break a session.
-		return 0
+		return runHook(args[1:], stdout)
 	default:
 		fmt.Fprintf(stderr, "bushi: unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
+}
+
+var hooks = map[string]func(io.Reader, io.Writer) error{
+	"post-tool-use": claude.PostToolUse,
+	"session-start": claude.SessionStart,
+}
+
+// runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
+// with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
+func runHook(args []string, stdout io.Writer) (code int) {
+	defer func() {
+		if recover() != nil {
+			code = 0
+		}
+	}()
+	if len(args) == 0 || hooks[args[0]] == nil {
+		return 0
+	}
+	var out bytes.Buffer
+	if err := hooks[args[0]](stdin, &out); err == nil {
+		stdout.Write(out.Bytes())
+	}
+	return 0
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
@@ -142,6 +185,163 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func runTask(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "new" {
+		return runTaskNew(args[1:], stdout, stderr)
+	}
+	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>] or task check [<path>]\n")
+		return 2
+	}
+	var results map[string]taskdoc.Result
+	var err error
+	if len(args) == 2 {
+		results, err = checkOne(args[1])
+	} else {
+		results, err = taskdoc.CheckDir(filepath.Join(repoRoot(), taskdoc.Dir))
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task check: %v\n", err)
+		return 2
+	}
+	paths := slices.Sorted(maps.Keys(results))
+	failed := false
+	for _, p := range paths {
+		r := results[p]
+		if len(r.Errors) == 0 && len(r.Warnings) == 0 {
+			fmt.Fprintf(stdout, "%s: ok\n", p)
+			continue
+		}
+		failed = failed || len(r.Errors) > 0
+		fmt.Fprintf(stderr, "%s:\n%s", p, r.Report(strings.TrimSuffix(filepath.Base(p), ".md")))
+		for _, w := range r.Warnings {
+			fmt.Fprintf(stderr, "warning: %s\n", w)
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+func runTaskNew(args []string, stdout, stderr io.Writer) int {
+	opts := taskdoc.NewOptions{Repo: repoRoot(), Today: time.Now().Format(time.DateOnly), BudgetSource: "default"}
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--test" && i+1 < len(args):
+			i++
+			opts.Test = args[i]
+		case opts.Name == "" && !strings.HasPrefix(args[i], "-"):
+			opts.Name = args[i]
+		default:
+			opts.Name = ""
+			i = len(args)
+		}
+	}
+	if opts.Name == "" {
+		fmt.Fprintln(stderr, "bushi task: use task new <name> [--test <command>]")
+		return 2
+	}
+	opts.Budget = content.DefaultThresholds.SliceBudget
+	if adapter, _, err := resolve(); err == nil {
+		if cfg, err := config.Load(adapter.ConfigDir()); err == nil {
+			opts.Budget = cfg.Resolve(nil).SliceBudget
+			if cfg.Thresholds.SliceBudget != nil {
+				opts.BudgetSource = "user"
+			}
+		}
+	}
+	path, err := taskdoc.New(opts)
+	if path != "" {
+		fmt.Fprintf(stdout, "wrote %s\n", path)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task new: %v\n", err)
+		if path != "" {
+			return 0
+		}
+		return 1
+	}
+	return 0
+}
+
+// checkOne validates path together with its sibling documents, so a shared branch is reported too.
+func checkOne(path string) (map[string]taskdoc.Result, error) {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	all, err := taskdoc.CheckDir(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	r, ok := all[filepath.Join(filepath.Dir(path), filepath.Base(path))]
+	if !ok {
+		r = taskdoc.Check(strings.TrimSuffix(filepath.Base(path), ".md"), src)
+	}
+	return map[string]taskdoc.Result{path: r}, nil
+}
+
+func runRisk(args []string, stdout, stderr io.Writer) int {
+	base := ""
+	switch {
+	case len(args) == 2 && args[0] == "--base":
+		base = args[1]
+	case len(args) != 0:
+		fmt.Fprintf(stderr, "bushi risk: unknown flag %q; use risk [--base <ref>]\n", args[0])
+		return 2
+	}
+	root := repoRoot()
+	if base == "" {
+		base = riskBase(root)
+	}
+	paths, err := risk.ChangedPaths(root, base)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi risk: %v\n", err)
+		return 2
+	}
+	findings := risk.Classify(paths)
+	if len(findings) == 0 {
+		fmt.Fprintf(stdout, "no high-risk paths since %s; declare the risk yourself\n", base)
+		return 0
+	}
+	byItem := map[int][]string{}
+	for _, f := range findings {
+		byItem[f.Item] = append(byItem[f.Item], f.Class+": "+f.Path)
+	}
+	for _, item := range slices.Sorted(maps.Keys(byItem)) {
+		fmt.Fprintf(stdout, "Risk: item %d (%s)\n", item, strings.Join(byItem[item], ", "))
+	}
+	return 0
+}
+
+// riskBase is the base-commit of the current branch's task document, else the merge-base with the default branch.
+func riskBase(root string) string {
+	branch, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	if results, err := taskdoc.CheckDir(filepath.Join(root, taskdoc.Dir)); err == nil {
+		for _, p := range slices.Sorted(maps.Keys(results)) {
+			src, err := os.ReadFile(p)
+			if err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), strings.TrimSpace(string(branch))) {
+				if c := taskdoc.FrontmatterValue(src, "base-commit"); c != "" {
+					return c
+				}
+			}
+		}
+	}
+	if out, err := exec.Command("git", "-C", root, "merge-base", "HEAD", taskdoc.DefaultBranch(root)).Output(); err == nil {
+		return strings.TrimSpace(string(out))
+	}
+	return "HEAD"
+}
+
+func repoRoot() string {
+	if out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output(); err == nil {
+		return strings.TrimSpace(string(out))
+	}
+	cwd, _ := os.Getwd()
+	return cwd
 }
 
 func resolve() (claude.Adapter, string, error) {

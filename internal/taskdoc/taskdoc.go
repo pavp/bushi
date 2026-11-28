@@ -1,0 +1,260 @@
+// Package taskdoc validates task documents: the frontmatter, the closed set of sections and their lines.
+package taskdoc
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/pavp/bushi/internal/content"
+)
+
+type Finding struct {
+	Line int
+	Text string
+}
+
+func (f Finding) String() string { return fmt.Sprintf("line %d: %s", f.Line, f.Text) }
+
+// Result holds errors, which make a document invalid, and warnings, which never do.
+type Result struct {
+	Errors     []Finding
+	Warnings   []Finding
+	structural bool
+}
+
+func (r *Result) errorf(line int, format string, a ...any) {
+	r.Errors = append(r.Errors, Finding{line, fmt.Sprintf(format, a...)})
+}
+
+func (r *Result) warnf(line int, format string, a ...any) {
+	r.Warnings = append(r.Warnings, Finding{line, fmt.Sprintf(format, a...)})
+}
+
+var Sections = []string{"Specs", "Scope", "Tasks", "Notes", "Log"}
+
+var (
+	keyLine   = regexp.MustCompile(`^([a-z][a-z-]*):(?: (.*))?$`)
+	sliceLine = regexp.MustCompile(`^  - (.*)$`)
+	sha       = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	date      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	rangeVal  = regexp.MustCompile(`^(\d+)-(\d+)$`)
+	taskList  = regexp.MustCompile(`^T[1-9]\d*(,T[1-9]\d*)*$`)
+)
+
+// Check validates the task document named name (the file name without .md).
+func Check(name string, src []byte) Result {
+	var r Result
+	lines := strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+	if len(lines) == 0 || lines[0] != "---" {
+		r.errorf(1, "a task document must start with a --- frontmatter line; %s", frontmatterForm())
+		r.structural = true
+		return r
+	}
+	end := slices.Index(lines[1:], "---") + 1
+	if end == 0 {
+		r.errorf(1, "the frontmatter has no closing --- line; end it with --- before the goal and ## Specs")
+		r.structural = true
+		return r
+	}
+	checkFrontmatter(&r, name, lines[1:end], 2)
+	body := checkBody(&r, lines[end+1:], end+2)
+	specs := checkSpecs(&r, body["Specs"])
+	tasks := checkTasks(&r, body["Tasks"], specs)
+	checkLog(&r, body["Log"], specs, tasks)
+	checkMisplaced(&r, body)
+	checkWarnings(&r, body)
+	return r
+}
+
+func keyNames() []string {
+	var keys []string
+	for _, f := range content.TaskFrontmatter {
+		keys = append(keys, f.Key)
+	}
+	return keys
+}
+
+func frontmatterForm() string {
+	return "the keys, in this order, are " + strings.Join(keyNames(), ", ") + ", each written as \"key: value\""
+}
+
+func checkFrontmatter(r *Result, name string, lines []string, first int) {
+	known := keyNames()
+	values := map[string]string{}
+	lineOf := map[string]int{}
+	var order []string
+	var sliceRows []int
+	inSlices := false
+	for i, l := range lines {
+		n := first + i
+		if m := sliceLine.FindStringSubmatch(l); m != nil && inSlices {
+			sliceRows = append(sliceRows, n)
+			continue
+		}
+		m := keyLine.FindStringSubmatch(l)
+		if m == nil {
+			r.errorf(n, "%q is not a frontmatter line; %s, and slices rows as \"  - <number> <name> <tasks>\"", l, frontmatterForm())
+			continue
+		}
+		key := m[1]
+		inSlices = key == "slices"
+		if !slices.Contains(known, key) {
+			r.errorf(n, "unknown frontmatter key %q; %s; record anything else in ## Notes or ## Log", key, frontmatterForm())
+			continue
+		}
+		if _, dup := values[key]; dup {
+			r.errorf(n, "frontmatter key %q appears more than once; keep one", key)
+			continue
+		}
+		values[key] = strings.TrimSpace(m[2])
+		lineOf[key] = n
+		order = append(order, key)
+	}
+	for _, k := range known {
+		if _, ok := values[k]; !ok {
+			r.errorf(first-1, "the frontmatter lacks key %q; %s", k, frontmatterForm())
+		}
+	}
+	var want []string
+	for _, k := range known {
+		if _, ok := values[k]; ok {
+			want = append(want, k)
+		}
+	}
+	for i := range order {
+		if order[i] != want[i] {
+			r.errorf(lineOf[order[i]], "frontmatter key %q is out of order; %s", order[i], frontmatterForm())
+			break
+		}
+	}
+	checkValues(r, name, values, lineOf)
+	checkSlices(r, lines, first, sliceRows, values)
+}
+
+func checkValues(r *Result, name string, v map[string]string, line map[string]int) {
+	check := func(key string, ok func(string) bool, format string, a ...any) {
+		if val, present := v[key]; present && !ok(val) {
+			r.errorf(line[key], "%s: %q is invalid; "+format, append([]any{key, val}, a...)...)
+		}
+	}
+	nonEmpty := func(s string) bool { return s != "" }
+	check("task", func(s string) bool { return s == name }, "it must equal the file name without .md, %q", name)
+	check("branch", nonEmpty, "write the feature branch name")
+	check("base", nonEmpty, "write the branch the feature branch starts from")
+	check("base-commit", sha.MatchString, "write the sha of base when the branch was created (git rev-parse --short <base>)")
+	check("created", date.MatchString, "write the creation date as YYYY-MM-DD")
+	check("budget", func(s string) bool { n, err := strconv.Atoi(s); return s == "exception" || err == nil && n > 0 }, "write the changed lines per slice as a positive number, or exception with the reason in ## Log")
+	check("budget-source", func(s string) bool { return s == "default" || s == "user" }, "write default or user")
+	check("forecast", func(s string) bool {
+		if s == "" {
+			return true
+		}
+		m := rangeVal.FindStringSubmatch(s)
+		if m == nil {
+			return false
+		}
+		lo, _ := strconv.Atoi(m[1])
+		hi, _ := strconv.Atoi(m[2])
+		return lo <= hi
+	}, "write the forecast as low-high changed lines, for example 300-500, or leave it empty until you show it")
+	check("delivery", func(s string) bool { return s == "" || s == "stacked" || s == "chain" }, "write stacked or chain, or leave it empty until the user wants to deliver")
+	check("slices", func(s string) bool { return s == "" }, "leave the slices value empty and write one row per slice below it")
+	if val, ok := v["test"]; ok && val == "" {
+		r.warnf(line["test"], "test is empty; write the command that runs the test suite")
+	}
+}
+
+func checkSlices(r *Result, lines []string, first int, rows []int, v map[string]string) {
+	const form = "write each row as \"  - <number> <name> <tasks as T1,T2> <start sha>\""
+	for i, n := range rows {
+		f := strings.Fields(sliceLine.FindStringSubmatch(lines[n-first])[1])
+		if len(f) < 3 || len(f) > 4 {
+			r.errorf(n, "slice row %q has %d fields; %s, and omit the start sha until the slice starts", lines[n-first], len(f), form)
+			continue
+		}
+		if f[0] != strconv.Itoa(i+1) {
+			r.errorf(n, "slice row number %q is out of sequence; slices are numbered 1, 2, 3, ... in order", f[0])
+		}
+		if !taskList.MatchString(f[2]) {
+			r.errorf(n, "slice tasks %q are invalid; list them as T1,T2 with no spaces", f[2])
+		}
+		if len(f) == 4 && !sha.MatchString(f[3]) {
+			r.errorf(n, "slice start sha %q is not a commit sha; write the sha once the slice starts, and until then omit the start sha (never a placeholder)", f[3])
+		}
+	}
+}
+
+type bodyLine struct {
+	n      int
+	text   string
+	fenced bool
+}
+
+func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
+	body := map[string][]bodyLine{}
+	current := ""
+	last := -1
+	seen := map[string]bool{}
+	nonBlank := map[string]int{}
+	inFence := false
+	for i, l := range lines {
+		n := first + i
+		fence := strings.HasPrefix(l, "```")
+		if fence {
+			inFence = !inFence
+		}
+		switch {
+		case inFence || strings.HasPrefix(l, "```"):
+		case strings.HasPrefix(l, "<!--") && strings.HasSuffix(l, "-->"):
+			continue
+		case strings.HasPrefix(l, "## "):
+			title := strings.TrimSpace(l[3:])
+			idx := slices.Index(Sections, title)
+			switch {
+			case idx < 0:
+				r.errorf(n, "unknown section ## %s; %s; move it under ## Notes as ### %s", title, sectionOrder(), title)
+				r.structural = true
+				continue
+			case seen[title]:
+				r.errorf(n, "## %s appears more than once; each section appears once", title)
+			case idx < last:
+				r.errorf(n, "## %s is out of order; %s", title, sectionOrder())
+			}
+			seen[title] = true
+			last = max(last, idx)
+			current = title
+			continue
+		case strings.HasPrefix(l, "###"):
+			if current != "Notes" {
+				r.errorf(n, "%q: ### subsections are allowed only inside ## Notes; move it there or make it a plain line", l)
+			}
+		}
+		if strings.TrimSpace(l) != "" {
+			nonBlank[current]++
+			body[current] = append(body[current], bodyLine{n, l, inFence || fence})
+		}
+	}
+	end := first + len(lines) - 1
+	for _, s := range Sections {
+		if !seen[s] {
+			r.errorf(end, "the document lacks ## %s; %s", s, sectionOrder())
+			r.structural = true
+		}
+	}
+	if nonBlank[""] == 0 {
+		r.warnf(first, "the goal is missing; write a two- or three-line goal before ## Specs")
+	}
+	for _, s := range []string{"Specs", "Scope", "Tasks", "Log"} {
+		if seen[s] && nonBlank[s] == 0 {
+			r.warnf(end, "## %s is empty; fill it before the first source write", s)
+		}
+	}
+	return body
+}
+
+func sectionOrder() string {
+	return "the sections are, in this order: ## Specs, ## Scope, ## Tasks, ## Notes, ## Log"
+}
