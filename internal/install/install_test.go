@@ -37,6 +37,7 @@ var wantIDs = []string{
 	"agent.bushi-explorer",
 	"agent.bushi-verifier",
 	"agent.bushi-writer",
+	"claude.mcpServers.context7",
 	"output-style",
 	"settings.attribution",
 	"settings.hooks.SessionStart",

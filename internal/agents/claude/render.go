@@ -67,6 +67,17 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		return nil, err
 	}
 	out = append(out, style, attribution, hook)
+	if docs := state.DocsLookup; docs != nil {
+		server, err := json.Marshal(map[string]string{"type": "http", "url": docs.URL})
+		if err != nil {
+			return nil, err
+		}
+		entry, err := jsonEntry("claude.mcpServers."+docs.Name, manifest.KindJSON, root.ClaudeJSON, []string{"mcpServers", docs.Name}, "", server)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
+	}
 	for _, g := range state.Guards {
 		rule := "Bash(" + g.Command + " *)"
 		value, err := json.Marshal(rule)

@@ -10,7 +10,7 @@ import (
 // hashing disk. It covers core desired state and the adapter's render version, never rendered output,
 // because rendered hook commands carry a machine-specific path.
 func Digest(renderVersion int) (string, error) {
-	state, err := Desired(DefaultThresholds)
+	state, err := Desired(DefaultThresholds, Features{})
 	if err != nil {
 		return "", err
 	}

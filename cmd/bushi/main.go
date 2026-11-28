@@ -25,7 +25,9 @@ var (
 const usage = `Usage: bushi <command>
 
 Commands:
-  install [--dry-run]           Install or converge Bushi in the Claude Code config directory
+  install [--dry-run] [--no-context7]
+                                Install or converge Bushi in the Claude Code config directory;
+                                --no-context7 skips the Context7 docs server, and the choice is kept
   uninstall [--dry-run] [--yes] Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given
   help                          Show this help
@@ -62,11 +64,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("install", args, stderr, "--dry-run")
+	flags, ok := parseFlags("install", args, stderr, "--dry-run", "--no-context7")
 	if !ok {
 		return 2
 	}
-	return runOperation("install", install.Install, install.Options{DryRun: flags["--dry-run"]}, stdout, stderr)
+	return runOperation("install", install.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"]}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
