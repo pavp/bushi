@@ -16,7 +16,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -37,6 +37,9 @@ type Thresholds struct {
 	InlineWriteFloorLines  *int `json:"inlineWriteFloorLines,omitempty"`
 	SliceBudget            *int `json:"sliceBudget,omitempty"`
 	ContextBackstopTokensK *int `json:"contextBackstopTokensK,omitempty"`
+	TaskDocTokensK         *int `json:"taskDocTokensK,omitempty"`
+	TaskLogEntries         *int `json:"taskLogEntries,omitempty"`
+	TaskNotesLines         *int `json:"taskNotesLines,omitempty"`
 }
 
 type Config struct {
@@ -114,6 +117,9 @@ func (t *Thresholds) against(b *content.Thresholds) []field {
 		{"inlineWriteFloorLines", t.InlineWriteFloorLines, &b.InlineWriteFloorLines},
 		{"sliceBudget", t.SliceBudget, &b.SliceBudget},
 		{"contextBackstopTokensK", t.ContextBackstopTokensK, &b.ContextBackstopTokensK},
+		{"taskDocTokensK", t.TaskDocTokensK, &b.TaskDocTokensK},
+		{"taskLogEntries", t.TaskLogEntries, &b.TaskLogEntries},
+		{"taskNotesLines", t.TaskNotesLines, &b.TaskNotesLines},
 	}
 }
 

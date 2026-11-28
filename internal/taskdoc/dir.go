@@ -17,7 +17,10 @@ import (
 const Dir = ".bushi/tasks"
 
 // CheckDir validates every task document in dir; a missing dir holds none.
-func CheckDir(dir string) (map[string]Result, error) {
+func CheckDir(dir string) (map[string]Result, error) { return CheckDirWith(dir, DefaultLimits()) }
+
+// CheckDirWith validates like CheckDir, with the size warnings at lim.
+func CheckDirWith(dir string, lim Limits) (map[string]Result, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.md"))
 	if err != nil {
 		return nil, err
@@ -29,7 +32,7 @@ func CheckDir(dir string) (map[string]Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		results[p] = Check(strings.TrimSuffix(filepath.Base(p), ".md"), src)
+		results[p] = CheckWith(strings.TrimSuffix(filepath.Base(p), ".md"), src, lim)
 		if b := FrontmatterValue(src, "branch"); b != "" {
 			byBranch[b] = append(byBranch[b], p)
 		}

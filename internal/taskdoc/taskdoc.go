@@ -45,7 +45,10 @@ var (
 )
 
 // Check validates the task document named name (the file name without .md).
-func Check(name string, src []byte) Result {
+func Check(name string, src []byte) Result { return CheckWith(name, src, DefaultLimits()) }
+
+// CheckWith validates like Check, with the size warnings at lim.
+func CheckWith(name string, src []byte, lim Limits) Result {
 	var r Result
 	lines := strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
 	if len(lines) == 0 || lines[0] != "---" {
@@ -66,6 +69,7 @@ func Check(name string, src []byte) Result {
 	checkLog(&r, body["Log"], specs, tasks)
 	checkMisplaced(&r, body)
 	checkWarnings(&r, body)
+	checkSize(&r, src, body, lim)
 	return r
 }
 

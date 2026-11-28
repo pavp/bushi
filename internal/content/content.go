@@ -20,6 +20,9 @@ type Thresholds struct {
 	InlineWriteFloorLines  int
 	SliceBudget            int
 	ContextBackstopTokensK int
+	TaskDocTokensK         int
+	TaskLogEntries         int
+	TaskNotesLines         int
 }
 
 // DefaultThresholds are heuristics still to calibrate against behavioral scenarios; templates render the resolved thresholds, never hardcode them.
@@ -31,6 +34,9 @@ var DefaultThresholds = Thresholds{
 	InlineWriteFloorLines:  100,
 	SliceBudget:            400,
 	ContextBackstopTokensK: 150,
+	TaskDocTokensK:         6,
+	TaskLogEntries:         30,
+	TaskNotesLines:         60,
 }
 
 type sectionNames struct {
