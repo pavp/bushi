@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/pavp/bushi/internal/backstop"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -20,9 +21,12 @@ import (
 const fieldLimit = 9500
 
 type hookInput struct {
-	Cwd       string `json:"cwd"`
-	AgentType string `json:"agent_type"`
-	ToolInput struct {
+	Cwd            string `json:"cwd"`
+	AgentType      string `json:"agent_type"`
+	SessionID      string `json:"session_id"`
+	TranscriptPath string `json:"transcript_path"`
+	Source         string `json:"source"`
+	ToolInput      struct {
 		FilePath string `json:"file_path"`
 		Command  string `json:"command"`
 	} `json:"tool_input"`
@@ -92,6 +96,11 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	}
 	if input.AgentType != "" {
 		return nil
+	}
+	if input.Source == "compact" || input.Source == "clear" {
+		if dir, err := configDir(); err == nil {
+			_ = backstop.Rearm(dir, input.SessionID)
+		}
 	}
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {

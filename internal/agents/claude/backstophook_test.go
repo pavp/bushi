@@ -1,0 +1,82 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func transcript(t *testing.T, entries ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(entries, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func assistant(input, creation, read int) string {
+	return fmt.Sprintf(`{"type":"assistant","message":{"usage":{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":9}}}`, input, creation, read)
+}
+
+func runBatch(t *testing.T, input map[string]any) (string, error) {
+	t.Helper()
+	raw, _ := json.Marshal(input)
+	var out bytes.Buffer
+	err := PostToolBatch(bytes.NewReader(raw), &out)
+	if out.Len() == 0 {
+		return "", err
+	}
+	var got hookOutput
+	if derr := json.NewDecoder(&out).Decode(&got); derr != nil || got.HookSpecificOutput == nil || got.HookSpecificOutput.HookEventName != "PostToolBatch" || got.Decision != "" {
+		t.Fatalf("output = %q, %v", out.String(), derr)
+	}
+	return got.HookSpecificOutput.AdditionalContext, err
+}
+
+func TestBackstopWarnsOncePerCrossing(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	under := transcript(t, `{"type":"user"}`, assistant(1, 1000, 100_000))
+	over := transcript(t, assistant(1, 1000, 100_000), `{"type":"user"}`, assistant(2, 2000, 150_000), `{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":1}}}`)
+	in := func(path, agent string) map[string]any {
+		return map[string]any{"session_id": "s1", "transcript_path": path, "agent_type": agent}
+	}
+	if got, err := runBatch(t, in(under, "")); got != "" || err != nil {
+		t.Errorf("under the threshold: %q, %v", got, err)
+	}
+	if got, _ := runBatch(t, in(over, "bushi-writer")); got != "" {
+		t.Errorf("a subagent batch warned: %q", got)
+	}
+	got, err := runBatch(t, in(over, ""))
+	if err != nil || !strings.Contains(got, "152K") || !strings.Contains(got, "150K") {
+		t.Errorf("crossing: %q, %v", got, err)
+	}
+	if got, _ := runBatch(t, in(over, "")); got != "" {
+		t.Errorf("warned twice: %q", got)
+	}
+	runSessionStart(t, map[string]any{"session_id": "s1", "source": "compact", "cwd": t.TempDir()})
+	if got, _ := runBatch(t, in(over, "")); got == "" {
+		t.Error("no warning after a compaction")
+	}
+}
+
+func TestBackstopReportsAnUnreadableTranscript(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	big := strings.Repeat(`{"type":"user","message":{"content":"`+strings.Repeat("x", 1000)+`"}}`+"\n", 400)
+	for name, path := range map[string]string{
+		"missing file":                            filepath.Join(t.TempDir(), "none.jsonl"),
+		"usage in an unknown shape":               transcript(t, `{"type":"assistant","message":{"tokens":5}}`),
+		"no assistant entry in a long transcript": transcript(t, big),
+	} {
+		if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path}); got != "" || err == nil {
+			t.Errorf("%s: %q, %v; want an error for the hook log", name, got, err)
+		}
+	}
+	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": transcript(t, `{"type":"user"}`)}); got != "" || err != nil {
+		t.Errorf("a short transcript without an assistant entry yet: %q, %v", got, err)
+	}
+}
