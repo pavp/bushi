@@ -66,6 +66,9 @@ type Model struct {
 	typed        string
 	efforts      []string
 	freeID       bool
+	// question and onYes describe the confirmation that follows a successful dry-run plan.
+	question string
+	onYes    func(Model) (tea.Model, tea.Cmd)
 }
 
 func New(o ops.Ops) Model {
@@ -153,7 +156,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case confirmScreen:
 		if k == "y" {
-			return m.uninstall(false)
+			return m.onYes(m)
 		}
 		m.screen, m.lines = menuScreen, nil
 		return m, nil
@@ -208,6 +211,8 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 // uninstall shows the plan with a dry run and then runs for real, so no lock is held while the user reads it.
 func (m Model) uninstall(dryRun bool) (tea.Model, tea.Cmd) {
 	opts := install.Options{DryRun: dryRun, RemoveEngram: m.removeEngram}
+	m.question = "Proceed with this uninstall? [y/N]"
+	m.onYes = func(m Model) (tea.Model, tea.Cmd) { return m.uninstall(false) }
 	return m.run("uninstall", func(w *lineWriter) (string, error) {
 		opts.Out = w
 		return "", m.ops.Uninstall(opts)
@@ -279,7 +284,7 @@ func (m Model) viewRun(b *strings.Builder) {
 	case m.screen == runScreen:
 		fmt.Fprintf(b, "%s running; wait for it to finish\n", m.running)
 	case m.screen == confirmScreen:
-		b.WriteString("Proceed with this uninstall? [y/N]\n")
+		fmt.Fprintln(b, m.question)
 	case m.result.err != nil:
 		fmt.Fprintf(b, "%s failed: %v; enter returns to the menu\n", m.running, m.result.err)
 	case m.result.summary != "":

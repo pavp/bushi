@@ -9,6 +9,7 @@ import (
 
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/install"
 )
 
 const (
@@ -80,7 +81,11 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) modelsEnter() (tea.Model, tea.Cmd) {
 	c := m.choices()
-	if m.screen == reviewScreen || len(c) == 0 {
+	if m.screen == reviewScreen {
+		m.planning = true
+		return m.applyAgent(true)
+	}
+	if len(c) == 0 {
 		return m, nil
 	}
 	choice := c[m.sel]
@@ -111,6 +116,19 @@ func (m Model) modelsEnter() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// applyAgent runs the config set/reset path: install with the agent change, a dry run first.
+func (m Model) applyAgent(dryRun bool) (tea.Model, tea.Cmd) {
+	change := install.AgentChange{Name: m.models.Agents[m.agent].Name, Override: m.pending}
+	m.question = "Apply this change? [y/N]"
+	m.onYes = func(m Model) (tea.Model, tea.Cmd) { return m.applyAgent(false) }
+	return m.run("models", func(w *lineWriter) (string, error) {
+		if err := m.ops.Install(install.Options{DryRun: dryRun, Agent: &change, Out: w}); err != nil || dryRun {
+			return "", err
+		}
+		return change.Name + ": " + change.Override.Describe(), nil
+	})
+}
+
 func (m Model) viewModels(b *strings.Builder) {
 	if m.modelsErr != nil {
 		fmt.Fprintf(b, "could not read the agent models: %v\n\nesc goes back\n", m.modelsErr)
@@ -134,7 +152,7 @@ func (m Model) viewModels(b *strings.Builder) {
 		fmt.Fprintf(b, "Model ID for %s: %s_\n\nenter continues; esc goes back\n", name, m.typed)
 		return
 	case reviewScreen:
-		fmt.Fprintf(b, "%s: %s\n\nesc goes back\n", name, m.pending.Describe())
+		fmt.Fprintf(b, "%s: %s\n\nenter shows the plan; esc goes back\n", name, m.pending.Describe())
 		return
 	}
 	b.WriteString("\n")
