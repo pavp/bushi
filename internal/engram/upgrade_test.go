@@ -79,12 +79,13 @@ func TestUpgradeWarnsWhenBrewLeavesEngramBelowItsTarget(t *testing.T) {
 }
 
 func TestUpgradePrintsTheCommandForAnEngramBushiCannotUpgrade(t *testing.T) {
-	bin := t.TempDir()
-	path := filepath.Join(bin, "engram")
-	os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755)
+	path := filepath.Join(t.TempDir(), "engram")
+	if err := os.Symlink("/bin/sh", path); err != nil {
+		t.Fatal(err)
+	}
 	w := &brewWorld{version: "1.0.0"}
 	u := Upgrade(context.Background(), upgradeDeps(path, w))
-	if w.upgraded || len(u.Notes) != 1 || !strings.Contains(u.Notes[0], path) {
+	if w.upgraded || len(u.Notes) != 1 || !strings.Contains(u.Notes[0], "/bin/sh") {
 		t.Errorf("Upgrade = %+v", u)
 	}
 }

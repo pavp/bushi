@@ -691,9 +691,20 @@ func finishUpgrade(recordDir, fd, from string, stdout, stderr io.Writer) int {
 	return convergeAndReport(recordDir, from, stdout, stderr)
 }
 
-func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
+// upgradeEngram is replaced in tests, which must not reach the Engram release server.
+var upgradeEngram = func() engram.Upgraded {
 	home, _ := os.UserHomeDir()
-	writeEngramUpgrade(stdout, engram.Upgrade(context.Background(), engramDeps(home)))
+	return engram.Upgrade(context.Background(), engramDeps(home))
+}
+
+func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
+	u := upgradeEngram()
+	if u.Replaced != nil {
+		if err := recordReplacedEngram(recordDir, *u.Replaced); err != nil {
+			u.Notes = append(u.Notes, fmt.Sprintf("could not record the new engram hash (%v); bushi uninstall --remove-engram will refuse to remove it", err))
+		}
+	}
+	writeEngramUpgrade(stdout, u)
 	failed, err := convergeRecorded(recordDir, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
@@ -719,4 +730,17 @@ func writeEngramUpgrade(w io.Writer, u engram.Upgraded) {
 	for _, n := range u.Notes {
 		fmt.Fprintf(w, "warning: %s\n", n)
 	}
+}
+
+// recordReplacedEngram runs after the rename, so a crash in between leaves the old hash and
+// --remove-engram refuses: the safe failure.
+func recordReplacedEngram(recordDir string, b engram.ReplacedBinary) error {
+	r, err := globalrecord.Load(recordDir)
+	if err != nil {
+		return err
+	}
+	if !r.SetReplacedEngramHash(b.Path, b.Hash) {
+		return nil
+	}
+	return globalrecord.Save(recordDir, r)
 }

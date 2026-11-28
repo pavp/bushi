@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/pavp/bushi/internal/selfupdate"
 )
@@ -14,7 +15,11 @@ import (
 type Upgraded struct {
 	From, To string
 	Notes    []string
+	// Replaced is set when a release binary was swapped; its hash goes to the global record only when Bushi owns it.
+	Replaced *ReplacedBinary
 }
+
+type ReplacedBinary struct{ Path, Hash string }
 
 // Upgrade brings the first engram on PATH to its latest version, whoever installed it, and never
 // installs one. It warns about engrams that PATH shadows.
@@ -24,13 +29,20 @@ func Upgrade(ctx context.Context, d Deps) Upgraded {
 		return Upgraded{}
 	}
 	u := Upgraded{From: b.Version, To: b.Version, Notes: shadowed(b.Path, d.PathEnv)}
+	if b.Status == Unknown {
+		u.Notes = append(u.Notes, fmt.Sprintf("could not read the engram version at %s (%s); upgrade it with the tool that installed it", b.Path, b.Detail))
+		return u
+	}
 	resolved, err := filepath.EvalSymlinks(b.Path)
 	if err != nil {
 		resolved = b.Path
 	}
 	i := strings.Index(resolved, "/Cellar/engram/")
 	if i < 0 {
-		u.Notes = append(u.Notes, fmt.Sprintf("engram at %s was not installed with brew; upgrade it with the tool that installed it", resolved))
+		if userOwnedFile(resolved) {
+			return upgradeRelease(ctx, d, resolved, u)
+		}
+		u.Notes = append(u.Notes, fmt.Sprintf("engram at %s is not a file Bushi can replace; upgrade it with the tool that installed it", resolved))
 		return u
 	}
 	brew := filepath.Join(resolved[:i], "bin", "brew")
@@ -89,4 +101,46 @@ func shadowed(first, pathEnv string) []string {
 		notes = append(notes, fmt.Sprintf("another engram at %s is shadowed by %s on PATH", p, first))
 	}
 	return notes
+}
+
+func userOwnedFile(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
+}
+
+// upgradeRelease swaps a release binary for the latest release; the old file stays until the staged
+// one reports the target version.
+func upgradeRelease(ctx context.Context, d Deps, path string, u Upgraded) Upgraded {
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	tag, bin, err := latestRelease(ctx, d)
+	if err != nil {
+		u.Notes = append(u.Notes, fmt.Sprintf("could not download the latest engram (%v); engram left at %s", err, u.From))
+		return u
+	}
+	target, ok := selfupdate.ParseVersion(tag)
+	if !ok || !strings.HasPrefix(tag, "v") {
+		u.Notes = append(u.Notes, fmt.Sprintf("latest engram tag %q is not vX.Y.Z; engram left at %s", tag, u.From))
+		return u
+	}
+	if cur, ok := selfupdate.ParseVersion(u.From); ok && !cur.Less(target) {
+		return u
+	}
+	err = selfupdate.Replace(path, bin, func(staged string) error {
+		got := Detect(ctx, d.Run, func(string) (string, error) { return staged, nil })
+		if got.Version != target.String() {
+			return fmt.Errorf("it reports %q, not %s", got.Version, target)
+		}
+		return nil
+	})
+	if err != nil {
+		u.Notes = append(u.Notes, fmt.Sprintf("engram upgrade to %s failed (%v); engram left at %s", target, err, u.From))
+		return u
+	}
+	u.To, u.Replaced = target.String(), &ReplacedBinary{Path: path, Hash: hashOf(bin)}
+	return u
 }

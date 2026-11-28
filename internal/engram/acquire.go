@@ -87,19 +87,19 @@ type releaseInfo struct {
 	} `json:"assets"`
 }
 
-func download(ctx context.Context, d Deps, binDir string) (path, hash string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
-	defer cancel()
+// latestRelease fetches the newest engram release binary for this platform, refusing an archive
+// whose checksum is missing or wrong.
+func latestRelease(ctx context.Context, d Deps) (tag string, bin []byte, err error) {
 	if d.GOOS != "darwin" && d.GOOS != "linux" {
-		return "", "", fmt.Errorf("no engram download for %s; install engram yourself", d.GOOS)
+		return "", nil, fmt.Errorf("no engram download for %s; install engram yourself", d.GOOS)
 	}
 	data, err := release.Fetch(ctx, d.HTTP, d.ReleaseURL)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	var rel releaseInfo
 	if err := json.Unmarshal(data, &rel); err != nil {
-		return "", "", fmt.Errorf("unreadable engram release info: %v", err)
+		return "", nil, fmt.Errorf("unreadable engram release info: %v", err)
 	}
 	name := fmt.Sprintf("engram_%s_%s_%s.tar.gz", strings.TrimPrefix(rel.Tag, "v"), d.GOOS, d.GOARCH)
 	urls := map[string]string{}
@@ -107,20 +107,27 @@ func download(ctx context.Context, d Deps, binDir string) (path, hash string, er
 		urls[a.Name] = a.URL
 	}
 	if urls[name] == "" || urls["checksums.txt"] == "" {
-		return "", "", fmt.Errorf("engram release %s has no %s with a checksum", rel.Tag, name)
+		return "", nil, fmt.Errorf("engram release %s has no %s with a checksum", rel.Tag, name)
 	}
 	sums, err := release.Fetch(ctx, d.HTTP, urls["checksums.txt"])
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	archive, err := release.Fetch(ctx, d.HTTP, urls[name])
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	if err := release.VerifyChecksum(sums, name, archive); err != nil {
-		return "", "", err
+		return "", nil, err
 	}
-	bin, err := release.Extract(archive, "engram")
+	bin, err = release.Extract(archive, "engram")
+	return rel.Tag, bin, err
+}
+
+func download(ctx context.Context, d Deps, binDir string) (path, hash string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	_, bin, err := latestRelease(ctx, d)
 	if err != nil {
 		return "", "", err
 	}
@@ -140,6 +147,10 @@ func download(ctx context.Context, d Deps, binDir string) (path, hash string, er
 		os.Remove(tmp)
 		return "", "", err
 	}
-	sum := sha256.Sum256(bin)
-	return path, hex.EncodeToString(sum[:]), nil
+	return path, hashOf(bin), nil
+}
+
+func hashOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
