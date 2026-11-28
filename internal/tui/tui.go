@@ -155,7 +155,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case confirmScreen:
-		if k == "y" {
+		if k == "y" || k == "Y" {
 			return m.onYes(m)
 		}
 		m.screen, m.lines = menuScreen, nil

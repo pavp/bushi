@@ -95,6 +95,21 @@ func TestChoosingAModelAndEffortBuildsTheOverride(t *testing.T) {
 	}
 }
 
+func TestBackspaceRemovesAWholeCharacterAndDownOnTheReviewKeepsTheCursor(t *testing.T) {
+	m, _ := choose(t, New(modelsFake()), "Models")
+	m = pick(t, pick(t, m, "bushi-writer"), "other model ID")
+	m = typeText(m, "modé")
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if got := m.(Model).typed; got != "mod" {
+		t.Errorf("after backspace: %q, want mod", got)
+	}
+	m, _ = choose(t, New(modelsFake()), "Models")
+	m = pick(t, pick(t, m, "bushi-writer"), "claude-haiku-4-5")
+	if m, _ = press(t, m, "down"); m.(Model).sel != 0 {
+		t.Errorf("down on the review: sel %d, want 0", m.(Model).sel)
+	}
+}
+
 func TestEscGoesBackOneModelsScreen(t *testing.T) {
 	m, _ := choose(t, New(modelsFake()), "Models")
 	m = pick(t, pick(t, m, "bushi-writer"), "opus")

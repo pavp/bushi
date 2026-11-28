@@ -40,6 +40,7 @@ func TestRun(t *testing.T) {
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
 		{"usage documents task check", []string{"help"}, 0, "task check [<path>]", ""},
 		{"usage documents task new", []string{"help"}, 0, "task new <name> [--test <command>]", ""},
+		{"usage documents the menu", []string{"help"}, 0, "Run bushi with no command in a terminal to open the menu.", ""},
 		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
 		{"usage documents task status", []string{"help"}, 0, "task status [<path>]", ""},
 		{"usage documents task compact", []string{"help"}, 0, "task compact [<path>]", ""},
