@@ -25,7 +25,7 @@ func TestRun(t *testing.T) {
 		{"usage documents --no-context7", []string{"help"}, 0, "--no-context7", ""},
 		{"uninstall without a terminal requires --yes", []string{"uninstall"}, 2, "", "confirm with --yes"},
 		{"doctor rejects unknown flags", []string{"doctor", "--all"}, 2, "", "unknown flag \"--all\""},
-		{"usage documents doctor", []string{"help"}, 0, "doctor [--json]", ""},
+		{"usage documents doctor", []string{"help"}, 0, "doctor [--json] [--offline]", ""},
 		{"hook for a known event exits quietly", []string{"hook", "session-start"}, 0, "", ""},
 		{"hook for an unknown event exits quietly", []string{"hook", "retired-event"}, 0, "", ""},
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
@@ -54,14 +54,14 @@ func TestRun(t *testing.T) {
 func TestDoctorExitCodes(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"doctor"}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "Bushi is not installed") {
+	if code := run([]string{"doctor", "--offline"}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "Bushi is not installed") {
 		t.Fatalf("doctor before install: exit %d, stdout:\n%s", code, stdout.String())
 	}
 	if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("install exit %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := run([]string{"doctor"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"doctor", "--offline"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("doctor exit %d, stderr %q, stdout:\n%s", code, stderr.String(), stdout.String())
 	}
 	if !strings.Contains(stdout.String(), "existing-instructions") || !strings.Contains(stdout.String(), " fail\n") {
@@ -72,7 +72,7 @@ func TestDoctorExitCodes(t *testing.T) {
 func TestDoctorJSON(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"doctor", "--json"}, &stdout, &stderr)
+	code := run([]string{"doctor", "--json", "--offline"}, &stdout, &stderr)
 	var report struct {
 		Schema   int  `json:"schema"`
 		Failed   bool `json:"failed"`

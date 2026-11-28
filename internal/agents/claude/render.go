@@ -31,6 +31,8 @@ type Adapter struct {
 	Cwd string
 	// ManagedDir holds managed-settings.json and managed-settings.d/ (empty when the OS has none).
 	ManagedDir string
+	// Probe checks that the docs server answers; nil skips the network check (--offline).
+	Probe func(ctx context.Context, url string) error
 }
 
 func (a Adapter) RuntimeID() string  { return RuntimeID }

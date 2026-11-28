@@ -8,6 +8,9 @@ type DocsLookup struct {
 
 var context7 = DocsLookup{Name: "context7", URL: "https://mcp.context7.com/mcp"}
 
+// DocsServer is the documentation server Bushi installs unless the user opts out.
+func DocsServer() DocsLookup { return context7 }
+
 // Features turns optional parts of the desired state off; the zero value installs everything.
 type Features struct {
 	NoDocsLookup bool
