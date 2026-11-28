@@ -66,7 +66,13 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 		"unknown opt":   {`{"schema": 1, "optOuts": ["engram-typo"]}`, ErrInvalid, "engram-typo"},
 		"no schema":     {`{"optOuts": ["context7"]}`, ErrInvalid, "schema"},
 		"trailing data": {`{"schema": 1} {}`, ErrInvalid, "after top-level value"},
-		"newer schema":  {`{"schema": 3, "future": true}`, ErrNewerSchema, ""},
+		"newer schema":  {`{"schema": 4, "future": true}`, ErrNewerSchema, ""},
+		"unknown agent": {`{"schema": 3, "agents": {"bushi-reviewer": {"model": "opus"}}}`, ErrInvalid, "bushi-reviewer"},
+		"empty agent":   {`{"schema": 3, "agents": {"bushi-writer": {}}}`, ErrInvalid, "bushi-writer"},
+		"unsafe model":  {`{"schema": 3, "agents": {"bushi-writer": {"model": "opus\nmodel: haiku"}}}`, ErrInvalid, "model"},
+		"comment model": {`{"schema": 3, "agents": {"bushi-writer": {"model": "opus #x"}}}`, ErrInvalid, "model"},
+		"inherit model": {`{"schema": 3, "agents": {"bushi-writer": {"model": "inherit"}}}`, ErrInvalid, "bushi config reset"},
+		"unknown level": {`{"schema": 3, "agents": {"bushi-writer": {"effort": "ultra"}}}`, ErrInvalid, "ultra"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -127,5 +133,62 @@ func TestOptOutPersistsAndClears(t *testing.T) {
 func TestSetOptOutRejectsUnknownNames(t *testing.T) {
 	if err := (&Config{}).SetOptOut("telemetry", true); err == nil {
 		t.Error("unknown opt-out accepted")
+	}
+}
+
+func TestAgentOverridePersistsAndResets(t *testing.T) {
+	dir := t.TempDir()
+	c, _ := Load(dir)
+	want := AgentOverride{Model: "claude-opus-5-5[1m]", Effort: "high"}
+	if err := c.SetAgent("bushi-verifier", want); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(dir, c); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Schema != 3 || got.Agents["bushi-verifier"] != want {
+		t.Fatalf("reloaded = %+v, want schema 3 and %+v", got, want)
+	}
+
+	if err := got.ResetAgent("bushi-verifier"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(dir, got); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := again.Agents["bushi-verifier"]; ok {
+		t.Errorf("reset override still present: %+v", again.Agents)
+	}
+}
+
+func TestSetAgentRejectsWhatLoadWouldReject(t *testing.T) {
+	cases := map[string]struct {
+		agent string
+		o     AgentOverride
+	}{
+		"unknown agent": {"bushi-reviewer", AgentOverride{Model: "opus"}},
+		"empty":         {"bushi-writer", AgentOverride{}},
+		"inherit":       {"bushi-writer", AgentOverride{Model: "inherit"}},
+		"unsafe model":  {"bushi-writer", AgentOverride{Model: "op us"}},
+		"unknown level": {"bushi-writer", AgentOverride{Effort: "ultra"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := &Config{}
+			if err := c.SetAgent(tc.agent, tc.o); err == nil {
+				t.Errorf("SetAgent(%q, %+v) accepted", tc.agent, tc.o)
+			}
+			if len(c.Agents) != 0 {
+				t.Errorf("rejected override stored: %+v", c.Agents)
+			}
+		})
 	}
 }

@@ -22,6 +22,8 @@ type Adapter interface {
 	ConfigDir() string
 	RenderVersion() int
 	RuntimeChecks(bushiPath string) []check.Finding
+	// Models is the catalog an agent model override is checked against.
+	Models() []content.Model
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
 	EngramSetup(engramPath string) []string
 	EngramPlugin() (version string, present bool)
