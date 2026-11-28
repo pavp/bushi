@@ -56,7 +56,7 @@ func Check(ctx context.Context, d Deps) (Report, error) {
 	}
 	r.Latest, _ = ParseVersion(tag)
 	if r.Installed.Method == Brew {
-		if v, err := BrewTarget(ctx, d.Run, r.Installed.Brew); err == nil {
+		if v, err := BrewTarget(ctx, d.Run, r.Installed.Brew, Formula); err == nil {
 			r.BrewTarget = &v
 		}
 	}

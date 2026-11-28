@@ -692,6 +692,8 @@ func finishUpgrade(recordDir, fd, from string, stdout, stderr io.Writer) int {
 }
 
 func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
+	home, _ := os.UserHomeDir()
+	writeEngramUpgrade(stdout, engram.Upgrade(context.Background(), engramDeps(home)))
 	failed, err := convergeRecorded(recordDir, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
@@ -704,4 +706,17 @@ func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
 		return selfupdate.ExitFailed
 	}
 	return selfupdate.ExitOK
+}
+
+func writeEngramUpgrade(w io.Writer, u engram.Upgraded) {
+	switch {
+	case u.From == "" && u.To == "":
+	case u.From != u.To:
+		fmt.Fprintf(w, "upgraded engram %s -> %s\n", u.From, u.To)
+	default:
+		fmt.Fprintf(w, "engram %s is current\n", u.From)
+	}
+	for _, n := range u.Notes {
+		fmt.Fprintf(w, "warning: %s\n", n)
+	}
 }

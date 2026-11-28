@@ -83,9 +83,9 @@ func BrewUpgrade(ctx context.Context, run execrun.Runner, brew string) error {
 	return err
 }
 
-// BrewTarget is the version brew would install, which can lag the latest release.
-func BrewTarget(ctx context.Context, run execrun.Runner, brew string) (Version, error) {
-	res, err := run(ctx, []string{brew, "info", "--json=v2", Formula}, brewTimeout)
+// BrewTarget is the version brew would install for formula, which can lag the latest release.
+func BrewTarget(ctx context.Context, run execrun.Runner, brew, formula string) (Version, error) {
+	res, err := run(ctx, []string{brew, "info", "--json=v2", formula}, brewTimeout)
 	if err != nil {
 		return Version{}, err
 	}
@@ -97,11 +97,11 @@ func BrewTarget(ctx context.Context, run execrun.Runner, brew string) (Version, 
 		} `json:"formulae"`
 	}
 	if err := json.Unmarshal(res.Stdout, &info); err != nil || len(info.Formulae) == 0 {
-		return Version{}, fmt.Errorf("unreadable brew info for %s", Formula)
+		return Version{}, fmt.Errorf("unreadable brew info for %s", formula)
 	}
 	v, ok := ParseVersion(info.Formulae[0].Versions.Stable)
 	if !ok {
-		return Version{}, fmt.Errorf("brew offers %s %q, not X.Y.Z", Formula, info.Formulae[0].Versions.Stable)
+		return Version{}, fmt.Errorf("brew offers %s %q, not X.Y.Z", formula, info.Formulae[0].Versions.Stable)
 	}
 	return v, nil
 }

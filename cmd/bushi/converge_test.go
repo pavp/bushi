@@ -39,7 +39,7 @@ func TestReplacedBinaryAdoptsTheLockAndConverges(t *testing.T) {
 	if code := run([]string{"upgrade"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d, stderr: %s\nstdout:\n%s", code, stderr.String(), stdout.String())
 	}
-	for _, w := range []string{"upgraded bushi 1.3.0 -> dev", "converged " + a, "Restart your Claude Code sessions"} {
+	for _, w := range []string{"upgraded bushi 1.3.0 -> dev", "engram 3.7.2 is current", "not installed with brew", "converged " + a, "Restart your Claude Code sessions"} {
 		if !strings.Contains(stdout.String(), w) {
 			t.Errorf("missing %q in:\n%s", w, stdout.String())
 		}
