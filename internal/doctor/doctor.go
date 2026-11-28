@@ -22,6 +22,7 @@ type Options struct {
 	Engram engram.Deps
 	// RecordDir locates an engram Bushi downloaded off PATH.
 	RecordDir string
+	Upgrade   Upgrade
 }
 
 type Report struct {
@@ -39,6 +40,9 @@ func Run(opts Options) (Report, error) {
 	findings = append(findings, engramFindings(opts)...)
 	if opts.RecordDir != "" {
 		findings = append(findings, staleFinding(opts.RecordDir))
+	}
+	if opts.Upgrade.Resolved != "" {
+		findings = append(findings, upgradeFindings(opts.Upgrade)...)
 	}
 	return Report{Findings: check.For(findings, check.Doctor)}, nil
 }
