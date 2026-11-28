@@ -30,12 +30,19 @@ type Options struct {
 	DryRun    bool
 	// NoContext7 opts out of the Context7 server and persists the opt-out in the Bushi config.
 	NoContext7 bool
-	Out        io.Writer
+	// RecordDir holds the global record and lock; empty leaves the record untouched.
+	RecordDir string
+	Out       io.Writer
 	// Confirm is asked after the uninstall plan is shown; nil means the user already confirmed.
 	Confirm func() (bool, error)
 }
 
 func Install(opts Options) (err error) {
+	releaseRecord, record, err := lockRecord(opts)
+	if err != nil {
+		return err
+	}
+	defer releaseRecord()
 	if !opts.DryRun {
 		release, created, lockErr := lock(opts.Adapter.ConfigDir())
 		if lockErr != nil {
@@ -97,6 +104,9 @@ func Install(opts Options) (err error) {
 		return err
 	}
 	if err := m.Finalize(opts.Adapter.ConfigDir(), entries); err != nil {
+		return err
+	}
+	if err := recordInstall(opts, record); err != nil {
 		return err
 	}
 	if persistOptOut {
