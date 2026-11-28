@@ -14,7 +14,7 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 | M6 | Task document and `bushi risk` (re-forecast 2026-11-28: 2,570-3,850) | 1,160-1,920 |
 | M7 | Hooks, plus `bushi task status`, `bushi task compact` and the task document backup copy moved from M6 (2026-11-28) | 1,870-3,130 |
 | M8 | Engram, global record and uninstall steps (re-forecast 2026-11-28: 3,489-4,689) | 1,315-2,180 |
-| M9 | Model override | 355-615 |
+| M9 | Model override (re-forecast 2026-11-28: 490-860) | 355-615 |
 | M10 | Upgrade and `install.sh` | 1,400-2,280 |
 | M11 | TUI | 600-1,100 |
 

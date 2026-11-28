@@ -28,7 +28,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	if code := runOperation("config "+sub, install.Install, install.Options{DryRun: dryRun, Agent: &change}, stdout, stderr); code != 0 || dryRun {
 		return code
 	}
-	fmt.Fprintln(stdout, describeOverride(change))
+	fmt.Fprintln(stdout, change.Name+": "+change.Override.Describe())
 	return 0
 }
 
@@ -57,17 +57,4 @@ func parseAgentChange(args []string, set bool) (change install.AgentChange, dryR
 		return change, false, false
 	}
 	return change, dryRun, true
-}
-
-func describeOverride(c install.AgentChange) string {
-	o := c.Override
-	switch {
-	case o.Model == "" && o.Effort == "":
-		return c.Name + ": inherits the session model and effort"
-	case o.Model == "":
-		return c.Name + ": session model, effort " + o.Effort
-	case o.Effort == "":
-		return c.Name + ": model " + o.Model + ", no effort setting"
-	}
-	return c.Name + ": model " + o.Model + ", effort " + o.Effort
 }
