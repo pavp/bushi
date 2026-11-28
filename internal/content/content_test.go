@@ -341,3 +341,25 @@ func TestDocsLookupGuidanceFollowsTheOptOut(t *testing.T) {
 		})
 	}
 }
+
+func TestEveryBulletStartsItsOwnLine(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, err := Agents(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{"output style": style}
+	for _, a := range agents {
+		texts[a.Name] = a.Body
+	}
+	for name, text := range texts {
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, ".- ") {
+				t.Errorf("%s: a bullet is joined to the previous one: %q", name, line)
+			}
+		}
+	}
+}
