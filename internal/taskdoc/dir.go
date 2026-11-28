@@ -1,0 +1,108 @@
+package taskdoc
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/pavp/bushi/internal/atomicfile"
+)
+
+// Dir is where task documents live, relative to the repository root.
+const Dir = ".bushi/tasks"
+
+// CheckDir validates every task document in dir; a missing dir holds none.
+func CheckDir(dir string) (map[string]Result, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	if err != nil {
+		return nil, err
+	}
+	results := map[string]Result{}
+	byBranch := map[string][]string{}
+	for _, p := range paths {
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		results[p] = Check(strings.TrimSuffix(filepath.Base(p), ".md"), src)
+		if b := FrontmatterValue(src, "branch"); b != "" {
+			byBranch[b] = append(byBranch[b], p)
+		}
+	}
+	for branch, ps := range byBranch {
+		if len(ps) < 2 {
+			continue
+		}
+		sort.Strings(ps)
+		for _, p := range ps {
+			r := results[p]
+			r.errorf(1, "branch %s also belongs to %s; keep one task document per feature branch", branch, strings.Join(others(ps, p), ", "))
+			results[p] = r
+		}
+	}
+	return results, nil
+}
+
+func others(all []string, self string) []string {
+	var out []string
+	for _, p := range all {
+		if p != self {
+			out = append(out, filepath.Base(p))
+		}
+	}
+	return out
+}
+
+// FrontmatterValue returns the value of key in src's frontmatter, or "" when absent.
+func FrontmatterValue(src []byte, key string) string {
+	lines := strings.Split(string(src), "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return ""
+	}
+	for _, l := range lines[1:] {
+		if strings.TrimSpace(l) == "---" {
+			break
+		}
+		if v, ok := strings.CutPrefix(l, key+":"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// EnsureExcluded adds .bushi/ to the repository's info/exclude unless git already ignores it.
+// It runs as a Bushi process, outside Claude Code's protected-path check on .git.
+func EnsureExcluded(repo string) error {
+	err := exec.Command("git", "-C", repo, "check-ignore", "-q", ".bushi/").Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case !errors.As(err, &exit) || exit.ExitCode() != 1:
+		return nil
+	}
+	out, err := exec.Command("git", "-C", repo, "rev-parse", "--git-path", "info/exclude").Output()
+	if err != nil {
+		return fmt.Errorf("locating info/exclude: %w", err)
+	}
+	path := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repo, path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	old, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(old) > 0 && !strings.HasSuffix(string(old), "\n") {
+		old = append(old, '\n')
+	}
+	_, err = atomicfile.Write(path, append(old, ".bushi/\n"...), 0o644)
+	return err
+}

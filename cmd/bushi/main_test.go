@@ -29,6 +29,9 @@ func TestRun(t *testing.T) {
 		{"hook for a known event exits quietly", []string{"hook", "session-start"}, 0, "", ""},
 		{"hook for an unknown event exits quietly", []string{"hook", "retired-event"}, 0, "", ""},
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
+		{"usage documents task check", []string{"help"}, 0, "task check [<path>]", ""},
+		{"task without a subcommand fails with usage", []string{"task"}, 2, "", "bushi task: unknown subcommand"},
+		{"task check of a missing file fails", []string{"task", "check", "missing.md"}, 2, "", "missing.md"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,5 +132,37 @@ func TestUninstallConfirmsOnATerminal(t *testing.T) {
 				t.Errorf("output style removed = %v, want %v", removed, tt.wantRemoved)
 			}
 		})
+	}
+}
+
+func TestTaskCheck(t *testing.T) {
+	dir := t.TempDir()
+	tasks := filepath.Join(dir, ".bushi", "tasks")
+	if err := os.MkdirAll(tasks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	valid := "---\ntask: good\nbranch: feat/good\nbase: main\nbase-commit: b850a76\ntest: go test ./...\ncreated: 2026-11-28\nbudget: 400\nbudget-source: default\nforecast:\ndelivery:\nslices:\n---\n\nGoal.\n\n## Specs\n\n- S1: words\n\n## Scope\n\n- In: S1.\n\n## Tasks\n\n- [ ] T1 S1 good: do it. Route: inline.\n\n## Notes\n\n## Log\n\n- L1 2026-11-28 user: words\n"
+	if err := os.WriteFile(filepath.Join(tasks, "good.md"), []byte(valid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "check"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "good.md: ok") || stderr.Len() != 0 {
+		t.Fatalf("valid document: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	bad := strings.NewReplacer("task: good", "task: bad", "branch: feat/good", "branch: feat/bad").Replace(valid)
+	bad = strings.Replace(bad, " Route: inline.", "", 1)
+	if err := os.WriteFile(filepath.Join(tasks, "bad.md"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"task", "check"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "bad.md") || !strings.Contains(stderr.String(), "Route: inline.") {
+		t.Fatalf("invalid document: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"task", "check", filepath.Join(tasks, "good.md")}, &stdout, &stderr); code != 0 || strings.Contains(stdout.String(), "bad.md") {
+		t.Fatalf("one path: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }
