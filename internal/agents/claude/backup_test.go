@@ -25,7 +25,7 @@ func TestValidWritesKeepACopyAndAMissingDocumentIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"})
-	for _, want := range []string{path, "missing", copyPath, "cp "} {
+	for _, want := range []string{"missing", "cp .git/bushi/tasks/demo.md .bushi/tasks/demo.md", "mkdir -p .bushi/tasks"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("announcement lacks %q: %q", want, got)
 		}
