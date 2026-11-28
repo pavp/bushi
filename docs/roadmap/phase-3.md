@@ -99,5 +99,6 @@ Found while building and verifying M7 (2026-11-28).
 - A malformed Bushi config makes `bushi task check`, `task status` and the hooks fall back to the default limits silently (`doctor` and `install` report it).
 - A hand-written schema-1 config with the M7 keys gets "unknown field" instead of "upgrade bushi" from an older binary.
 - A Stop block makes the short Risk reply the last `claude -p` result instead of the closing report.
+- The Stop fingerprint (`git diff --binary <base>` plus every untracked file's hash, at each Stop and SessionStart) took 0.9 s on 3,000 changed and 2,000 untracked files (about 20 MB); it grows with the diff and fails open past the 5 s timeout. Measure it on a real large repository before installing Bushi in a daily config directory; a cheaper fingerprint (numstat plus untracked sizes and mtimes) is the likely fix.
 - Scenario harness: `claude -p` subagents are denied compound Bash commands not in `--allowedTools` (no permission prompt for async agents); list the read-only helpers the writer uses.
 - Desktop-app absolute paths for hook commands (fd Hooks, still open); hook identity after a moved binary stays with M10.
