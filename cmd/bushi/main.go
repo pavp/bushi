@@ -98,6 +98,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 var hooks = map[string]func(io.Reader, io.Writer) error{
 	"post-tool-use":      claude.PostToolUse,
 	"post-tool-use-bash": claude.PostToolUseBash,
+	"post-tool-batch":    claude.PostToolBatch,
 	"session-start":      claude.SessionStart,
 }
 
