@@ -40,6 +40,7 @@ var wantIDs = []string{
 	"claude.mcpServers.context7",
 	"output-style",
 	"settings.attribution",
+	"settings.hooks.PostToolUse",
 	"settings.hooks.SessionStart",
 	"settings.outputStyle",
 	"skill.bushi-slice-diff/SKILL.md",
@@ -88,6 +89,13 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 	}
 	if !bytes.Contains(settings, []byte(`"/opt/bin/bushi hook session-start"`)) {
 		t.Error("SessionStart hook missing")
+	}
+	post, _, _ := jsonedit.Get(settings, []string{"hooks", "PostToolUse"})
+	if !bytes.Contains(post, []byte(`"matcher": "Write|Edit"`)) || !bytes.Contains(post, []byte(`"/opt/bin/bushi hook post-tool-use"`)) || !bytes.Contains(post, []byte(`"timeout": 5`)) {
+		t.Errorf("PostToolUse hook = %s", post)
+	}
+	if start, _, _ := jsonedit.Get(settings, []string{"hooks", "SessionStart"}); !bytes.Contains(start, []byte(`"timeout": 10`)) {
+		t.Errorf("SessionStart hook = %s", start)
 	}
 	if !bytes.HasPrefix(settings, []byte("{\n  \"theme\": \"auto\",\n")) || !bytes.Contains(settings, []byte("\"allow\": [\"Bash(ls)\"]")) {
 		t.Errorf("unrelated bytes changed:\n%s", settings)
@@ -195,5 +203,45 @@ func TestConcurrentInstallIsRefused(t *testing.T) {
 	defer release()
 	if err := Install(opts); !errors.Is(err, ErrLocked) {
 		t.Errorf("err = %v, want ErrLocked", err)
+	}
+}
+
+func TestInstallConvergesTheUntimedSessionStartHook(t *testing.T) {
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	dir := opts.Adapter.ConfigDir()
+	settingsPath := filepath.Join(dir, "settings.json")
+	old := []byte(`{"hooks":[{"type":"command","command":"/opt/bin/bushi hook session-start"}]}`)
+	updated, err := jsonedit.Apply(read(t, settingsPath), []jsonedit.Op{jsonedit.SetOp([]string{"hooks", "SessionStart"}, append(append([]byte("["), old...), ']'))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, updated, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := manifest.HashJSON(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range m.Artifacts {
+		if m.Artifacts[i].ID == "settings.hooks.SessionStart" {
+			m.Artifacts[i].Hash = hash
+		}
+	}
+	if err := manifest.Save(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	start, _, _ := jsonedit.Get(read(t, settingsPath), []string{"hooks", "SessionStart"})
+	if bytes.Count(start, []byte("hook session-start")) != 1 || !bytes.Contains(start, []byte(`"timeout": 10`)) {
+		t.Errorf("SessionStart after converging = %s", start)
 	}
 }
