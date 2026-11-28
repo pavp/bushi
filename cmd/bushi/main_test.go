@@ -23,6 +23,8 @@ func TestRun(t *testing.T) {
 		{"install rejects unknown flags", []string{"install", "--force"}, 2, "", "unknown flag \"--force\""},
 		{"usage documents --no-context7", []string{"help"}, 0, "--no-context7", ""},
 		{"uninstall without a terminal requires --yes", []string{"uninstall"}, 2, "", "confirm with --yes"},
+		{"doctor rejects unknown flags", []string{"doctor", "--all"}, 2, "", "unknown flag \"--all\""},
+		{"usage documents doctor", []string{"help"}, 0, "doctor", ""},
 		{"hook for a known event exits quietly", []string{"hook", "session-start"}, 0, "", ""},
 		{"hook for an unknown event exits quietly", []string{"hook", "retired-event"}, 0, "", ""},
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
@@ -45,6 +47,17 @@ func TestRun(t *testing.T) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.wantStderr)
 			}
 		})
+	}
+}
+
+func TestDoctorExitsZeroWithoutFails(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"doctor"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("doctor exit %d, stderr %q, stdout:\n%s", code, stderr.String(), stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "existing-instructions") || !strings.Contains(stdout.String(), " fail\n") {
+		t.Errorf("stdout lacks the check lines and the summary:\n%s", stdout.String())
 	}
 }
 
