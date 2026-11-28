@@ -59,7 +59,9 @@ func Check(name string, src []byte) Result {
 	checkFrontmatter(&r, name, lines[1:end], 2)
 	body := checkBody(&r, lines[end+1:], end+2)
 	specs := checkSpecs(&r, body["Specs"])
-	checkTasks(&r, body["Tasks"], specs)
+	tasks := checkTasks(&r, body["Tasks"], specs)
+	checkLog(&r, body["Log"], specs, tasks)
+	checkMisplaced(&r, body)
 	return r
 }
 
