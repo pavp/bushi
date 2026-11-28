@@ -1,17 +1,12 @@
 package engram
 
 import (
-	"archive/tar"
-	"bufio"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +16,7 @@ import (
 
 	"github.com/pavp/bushi/internal/execrun"
 	"github.com/pavp/bushi/internal/globalrecord"
+	"github.com/pavp/bushi/internal/release"
 )
 
 const (
@@ -29,7 +25,6 @@ const (
 
 	brewTimeout     = 10 * time.Minute
 	downloadTimeout = 2 * time.Minute
-	maxDownload     = 256 << 20
 )
 
 // Deps are the outside world Acquire touches; a zero Run means Engram steps are off (tests, embedding).
@@ -98,7 +93,7 @@ func download(ctx context.Context, d Deps, binDir string) (path, hash string, er
 	if d.GOOS != "darwin" && d.GOOS != "linux" {
 		return "", "", fmt.Errorf("no engram download for %s; install engram yourself", d.GOOS)
 	}
-	data, err := fetch(ctx, d.HTTP, d.ReleaseURL)
+	data, err := release.Fetch(ctx, d.HTTP, d.ReleaseURL)
 	if err != nil {
 		return "", "", err
 	}
@@ -114,18 +109,18 @@ func download(ctx context.Context, d Deps, binDir string) (path, hash string, er
 	if urls[name] == "" || urls["checksums.txt"] == "" {
 		return "", "", fmt.Errorf("engram release %s has no %s with a checksum", rel.Tag, name)
 	}
-	sums, err := fetch(ctx, d.HTTP, urls["checksums.txt"])
+	sums, err := release.Fetch(ctx, d.HTTP, urls["checksums.txt"])
 	if err != nil {
 		return "", "", err
 	}
-	archive, err := fetch(ctx, d.HTTP, urls[name])
+	archive, err := release.Fetch(ctx, d.HTTP, urls[name])
 	if err != nil {
 		return "", "", err
 	}
-	if err := verifyChecksum(sums, name, archive); err != nil {
+	if err := release.VerifyChecksum(sums, name, archive); err != nil {
 		return "", "", err
 	}
-	bin, err := extract(archive)
+	bin, err := release.Extract(archive, "engram")
 	if err != nil {
 		return "", "", err
 	}
@@ -147,63 +142,4 @@ func download(ctx context.Context, d Deps, binDir string) (path, hash string, er
 	}
 	sum := sha256.Sum256(bin)
 	return path, hex.EncodeToString(sum[:]), nil
-}
-
-func fetch(ctx context.Context, client *http.Client, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxDownload {
-		return nil, fmt.Errorf("GET %s: larger than %d bytes", url, maxDownload)
-	}
-	return data, nil
-}
-
-func verifyChecksum(sums []byte, name string, archive []byte) error {
-	got := sha256.Sum256(archive)
-	sc := bufio.NewScanner(bytes.NewReader(sums))
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) != 2 || strings.TrimPrefix(fields[1], "*") != name {
-			continue
-		}
-		if !strings.EqualFold(fields[0], hex.EncodeToString(got[:])) {
-			return fmt.Errorf("checksum mismatch for %s; nothing was installed", name)
-		}
-		return nil
-	}
-	return fmt.Errorf("no checksum for %s in checksums.txt; nothing was installed", name)
-}
-
-func extract(archive []byte) ([]byte, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(archive))
-	if err != nil {
-		return nil, err
-	}
-	tr := tar.NewReader(gz)
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil, errors.New("the engram archive holds no engram binary")
-		}
-		if err != nil {
-			return nil, err
-		}
-		if h.Typeflag == tar.TypeReg && filepath.Base(h.Name) == "engram" {
-			return io.ReadAll(io.LimitReader(tr, maxDownload))
-		}
-	}
 }
