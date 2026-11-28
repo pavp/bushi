@@ -60,11 +60,7 @@ func Install(opts Options) (err error) {
 			return err
 		}
 	}
-	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7)})
-	if err != nil {
-		return err
-	}
-	desired, err := opts.Adapter.Render(state, opts.BushiPath)
+	desired, err := desiredFor(opts.Adapter, opts.BushiPath, cfg)
 	if err != nil {
 		return err
 	}
@@ -107,6 +103,14 @@ func Install(opts Options) (err error) {
 		return config.Save(opts.Adapter.ConfigDir(), cfg)
 	}
 	return nil
+}
+
+func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired, error) {
+	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7)})
+	if err != nil {
+		return nil, err
+	}
+	return a.Render(state, bushiPath)
 }
 
 // classify observes the disk first, so a malformed settings file stops the run before any write.

@@ -50,9 +50,16 @@ func TestRun(t *testing.T) {
 	}
 }
 
-func TestDoctorExitsZeroWithoutFails(t *testing.T) {
+func TestDoctorExitCodes(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	var stdout, stderr bytes.Buffer
+	if code := run([]string{"doctor"}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "Bushi is not installed") {
+		t.Fatalf("doctor before install: exit %d, stdout:\n%s", code, stdout.String())
+	}
+	if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("install exit %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
 	if code := run([]string{"doctor"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("doctor exit %d, stderr %q, stdout:\n%s", code, stderr.String(), stdout.String())
 	}
