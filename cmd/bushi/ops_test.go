@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"io"
+
+	tea "charm.land/bubbletea/v2"
 	"context"
 	"errors"
 	"path/filepath"
@@ -14,6 +17,7 @@ import (
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/selfupdate"
+	"github.com/pavp/bushi/internal/tui"
 )
 
 type call struct {
@@ -131,5 +135,23 @@ func TestStatusReportsTheConfigDirectoryVersionAndInstallState(t *testing.T) {
 	}
 	if skewed, err := (cliOps{}).Status(); err != nil || !skewed.Installed || skewed.Current {
 		t.Errorf("another digest: %+v %v, want installed and not current", skewed, err)
+	}
+}
+
+func TestUpgradeFromTheTUIRunsTheUpgradeCommandAfterItExits(t *testing.T) {
+	prev := applyUpgrade
+	t.Cleanup(func() { applyUpgrade = prev })
+	applied := 0
+	applyUpgrade = func(stdout, stderr io.Writer) int { applied++; return 4 }
+	m := tea.Model(tui.New(&fakeOps{}))
+	for _, k := range []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyEnter}} {
+		m, _ = m.Update(k)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := afterTUI(m, &stdout, &stderr); code != 4 || applied != 1 {
+		t.Errorf("after Upgrade: exit %d, applied %d; want the upgrade's 4, once", code, applied)
+	}
+	if code := afterTUI(tui.New(&fakeOps{}), &stdout, &stderr); code != 0 || applied != 1 {
+		t.Errorf("after quit: exit %d, applied %d; want 0 and no upgrade", code, applied)
 	}
 }

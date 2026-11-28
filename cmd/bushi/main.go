@@ -47,12 +47,14 @@ var (
 	stdinIsTerminal            = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 	stdoutIsTerminal           = func() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
 	runTUI                     = func(stdout, stderr io.Writer) int {
-		if _, err := tea.NewProgram(tui.New(operations)).Run(); err != nil {
+		final, err := tea.NewProgram(tui.New(operations)).Run()
+		if err != nil {
 			fmt.Fprintf(stderr, "bushi: %v\n", err)
 			return 1
 		}
-		return 0
+		return afterTUI(final, stdout, stderr)
 	}
+	applyUpgrade = runUpgradeApply
 )
 
 const usage = `Usage: bushi <command>
@@ -155,6 +157,13 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 // runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
 // with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
 // Errors and panics go to the hook log instead.
+func afterTUI(final tea.Model, stdout, stderr io.Writer) int {
+	if m, ok := final.(tui.Model); ok && m.UpgradeRequested() {
+		return applyUpgrade(stdout, stderr)
+	}
+	return 0
+}
+
 func runHook(args []string, stdout io.Writer) (code int) {
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0
