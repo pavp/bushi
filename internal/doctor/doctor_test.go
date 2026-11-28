@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
 )
 
@@ -32,10 +35,36 @@ func TestRunCombinesThePlanAndRuntimeChecks(t *testing.T) {
 	for _, f := range report.Findings {
 		ids[f.ID] = true
 	}
-	for _, id := range []string{"manifest", "artifacts", "existing-instructions"} {
+	for _, id := range []string{"manifest", "artifacts", "existing-instructions", "hook-log"} {
 		if !ids[id] {
 			t.Errorf("report lacks %s: %+v", id, report.Findings)
 		}
+	}
+}
+
+func TestHookLogFinding(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	if f := hookLogFinding(dir, now); f.ID != "hook-log" || f.Level != check.OK {
+		t.Errorf("no log: %+v", f)
+	}
+	if err := hooklog.Append(dir, now.Add(-30*24*time.Hour), "session-start", "too old"); err != nil {
+		t.Fatal(err)
+	}
+	if f := hookLogFinding(dir, now); f.Level != check.OK {
+		t.Errorf("only an old error: %+v", f)
+	}
+	for _, msg := range []string{"first", "last"} {
+		if err := hooklog.Append(dir, now.Add(-time.Hour), "post-tool-use", msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := hookLogFinding(dir, now)
+	if f.Level != check.Warn || !strings.Contains(f.Message, "2 hook errors") || !strings.Contains(f.Message, "post-tool-use last") || !strings.Contains(f.Remedy, hooklog.Path(dir)) {
+		t.Errorf("recent errors: %+v", f)
+	}
+	if !slices.Contains(f.Consumers, check.Doctor) {
+		t.Errorf("finding is not shown by doctor: %+v", f)
 	}
 }
 

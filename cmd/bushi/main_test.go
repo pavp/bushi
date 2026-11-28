@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/pavp/bushi/internal/hooklog"
 )
 
 func TestRun(t *testing.T) {
@@ -175,6 +178,8 @@ func TestTaskCheck(t *testing.T) {
 }
 
 func TestHookFailsOpen(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
 	saved := hooks["post-tool-use"]
 	t.Cleanup(func() { hooks["post-tool-use"] = saved })
 	hooks["post-tool-use"] = func(io.Reader, io.Writer) error { panic("boom") }
@@ -185,6 +190,14 @@ func TestHookFailsOpen(t *testing.T) {
 	hooks["post-tool-use"] = func(_ io.Reader, w io.Writer) error { io.WriteString(w, "{partial"); return errors.New("failed") }
 	if code := run([]string{"hook", "post-tool-use"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
 		t.Fatalf("failing hook: exit %d, stdout %q", code, stdout.String())
+	}
+	run([]string{"hook", "retired-event"}, &stdout, &stderr)
+	lines, err := hooklog.Since(configDir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 || !strings.Contains(lines[0], "post-tool-use panic: boom") || !strings.Contains(lines[1], "post-tool-use failed") {
+		t.Errorf("hook log = %q, want the panic and the error, not the retired event", lines)
 	}
 }
 
