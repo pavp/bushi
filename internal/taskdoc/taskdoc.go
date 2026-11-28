@@ -20,8 +20,9 @@ func (f Finding) String() string { return fmt.Sprintf("line %d: %s", f.Line, f.T
 
 // Result holds errors, which make a document invalid, and warnings, which never do.
 type Result struct {
-	Errors   []Finding
-	Warnings []Finding
+	Errors     []Finding
+	Warnings   []Finding
+	structural bool
 }
 
 func (r *Result) errorf(line int, format string, a ...any) {
@@ -49,11 +50,13 @@ func Check(name string, src []byte) Result {
 	lines := strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
 	if len(lines) == 0 || lines[0] != "---" {
 		r.errorf(1, "a task document must start with a --- frontmatter line; %s", frontmatterForm())
+		r.structural = true
 		return r
 	}
 	end := slices.Index(lines[1:], "---") + 1
 	if end == 0 {
 		r.errorf(1, "the frontmatter has no closing --- line; end it with --- before the goal and ## Specs")
+		r.structural = true
 		return r
 	}
 	checkFrontmatter(&r, name, lines[1:end], 2)
@@ -62,6 +65,7 @@ func Check(name string, src []byte) Result {
 	tasks := checkTasks(&r, body["Tasks"], specs)
 	checkLog(&r, body["Log"], specs, tasks)
 	checkMisplaced(&r, body)
+	checkWarnings(&r, body)
 	return r
 }
 
@@ -204,12 +208,15 @@ func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
 		}
 		switch {
 		case inFence || strings.HasPrefix(l, "```"):
+		case strings.HasPrefix(l, "<!--") && strings.HasSuffix(l, "-->"):
+			continue
 		case strings.HasPrefix(l, "## "):
 			title := strings.TrimSpace(l[3:])
 			idx := slices.Index(Sections, title)
 			switch {
 			case idx < 0:
 				r.errorf(n, "unknown section ## %s; %s; move it under ## Notes as ### %s", title, sectionOrder(), title)
+				r.structural = true
 				continue
 			case seen[title]:
 				r.errorf(n, "## %s appears more than once; each section appears once", title)
@@ -234,6 +241,7 @@ func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
 	for _, s := range Sections {
 		if !seen[s] {
 			r.errorf(end, "the document lacks ## %s; %s", s, sectionOrder())
+			r.structural = true
 		}
 	}
 	if nonBlank[""] == 0 {
