@@ -154,7 +154,9 @@ func TestCheckReportsTheHookPath(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	wantOne(t, Check(opts.Adapter, oldPath), "hook-path", check.OK, oldPath)
+	ok := Check(opts.Adapter, oldPath)
+	wantOne(t, ok, "hook-path", check.OK, "settings.hooks.SessionStart runs "+oldPath)
+	wantOne(t, ok, "hook-path", check.OK, "settings.hooks.PostToolUse runs "+oldPath)
 
 	got := Check(opts.Adapter, newPath)
 	wantOne(t, got, "hook-path", check.Warn, oldPath)
@@ -166,7 +168,9 @@ func TestCheckReportsTheHookPath(t *testing.T) {
 	}
 
 	os.Remove(oldPath)
-	wantOne(t, Check(opts.Adapter, newPath), "hook-path", check.Fail, "does not exist")
+	moved := Check(opts.Adapter, newPath)
+	wantOne(t, moved, "hook-path", check.Fail, "settings.hooks.SessionStart runs "+oldPath+", which does not exist")
+	wantOne(t, moved, "hook-path", check.Fail, "settings.hooks.PostToolUse runs "+oldPath+", which does not exist")
 }
 
 func TestCheckReportsAnInterruptedInstallAndSkew(t *testing.T) {

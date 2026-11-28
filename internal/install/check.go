@@ -104,11 +104,12 @@ func hookFinding(d plan.Decision, bushiPath string) (check.Finding, bool) {
 	if d.Desired == nil || d.Desired.Kind != manifest.KindJSONElement || !content.IsBushiHookCommand(d.Desired.Match) {
 		return check.Finding{}, false
 	}
+	current := finding("hook-path", check.OK, fmt.Sprintf("%s runs %s", d.ID(), bushiPath), "")
 	if d.Recorded == nil || d.Recorded.Match == d.Desired.Match {
-		return finding("hook-path", check.OK, "Bushi's hooks run "+bushiPath, ""), true
+		return current, true
 	}
 	if obs, err := observe(*d.Recorded); err != nil || !obs.Present {
-		return finding("hook-path", check.OK, "Bushi's hooks run "+bushiPath, ""), true
+		return current, true
 	}
 	recorded := content.HookBinary(d.Recorded.Match)
 	if _, err := os.Stat(recorded); err != nil {
