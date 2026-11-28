@@ -13,7 +13,7 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 | M5 | Doctor | 900-1,700 |
 | M6 | Task document and `bushi risk` (re-forecast 2026-11-28: 2,570-3,850) | 1,160-1,920 |
 | M7 | Hooks, plus `bushi task status`, `bushi task compact` and the task document backup copy moved from M6 (2026-11-28) | 1,870-3,130 |
-| M8 | Engram, global record and uninstall steps | 1,315-2,180 |
+| M8 | Engram, global record and uninstall steps (re-forecast 2026-11-28: 3,489-4,689) | 1,315-2,180 |
 | M9 | Model override | 355-615 |
 | M10 | Upgrade and `install.sh` | 1,400-2,280 |
 | M11 | TUI | 600-1,100 |
@@ -44,9 +44,22 @@ Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,9
 
 - Config format (M2): decided 2026-11-27, JSON at `<config dir>/bushi/config.json` (see feature decisions, Thresholds).
 - Task-document grammar (M6).
-- Global record and lock location (M8).
+- Global record and lock location (M8): decided 2026-11-28, `~/.bushi/installs.json` and `~/.bushi/lock` (ADR 0007).
 - Release infrastructure (M10).
 - TUI library (M11).
+
+## Follow-ups found in M8
+
+Found while verifying M8 (2026-11-28); none blocks M8 unless marked.
+
+- The PostToolBatch context backstop logged "no assistant entry in the last 256 KiB" in 2 of 160 short `claude -p` runs (first tool batch, transcript not yet holding an assistant entry), which doctor then reports as hook errors for 7 days; treat a transcript with no assistant entry yet as silent, not as an error.
+- Unprompted saves were never observed in one-shot Haiku runs with any memory text (M8 evidence, fd Engram); measure them in a long multi-turn session, where Engram's reminder hook fires, before relying on them.
+- Installs made before M8 are missing from the global record until `bushi install` runs again in them, so an uninstall elsewhere can report that no install remains and `--remove-engram` can treat itself as the last install.
+- The `--remove-engram` plan line comes before the brew-path and hash checks, so a run can end in "kept" after a plan that said remove; the real-run restore line does not re-read the mode either.
+- After a failed `claude plugin uninstall`, uninstall still removes `enabledPlugins.engram@engram` and restores the mode, leaving the plugin registered but disabled.
+- A missing `protocol-mode.json` at the last uninstall drops the record's previous mode without a message.
+- A `.claude.json` that `engram setup` created stays behind as `{}`, and `plugins/installed_plugins.json` with no plugins.
+- Uninstall dry runs take no lock (as before M8), while fd Uninstall says they take it.
 
 ## Follow-ups found in M2
 
