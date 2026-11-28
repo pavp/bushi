@@ -22,6 +22,7 @@ import (
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"golang.org/x/term"
 )
@@ -50,6 +51,9 @@ Commands:
                                 current feature branch and keep .bushi/ out of git
   task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
                                 exits 1 when a document has errors
+  task status [<path>]          Show the progress of the current branch's task document, or the given
+                                file: tasks done, the next task, the current slice's committed size
+                                against its budget, and the check result; exits 1 when it has errors
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
@@ -204,8 +208,11 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "new" {
 		return runTaskNew(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "status" && len(args) <= 2 {
+		return runTaskStatus(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
-		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>] or task check [<path>]\n")
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>] or task status [<path>]\n")
 		return 2
 	}
 	var results map[string]taskdoc.Result
@@ -281,6 +288,43 @@ func runTaskNew(args []string, stdout, stderr io.Writer) int {
 }
 
 // checkOne validates path together with its sibling documents, so a shared branch is reported too.
+func runTaskStatus(args []string, stdout, stderr io.Writer) int {
+	root := repoRoot()
+	branch, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	in := status.Input{Repo: root, Branch: strings.TrimSpace(string(branch))}
+	var results map[string]taskdoc.Result
+	var err error
+	if len(args) == 1 {
+		in.Path = args[0]
+		results, err = checkOne(in.Path)
+	} else {
+		results, err = taskdoc.CheckDir(filepath.Join(root, taskdoc.Dir))
+		for _, p := range slices.Sorted(maps.Keys(results)) {
+			src, _ := os.ReadFile(p)
+			if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), in.Branch) {
+				in.Path = p
+				break
+			}
+		}
+		if err == nil && in.Path == "" {
+			err = fmt.Errorf("no task document in %s owns branch %s", taskdoc.Dir, in.Branch)
+		}
+	}
+	if err == nil {
+		in.Src, err = os.ReadFile(in.Path)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task status: %v\n", err)
+		return 2
+	}
+	in.Result = results[in.Path]
+	status.Write(stdout, in)
+	if len(in.Result.Errors) > 0 {
+		return 1
+	}
+	return 0
+}
+
 func checkOne(path string) (map[string]taskdoc.Result, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {

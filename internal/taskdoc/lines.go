@@ -71,6 +71,22 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) map[string]b
 }
 
 // specRefs expands "S1,S3-S5" into S1, S3, S4, S5.
+type Task struct {
+	ID, Name string
+	Done     bool
+}
+
+// Tasks returns the task lines in document order.
+func Tasks(src []byte) []Task {
+	var out []Task
+	for _, l := range strings.Split(string(src), "\n") {
+		if m := taskLine.FindStringSubmatch(l); m != nil {
+			out = append(out, Task{ID: m[2], Name: m[4], Done: m[1] == "x"})
+		}
+	}
+	return out
+}
+
 func specRefs(refs string) []string {
 	var out []string
 	for _, part := range strings.Split(refs, ",") {
