@@ -11,6 +11,7 @@ import (
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
@@ -34,7 +35,9 @@ type Options struct {
 	NoEngram bool
 	// RecordDir holds the global record and lock; empty leaves the record untouched.
 	RecordDir string
-	Out       io.Writer
+	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step.
+	Engram engram.Deps
+	Out    io.Writer
 	// Confirm is asked after the uninstall plan is shown; nil means the user already confirmed.
 	Confirm func() (bool, error)
 }
@@ -85,7 +88,9 @@ func Install(opts Options) (err error) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
 	}
 	printPlan(opts.Out, decisions)
+	memory := !cfg.OptedOut(config.OptOutEngram)
 	if opts.DryRun {
+		planEngram(opts, memory)
 		return nil
 	}
 
@@ -112,6 +117,7 @@ func Install(opts Options) (err error) {
 	if err := m.Finalize(opts.Adapter.ConfigDir(), entries); err != nil {
 		return err
 	}
+	ensureEngram(opts, memory, record)
 	if err := recordInstall(opts, record); err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,8 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/engram"
+	"github.com/pavp/bushi/internal/execrun"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
@@ -448,6 +451,8 @@ func runOperation(cmd string, op func(install.Options) error, opts install.Optio
 	}
 	if err == nil {
 		opts.Adapter, opts.BushiPath, opts.Out = adapter, self, stdout
+		opts.Engram = engram.Deps{Run: execrun.Exec, LookPath: exec.LookPath, HTTP: http.DefaultClient, ReleaseURL: engram.LatestRelease,
+			GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH")}
 		err = op(opts)
 	}
 	if err != nil {

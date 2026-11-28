@@ -9,13 +9,22 @@ import (
 	"github.com/pavp/bushi/internal/globalrecord"
 )
 
-// TestMain keeps every test in this package off the developer's real ~/.bushi.
+// TestMain keeps every test in this package off the developer's real ~/.bushi, and puts a fake
+// engram first on PATH so no test installs engram with brew or from the network.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "bushi-home-")
 	if err != nil {
 		panic(err)
 	}
 	os.Setenv(globalrecord.HomeEnv, dir)
+	bin := filepath.Join(dir, "fakebin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "engram"), []byte("#!/bin/sh\necho engram 3.7.2\n"), 0o755); err != nil {
+		panic(err)
+	}
+	os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
