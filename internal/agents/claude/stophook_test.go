@@ -28,7 +28,7 @@ func runStop(t *testing.T, input map[string]any) hookOutput {
 }
 
 func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	write := func(name, body string) {
 		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {

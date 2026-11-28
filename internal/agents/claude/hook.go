@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/pavp/bushi/internal/backstop"
+	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -40,6 +42,7 @@ type hookSpecific struct {
 type hookOutput struct {
 	Decision           string        `json:"decision,omitempty"`
 	Reason             string        `json:"reason,omitempty"`
+	SystemMessage      string        `json:"systemMessage,omitempty"`
 	HookSpecificOutput *hookSpecific `json:"hookSpecificOutput,omitempty"`
 }
 
@@ -88,7 +91,8 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 }
 
 // SessionStart announces the task document of the current branch, with its validation findings,
-// so a fresh, resumed or compacted session knows it exists. Sessions started as an agent get nothing.
+// so a fresh, resumed or compacted session knows it exists, and warns the user on startup and resume
+// about settings that keep Bushi from loading. Sessions started as an agent get nothing.
 func SessionStart(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -102,19 +106,53 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			_ = backstop.Rearm(dir, input.SessionID)
 		}
 	}
+	var o hookOutput
+	if input.Source == "startup" || input.Source == "resume" {
+		o.SystemMessage = sessionWarnings(input.Cwd)
+	}
+	announcement, err := announce(input)
+	if err != nil {
+		return err
+	}
+	if announcement != "" {
+		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
+	}
+	if o.SystemMessage == "" && o.HookSpecificOutput == nil {
+		return nil
+	}
+	return json.NewEncoder(out).Encode(o)
+}
+
+func sessionWarnings(cwd string) string {
+	home, _ := os.UserHomeDir()
+	root, err := ResolveRoot(os.Getenv, home)
+	if err != nil || cwd == "" {
+		return ""
+	}
+	a := Adapter{Root: root, Cwd: cwd, ManagedDir: ManagedDir(runtime.GOOS)}
+	layers, _ := a.settingsLayers()
+	var b strings.Builder
+	for _, f := range check.For(append([]check.Finding{outputStyleFinding(layers)}, a.agentShadowingFindings()...), check.SessionStart) {
+		if f.Level != check.OK {
+			fmt.Fprintf(&b, "Bushi: %s\n", f.Text())
+		}
+	}
+	return limit(strings.TrimSuffix(b.String(), "\n"))
+}
+
+func announce(input hookInput) (string, error) {
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	seedFingerprint(root, input.SessionID)
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		return nil
+		return "", nil
 	}
-	dir := filepath.Join(root, taskdoc.Dir)
-	results, err := taskdoc.CheckDir(dir)
+	results, err := taskdoc.CheckDir(filepath.Join(root, taskdoc.Dir))
 	if err != nil {
-		return err
+		return "", err
 	}
 	var b strings.Builder
 	for _, path := range slices.Sorted(maps.Keys(results)) {
@@ -130,11 +168,10 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			fmt.Fprintf(&b, "warning: %s\n", w)
 		}
 	}
-	if b.Len() == 0 {
-		return nil
+	if b.Len() > 0 {
+		_ = taskdoc.EnsureExcluded(root)
 	}
-	_ = taskdoc.EnsureExcluded(root)
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "SessionStart", AdditionalContext: limit(b.String())}})
+	return limit(b.String()), nil
 }
 
 // PostToolUseBash reports, once per slice start and budget, a slice over its budget after a git command
