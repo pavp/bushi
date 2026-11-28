@@ -13,6 +13,8 @@ type Status struct {
 	ConfigDir string
 	Version   string
 	Installed bool
+	// Current reports that the install was written by this bushi's content (the manifest digest matches).
+	Current bool
 }
 
 type DoctorAll struct {

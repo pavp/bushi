@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+
 	"bytes"
+	tea "charm.land/bubbletea/v2"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +35,7 @@ import (
 	"github.com/pavp/bushi/internal/selfupdate"
 	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/tui"
 	"golang.org/x/term"
 )
 
@@ -40,8 +43,16 @@ import (
 var version = "dev"
 
 var (
-	stdin           io.Reader = os.Stdin
-	stdinIsTerminal           = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	stdin            io.Reader = os.Stdin
+	stdinIsTerminal            = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	stdoutIsTerminal           = func() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
+	runTUI                     = func(stdout, stderr io.Writer) int {
+		if _, err := tea.NewProgram(tui.New(operations)).Run(); err != nil {
+			fmt.Fprintf(stderr, "bushi: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 )
 
 const usage = `Usage: bushi <command>
@@ -98,6 +109,9 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
+		if stdinIsTerminal() && stdoutIsTerminal() {
+			return runTUI(stdout, stderr)
+		}
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
