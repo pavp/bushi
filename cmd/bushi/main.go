@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -13,6 +16,7 @@ import (
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/taskdoc"
 	"golang.org/x/term"
 )
 
@@ -35,6 +39,8 @@ Commands:
   doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
                                 --offline skips the Context7 reachability check
+  task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
+                                exits 1 when a document has errors
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -61,6 +67,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runUninstall(args[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
+	case "task":
+		return runTask(args[1:], stdout, stderr)
 	case "hook":
 		// Hooks fail open: an event this binary does not know, such as one retired after an upgrade, must never break a session.
 		return 0
@@ -142,6 +150,67 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func runTask(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task check [<path>]\n")
+		return 2
+	}
+	var results map[string]taskdoc.Result
+	var err error
+	if len(args) == 2 {
+		results, err = checkOne(args[1])
+	} else {
+		results, err = taskdoc.CheckDir(filepath.Join(repoRoot(), taskdoc.Dir))
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task check: %v\n", err)
+		return 2
+	}
+	paths := slices.Sorted(maps.Keys(results))
+	failed := false
+	for _, p := range paths {
+		r := results[p]
+		if len(r.Errors) == 0 && len(r.Warnings) == 0 {
+			fmt.Fprintf(stdout, "%s: ok\n", p)
+			continue
+		}
+		failed = failed || len(r.Errors) > 0
+		fmt.Fprintf(stderr, "%s:\n%s", p, r.Report(strings.TrimSuffix(filepath.Base(p), ".md")))
+		for _, w := range r.Warnings {
+			fmt.Fprintf(stderr, "warning: %s\n", w)
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+// checkOne validates path together with its sibling documents, so a shared branch is reported too.
+func checkOne(path string) (map[string]taskdoc.Result, error) {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	all, err := taskdoc.CheckDir(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	r, ok := all[filepath.Join(filepath.Dir(path), filepath.Base(path))]
+	if !ok {
+		r = taskdoc.Check(strings.TrimSuffix(filepath.Base(path), ".md"), src)
+	}
+	return map[string]taskdoc.Result{path: r}, nil
+}
+
+func repoRoot() string {
+	if out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output(); err == nil {
+		return strings.TrimSpace(string(out))
+	}
+	cwd, _ := os.Getwd()
+	return cwd
 }
 
 func resolve() (claude.Adapter, string, error) {
