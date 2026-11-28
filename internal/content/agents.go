@@ -15,6 +15,9 @@ type Agent struct {
 	Description string
 	Access      Access
 	Body        string
+	// Model and Effort stay out of the digest when unset, so installs without an override keep theirs.
+	Model  string `json:",omitempty"`
+	Effort string `json:",omitempty"`
 }
 
 var agentSpecs = []struct {
