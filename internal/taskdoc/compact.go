@@ -24,13 +24,27 @@ func Compact(repo, path string) (int, string, error) {
 	if r := Check(name, src); len(r.Errors) > 0 {
 		return 0, archive, fmt.Errorf("%s has errors; run bushi task check %s and fix them first", path, path)
 	}
+	if strings.Contains(string(src), "\r\n") {
+		return 0, archive, fmt.Errorf("%s has CRLF line endings; convert it to LF first", path)
+	}
 	lines := strings.SplitAfter(string(src), "\n")
 	type span struct{ start, end int }
 	var entries []span
-	inLog := false
+	inLog, fenced := false, false
 	for i, l := range lines {
 		text := strings.TrimRight(l, "\n")
+		if strings.HasPrefix(strings.TrimSpace(text), "```") {
+			fenced = !fenced
+			if inLog && len(entries) > 0 {
+				entries[len(entries)-1].end = i + 1
+			}
+			continue
+		}
 		switch {
+		case fenced:
+			if inLog && len(entries) > 0 {
+				entries[len(entries)-1].end = i + 1
+			}
 		case strings.HasPrefix(text, "## "):
 			inLog = text == "## Log"
 		case inLog && logLine.MatchString(text):
@@ -54,6 +68,16 @@ func Compact(repo, path string) (int, string, error) {
 	var lastMoved int
 	fmt.Sscanf(strings.TrimPrefix(lines[moved[len(moved)-1].start], "- "), "L%d", &lastMoved)
 	markLine := fmt.Sprintf("  L2-L%d are archived in .bushi/tasks/archive/%s.md\n", lastMoved, name)
+	head := append([]string{}, lines[:from]...)
+	if marker >= 0 {
+		head[marker] = markLine
+	} else {
+		head = append(head[:l1.end], append([]string{markLine}, head[l1.end:]...)...)
+	}
+	doc := []byte(strings.Join(head, "") + strings.Join(lines[to:], ""))
+	if r := Check(name, doc); len(r.Errors) > 0 {
+		return 0, archive, fmt.Errorf("compacting %s would leave it invalid (%s); nothing was changed", path, r.Errors[0])
+	}
 	var out []byte
 	if old, err := os.ReadFile(archive); err == nil {
 		out = old
@@ -67,13 +91,6 @@ func Compact(repo, path string) (int, string, error) {
 	if _, err := atomicfile.Write(archive, out, 0o644); err != nil {
 		return 0, archive, err
 	}
-	head := append([]string{}, lines[:from]...)
-	if marker >= 0 {
-		head[marker] = markLine
-	} else {
-		head = append(head[:l1.end], append([]string{markLine}, head[l1.end:]...)...)
-	}
-	doc := []byte(strings.Join(head, "") + strings.Join(lines[to:], ""))
 	if _, err := atomicfile.Write(path, doc, 0o644); err != nil {
 		return 0, archive, err
 	}

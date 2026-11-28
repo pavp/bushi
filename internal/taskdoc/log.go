@@ -19,7 +19,7 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 	first, second, archived := true, false, false
 	for _, l := range lines {
 		if l.fenced || strings.HasPrefix(l.text, " ") || strings.HasPrefix(l.text, "\t") {
-			archived = archived || (prevNum == 1 && archiveMarker.MatchString(l.text))
+			archived = archived || (prevNum == 1 && !l.fenced && archiveMarker.MatchString(l.text))
 			continue
 		}
 		m := logLine.FindStringSubmatch(l.text)

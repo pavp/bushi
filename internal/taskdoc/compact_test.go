@@ -71,6 +71,39 @@ func TestCompactMovesOldLogEntriesToTheArchive(t *testing.T) {
 	}
 }
 
+func TestCompactKeepsAFenceAtTheBoundaryIntact(t *testing.T) {
+	repo := repoOnFeature(t, "feat/x")
+	src := strings.Replace(string(sizedDoc(20, 0)), "- L10 2026-11-28 note: entry 10\n", "- L10 2026-11-28 note: entry 10\n```\n- L99 2026-01-01 note: x\nplain fenced line\n```\n", 1)
+	path := filepath.Join(repo, Dir, "x.md")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := Check("x", []byte(src)); len(r.Errors) > 0 {
+		t.Fatalf("fixture invalid: %v", r.Errors)
+	}
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if r := Check("x", got); len(r.Errors) > 0 {
+		t.Errorf("compaction split the fence: %v\n%s", r.Errors, got)
+	}
+	if !strings.Contains(string(got), "  L2-L10 are archived in") || strings.Count(string(got), "\n- L") != 11 {
+		t.Errorf("want L2-L10 archived and 11 entries kept:\n%s", got)
+	}
+}
+
+func TestCompactRejectsCRLF(t *testing.T) {
+	repo := repoOnFeature(t, "feat/x")
+	path := filepath.Join(repo, Dir, "x.md")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte(strings.ReplaceAll(string(sizedDoc(30, 0)), "\n", "\r\n")), 0o644)
+	if moved, _, err := Compact(repo, path); err == nil || moved != 0 {
+		t.Errorf("a CRLF document: moved %d, err %v; want an error, not a silent no-op", moved, err)
+	}
+}
+
 func TestCompactRefusesAnInvalidDocument(t *testing.T) {
 	repo := repoOnFeature(t, "feat/x")
 	path := filepath.Join(repo, Dir, "x.md")
@@ -88,6 +121,9 @@ func TestOneLogGapIsAllowedOnlyAfterL1(t *testing.T) {
 	}
 	if r := Check("x", []byte(base+"- L7 2026-11-28 note: kept\n")); len(r.Errors) == 0 {
 		t.Error("a gap after L1 without the archive line is accepted")
+	}
+	if r := Check("x", []byte(base+"```\n  L2-L6 are archived in .bushi/tasks/archive/x.md\n```\n- L7 2026-11-28 note: kept\n")); len(r.Errors) == 0 {
+		t.Error("an archive line inside a fence is accepted")
 	}
 	if r := Check("x", []byte(base+"- L2 2026-11-28 note: a\n- L4 2026-11-28 note: b\n")); len(r.Errors) == 0 {
 		t.Error("a gap later in the Log is accepted")
