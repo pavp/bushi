@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/install"
 )
 
@@ -17,6 +18,10 @@ type Options struct {
 	BushiPath string
 	// Path is the PATH value searched for duplicate bushi binaries; empty skips the check.
 	Path string
+	// Engram runs read-only engram commands; a zero value skips the Engram checks.
+	Engram engram.Deps
+	// RecordDir locates an engram Bushi downloaded off PATH.
+	RecordDir string
 }
 
 type Report struct {
@@ -31,6 +36,7 @@ func Run(opts Options) (Report, error) {
 		findings = append(findings, pathFinding(opts.Path))
 	}
 	findings = append(findings, hookLogFinding(opts.Adapter.ConfigDir(), time.Now()))
+	findings = append(findings, engramFindings(opts)...)
 	return Report{Findings: check.For(findings, check.Doctor)}, nil
 }
 

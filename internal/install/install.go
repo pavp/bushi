@@ -29,6 +29,7 @@ type Adapter interface {
 	EngramSetupKeys() []manifest.Entry
 	EngramAllowRules() (file string, path []string, prefixes []string)
 	EngramMCP() (entry manifest.Entry, remove []string)
+	EngramPluginShipsMCP() bool
 }
 
 type Options struct {

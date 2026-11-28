@@ -200,7 +200,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	var report doctor.Report
 	if err == nil {
-		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH")})
+		home, _ := os.UserHomeDir()
+		recordDir, _ := globalrecord.Dir(os.Getenv, home)
+		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
 	}
 	if err == nil && flags["--json"] {
 		err = report.WriteJSON(stdout)
@@ -446,6 +448,11 @@ func resolve() (claude.Adapter, string, error) {
 	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS, Cwd: cwd, ManagedDir: claude.ManagedDir(runtime.GOOS)}, self, err
 }
 
+func engramDeps(home string) engram.Deps {
+	return engram.Deps{Run: execrun.Exec, LookPath: exec.LookPath, HTTP: http.DefaultClient, ReleaseURL: engram.LatestRelease,
+		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH"), ModeFile: engram.ModeFilePath(os.Getenv, home)}
+}
+
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
 	adapter, self, err := resolve()
 	home, _ := os.UserHomeDir()
@@ -454,8 +461,7 @@ func runOperation(cmd string, op func(install.Options) error, opts install.Optio
 	}
 	if err == nil {
 		opts.Adapter, opts.BushiPath, opts.Out = adapter, self, stdout
-		opts.Engram = engram.Deps{Run: execrun.Exec, LookPath: exec.LookPath, HTTP: http.DefaultClient, ReleaseURL: engram.LatestRelease,
-			GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH"), ModeFile: engram.ModeFilePath(os.Getenv, home)}
+		opts.Engram = engramDeps(home)
 		err = op(opts)
 	}
 	if err != nil {

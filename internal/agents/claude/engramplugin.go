@@ -30,6 +30,33 @@ func (a Adapter) EngramMCP() (manifest.Entry, []string) {
 		[]string{"claude", "mcp", "remove", "engram", "--scope", "user"}
 }
 
+// EngramPluginShipsMCP reports a stale plugin that still ships its own MCP server, which next to the
+// direct entry engram setup registers would register engram twice.
+func (a Adapter) EngramPluginShipsMCP() bool {
+	data, err := os.ReadFile(filepath.Join(a.Root.Dir, "plugins", "installed_plugins.json"))
+	if err != nil {
+		return false
+	}
+	var reg struct {
+		Plugins map[string][]struct {
+			InstallPath string `json:"installPath"`
+		} `json:"plugins"`
+	}
+	if json.Unmarshal(data, &reg) != nil || len(reg.Plugins[engramPluginKey]) == 0 {
+		return false
+	}
+	dir := reg.Plugins[engramPluginKey][0].InstallPath
+	if _, err := os.Stat(filepath.Join(dir, ".mcp.json")); err == nil {
+		return true
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, ".claude-plugin", "plugin.json"))
+	if err != nil {
+		return false
+	}
+	var p map[string]json.RawMessage
+	return json.Unmarshal(manifest, &p) == nil && p["mcpServers"] != nil
+}
+
 // EngramPluginUninstall removes the plugin but keeps its data, which plain uninstall would delete.
 func (a Adapter) EngramPluginUninstall() []string {
 	return []string{"claude", "plugin", "uninstall", engramPluginKey, "--keep-data"}
