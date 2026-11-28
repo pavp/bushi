@@ -45,7 +45,7 @@ Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,9
 - Config format (M2): decided 2026-11-27, JSON at `<config dir>/bushi/config.json` (see feature decisions, Thresholds).
 - Task-document grammar (M6).
 - Global record and lock location (M8): decided 2026-11-28, `~/.bushi/installs.json` and `~/.bushi/lock` (ADR 0007).
-- Release infrastructure (M10).
+- Release infrastructure (M10): decided 2026-11-28, public repository, GoReleaser with the `pavp/homebrew-tap` formula, sha256 checksums without signing (see feature decisions, Upgrade).
 - TUI library (M11).
 
 ## Follow-ups found in proactive saving
