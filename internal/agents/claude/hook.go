@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -108,7 +107,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	var b strings.Builder
 	for _, path := range slices.Sorted(maps.Keys(results)) {
 		src, err := os.ReadFile(path)
-		if err != nil || !ownsBranch(taskdoc.FrontmatterValue(src, "branch"), branch) {
+		if err != nil || !taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
 			continue
 		}
 		r := results[path]
@@ -125,14 +124,6 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	}
 	_ = taskdoc.EnsureExcluded(root)
 	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "SessionStart", AdditionalContext: limit(b.String())}})
-}
-
-var sliceSuffix = regexp.MustCompile(`^-\d+-`)
-
-// ownsBranch also matches a chain's slice branches, named <feature branch>-<n>-<slug>.
-func ownsBranch(feature, current string) bool {
-	rest, ok := strings.CutPrefix(current, feature)
-	return feature != "" && ok && (rest == "" || sliceSuffix.MatchString(rest))
 }
 
 func gitOutput(dir string, args ...string) (string, error) {

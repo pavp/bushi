@@ -20,6 +20,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"golang.org/x/term"
 )
@@ -48,6 +49,9 @@ Commands:
                                 current feature branch and keep .bushi/ out of git
   task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
                                 exits 1 when a document has errors
+  risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
+                                CI, dependency manifests) since the task document's base-commit,
+                                or the merge-base with the default branch
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -74,6 +78,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runUninstall(args[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
+	case "risk":
+		return runRisk(args[1:], stdout, stderr)
 	case "task":
 		return runTask(args[1:], stdout, stderr)
 	case "hook":
@@ -276,6 +282,58 @@ func checkOne(path string) (map[string]taskdoc.Result, error) {
 		r = taskdoc.Check(strings.TrimSuffix(filepath.Base(path), ".md"), src)
 	}
 	return map[string]taskdoc.Result{path: r}, nil
+}
+
+func runRisk(args []string, stdout, stderr io.Writer) int {
+	base := ""
+	switch {
+	case len(args) == 2 && args[0] == "--base":
+		base = args[1]
+	case len(args) != 0:
+		fmt.Fprintf(stderr, "bushi risk: unknown flag %q; use risk [--base <ref>]\n", args[0])
+		return 2
+	}
+	root := repoRoot()
+	if base == "" {
+		base = riskBase(root)
+	}
+	paths, err := risk.ChangedPaths(root, base)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi risk: %v\n", err)
+		return 2
+	}
+	findings := risk.Classify(paths)
+	if len(findings) == 0 {
+		fmt.Fprintf(stdout, "no high-risk paths since %s; declare the risk yourself\n", base)
+		return 0
+	}
+	byItem := map[int][]string{}
+	for _, f := range findings {
+		byItem[f.Item] = append(byItem[f.Item], f.Class+": "+f.Path)
+	}
+	for _, item := range slices.Sorted(maps.Keys(byItem)) {
+		fmt.Fprintf(stdout, "Risk: item %d (%s)\n", item, strings.Join(byItem[item], ", "))
+	}
+	return 0
+}
+
+// riskBase is the base-commit of the current branch's task document, else the merge-base with the default branch.
+func riskBase(root string) string {
+	branch, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	if results, err := taskdoc.CheckDir(filepath.Join(root, taskdoc.Dir)); err == nil {
+		for _, p := range slices.Sorted(maps.Keys(results)) {
+			src, err := os.ReadFile(p)
+			if err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), strings.TrimSpace(string(branch))) {
+				if c := taskdoc.FrontmatterValue(src, "base-commit"); c != "" {
+					return c
+				}
+			}
+		}
+	}
+	if out, err := exec.Command("git", "-C", root, "merge-base", "HEAD", taskdoc.DefaultBranch(root)).Output(); err == nil {
+		return strings.TrimSpace(string(out))
+	}
+	return "HEAD"
 }
 
 func repoRoot() string {

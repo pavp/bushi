@@ -33,7 +33,7 @@ func New(o NewOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := defaultBranch(o.Repo)
+	base := DefaultBranch(o.Repo)
 	if branch == base {
 		return "", ErrOnBase
 	}
@@ -64,7 +64,8 @@ func New(o NewOptions) (string, error) {
 	return path, EnsureExcluded(o.Repo)
 }
 
-func defaultBranch(repo string) string {
+// DefaultBranch is origin's HEAD branch, else main or master, else "main".
+func DefaultBranch(repo string) string {
 	if ref, err := git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		return strings.TrimPrefix(ref, "origin/")
 	}
@@ -74,6 +75,14 @@ func defaultBranch(repo string) string {
 		}
 	}
 	return "main"
+}
+
+var sliceSuffix = regexp.MustCompile(`^-\d+-`)
+
+// Owns reports whether a document for feature branch also covers current: the branch itself or a chain slice branch, <feature>-<n>-<slug>.
+func Owns(feature, current string) bool {
+	rest, ok := strings.CutPrefix(current, feature)
+	return feature != "" && ok && (rest == "" || sliceSuffix.MatchString(rest))
 }
 
 func git(repo string, args ...string) (string, error) {
