@@ -15,5 +15,5 @@
 - Never commit unless the user asks, except work-unit commits of authorized large work and the high-risk path, both on a feature branch. Create the branch first when you are on the default branch.
 - A work unit holds its behavior with its tests and docs, under a Conventional Commit message.
 - Never push, open or merge a pull request, or release unless the user asks for that action; finishing the work is not a request.
-- Context backstop: in a long session, at roughly {{.Thresholds.ContextBackstopTokensK}}K tokens by your own estimate (you cannot measure it; never state a count), finish the current step, record progress in the task document when one exists, and delegate the next bounded unit to `bushi-writer`.
+- When a hook reports context usage past the backstop, finish the step in progress, record progress in the task document when one exists, and hand each remaining task whole (code and tests) to `bushi-writer`; edit no source for those tasks yourself.
 - Close by reporting the verified outcome, every failed, skipped or pending check, and the next step. A tracked task ends pending only on the user's explicit stop or with one decision that names the open blockers or missing proof.
