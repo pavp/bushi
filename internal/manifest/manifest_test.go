@@ -59,8 +59,8 @@ func TestLoadReadsSchemaOneAndSavesCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := Load(dir)
-	if err != nil || again.Schema != 2 {
-		t.Errorf("saved schema = %d, err %v; want 2", again.Schema, err)
+	if err != nil || again.Schema != SchemaVersion {
+		t.Errorf("saved schema = %d, err %v; want %d", again.Schema, err, SchemaVersion)
 	}
 }
 

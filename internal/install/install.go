@@ -24,6 +24,7 @@ type Adapter interface {
 	RuntimeChecks(bushiPath string) []check.Finding
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
 	EngramSetup(engramPath string) []string
+	EngramPlugin() (version string, present bool)
 }
 
 type Options struct {
@@ -115,10 +116,10 @@ func Install(opts Options) (err error) {
 	if m.Digest, err = content.Digest(opts.Adapter.RenderVersion()); err != nil {
 		return err
 	}
+	ensureEngram(opts, memory, m, record)
 	if err := m.Finalize(opts.Adapter.ConfigDir(), entries); err != nil {
 		return err
 	}
-	ensureEngram(opts, memory, record)
 	if err := recordInstall(opts, record); err != nil {
 		return err
 	}

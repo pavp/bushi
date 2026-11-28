@@ -10,6 +10,7 @@ import (
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/globalrecord"
+	"github.com/pavp/bushi/internal/manifest"
 )
 
 const setupTimeout = 5 * time.Minute
@@ -34,7 +35,7 @@ func planEngram(opts Options, memory bool) {
 
 // ensureEngram never fails the install: every Engram problem is printed as a warning. It records
 // ownership only for a binary it installed, so uninstall never removes one Bushi did not add.
-func ensureEngram(opts Options, memory bool, record *globalrecord.Record) {
+func ensureEngram(opts Options, memory bool, m *manifest.Manifest, record *globalrecord.Record) {
 	if !engramOn(opts, memory) {
 		return
 	}
@@ -58,12 +59,22 @@ func ensureEngram(opts Options, memory bool, record *globalrecord.Record) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
 	}
 	if b.Status == engram.Current || b.Status == engram.BelowFloor {
-		runSetup(ctx, opts, b.Path)
+		runSetup(ctx, opts, b, m)
 	}
 }
 
-func runSetup(ctx context.Context, opts Options, engramPath string) {
-	if _, err := opts.Engram.Run(ctx, opts.Adapter.EngramSetup(engramPath), setupTimeout); err != nil {
+// runSetup claims the plugin only when setup added it; a plugin already present stays the user's.
+func runSetup(ctx context.Context, opts Options, b engram.Binary, m *manifest.Manifest) {
+	_, hadPlugin := opts.Adapter.EngramPlugin()
+	if _, err := opts.Engram.Run(ctx, opts.Adapter.EngramSetup(b.Path), setupTimeout); err != nil {
 		fmt.Fprintf(opts.Out, "warning: engram setup failed (%v); memory tools stay unavailable until it succeeds: run bushi install again\n", err)
+		return
+	}
+	if m.Engram == nil {
+		m.Engram = &manifest.Engram{}
+	}
+	m.Engram.SetupVersion = b.Version
+	if _, hasPlugin := opts.Adapter.EngramPlugin(); hasPlugin && !hadPlugin {
+		m.Engram.PluginOwned = true
 	}
 }
