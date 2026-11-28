@@ -30,7 +30,7 @@ func TestRun(t *testing.T) {
 		{"install rejects unknown flags", []string{"install", "--force"}, 2, "", "unknown flag \"--force\""},
 		{"usage documents --no-context7", []string{"help"}, 0, "--no-context7", ""},
 		{"uninstall without a terminal requires --yes", []string{"uninstall"}, 2, "", "confirm with --yes"},
-		{"doctor rejects unknown flags", []string{"doctor", "--all"}, 2, "", "unknown flag \"--all\""},
+		{"doctor rejects unknown flags", []string{"doctor", "--everything"}, 2, "", "unknown flag \"--everything\""},
 		{"usage documents doctor", []string{"help"}, 0, "doctor [--json] [--offline]", ""},
 		{"hook for a known event exits quietly", []string{"hook", "session-start"}, 0, "", ""},
 		{"hook for an unknown event exits quietly", []string{"hook", "retired-event"}, 0, "", ""},

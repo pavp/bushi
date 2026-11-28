@@ -51,9 +51,11 @@ Commands:
                                 asks before changing anything unless --yes is given;
                                 --remove-engram also removes an engram binary Bushi installed,
                                 when this is the last Bushi install (never implied by --yes)
-  doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
+  doctor [--json] [--offline] [--all]
+                                Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
-                                --offline skips the Context7 reachability check
+                                --offline skips the Context7 reachability check; --all checks
+                                every install the global record lists
   task new <name> [--test <command>]
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git
@@ -167,6 +169,66 @@ func runUninstall(args []string, stdout, stderr io.Writer) int {
 	return runOperation("uninstall", install.Uninstall, opts, stdout, stderr)
 }
 
+// runDoctorAll checks every install the global record lists, each with its own config directory.
+func runDoctorAll(flags map[string]bool, stdout, stderr io.Writer) int {
+	home, _ := os.UserHomeDir()
+	recordDir, err := globalrecord.Dir(os.Getenv, home)
+	var record *globalrecord.Record
+	if err == nil {
+		record, err = globalrecord.Load(recordDir)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+		return 2
+	}
+	base, self, err := resolve()
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+		return 2
+	}
+	if !flags["--offline"] {
+		base.Probe = claude.HTTPProbe
+	}
+	var reports []doctor.InstallReport
+	for _, i := range record.Installs {
+		getenv := func(k string) string {
+			if k == "CLAUDE_CONFIG_DIR" {
+				return i.ConfigDir
+			}
+			return os.Getenv(k)
+		}
+		a := base
+		if a.Root, err = claude.ResolveRoot(getenv, home); err != nil {
+			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+			return 2
+		}
+		a.Getenv = getenv
+		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
+		reports = append(reports, doctor.InstallReport{ConfigDir: i.ConfigDir, Report: report})
+	}
+	failed := false
+	for _, r := range reports {
+		failed = failed || r.Report.Failed()
+	}
+	if flags["--json"] {
+		if err := doctor.WriteAllJSON(stdout, reports); err != nil {
+			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+			return 2
+		}
+	} else if len(reports) == 0 {
+		fmt.Fprintf(stdout, "no Bushi install is recorded in %s\n", globalrecord.Path(recordDir))
+	} else {
+		for _, r := range reports {
+			fmt.Fprintf(stdout, "== %s\n", r.ConfigDir)
+			r.Report.WriteText(stdout)
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
 func confirm(in io.Reader, out io.Writer) (bool, error) {
 	fmt.Fprint(out, "Proceed with this uninstall? [y/N] ")
 	answer, err := bufio.NewReader(in).ReadString('\n')
@@ -190,9 +252,12 @@ func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) 
 }
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("doctor", args, stderr, "--json", "--offline")
+	flags, ok := parseFlags("doctor", args, stderr, "--json", "--offline", "--all")
 	if !ok {
 		return 2
+	}
+	if flags["--all"] {
+		return runDoctorAll(flags, stdout, stderr)
 	}
 	adapter, self, err := resolve()
 	if !flags["--offline"] {
