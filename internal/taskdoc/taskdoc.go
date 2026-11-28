@@ -69,7 +69,7 @@ func CheckWith(name string, src []byte, lim Limits) Result {
 	checkLog(&r, body["Log"], specs, tasks)
 	checkMisplaced(&r, body)
 	checkWarnings(&r, body)
-	checkSize(&r, src, body, lim)
+	checkSize(&r, name, src, body, lim)
 	return r
 }
 

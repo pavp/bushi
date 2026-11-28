@@ -48,6 +48,9 @@ func TestSizeWarnings(t *testing.T) {
 	if warningsWith(t, sizedDoc(30, 0), def, "taskLogEntries") {
 		t.Error("30 Log entries warned")
 	}
+	if !warningsWith(t, sizedDoc(31, 0), def, "bushi task compact x,") {
+		t.Error("the Log warning does not name the document")
+	}
 	if !warningsWith(t, sizedDoc(31, 0), def, "bushi task compact") {
 		t.Error("the Log warning does not name bushi task compact")
 	}
@@ -56,6 +59,18 @@ func TestSizeWarnings(t *testing.T) {
 	}
 	if !warningsWith(t, sizedDoc(1, 300), Limits{DocTokensK: 1, LogEntries: 30, NotesLines: 1000}, "over taskDocTokensK (1K)") {
 		t.Error("a document over 1K estimated tokens did not warn")
+	}
+	doc := string(sizedDoc(1, 0))
+	pad := strings.Repeat("é", 4000-len([]rune(doc))-4)
+	exact := []byte(strings.Replace(doc, "## Notes\n", "## Notes\n\n- "+pad+"\n", 1))
+	if n := len([]rune(string(exact))); n != 4000 {
+		t.Fatalf("fixture has %d characters", n)
+	}
+	if warningsWith(t, exact, Limits{DocTokensK: 1, LogEntries: 30, NotesLines: 60}, "taskDocTokensK") {
+		t.Error("4,000 characters (some two-byte) warned at 1K: W1 counts bytes")
+	}
+	if !warningsWith(t, []byte(strings.Replace(string(exact), "## Notes\n", "## Notes\n\n- ab\n", 1)), Limits{DocTokensK: 1, LogEntries: 30, NotesLines: 60}, "taskDocTokensK") {
+		t.Error("4,004 characters did not warn at 1K")
 	}
 	if warningsWith(t, sizedDoc(31, 0), Limits{DocTokensK: 6, LogEntries: 40, NotesLines: 60}, "taskLogEntries") {
 		t.Error("a raised limit still warned")

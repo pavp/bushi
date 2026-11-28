@@ -1,7 +1,9 @@
 package taskdoc
 
 import (
+	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pavp/bushi/internal/content"
 )
@@ -15,11 +17,13 @@ func LimitsFrom(t content.Thresholds) Limits {
 
 func DefaultLimits() Limits { return LimitsFrom(content.DefaultThresholds) }
 
-const compactHint = "run bushi task compact <name>, which moves L2 to the tenth-last entry to .bushi/tasks/archive/<name>.md; if that command is denied, move them there yourself and keep L1"
+func compactHint(name string) string {
+	return fmt.Sprintf("run bushi task compact %[1]s, which moves L2 to the tenth-last entry to .bushi/tasks/archive/%[1]s.md and notes the move under L1; if that command is denied, move them there yourself and add the line '  L2-L<n> are archived in .bushi/tasks/archive/%[1]s.md' under L1", name)
+}
 
-func checkSize(r *Result, src []byte, body map[string][]bodyLine, lim Limits) {
-	if tokens := len(src) / 4; tokens > lim.DocTokensK*1000 {
-		r.warnf(1, "the document is about %d estimated tokens, over taskDocTokensK (%dK); %s", tokens, lim.DocTokensK, compactHint)
+func checkSize(r *Result, name string, src []byte, body map[string][]bodyLine, lim Limits) {
+	if tokens := utf8.RuneCount(src) / 4; tokens > lim.DocTokensK*1000 {
+		r.warnf(1, "the document is about %d estimated tokens, over taskDocTokensK (%dK); %s", tokens, lim.DocTokensK, compactHint(name))
 	}
 	entries := 0
 	for _, l := range body["Log"] {
@@ -28,7 +32,7 @@ func checkSize(r *Result, src []byte, body map[string][]bodyLine, lim Limits) {
 		}
 	}
 	if entries > lim.LogEntries {
-		r.warnf(lineOf(body["Log"]), "the Log has %d entries, over taskLogEntries (%d); %s", entries, lim.LogEntries, compactHint)
+		r.warnf(lineOf(body["Log"]), "the Log has %d entries, over taskLogEntries (%d); %s", entries, lim.LogEntries, compactHint(name))
 	}
 	notes := 0
 	for _, l := range body["Notes"] {
