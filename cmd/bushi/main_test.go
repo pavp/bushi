@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,5 +168,19 @@ func TestTaskCheck(t *testing.T) {
 	stderr.Reset()
 	if code := run([]string{"task", "check", filepath.Join(tasks, "good.md")}, &stdout, &stderr); code != 0 || strings.Contains(stdout.String(), "bad.md") {
 		t.Fatalf("one path: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestHookFailsOpen(t *testing.T) {
+	saved := hooks["post-tool-use"]
+	t.Cleanup(func() { hooks["post-tool-use"] = saved })
+	hooks["post-tool-use"] = func(io.Reader, io.Writer) error { panic("boom") }
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"hook", "post-tool-use"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
+		t.Fatalf("panicking hook: exit %d, stdout %q", code, stdout.String())
+	}
+	hooks["post-tool-use"] = func(_ io.Reader, w io.Writer) error { io.WriteString(w, "{partial"); return errors.New("failed") }
+	if code := run([]string{"hook", "post-tool-use"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
+		t.Fatalf("failing hook: exit %d, stdout %q", code, stdout.String())
 	}
 }
