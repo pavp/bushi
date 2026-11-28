@@ -12,13 +12,13 @@ import (
 )
 
 var (
-	riskLine = regexp.MustCompile(`(?mi)^\W*risk:\W*(.*)$`)
+	riskLine = regexp.MustCompile(`(?i)\brisk:\W*([^\n]*)`)
 	reason   = regexp.MustCompile(`\([^)]*\)`)
 	number   = regexp.MustCompile(`\b\d+\b`)
 )
 
-// Declared reads the last Risk line of msg: "Risk: none" or "Risk: item N (reason)", with several
-// items allowed. Numbers inside the parenthesised reasons are not items.
+// Declared reads the last Risk declaration of msg, on its own line or inline: "Risk: none" or
+// "Risk: item N (reason)", with several items allowed. Numbers inside parenthesised reasons are not items.
 func Declared(msg string) ([]int, bool) {
 	all := riskLine.FindAllStringSubmatch(msg, -1)
 	if all == nil {

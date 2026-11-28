@@ -21,7 +21,8 @@ type stopInput struct {
 }
 
 // Stop checks the final message's Risk line when the work changed since the last check. It blocks
-// only when the changed paths raise an item the line omits; a missing line gets a reminder.
+// only when the changed paths raise an item the line omits; a missing line only tells the user,
+// because Stop additionalContext would make Claude reply once more.
 func Stop(in io.Reader, out io.Writer) error {
 	var input stopInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -51,8 +52,8 @@ func Stop(in io.Reader, out io.Writer) error {
 	if found {
 		return nil
 	}
-	msg := fmt.Sprintf("This turn changed %d paths since %s and the final message has no Risk line; close it with `Risk: item N (reason)` or `Risk: none`.", len(paths), base)
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "Stop", AdditionalContext: msg}})
+	msg := fmt.Sprintf("Bushi: this turn changed %d paths since %s; the path check raised no high-risk item, and the reply has no Risk line.", len(paths), base)
+	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: msg})
 }
 
 // workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
