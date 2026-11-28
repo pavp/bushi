@@ -28,6 +28,11 @@ func Uninstall(opts Options) error {
 	if _, err := manifest.Load(opts.Adapter.ConfigDir()); errors.Is(err, manifest.ErrCorrupt) {
 		return reportUnrecorded(opts)
 	}
+	releaseRecord, record, err := lockRecord(opts)
+	if err != nil {
+		return err
+	}
+	defer releaseRecord()
 	if !opts.DryRun {
 		release, _, err := lock(opts.Adapter.ConfigDir())
 		if err != nil {
@@ -110,7 +115,7 @@ func Uninstall(opts Options) error {
 		return err
 	}
 	fmt.Fprintln(opts.Out, "Restart running Claude Code sessions so they drop Bushi's settings and output style.")
-	return nil
+	return recordUninstall(opts, record)
 }
 
 // reportUnrecorded lists what looks like Bushi's without a manifest to prove ownership, and deletes nothing.

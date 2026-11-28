@@ -19,6 +19,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/risk"
@@ -440,6 +441,10 @@ func resolve() (claude.Adapter, string, error) {
 
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
 	adapter, self, err := resolve()
+	if err == nil {
+		home, _ := os.UserHomeDir()
+		opts.RecordDir, err = globalrecord.Dir(os.Getenv, home)
+	}
 	if err == nil {
 		opts.Adapter, opts.BushiPath, opts.Out = adapter, self, stdout
 		err = op(opts)
