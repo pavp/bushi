@@ -64,6 +64,12 @@ func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 	if a.Getenv != nil && a.GOOS == "darwin" {
 		out = append(out, spellingFinding(a.Getenv("CLAUDE_CONFIG_DIR"), a.Home))
 	}
+	if a.Cwd != "" {
+		layers, problems := a.settingsLayers()
+		out = append(out, problems...)
+		out = append(out, outputStyleFinding(layers))
+		out = append(out, a.agentShadowingFindings()...)
+	}
 	out = append(out, existingConfigFindings(a.Root.Dir, bushiPath)...)
 	return append(out, samePurposeSkillFindings(a.Root.Dir)...)
 }

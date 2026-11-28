@@ -1,0 +1,134 @@
+package claude
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/content"
+)
+
+// ManagedDir is the system directory of file-based managed settings for goos, empty when unknown.
+func ManagedDir(goos string) string {
+	switch goos {
+	case "darwin":
+		return "/Library/Application Support/ClaudeCode"
+	case "linux":
+		return "/etc/claude-code"
+	}
+	return ""
+}
+
+type settingsFile struct {
+	scope string
+	path  string
+	doc   map[string]any
+}
+
+// settingsLayers returns the settings files doctor can see, highest precedence first. It is best-effort:
+// --settings, MDM profiles and server-managed settings are invisible to it.
+func (a Adapter) settingsLayers() ([]settingsFile, []check.Finding) {
+	var paths []settingsFile
+	if a.ManagedDir != "" {
+		paths = append(paths, settingsFile{scope: "managed settings", path: filepath.Join(a.ManagedDir, "managed-settings.json")})
+		dropIns, _ := filepath.Glob(filepath.Join(a.ManagedDir, "managed-settings.d", "*.json"))
+		sort.Sort(sort.Reverse(sort.StringSlice(dropIns)))
+		for _, p := range dropIns {
+			paths = append(paths, settingsFile{scope: "managed settings", path: p})
+		}
+	}
+	paths = append(paths,
+		settingsFile{scope: "project local settings", path: filepath.Join(repoRoot(a.Cwd), ".claude", "settings.local.json")},
+		settingsFile{scope: "shared project settings", path: filepath.Join(a.Cwd, ".claude", "settings.json")},
+		settingsFile{scope: "user settings", path: filepath.Join(a.Root.Dir, "settings.json")})
+	var out []settingsFile
+	var problems []check.Finding
+	for _, s := range paths {
+		data, err := os.ReadFile(s.path)
+		if err != nil {
+			continue
+		}
+		if err := json.Unmarshal(data, &s.doc); err != nil {
+			problems = append(problems, check.Finding{ID: "settings-files", Level: check.Warn, Consumers: []check.Consumer{check.Doctor},
+				Message: fmt.Sprintf("%s is not valid JSON (%v); Claude Code reports it as a settings error", s.path, err), Remedy: "fix the JSON in that file"})
+			continue
+		}
+		out = append(out, s)
+	}
+	return out, problems
+}
+
+// repoRoot is where Claude Code keeps settings.local.json: the git repository root, else dir itself.
+func repoRoot(dir string) string {
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return dir
+		}
+	}
+}
+
+// effective returns the value of a key path from the highest layer that sets it.
+func effective(layers []settingsFile, path ...string) (any, *settingsFile) {
+	for i := range layers {
+		var v any = layers[i].doc
+		for _, k := range path {
+			m, ok := v.(map[string]any)
+			if !ok {
+				v = nil
+				break
+			}
+			v = m[k]
+		}
+		if v != nil {
+			return v, &layers[i]
+		}
+	}
+	return nil, nil
+}
+
+var sessionAndDoctor = []check.Consumer{check.Doctor, check.SessionStart}
+
+func outputStyleFinding(layers []settingsFile) check.Finding {
+	f := check.Finding{ID: "output-style", Level: check.OK, Consumers: sessionAndDoctor}
+	v, from := effective(layers, "outputStyle")
+	switch {
+	case from == nil:
+		f.Level, f.Message = check.Warn, "outputStyle is not set in any settings file doctor can read, so Bushi's working instructions do not load"
+		f.Remedy = "run bushi install"
+	case v != styleName:
+		f.Level = check.Warn
+		f.Message = fmt.Sprintf("outputStyle resolves to %v from %s (%s), so Bushi's working instructions do not load", v, from.scope, from.path)
+		f.Remedy = "remove outputStyle from " + from.path
+	default:
+		f.Message = fmt.Sprintf("outputStyle is %s, from %s (%s)", styleName, from.scope, from.path)
+	}
+	return f
+}
+
+// agentShadowingFindings reports project agents named like Bushi's: project agents take precedence over user agents.
+func (a Adapter) agentShadowingFindings() []check.Finding {
+	agents, err := content.Agents(content.DefaultThresholds, content.Features{})
+	if err != nil {
+		return nil
+	}
+	dir := filepath.Join(a.Cwd, ".claude", "agents")
+	var names []string
+	for _, ag := range agents {
+		if _, err := os.Stat(filepath.Join(dir, ag.Name+".md")); err == nil {
+			names = append(names, ag.Name)
+		}
+	}
+	if len(names) == 0 {
+		return []check.Finding{{ID: "agent-shadowing", Level: check.OK, Consumers: sessionAndDoctor, Message: "no project agent overrides a Bushi agent in " + dir}}
+	}
+	return []check.Finding{{ID: "agent-shadowing", Level: check.Warn, Consumers: sessionAndDoctor,
+		Message: fmt.Sprintf("project agents in %s override Bushi's: %s", dir, strings.Join(names, ", ")),
+		Remedy:  "rename or remove them in this project to use Bushi's"}}
+}

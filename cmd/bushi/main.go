@@ -147,7 +147,8 @@ func resolve() (claude.Adapter, string, error) {
 		return claude.Adapter{}, "", err
 	}
 	self, err := os.Executable()
-	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS}, self, err
+	cwd, _ := os.Getwd()
+	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS, Cwd: cwd, ManagedDir: claude.ManagedDir(runtime.GOOS)}, self, err
 }
 
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
