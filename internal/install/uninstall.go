@@ -116,7 +116,7 @@ func Uninstall(opts Options) error {
 
 // reportUnrecorded lists what looks like Bushi's without a manifest to prove ownership, and deletes nothing.
 func reportUnrecorded(opts Options) error {
-	state, err := content.Desired(content.DefaultThresholds)
+	state, err := content.Desired(content.DefaultThresholds, content.Features{})
 	if err != nil {
 		return err
 	}

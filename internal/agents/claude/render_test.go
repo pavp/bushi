@@ -17,7 +17,7 @@ var update = flag.Bool("update", false, "rewrite golden files")
 
 func defaultState(t *testing.T) content.DesiredState {
 	t.Helper()
-	s, err := content.Desired(content.DefaultThresholds)
+	s, err := content.Desired(content.DefaultThresholds, content.Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +103,137 @@ func TestRenderPlacesSkillsAfterAgentsWithTheEntryLast(t *testing.T) {
 			if filepath.Base(f) == "SKILL.md" && strings.HasPrefix(later, dir+"/") {
 				t.Errorf("%s rendered after its skill's SKILL.md", later)
 			}
+		}
+	}
+}
+
+var specAskRules = []string{
+	"Bash(git push *)", "Bash(git -C * push *)",
+	"Bash(git reset --hard *)", "Bash(git -C * reset --hard *)",
+	"Bash(git clean *)", "Bash(git -C * clean *)",
+	"Bash(git branch -D *)", "Bash(git -C * branch -D *)",
+	"Bash(git checkout -- *)", "Bash(git restore *)",
+	"Bash(gh pr create *)", "Bash(gh pr merge *)",
+	"Bash(ssh *)", "Bash(scp *)", "Bash(sftp *)", "Bash(rsync *)",
+}
+
+func TestRenderAddsEveryGuardAsAnAskRule(t *testing.T) {
+	got, err := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []string
+	for _, d := range got {
+		if strings.Join(d.JSONPath, ".") != "permissions.ask" {
+			continue
+		}
+		var rule string
+		if err := json.Unmarshal(d.Content, &rule); err != nil {
+			t.Fatalf("%s: %v", d.ID, err)
+		}
+		if d.Kind != manifest.KindJSONElement || d.Match != rule || d.File != "/cfg/settings.json" || d.OnForeign != "" {
+			t.Errorf("%s: kind %s match %q file %s foreign %q", d.ID, d.Kind, d.Match, d.File, d.OnForeign)
+		}
+		rules = append(rules, rule)
+	}
+	if !slices.Equal(rules, specAskRules) {
+		t.Errorf("ask rules = %v\nwant %v", rules, specAskRules)
+	}
+}
+
+func TestRenderAddsContext7AsAUserScopeHTTPServer(t *testing.T) {
+	root := Root{Dir: "/cfg", ClaudeJSON: "/home/.claude.json"}
+	got, err := Render(root, defaultState(t), "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, d := range got {
+		if d.ID != "claude.mcpServers.context7" {
+			continue
+		}
+		found = true
+		if d.Kind != manifest.KindJSON || d.File != "/home/.claude.json" || strings.Join(d.JSONPath, ".") != "mcpServers.context7" || d.OnForeign != "" {
+			t.Errorf("entry = %+v", d.Entry)
+		}
+		if string(d.Content) != `{"type":"http","url":"https://mcp.context7.com/mcp"}` {
+			t.Errorf("content = %s", d.Content)
+		}
+	}
+	if !found {
+		t.Fatal("no context7 entry rendered")
+	}
+	off, err := content.Desired(content.DefaultThresholds, content.Features{NoDocsLookup: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ = Render(root, off, "/opt/bin/bushi")
+	for _, d := range got {
+		if d.File == root.ClaudeJSON {
+			t.Errorf("opted out, yet rendered %s", d.ID)
+		}
+	}
+}
+
+var baseDenyRules = []string{
+	"Bash(rm -rf /)", "Bash(sudo rm -rf /)", "Bash(rm -rf ~)", "Bash(sudo rm -rf ~)",
+	"Read(.env)", "Edit(.env)", "Read(.env.*)", "Edit(.env.*)",
+	"Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.credentials/**)", "Edit(~/.credentials/**)",
+	"Read(~/Library/Keychains/**)", "Edit(~/Library/Keychains/**)", "Read(~/.aws/credentials)", "Edit(~/.aws/credentials)",
+	"Read(~/.config/gh/hosts.yml)", "Edit(~/.config/gh/hosts.yml)", "Read(**/*.pem)", "Edit(**/*.pem)",
+	"Read(**/*.key)", "Edit(**/*.key)", "Read(**/secrets/*)", "Edit(**/secrets/*)",
+}
+
+func TestRenderSeedsTheBaseDenyRulesOnlyWithoutADenyList(t *testing.T) {
+	got, err := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []string
+	for _, d := range got {
+		if strings.Join(d.JSONPath, ".") != "permissions.deny" {
+			continue
+		}
+		var rule string
+		if err := json.Unmarshal(d.Content, &rule); err != nil {
+			t.Fatalf("%s: %v", d.ID, err)
+		}
+		rules = append(rules, rule)
+		if d.Kind != manifest.KindJSONElement || d.Match != rule || d.SeedIf == nil {
+			t.Fatalf("%s: kind %s match %q seed %v", d.ID, d.Kind, d.Match, d.SeedIf != nil)
+		}
+		for _, tt := range []struct {
+			doc  string
+			want bool
+		}{
+			{`{}`, true},
+			{`{"permissions":{"allow":["Bash(ls)"]}}`, true},
+			{`{"permissions":{"deny":[]}}`, false},
+			{`{"permissions":{"deny":["Read(./x)"]}}`, false},
+		} {
+			if got := d.SeedIf([]byte(tt.doc)); got != tt.want {
+				t.Errorf("%s seeds into %s = %v, want %v", d.ID, tt.doc, got, tt.want)
+			}
+		}
+	}
+	if !slices.Equal(rules, baseDenyRules) {
+		t.Errorf("deny rules = %v\nwant %v", rules, baseDenyRules)
+	}
+	for _, deny := range rules {
+		for _, ask := range specAskRules {
+			if strings.HasPrefix(deny, strings.TrimSuffix(ask, " *)")) {
+				t.Errorf("deny %s overlaps ask %s; deny wins and would block instead of asking", deny, ask)
+			}
+		}
+	}
+}
+
+func TestRenderNeverSetsThePermissionModeOrAPreToolUseHook(t *testing.T) {
+	got, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
+	for _, d := range got {
+		switch p := strings.Join(d.JSONPath, "."); p {
+		case "permissions.defaultMode", "hooks.PreToolUse":
+			t.Errorf("%s renders %s", d.ID, p)
 		}
 	}
 }

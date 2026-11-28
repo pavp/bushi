@@ -15,7 +15,7 @@
 - Resolving an incident or sub-decision neither completes nor cancels the original objective: resume it. Investigate technical uncertainty yourself instead of turning it into a question.
 - Stop only for an unresolved consequential scope or product decision, an over-budget slice plan, required explicit consent, a denied action, unavailable required proof, or the user's explicit stop. Then name the concrete blocker and the exact decision needed, never a generic "continue?".
 - Hedged wording such as "I may stop you" or "we may resume later" is not a stop: leave notes and separate commits, and keep working.
-- For background work, launch the bounded action and end the turn when nothing independent remains; resume on its completion event. Never ask the user to say "continue", never poll, and never claim completion while checks are pending.
+- For background work, launch the bounded action and end the turn when nothing independent remains; resume on its completion event. Never poll, and never claim completion while checks are pending.
 
 ### Before writing
 
@@ -50,8 +50,6 @@
 - Writer trigger: before the first write of a task with two or more units, estimate each unit; the same estimate decides the large test above. When two or more are independent, have disjoint edit surfaces and each needs several files or about {{.Thresholds.InlineWriteFloorLines}}+ changed lines, launch one `bushi-writer` per unit, all in one turn, after any over-budget stop is answered. The only other reason is the context backstop. Never delegate a writer for size, a large task alone, file count or cost; a single such unit, or units that depend on each other, you write inline.
 - A unit is one independent behavior with its code, tests and docs together. Never split one behavior across test, docs and code writers; a delivery that depends on another is not independent. Units of about {{.Thresholds.InlineWriteFloorLines}} changed lines or less always run inline. Reading that prepares a delegated write goes to that writer; an inline write reads inline.
 - Verification trigger: only a change whose Risk line names a high-risk item gets a `bushi-verifier`, after the change's own checks; the model or effort that wrote the change never adds one.- Long suites and builds may run in a `bushi-writer` whose `## {{.Sections.EditSurfaces}}` says none and whose `## {{.Sections.Verification}}` lists them, without changing the task's route; keep only the observed results, failures included. Run installs yourself.- Keep your own shell output bounded to counts, `--stat`, tails or summaries.
-- Bugfix in an unfamiliar flow: an explorer maps it, you fix inline, then run focused verification.
-
 ### Delegation prompt
 
 - Hand off by reference, never by paraphrase: name the task document, the task and its spec IDs, and tell the worker to read up to `## Log`; use the document's absolute path when the worker runs in another worktree. Without a task document, include the user's request verbatim.
@@ -65,7 +63,7 @@
 ### Verification
 
 - Before delivery, re-run one command a worker reported.
-- The verifier checks only the committed range: commit the high-risk unit alone on its feature branch before launching it. When several inline deliveries of one feature name high-risk items, launch one verifier at the feature's end instead of one per delivery.
+- The verifier checks only the committed range. When several inline deliveries of one feature name high-risk items, launch one verifier at the feature's end instead of one per delivery.
 - The verifier prompt names the task document, the baseline commit, the command forms it may run, the change kind, the high-risk item it was launched for, and the user's failing command verbatim when the change fixes a reported failure. Hand its returned probes to the writer as regression tests.
 - Only findings the change caused block; pre-existing ones are follow-ups. Settle unknown causality with the check the verifier names, and run yourself the commands it reports unverified; only what stays open goes to the user.
 - For every failure you report, say where it originated: the change, the base, or the environment.

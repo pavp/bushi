@@ -15,7 +15,7 @@ import (
 const startupBudgetEstimate = 5900
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
-	got, err := OutputStyle(DefaultThresholds)
+	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 }
 
 func TestOutputStyleHasPersonaSection(t *testing.T) {
-	got, err := OutputStyle(DefaultThresholds)
+	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestOutputStyleHasPersonaSection(t *testing.T) {
 }
 
 func TestOutputStyleStatesEachRuleOnce(t *testing.T) {
-	got, err := OutputStyle(DefaultThresholds)
+	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,11 +58,11 @@ func assertEachRuleOnce(t *testing.T, name, text string) {
 }
 
 func TestStartupContentFitsTheBudget(t *testing.T) {
-	got, err := OutputStyle(DefaultThresholds)
+	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	agents, err := Agents(DefaultThresholds)
+	agents, err := Agents(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +128,13 @@ func assertNoThresholdLiterals(t *testing.T, fsys fs.FS, values []int) {
 
 func TestRenderRejectsUnknownData(t *testing.T) {
 	fsys := fstest.MapFS{"templates/x.md.tmpl": {Data: []byte("{{.Thresholds.Missing}}")}}
-	if _, err := renderFS(fsys, "x.md.tmpl", DefaultThresholds); err == nil {
+	if _, err := renderFS(fsys, "x.md.tmpl", DefaultThresholds, Features{}); err == nil {
 		t.Error("want an error for an unknown threshold")
 	}
 }
 
 func TestOutputStyleRoutesToBushiAgentsWithLaunchSections(t *testing.T) {
-	got, err := OutputStyle(DefaultThresholds)
+	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestOutputStyleRoutesToBushiAgentsWithLaunchSections(t *testing.T) {
 }
 
 func TestOutputStyleListsEveryHighRiskItem(t *testing.T) {
-	got, err := OutputStyle(DefaultThresholds)
+	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestTaskFrontmatterGrammarIsPinned(t *testing.T) {
 }
 
 func TestOutputStyleTeachesTheTaskDocument(t *testing.T) {
-	got, err := OutputStyle(DefaultThresholds)
+	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func section(t *testing.T, text, heading string) string {
 }
 
 func TestBuiltInGuidanceSharesCodeRulesWithWriterAndStaysSmall(t *testing.T) {
-	style, err := OutputStyle(DefaultThresholds)
+	style, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestBuiltInGuidanceSharesCodeRulesWithWriterAndStaysSmall(t *testing.T) {
 }
 
 func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
-	style, err := OutputStyle(DefaultThresholds)
+	style, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
 }
 
 func TestTaskDocumentKeepsThePlanWhetherOrNotTheSkillLoads(t *testing.T) {
-	style, err := OutputStyle(DefaultThresholds)
+	style, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestTaskDocumentKeepsThePlanWhetherOrNotTheSkillLoads(t *testing.T) {
 }
 
 func TestOverBudgetPlanStopsEvenWhenTheWholeChangeWasAsked(t *testing.T) {
-	style, err := OutputStyle(DefaultThresholds)
+	style, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestOverBudgetPlanStopsEvenWhenTheWholeChangeWasAsked(t *testing.T) {
 }
 
 func TestMultiUnitTaskOverBudgetIsLarge(t *testing.T) {
-	style, err := OutputStyle(DefaultThresholds)
+	style, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,5 +283,61 @@ func TestSlicesUseTheOneLineForm(t *testing.T) {
 		if f.Key == "slices" && !strings.Contains(f.Value, "- <number> <name> <tasks, comma-separated> <start sha>") {
 			t.Errorf("slices value = %q", f.Value)
 		}
+	}
+}
+
+func TestRemoteRuleStaysInThePromptWithoutTheSuppressedPromptClaim(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(style, "Permission to develop locally does not authorize remote work") {
+		t.Error("output style lost the remote-operation rule")
+	}
+	if strings.Contains(strings.ToLower(style), "suppress") {
+		t.Error("output style claims that some mode suppresses prompts; Bushi's ask rules prompt in every mode")
+	}
+}
+
+const (
+	styleDocsLine  = "Before coding against a library API not already used in this repo, look up its docs with context7; queries name public libraries only."
+	writerDocsLine = "Before writing code against a library API you have not already seen used in this repo, or when a library error or version change is the problem, look up its docs with context7 (resolve the id once, then one specific query); skip it when the repo already shows the usage. Queries name public libraries only: no proprietary code, internal identifiers, or secrets."
+)
+
+func TestDocsLookupGuidanceFollowsTheOptOut(t *testing.T) {
+	tests := []struct {
+		name string
+		f    Features
+		want bool
+	}{
+		{"installed by default", Features{}, true},
+		{"omitted when opted out", Features{NoDocsLookup: true}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			style, err := OutputStyle(DefaultThresholds, tt.f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agents, err := Agents(DefaultThresholds, tt.f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(section(t, style, "### Code and conduct"), styleDocsLine); got != tt.want {
+				t.Errorf("style has the short line = %v, want %v", got, tt.want)
+			}
+			if strings.Contains(style, "resolve the id once") {
+				t.Error("the full line belongs only to the writer body")
+			}
+			for _, a := range agents {
+				has := strings.Contains(a.Body, writerDocsLine)
+				if want := tt.want && a.Name == "bushi-writer"; has != want {
+					t.Errorf("%s has the full line = %v, want %v", a.Name, has, want)
+				}
+				if a.Access == AccessRead && strings.Contains(a.Body, "context7") {
+					t.Errorf("%s has no MCP tools, yet mentions context7", a.Name)
+				}
+			}
+		})
 	}
 }

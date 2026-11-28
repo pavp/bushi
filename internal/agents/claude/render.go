@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
@@ -14,7 +15,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 1
+	RenderVersion = 2
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -66,7 +67,55 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	return append(out, style, attribution, hook), nil
+	out = append(out, style, attribution, hook)
+	var deny []string
+	for _, c := range state.Deny.Commands {
+		deny = append(deny, "Bash("+c+")")
+	}
+	for _, p := range state.Deny.Paths {
+		deny = append(deny, "Read("+p+")", "Edit("+p+")")
+	}
+	for _, rule := range deny {
+		value, err := json.Marshal(rule)
+		if err != nil {
+			return nil, err
+		}
+		seed, err := jsonEntry("settings.permissions.deny."+rule, manifest.KindJSONElement, settings, []string{"permissions", "deny"}, rule, value)
+		if err != nil {
+			return nil, err
+		}
+		seed.SeedIf = noDenyList
+		out = append(out, seed)
+	}
+	if docs := state.DocsLookup; docs != nil {
+		server, err := json.Marshal(map[string]string{"type": "http", "url": docs.URL})
+		if err != nil {
+			return nil, err
+		}
+		entry, err := jsonEntry("claude.mcpServers."+docs.Name, manifest.KindJSON, root.ClaudeJSON, []string{"mcpServers", docs.Name}, "", server)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
+	}
+	for _, g := range state.Guards {
+		rule := "Bash(" + g.Command + " *)"
+		value, err := json.Marshal(rule)
+		if err != nil {
+			return nil, err
+		}
+		ask, err := jsonEntry("settings.permissions.ask."+rule, manifest.KindJSONElement, settings, []string{"permissions", "ask"}, rule, value)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ask)
+	}
+	return out, nil
+}
+
+func noDenyList(doc []byte) bool {
+	_, ok, err := jsonedit.Get(doc, []string{"permissions", "deny"})
+	return err == nil && !ok
 }
 
 func agentFile(a content.Agent) string {

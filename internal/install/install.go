@@ -28,7 +28,9 @@ type Options struct {
 	Adapter   Adapter
 	BushiPath string
 	DryRun    bool
-	Out       io.Writer
+	// NoContext7 opts out of the Context7 server and persists the opt-out in the Bushi config.
+	NoContext7 bool
+	Out        io.Writer
 	// Confirm is asked after the uninstall plan is shown; nil means the user already confirmed.
 	Confirm func() (bool, error)
 }
@@ -52,7 +54,13 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	state, err := content.Desired(cfg.Resolve(nil))
+	persistOptOut := opts.NoContext7 && !cfg.OptedOut(config.OptOutContext7)
+	if opts.NoContext7 {
+		if err := cfg.SetOptOut(config.OptOutContext7, true); err != nil {
+			return err
+		}
+	}
+	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7)})
 	if err != nil {
 		return err
 	}
@@ -92,7 +100,13 @@ func Install(opts Options) (err error) {
 	if m.Digest, err = content.Digest(opts.Adapter.RenderVersion()); err != nil {
 		return err
 	}
-	return m.Finalize(opts.Adapter.ConfigDir(), entries)
+	if err := m.Finalize(opts.Adapter.ConfigDir(), entries); err != nil {
+		return err
+	}
+	if persistOptOut {
+		return config.Save(opts.Adapter.ConfigDir(), cfg)
+	}
+	return nil
 }
 
 // classify observes the disk first, so a malformed settings file stops the run before any write.
@@ -183,6 +197,7 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 func apply(decisions []plan.Decision) error {
 	var changes []jsonChange
 	var retiredFiles []manifest.Entry
+	newFiles := map[string]bool{}
 	for _, d := range decisions {
 		switch d.State {
 		case plan.Create, plan.Missing, plan.Update, plan.Overwrite:
@@ -204,13 +219,23 @@ func apply(decisions []plan.Decision) error {
 				retiredFiles = append(retiredFiles, e)
 			case manifest.KindJSON:
 				changes = append(changes, deleteChange(e))
+				changes = append(changes, pruneChanges(e, e.JSONPath[:len(e.JSONPath)-1])...)
 			default:
 				changes = append(changes, elementChange(e, nil))
+				changes = append(changes, pruneChanges(e, e.JSONPath)...)
+			}
+			if e.NewFile && e.Kind != manifest.KindFile {
+				newFiles[e.File] = true
 			}
 		}
 	}
 	if err := applyJSON(changes); err != nil {
 		return err
+	}
+	for f := range newFiles {
+		if err := removeIfEmpty(f); err != nil {
+			return err
+		}
 	}
 	for _, e := range retiredFiles {
 		if err := removeOwnedFile(e); err != nil {

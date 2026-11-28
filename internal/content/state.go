@@ -6,14 +6,17 @@ type DesiredState struct {
 	OutputStyle string
 	Agents      []Agent
 	Skills      []Skill
+	Guards      []Guard
+	Deny        Deny
+	DocsLookup  *DocsLookup
 }
 
-func Desired(th Thresholds) (DesiredState, error) {
-	style, err := OutputStyle(th)
+func Desired(th Thresholds, f Features) (DesiredState, error) {
+	style, err := OutputStyle(th, f)
 	if err != nil {
 		return DesiredState{}, err
 	}
-	agents, err := Agents(th)
+	agents, err := Agents(th, f)
 	if err != nil {
 		return DesiredState{}, err
 	}
@@ -21,5 +24,10 @@ func Desired(th Thresholds) (DesiredState, error) {
 	if err != nil {
 		return DesiredState{}, err
 	}
-	return DesiredState{Thresholds: th, OutputStyle: style, Agents: agents, Skills: skills}, nil
+	state := DesiredState{Thresholds: th, OutputStyle: style, Agents: agents, Skills: skills, Guards: Guards(), Deny: BaseDeny()}
+	if !f.NoDocsLookup {
+		docs := context7
+		state.DocsLookup = &docs
+	}
+	return state, nil
 }

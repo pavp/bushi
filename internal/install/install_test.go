@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
 )
@@ -36,6 +37,7 @@ var wantIDs = []string{
 	"agent.bushi-explorer",
 	"agent.bushi-verifier",
 	"agent.bushi-writer",
+	"claude.mcpServers.context7",
 	"output-style",
 	"settings.attribution",
 	"settings.hooks.SessionStart",
@@ -44,6 +46,20 @@ var wantIDs = []string{
 	"skill.bushi-slice-diff/references/slicing-details.md",
 	"skill.bushi-slice-plan/SKILL.md",
 	"skill.bushi-work-unit-commits/SKILL.md",
+}
+
+func init() {
+	for _, g := range content.Guards() {
+		wantIDs = append(wantIDs, "settings.permissions.ask.Bash("+g.Command+" *)")
+	}
+	deny := content.BaseDeny()
+	for _, c := range deny.Commands {
+		wantIDs = append(wantIDs, "settings.permissions.deny.Bash("+c+")")
+	}
+	for _, p := range deny.Paths {
+		wantIDs = append(wantIDs, "settings.permissions.deny.Read("+p+")", "settings.permissions.deny.Edit("+p+")")
+	}
+	sort.Strings(wantIDs)
 }
 
 func read(t *testing.T, path string) []byte {

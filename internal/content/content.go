@@ -70,23 +70,24 @@ var TaskFrontmatter = []TaskField{
 const StyleDescription = "Bushi working instructions"
 
 // OutputStyle returns the body of the single Bushi output style, without runtime frontmatter.
-func OutputStyle(th Thresholds) (string, error) {
-	return renderFS(templates, "style.md.tmpl", th)
+func OutputStyle(th Thresholds, f Features) (string, error) {
+	return renderFS(templates, "style.md.tmpl", th, f)
 }
 
 type templateData struct {
 	Thresholds      Thresholds
 	Sections        sectionNames
 	TaskFrontmatter []TaskField
+	DocsLookup      bool
 }
 
-func renderFS(fsys fs.FS, name string, th Thresholds) (string, error) {
+func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error) {
 	t, err := template.New("").Option("missingkey=error").ParseFS(fsys, "templates/*.tmpl")
 	if err != nil {
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, templateData{th, Sections, TaskFrontmatter}); err != nil {
+	if err := t.ExecuteTemplate(&b, name, templateData{th, Sections, TaskFrontmatter, !f.NoDocsLookup}); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil

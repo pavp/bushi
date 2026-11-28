@@ -21,6 +21,7 @@ func TestRun(t *testing.T) {
 		{"version prints the version", []string{"version"}, 0, "bushi dev", ""},
 		{"unknown command fails with usage", []string{"frobnicate"}, 2, "", "unknown command \"frobnicate\""},
 		{"install rejects unknown flags", []string{"install", "--force"}, 2, "", "unknown flag \"--force\""},
+		{"usage documents --no-context7", []string{"help"}, 0, "--no-context7", ""},
 		{"uninstall without a terminal requires --yes", []string{"uninstall"}, 2, "", "confirm with --yes"},
 		{"hook for a known event exits quietly", []string{"hook", "session-start"}, 0, "", ""},
 		{"hook for an unknown event exits quietly", []string{"hook", "retired-event"}, 0, "", ""},

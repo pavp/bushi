@@ -50,7 +50,7 @@ func TestSeedIsAddedOnceAndNeverAgainAfterTheUserRemovesIt(t *testing.T) {
 	if !bytes.Contains(read(t, settings), []byte("Read(~/.ssh/*)")) {
 		t.Fatal("seed not added")
 	}
-	data, err := jsonedit.Apply(read(t, settings), []jsonedit.Op{jsonedit.DeleteAtOp([]string{"permissions", "deny"}, 0)})
+	data, err := jsonedit.Apply(read(t, settings), []jsonedit.Op{jsonedit.DeleteAtOp([]string{"permissions", "deny"}, denyIndex(t, settings, "Read(~/.ssh/*)"))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestSeedTheUserReAddedIsNeverClaimed(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	editSettings(t, settings, jsonedit.DeleteAtOp([]string{"permissions", "deny"}, 0))
+	editSettings(t, settings, jsonedit.DeleteAtOp([]string{"permissions", "deny"}, denyIndex(t, settings, "Read(~/.ssh/*)")))
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -164,4 +164,16 @@ func TestOverwriteIfRecordsOutcomeAndRestoresOnUninstall(t *testing.T) {
 	if got := read(t, settings); string(got) != fixtureSettings {
 		t.Errorf("settings.json not restored:\n%s", got)
 	}
+}
+
+func denyIndex(t *testing.T, settings, rule string) int {
+	t.Helper()
+	rules, _ := denyRules(t, settings)
+	for i, r := range rules {
+		if r == rule {
+			return i
+		}
+	}
+	t.Fatalf("%s not in deny %v", rule, rules)
+	return -1
 }
