@@ -11,11 +11,11 @@ type DesiredState struct {
 }
 
 func Desired(th Thresholds, f Features) (DesiredState, error) {
-	style, err := OutputStyle(th)
+	style, err := OutputStyle(th, f)
 	if err != nil {
 		return DesiredState{}, err
 	}
-	agents, err := Agents(th)
+	agents, err := Agents(th, f)
 	if err != nil {
 		return DesiredState{}, err
 	}

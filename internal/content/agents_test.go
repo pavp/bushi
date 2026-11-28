@@ -7,7 +7,7 @@ import (
 
 func agentByName(t *testing.T, name string) Agent {
 	t.Helper()
-	agents, err := Agents(DefaultThresholds)
+	agents, err := Agents(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestWriterCannotDelegate(t *testing.T) {
 }
 
 func TestAgentBodiesAreResolvedAndSelfContained(t *testing.T) {
-	agents, err := Agents(DefaultThresholds)
+	agents, err := Agents(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestVerifierContract(t *testing.T) {
 }
 
 func TestEveryAgentStatesItsBoundaries(t *testing.T) {
-	agents, err := Agents(DefaultThresholds)
+	agents, err := Agents(DefaultThresholds, Features{})
 	if err != nil {
 		t.Fatal(err)
 	}
