@@ -16,6 +16,7 @@ import (
 type fakeEngram struct {
 	present, brew bool
 	calls         []string
+	onSetup       func()
 }
 
 func (f *fakeEngram) deps() engram.Deps {
@@ -24,6 +25,9 @@ func (f *fakeEngram) deps() engram.Deps {
 			f.calls = append(f.calls, strings.Join(argv, " "))
 			if argv[0] == "/b/brew" {
 				f.present = true
+			}
+			if len(argv) > 1 && argv[1] == "setup" && f.onSetup != nil {
+				f.onSetup()
 			}
 			return execrun.Result{Stdout: []byte("engram 3.7.2\n")}, nil
 		},

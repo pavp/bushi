@@ -109,6 +109,27 @@ func TestAcquireDownloadsAndVerifiesTheChecksum(t *testing.T) {
 	if len(got.Notes) != 1 || !strings.Contains(got.Notes[0], binDir+" is not on PATH") {
 		t.Errorf("notes = %v", got.Notes)
 	}
+	d := downloadDeps(r, &calls)
+	d.PathEnv = "/usr/bin:" + binDir + "/"
+	if again, err := Acquire(context.Background(), d, binDir); err != nil || len(again.Notes) != 0 {
+		t.Errorf("bin dir on PATH with a trailing slash: notes %v, err %v", again.Notes, err)
+	}
+}
+
+func TestAcquireReplacesALeftoverNewFile(t *testing.T) {
+	body := []byte("bin")
+	r := serveRelease(t, tarball(t, "engram", body), func(sum string) string { return sum + "  engram_3.7.2_darwin_arm64.tar.gz\n" })
+	binDir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	os.WriteFile(target, []byte("keep"), 0o644)
+	os.Symlink(target, filepath.Join(binDir, "engram.new"))
+	var calls []string
+	if _, err := Acquire(context.Background(), downloadDeps(r, &calls), binDir); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "keep" {
+		t.Errorf("wrote through the leftover symlink: %q", data)
+	}
 }
 
 func TestAcquireFailsClosedWithoutAMatchingChecksum(t *testing.T) {

@@ -15,8 +15,8 @@ import (
 	"github.com/pavp/bushi/internal/atomicfile"
 )
 
-// SchemaVersion 2 adds the desired-state digest, seed tracking and policy outcomes; schema 1 still loads.
-const SchemaVersion = 2
+// SchemaVersion 3 adds the Engram state; schema 2 (digest, seeds, policy outcomes) and 1 still load.
+const SchemaVersion = 3
 
 var (
 	ErrNewerSchema = errors.New("manifest was written by a newer bushi: upgrade bushi")
@@ -61,12 +61,20 @@ type Entry struct {
 	Outcome string `json:"outcome,omitempty"`
 }
 
+// Engram is this config directory's Engram state: plugin ownership lives here because plugins live under the directory.
+type Engram struct {
+	PluginOwned bool `json:"pluginOwned,omitempty"`
+	// SetupVersion is the engram version the last successful engram setup ran with.
+	SetupVersion string `json:"setupVersion,omitempty"`
+}
+
 type Manifest struct {
 	Schema    int     `json:"schema"`
 	Runtime   string  `json:"runtime"`
 	Digest    string  `json:"digest,omitempty"`
 	Artifacts []Entry `json:"artifacts"`
 	Pending   []Entry `json:"pending,omitempty"`
+	Engram    *Engram `json:"engram,omitempty"`
 }
 
 func New(runtime string) *Manifest {

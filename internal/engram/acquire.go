@@ -67,10 +67,19 @@ func Acquire(ctx context.Context, d Deps, binDir string) (Acquired, error) {
 		Binary: Detect(ctx, d.Run, func(string) (string, error) { return path, nil }),
 		Owned:  &globalrecord.EngramBinary{Method: globalrecord.MethodDownload, Path: path, Hash: hash},
 	}
-	if !slices.Contains(filepath.SplitList(d.PathEnv), binDir) {
+	if !slices.ContainsFunc(filepath.SplitList(d.PathEnv), func(p string) bool { return filepath.Clean(p) == filepath.Clean(binDir) }) {
 		a.Notes = append(a.Notes, fmt.Sprintf("%s is not on PATH; add it so Claude Code and the engram plugin find engram", binDir))
 	}
 	return a, nil
+}
+
+// Downloaded finds an engram an earlier run downloaded into binDir, which PATH may not include.
+func Downloaded(ctx context.Context, run execrun.Runner, binDir string) (Binary, bool) {
+	path := filepath.Join(binDir, "engram")
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return Binary{}, false
+	}
+	return Detect(ctx, run, func(string) (string, error) { return path, nil }), true
 }
 
 type releaseInfo struct {
@@ -123,7 +132,11 @@ func download(ctx context.Context, d Deps, binDir string) (path, hash string, er
 	}
 	path = filepath.Join(binDir, "engram")
 	tmp := path + ".new"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", "", err
+	}
 	if err := os.WriteFile(tmp, bin, 0o755); err != nil {
+		os.Remove(tmp)
 		return "", "", err
 	}
 	if err := os.Rename(tmp, path); err != nil {
