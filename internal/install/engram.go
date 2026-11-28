@@ -103,6 +103,7 @@ func protocolMode(ctx context.Context, opts Options, engramPath, slug string) (s
 // runSetup claims the plugin only when setup added it; a plugin already present stays the user's.
 func runSetup(ctx context.Context, opts Options, b engram.Binary, m *manifest.Manifest) {
 	_, hadPlugin := opts.Adapter.EngramPlugin()
+	before := snapshotSetup(opts.Adapter)
 	if _, err := opts.Engram.Run(ctx, opts.Adapter.EngramSetup(b.Path), setupTimeout); err != nil {
 		fmt.Fprintf(opts.Out, "warning: engram setup failed (%v); memory tools stay unavailable until it succeeds: run bushi install again\n", err)
 		return
@@ -114,4 +115,5 @@ func runSetup(ctx context.Context, opts Options, b engram.Binary, m *manifest.Ma
 	if _, hasPlugin := opts.Adapter.EngramPlugin(); hasPlugin && !hadPlugin {
 		m.Engram.PluginOwned = true
 	}
+	claimSetupKeys(opts.Adapter, before, m)
 }

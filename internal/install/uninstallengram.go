@@ -19,10 +19,12 @@ func planEngramUninstall(opts Options, m *manifest.Manifest) {
 	if ownsPlugin(opts, m) {
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", "uninstall", "engram.plugin", strings.Join(opts.Adapter.EngramPluginUninstall(), " "))
 	}
+	planSetupKeys(opts, m)
 }
 
 // uninstallEngram never fails the uninstall: a failure is a warning with the command to finish by hand.
 func uninstallEngram(opts Options, m *manifest.Manifest) {
+	defer removeSetupKeys(opts, m)
 	if !ownsPlugin(opts, m) {
 		return
 	}
