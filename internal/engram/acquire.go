@@ -41,6 +41,8 @@ type Deps struct {
 	GOOS       string
 	GOARCH     string
 	PathEnv    string
+	// ModeFile is Engram's protocol-mode file; empty skips restoring the mode on uninstall.
+	ModeFile string
 }
 
 type Acquired struct {
