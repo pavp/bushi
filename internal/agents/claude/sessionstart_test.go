@@ -1,0 +1,113 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func repoOnBranch(t *testing.T, branch string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "a"}, {"switch", "-q", "-c", branch}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	return dir
+}
+
+func runSessionStart(t *testing.T, input map[string]any) string {
+	t.Helper()
+	raw, _ := json.Marshal(input)
+	var out bytes.Buffer
+	if err := SessionStart(bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() == 0 {
+		return ""
+	}
+	var got struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	dec := json.NewDecoder(&out)
+	if err := dec.Decode(&got); err != nil || dec.More() {
+		t.Fatalf("output is not one JSON object: %v", err)
+	}
+	if got.HookSpecificOutput.HookEventName != "SessionStart" {
+		t.Fatalf("hookEventName = %q", got.HookSpecificOutput.HookEventName)
+	}
+	return got.HookSpecificOutput.AdditionalContext
+}
+
+func putDoc(t *testing.T, repo, name, content string) string {
+	t.Helper()
+	path := filepath.Join(repo, ".bushi", "tasks", name+".md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestSessionStartAnnouncesTheBranchDocument(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	path := putDoc(t, repo, "demo", hookDoc)
+	putDoc(t, repo, "other", strings.NewReplacer("task: demo", "task: other", "branch: feat/demo", "branch: feat/other").Replace(hookDoc))
+	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "compact"})
+	if !strings.Contains(got, path) || !strings.Contains(got, "reconcile") || strings.Contains(got, "other.md") {
+		t.Errorf("context = %q", got)
+	}
+	if exclude, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude")); !strings.Contains(string(exclude), ".bushi/") {
+		t.Error("the announcer did not exclude .bushi/")
+	}
+}
+
+func TestSessionStartAnnouncesOnASliceBranch(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo-2-rules")
+	path := putDoc(t, repo, "demo", hookDoc)
+	if got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"}); !strings.Contains(got, path) {
+		t.Errorf("context = %q", got)
+	}
+}
+
+func TestSessionStartReportsValidationErrors(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", strings.Replace(hookDoc, " Route: inline.", "", 1))
+	if got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"}); !strings.Contains(got, "Route: inline.") {
+		t.Errorf("context lacks the validation error: %q", got)
+	}
+}
+
+func TestSessionStartIsSilent(t *testing.T) {
+	repo := repoOnBranch(t, "feat/none")
+	putDoc(t, repo, "demo", hookDoc)
+	tests := []struct {
+		name  string
+		input map[string]any
+	}{
+		{"no document for the branch", map[string]any{"cwd": repo, "source": "startup"}},
+		{"a branch that only shares a prefix", map[string]any{"cwd": repoOnBranch(t, "feat/demo-extra"), "source": "startup"}},
+		{"started as an agent", map[string]any{"cwd": repo, "source": "startup", "agent_type": "bushi-writer"}},
+		{"not a repository", map[string]any{"cwd": t.TempDir(), "source": "startup"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := runSessionStart(t, tt.input); got != "" {
+				t.Errorf("context = %q, want none", got)
+			}
+		})
+	}
+}
