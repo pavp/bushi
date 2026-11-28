@@ -8,6 +8,11 @@ import (
 
 const engramPluginKey = "engram@engram"
 
+// EngramPluginUninstall removes the plugin but keeps its data, which plain uninstall would delete.
+func (a Adapter) EngramPluginUninstall() []string {
+	return []string{"claude", "plugin", "uninstall", engramPluginKey, "--keep-data"}
+}
+
 // EngramPlugin reports the Engram plugin version Claude Code has installed in this config directory.
 // An unreadable registry counts as absent, so Bushi never claims a plugin it cannot see.
 func (a Adapter) EngramPlugin() (string, bool) {

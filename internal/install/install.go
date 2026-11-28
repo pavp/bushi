@@ -25,6 +25,7 @@ type Adapter interface {
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
 	EngramSetup(engramPath string) []string
 	EngramPlugin() (version string, present bool)
+	EngramPluginUninstall() []string
 }
 
 type Options struct {
