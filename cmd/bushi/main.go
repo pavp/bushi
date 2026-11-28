@@ -172,7 +172,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	return runOperation("install", install.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"]}, stdout, stderr)
+	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"]}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
@@ -188,52 +188,28 @@ func runUninstall(args []string, stdout, stderr io.Writer) int {
 		}
 		opts.Confirm = func() (bool, error) { return confirm(stdin, stdout) }
 	}
-	return runOperation("uninstall", install.Uninstall, opts, stdout, stderr)
+	return runOperation("uninstall", operations.Uninstall, opts, stdout, stderr)
 }
 
-// runDoctorAll checks every install the global record lists, each with its own config directory.
 func runDoctorAll(flags map[string]bool, stdout, stderr io.Writer) int {
-	home, _ := os.UserHomeDir()
-	recordDir, err := globalrecord.Dir(os.Getenv, home)
-	var record *globalrecord.Record
-	if err == nil {
-		record, err = globalrecord.Load(recordDir)
-	}
+	all, err := operations.DoctorAll(flags["--offline"])
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
 		return 2
-	}
-	base, self, err := resolve()
-	if err != nil {
-		fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
-		return 2
-	}
-	if !flags["--offline"] {
-		base.Probe = claude.HTTPProbe
-	}
-	var reports []doctor.InstallReport
-	for _, i := range record.Installs {
-		a, err := adapterFor(base, i.ConfigDir, home)
-		if err != nil {
-			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
-			return 2
-		}
-		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
-		reports = append(reports, doctor.InstallReport{ConfigDir: i.ConfigDir, Report: report})
 	}
 	failed := false
-	for _, r := range reports {
+	for _, r := range all.Reports {
 		failed = failed || r.Report.Failed()
 	}
 	if flags["--json"] {
-		if err := doctor.WriteAllJSON(stdout, reports); err != nil {
+		if err := doctor.WriteAllJSON(stdout, all.Reports); err != nil {
 			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
 			return 2
 		}
-	} else if len(reports) == 0 {
-		fmt.Fprintf(stdout, "no Bushi install is recorded in %s\n", globalrecord.Path(recordDir))
+	} else if len(all.Reports) == 0 {
+		fmt.Fprintf(stdout, "no Bushi install is recorded in %s\n", all.RecordPath)
 	} else {
-		for _, r := range reports {
+		for _, r := range all.Reports {
 			fmt.Fprintf(stdout, "== %s\n", r.ConfigDir)
 			r.Report.WriteText(stdout)
 		}
@@ -274,16 +250,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if flags["--all"] {
 		return runDoctorAll(flags, stdout, stderr)
 	}
-	adapter, self, err := resolve()
-	if !flags["--offline"] {
-		adapter.Probe = claude.HTTPProbe
-	}
-	var report doctor.Report
-	if err == nil {
-		home, _ := os.UserHomeDir()
-		recordDir, _ := globalrecord.Dir(os.Getenv, home)
-		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
-	}
+	report, err := operations.Doctor(flags["--offline"])
 	if err == nil && flags["--json"] {
 		err = report.WriteJSON(stdout)
 	} else if err == nil {
@@ -537,17 +504,8 @@ func engramDeps(home string) engram.Deps {
 }
 
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
-	adapter, self, err := resolve()
-	home, _ := os.UserHomeDir()
-	if err == nil {
-		opts.RecordDir, err = globalrecord.Dir(os.Getenv, home)
-	}
-	if err == nil {
-		opts.Adapter, opts.BushiPath, opts.Out = adapter, self, stdout
-		opts.Engram = engramDeps(home)
-		err = op(opts)
-	}
-	if err != nil {
+	opts.Out = stdout
+	if err := op(opts); err != nil {
 		fmt.Fprintf(stderr, "bushi %s: %v\n", cmd, err)
 		return 1
 	}
