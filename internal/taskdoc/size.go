@@ -22,16 +22,21 @@ func compactHint(name string) string {
 }
 
 func checkSize(r *Result, name string, src []byte, body map[string][]bodyLine, lim Limits) {
-	if tokens := utf8.RuneCount(src) / 4; tokens > lim.DocTokensK*1000 {
-		r.warnf(1, "the document is about %d estimated tokens, over taskDocTokensK (%dK); %s", tokens, lim.DocTokensK, compactHint(name))
-	}
 	entries := 0
 	for _, l := range body["Log"] {
 		if logLine.MatchString(l.text) {
 			entries++
 		}
 	}
-	if entries > lim.LogEntries {
+	logOver := entries > lim.LogEntries
+	if tokens := utf8.RuneCount(src) / 4; tokens > lim.DocTokensK*1000 {
+		hint := compactHint(name)
+		if logOver {
+			hint = "compact the Log as the taskLogEntries warning says"
+		}
+		r.warnf(1, "the document is about %d estimated tokens, over taskDocTokensK (%dK); %s", tokens, lim.DocTokensK, hint)
+	}
+	if logOver {
 		r.warnf(lineOf(body["Log"]), "the Log has %d entries, over taskLogEntries (%d); %s", entries, lim.LogEntries, compactHint(name))
 	}
 	notes := 0

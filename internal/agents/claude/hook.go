@@ -161,7 +161,8 @@ func announce(input hookInput) (string, error) {
 	}
 	var b strings.Builder
 	for _, m := range taskdoc.MissingWithCopy(root, branch) {
-		fmt.Fprintf(&b, "Task document %s for branch %s is missing (git worktree remove and git clean -fdx delete .bushi/); its last valid copy is %s. Restore it with: mkdir -p %s && cp %s %s\n", m.Doc, branch, m.Copy, filepath.Dir(m.Doc), m.Copy, m.Doc)
+		doc, cp := relTo(root, m.Doc), relTo(root, m.Copy)
+		fmt.Fprintf(&b, "Task document %s for branch %s is missing (git worktree remove and git clean -fdx delete .bushi/); restore its last valid copy from the repository root: mkdir -p %s && cp %s %s\n", doc, branch, filepath.Dir(doc), cp, doc)
 	}
 	for _, path := range slices.Sorted(maps.Keys(results)) {
 		if _, ok := ownedBy(path, branch); !ok {
@@ -214,6 +215,13 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: msg}})
 	}
 	return nil
+}
+
+func relTo(root, path string) string {
+	if rel, err := filepath.Rel(root, path); err == nil && !strings.HasPrefix(rel, "..") {
+		return rel
+	}
+	return path
 }
 
 func ownedBy(path, branch string) ([]byte, bool) {

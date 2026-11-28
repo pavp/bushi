@@ -88,3 +88,16 @@ Found while verifying M6 (2026-11-28).
 - A hand-written Bushi-shaped PostToolUse hook is reported foreign and kept, without the timeout.
 - Earlier task documents in this repository predate the grammar (no `## Scope` or `## Notes`) and fail `bushi task check`.
 - Hook errors are silent: no Bushi log yet (M7).
+
+## Follow-ups found in M7
+
+Found while building and verifying M7 (2026-11-28).
+
+- Explorer mapping (user decision 2026-11-28, moved out of M7): build the harder fixture (40+ files, no single grep finds the cause) and its baseline first; build the `PostToolBatch` lookup counter only if the baseline shows a measured cost. The heuristics stay heuristics (fd Thresholds) until then.
+- Size hook does not prevent an oversized commit: on a splittable case (two independent packages, 66 lines against a budget of 40), 0/12 runs split; every run committed first, got the report, and asked the user whether to split or record an exception. A `PreToolUse` check on `git commit` measuring the staged diff is one option.
+- `bushi task compact`: a rerun after a failed document write duplicates the archived entries; the validator does not check that the archived range matches the gap.
+- A malformed Bushi config makes `bushi task check`, `task status` and the hooks fall back to the default limits silently (`doctor` and `install` report it).
+- A hand-written schema-1 config with the M7 keys gets "unknown field" instead of "upgrade bushi" from an older binary.
+- A Stop block makes the short Risk reply the last `claude -p` result instead of the closing report.
+- Scenario harness: `claude -p` subagents are denied compound Bash commands not in `--allowedTools` (no permission prompt for async agents); list the read-only helpers the writer uses.
+- Desktop-app absolute paths for hook commands (fd Hooks, still open); hook identity after a moved binary stays with M10.
