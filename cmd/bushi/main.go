@@ -218,7 +218,7 @@ func runDoctorAll(flags map[string]bool, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
 			return 2
 		}
-		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
+		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
 		reports = append(reports, doctor.InstallReport{ConfigDir: i.ConfigDir, Report: report})
 	}
 	failed := false
@@ -282,7 +282,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		home, _ := os.UserHomeDir()
 		recordDir, _ := globalrecord.Dir(os.Getenv, home)
-		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
+		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
 	}
 	if err == nil && flags["--json"] {
 		err = report.WriteJSON(stdout)
@@ -743,4 +743,15 @@ func recordReplacedEngram(recordDir string, b engram.ReplacedBinary) error {
 		return nil
 	}
 	return globalrecord.Save(recordDir, r)
+}
+
+func doctorUpgrade() doctor.Upgrade {
+	exe, err := os.Executable()
+	if err != nil {
+		return doctor.Upgrade{}
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return doctor.Upgrade{Version: version, Resolved: exe, LookPath: exec.LookPath}
 }
