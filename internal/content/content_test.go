@@ -251,6 +251,21 @@ func TestTaskDocumentKeepsThePlanWhetherOrNotTheSkillLoads(t *testing.T) {
 	}
 }
 
+func TestOverBudgetPlanStopsEvenWhenTheWholeChangeWasAsked(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskdoc := section(t, style, "### Task document")
+	stop, exclude := strings.Index(taskdoc, "end the turn there and wait"), strings.Index(taskdoc, "git check-ignore -q .bushi/")
+	if stop < 0 || exclude < stop || !strings.Contains(taskdoc[:exclude], "\n- ") {
+		t.Error("the over-budget stop must come before, and in another bullet than, the exclude step")
+	}
+	if !strings.Contains(style, "A request for the whole change at once never authorizes building a large task over the slice budget") {
+		t.Error("routing must say a request for the whole change does not lift the over-budget stop")
+	}
+}
+
 func TestMultiUnitTaskOverBudgetIsLarge(t *testing.T) {
 	style, err := OutputStyle(DefaultThresholds)
 	if err != nil {
