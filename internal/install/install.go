@@ -51,6 +51,8 @@ type Options struct {
 	NoEngram bool
 	// RecordDir holds the global record and lock; empty leaves the record untouched.
 	RecordDir string
+	// RecordLocked means the caller (bushi upgrade) already holds the global lock for the whole run.
+	RecordLocked bool
 	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step.
 	Engram engram.Deps
 	// Agent replaces one agent's model override, saved to the Bushi config after a successful run.
@@ -324,6 +326,10 @@ func apply(decisions []plan.Decision) error {
 			case manifest.KindJSON:
 				changes = append(changes, setChange(e, d.Desired.Content))
 			default:
+				// A moved bushi renders a new hook command; drop the recorded element or both would run.
+				if d.Recorded != nil && d.Recorded.Kind == manifest.KindJSONElement && d.Recorded.Match != e.Match {
+					changes = append(changes, elementChange(*d.Recorded, nil))
+				}
 				changes = append(changes, elementChange(e, d.Desired.Content))
 			}
 		case plan.Retire:

@@ -163,3 +163,19 @@ func (r *Record) Remove(configDir string) bool {
 	r.Installs = slices.Delete(r.Installs, i, i+1)
 	return true
 }
+
+// SetReplacedEngramHash records the hash of an engram that bushi upgrade replaced at path, only when
+// Bushi downloaded that binary; upgrading never creates ownership.
+func (r *Record) SetReplacedEngramHash(path, hash string) bool {
+	b := r.Engram.Binary
+	if b == nil || b.Method != MethodDownload {
+		return false
+	}
+	owned, err1 := os.Stat(b.Path)
+	replaced, err2 := os.Stat(path)
+	if err1 != nil || err2 != nil || !os.SameFile(owned, replaced) {
+		return false
+	}
+	b.Hash = hash
+	return true
+}

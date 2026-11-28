@@ -1,0 +1,44 @@
+version: 2
+project_name: bushi
+
+builds:
+  - id: bushi
+    main: ./cmd/bushi
+    binary: bushi
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+
+archives:
+  - id: bushi
+    ids: [bushi]
+    name_template: "bushi_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  use: github
+
+brews:
+  - name: bushi
+    repository:
+      owner: pavp
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Formula
+    homepage: "https://github.com/pavp/bushi"
+    license: "MIT"
+    description: "Working instructions, agents, skills and hooks for Claude Code"
+    caveats: |
+      Set up Claude Code:  bushi install
+      Check the setup:     bushi doctor
+    test: |
+      system "#{bin}/bushi", "version"

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pavp/bushi/internal/agents/claude"
@@ -26,6 +29,8 @@ import (
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/selfpath"
+	"github.com/pavp/bushi/internal/selfupdate"
 	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"golang.org/x/term"
@@ -76,6 +81,13 @@ Commands:
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
+  upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
+                                release download), then converge every install the global record
+                                lists; --check reports the running and latest bushi and how this
+                                one would be replaced; --dry-run also lists the installs it would
+                                converge; both change nothing; exit 3 when the latest release
+                                cannot be verified (offline or rate limited), 4 when bushi must
+                                be upgraded by hand (the command is printed)
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -108,6 +120,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runTask(args[1:], stdout, stderr)
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
+	case "upgrade":
+		return runUpgrade(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdout)
 	default:
@@ -199,19 +213,12 @@ func runDoctorAll(flags map[string]bool, stdout, stderr io.Writer) int {
 	}
 	var reports []doctor.InstallReport
 	for _, i := range record.Installs {
-		getenv := func(k string) string {
-			if k == "CLAUDE_CONFIG_DIR" {
-				return i.ConfigDir
-			}
-			return os.Getenv(k)
-		}
-		a := base
-		if a.Root, err = claude.ResolveRoot(getenv, home); err != nil {
+		a, err := adapterFor(base, i.ConfigDir, home)
+		if err != nil {
 			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
 			return 2
 		}
-		a.Getenv = getenv
-		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
+		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
 		reports = append(reports, doctor.InstallReport{ConfigDir: i.ConfigDir, Report: report})
 	}
 	failed := false
@@ -275,7 +282,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		home, _ := os.UserHomeDir()
 		recordDir, _ := globalrecord.Dir(os.Getenv, home)
-		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
+		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
 	}
 	if err == nil && flags["--json"] {
 		err = report.WriteJSON(stdout)
@@ -517,6 +524,9 @@ func resolve() (claude.Adapter, string, error) {
 		return claude.Adapter{}, "", err
 	}
 	self, err := os.Executable()
+	if err == nil {
+		self = selfpath.Stable(os.Args[0], self, exec.LookPath)
+	}
 	cwd, _ := os.Getwd()
 	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS, Cwd: cwd, ManagedDir: claude.ManagedDir(runtime.GOOS)}, self, err
 }
@@ -542,4 +552,211 @@ func runOperation(cmd string, op func(install.Options) error, opts install.Optio
 		return 1
 	}
 	return 0
+}
+
+var upgradeDeps = func() selfupdate.Deps {
+	exe, _ := os.Executable()
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		resolved = exe
+	}
+	return selfupdate.Deps{HTTP: &http.Client{Timeout: 2 * time.Minute}, Run: execrun.Exec, LookPath: exec.LookPath,
+		Writable: selfupdate.Writable, Repo: selfupdate.Repo, Version: version, Resolved: resolved,
+		Stable: selfpath.Stable(os.Args[0], exe, exec.LookPath), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
+}
+
+// The replaced binary learns from these that it runs the second half of bushi upgrade.
+const (
+	upgradeLockFDEnv = "BUSHI_UPGRADE_LOCK_FD"
+	upgradeFromEnv   = "BUSHI_UPGRADE_FROM"
+)
+
+// execUpgraded runs the new binary through the stable path with the lock descriptor inherited; it returns only on failure.
+var execUpgraded = func(stable string, lock *os.File, from string) error {
+	if err := globalrecord.Inherit(lock); err != nil {
+		return err
+	}
+	env := append(os.Environ(), fmt.Sprintf("%s=%d", upgradeLockFDEnv, lock.Fd()), upgradeFromEnv+"="+from)
+	return syscall.Exec(stable, []string{stable, "upgrade"}, env)
+}
+
+func runUpgrade(args []string, stdout, stderr io.Writer) int {
+	flags, ok := parseFlags("upgrade", args, stderr, "--check", "--dry-run")
+	if !ok {
+		return 2
+	}
+	if flags["--check"] && flags["--dry-run"] {
+		fmt.Fprintf(stderr, "bushi upgrade: give at most one of --check or --dry-run\n\n%s", usage)
+		return 2
+	}
+	if !flags["--check"] && !flags["--dry-run"] {
+		return runUpgradeApply(stdout, stderr)
+	}
+	report, err := selfupdate.Check(context.Background(), upgradeDeps())
+	if flags["--check"] {
+		return selfupdate.WriteCheck(stdout, report, err)
+	}
+	var installs []string
+	home, _ := os.UserHomeDir()
+	if dir, derr := globalrecord.Dir(os.Getenv, home); derr == nil {
+		if record, lerr := globalrecord.Load(dir); lerr == nil {
+			for _, i := range record.Installs {
+				installs = append(installs, i.ConfigDir)
+			}
+		}
+	}
+	return selfupdate.WriteDryRun(stdout, report, err, installs)
+}
+
+// adapterFor points the adapter at one recorded config directory, as if CLAUDE_CONFIG_DIR named it.
+func adapterFor(base claude.Adapter, configDir, home string) (claude.Adapter, error) {
+	getenv := func(k string) string {
+		if k == "CLAUDE_CONFIG_DIR" {
+			return configDir
+		}
+		return os.Getenv(k)
+	}
+	a := base
+	root, err := claude.ResolveRoot(getenv, home)
+	a.Root, a.Getenv = root, getenv
+	return a, err
+}
+
+// convergeRecorded converges every install the global record lists, under the global lock the caller holds.
+func convergeRecorded(recordDir string, stdout io.Writer) (failed int, err error) {
+	record, err := globalrecord.Load(recordDir)
+	if err != nil {
+		return 0, err
+	}
+	base, self, err := resolve()
+	if err != nil {
+		return 0, err
+	}
+	home, _ := os.UserHomeDir()
+	var dirs []string
+	for _, i := range record.Installs {
+		dirs = append(dirs, i.ConfigDir)
+	}
+	return selfupdate.ConvergeAll(stdout, dirs, func(dir string) error {
+		a, err := adapterFor(base, dir, home)
+		if err != nil {
+			return err
+		}
+		return install.Install(install.Options{Adapter: a, BushiPath: self, RecordDir: recordDir, RecordLocked: true, Engram: engramDeps(home), Out: io.Discard})
+	}), nil
+}
+
+func runUpgradeApply(stdout, stderr io.Writer) int {
+	home, _ := os.UserHomeDir()
+	recordDir, err := globalrecord.Dir(os.Getenv, home)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
+		return selfupdate.ExitFailed
+	}
+	if fd := os.Getenv(upgradeLockFDEnv); fd != "" {
+		return finishUpgrade(recordDir, fd, os.Getenv(upgradeFromEnv), stdout, stderr)
+	}
+	lock, release, err := globalrecord.LockHandle(recordDir, 5*time.Second)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
+		return selfupdate.ExitFailed
+	}
+	defer release()
+	d := upgradeDeps()
+	o := selfupdate.Apply(context.Background(), d, stdout)
+	if o.Code != selfupdate.ExitOK {
+		return o.Code
+	}
+	if !o.Replaced {
+		return convergeAndReport(recordDir, "", stdout, stderr)
+	}
+	err = execUpgraded(d.Stable, lock, o.From)
+	runtime.KeepAlive(lock)
+	fmt.Fprintf(stderr, "bushi upgrade: bushi %s is installed, but it could not start (%v); run bushi upgrade again\n", o.To, err)
+	return selfupdate.ExitFailed
+}
+
+// finishUpgrade is the replaced binary's half: it takes over the inherited lock, then converges.
+func finishUpgrade(recordDir, fd, from string, stdout, stderr io.Writer) int {
+	os.Unsetenv(upgradeLockFDEnv)
+	os.Unsetenv(upgradeFromEnv)
+	n, err := strconv.ParseUint(fd, 10, 32)
+	var release func()
+	if err == nil {
+		release, err = globalrecord.Adopt(recordDir, uintptr(n))
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: bushi %s is installed, but it could not take over the lock (%v); run bushi install in each config directory\n", version, err)
+		return selfupdate.ExitFailed
+	}
+	defer release()
+	fmt.Fprintf(stdout, "upgraded bushi %s -> %s\n", from, version)
+	return convergeAndReport(recordDir, from, stdout, stderr)
+}
+
+// upgradeEngram is replaced in tests, which must not reach the Engram release server.
+var upgradeEngram = func(recordDir string) engram.Upgraded {
+	home, _ := os.UserHomeDir()
+	return engram.Upgrade(context.Background(), engramDeps(home), engram.BinDir(recordDir))
+}
+
+func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
+	u := upgradeEngram(recordDir)
+	if u.Replaced != nil {
+		if err := recordReplacedEngram(recordDir, *u.Replaced); err != nil {
+			u.Notes = append(u.Notes, fmt.Sprintf("could not record the new engram hash (%v); bushi uninstall --remove-engram will refuse to remove it", err))
+		}
+	}
+	writeEngramUpgrade(stdout, u)
+	failed, err := convergeRecorded(recordDir, stdout)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
+		return selfupdate.ExitFailed
+	}
+	if from != "" {
+		fmt.Fprintln(stdout, "\nRestart your Claude Code sessions: running ones keep the old hooks and engram.")
+	}
+	if failed > 0 {
+		return selfupdate.ExitFailed
+	}
+	return selfupdate.ExitOK
+}
+
+func writeEngramUpgrade(w io.Writer, u engram.Upgraded) {
+	switch {
+	case u.From == "" && u.To == "":
+	case u.From != u.To:
+		fmt.Fprintf(w, "upgraded engram %s -> %s\n", u.From, u.To)
+	case u.Current:
+		fmt.Fprintf(w, "engram %s is current\n", u.From)
+	default:
+		fmt.Fprintf(w, "engram %s was not upgraded\n", u.From)
+	}
+	for _, n := range u.Notes {
+		fmt.Fprintf(w, "warning: %s\n", n)
+	}
+}
+
+// recordReplacedEngram runs after the rename, so a crash in between leaves the old hash and
+// --remove-engram refuses: the safe failure.
+func recordReplacedEngram(recordDir string, b engram.ReplacedBinary) error {
+	r, err := globalrecord.Load(recordDir)
+	if err != nil {
+		return err
+	}
+	if !r.SetReplacedEngramHash(b.Path, b.Hash) {
+		return nil
+	}
+	return globalrecord.Save(recordDir, r)
+}
+
+func doctorUpgrade() doctor.Upgrade {
+	exe, err := os.Executable()
+	if err != nil {
+		return doctor.Upgrade{}
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return doctor.Upgrade{Version: version, Resolved: exe, LookPath: exec.LookPath}
 }

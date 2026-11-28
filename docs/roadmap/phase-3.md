@@ -15,7 +15,7 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 | M7 | Hooks, plus `bushi task status`, `bushi task compact` and the task document backup copy moved from M6 (2026-11-28) | 1,870-3,130 |
 | M8 | Engram, global record and uninstall steps (re-forecast 2026-11-28: 3,489-4,689) | 1,315-2,180 |
 | M9 | Model override (re-forecast 2026-11-28: 490-860) | 355-615 |
-| M10 | Upgrade and `install.sh` | 1,400-2,280 |
+| M10 | Upgrade and `install.sh` (re-forecast 2026-11-28: 1,730-2,960; built in 15 slices, 2,827 changed lines with the roadmap update) | 1,400-2,280 |
 | M11 | TUI | 600-1,100 |
 
 ## Delivery
@@ -45,7 +45,7 @@ Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,9
 - Config format (M2): decided 2026-11-27, JSON at `<config dir>/bushi/config.json` (see feature decisions, Thresholds).
 - Task-document grammar (M6).
 - Global record and lock location (M8): decided 2026-11-28, `~/.bushi/installs.json` and `~/.bushi/lock` (ADR 0007).
-- Release infrastructure (M10).
+- Release infrastructure (M10): decided 2026-11-28, public repository, GoReleaser with the `pavp/homebrew-tap` formula, sha256 checksums without signing (see feature decisions, Upgrade).
 - TUI library (M11).
 
 ## Follow-ups found in proactive saving
@@ -73,7 +73,7 @@ Found while verifying M8 (2026-11-28); none blocks M8 unless marked.
 
 Found while verifying M2 (2026-11-27); none blocks M2.
 
-- Hook identity includes the absolute binary path (M7, M10). An upgrade that moves the binary (new install prefix, versioned path) leaves Bushi's old `SessionStart` hook in `settings.json`; the existing-configuration warning reports it as a foreign hook, and uninstall never removes it. Fix with the stable invocation path, or recognize any `<path>/bushi hook <event>` command as Bushi's.
+- Hook identity includes the absolute binary path (M7, M10). An upgrade that moves the binary (new install prefix, versioned path) leaves Bushi's old `SessionStart` hook in `settings.json`; the existing-configuration warning reports it as a foreign hook, and uninstall never removes it. Fix with the stable invocation path, or recognize any `<path>/bushi hook <event>` command as Bushi's. Fixed: M7 recognizes any path; M10 stores the stable invocation path and a reinstall from a new path replaces the recorded hook instead of adding a second one.
 - Uninstall deletes the user's `bushi/config.json` with the `bushi/` directory (Uninstall). Documented behavior, but it loses the user's thresholds and opt-outs; decide whether uninstall keeps it or reports it.
 - A failed install leaves an empty `bushi/lock` when `bushi/` already existed (for example a config file was there).
 - The newer-schema config error does not name the file or the schema numbers.

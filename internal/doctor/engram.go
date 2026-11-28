@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -29,7 +28,7 @@ func engramFindings(opts Options) []check.Finding {
 	ctx := context.Background()
 	b := engram.Detect(ctx, opts.Engram.Run, opts.Engram.LookPath)
 	if b.Status == engram.Missing && opts.RecordDir != "" {
-		if d, ok := engram.Downloaded(ctx, opts.Engram.Run, filepath.Join(opts.RecordDir, "bin")); ok {
+		if d, ok := engram.Downloaded(ctx, opts.Engram.Run, engram.BinDir(opts.RecordDir)); ok {
 			b = d
 		}
 	}

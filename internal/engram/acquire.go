@@ -1,17 +1,12 @@
 package engram
 
 import (
-	"archive/tar"
-	"bufio"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +16,7 @@ import (
 
 	"github.com/pavp/bushi/internal/execrun"
 	"github.com/pavp/bushi/internal/globalrecord"
+	"github.com/pavp/bushi/internal/release"
 )
 
 const (
@@ -29,7 +25,6 @@ const (
 
 	brewTimeout     = 10 * time.Minute
 	downloadTimeout = 2 * time.Minute
-	maxDownload     = 256 << 20
 )
 
 // Deps are the outside world Acquire touches; a zero Run means Engram steps are off (tests, embedding).
@@ -75,6 +70,9 @@ func Acquire(ctx context.Context, d Deps, binDir string) (Acquired, error) {
 	return a, nil
 }
 
+// BinDir is where Bushi downloads engram when brew is missing, under the global record directory.
+func BinDir(recordDir string) string { return filepath.Join(recordDir, "bin") }
+
 // Downloaded finds an engram an earlier run downloaded into binDir, which PATH may not include.
 func Downloaded(ctx context.Context, run execrun.Runner, binDir string) (Binary, bool) {
 	path := filepath.Join(binDir, "engram")
@@ -92,40 +90,55 @@ type releaseInfo struct {
 	} `json:"assets"`
 }
 
-func download(ctx context.Context, d Deps, binDir string) (path, hash string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
-	defer cancel()
+// latestRelease reads the newest engram release's tag and assets, without downloading them.
+func latestRelease(ctx context.Context, d Deps) (releaseInfo, error) {
 	if d.GOOS != "darwin" && d.GOOS != "linux" {
-		return "", "", fmt.Errorf("no engram download for %s; install engram yourself", d.GOOS)
+		return releaseInfo{}, fmt.Errorf("no engram download for %s; install engram yourself", d.GOOS)
 	}
-	data, err := fetch(ctx, d.HTTP, d.ReleaseURL)
+	data, err := release.Fetch(ctx, d.HTTP, d.ReleaseURL)
 	if err != nil {
-		return "", "", err
+		return releaseInfo{}, err
 	}
 	var rel releaseInfo
 	if err := json.Unmarshal(data, &rel); err != nil {
-		return "", "", fmt.Errorf("unreadable engram release info: %v", err)
+		return releaseInfo{}, fmt.Errorf("unreadable engram release info: %v", err)
 	}
+	return rel, nil
+}
+
+// releaseBinary downloads rel's engram binary for this platform, refusing an archive whose checksum
+// is missing or wrong.
+func releaseBinary(ctx context.Context, d Deps, rel releaseInfo) ([]byte, error) {
 	name := fmt.Sprintf("engram_%s_%s_%s.tar.gz", strings.TrimPrefix(rel.Tag, "v"), d.GOOS, d.GOARCH)
 	urls := map[string]string{}
 	for _, a := range rel.Assets {
 		urls[a.Name] = a.URL
 	}
 	if urls[name] == "" || urls["checksums.txt"] == "" {
-		return "", "", fmt.Errorf("engram release %s has no %s with a checksum", rel.Tag, name)
+		return nil, fmt.Errorf("engram release %s has no %s with a checksum", rel.Tag, name)
 	}
-	sums, err := fetch(ctx, d.HTTP, urls["checksums.txt"])
+	sums, err := release.Fetch(ctx, d.HTTP, urls["checksums.txt"])
+	if err != nil {
+		return nil, err
+	}
+	archive, err := release.Fetch(ctx, d.HTTP, urls[name])
+	if err != nil {
+		return nil, err
+	}
+	if err := release.VerifyChecksum(sums, name, archive); err != nil {
+		return nil, err
+	}
+	return release.Extract(archive, "engram")
+}
+
+func download(ctx context.Context, d Deps, binDir string) (path, hash string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	rel, err := latestRelease(ctx, d)
 	if err != nil {
 		return "", "", err
 	}
-	archive, err := fetch(ctx, d.HTTP, urls[name])
-	if err != nil {
-		return "", "", err
-	}
-	if err := verifyChecksum(sums, name, archive); err != nil {
-		return "", "", err
-	}
-	bin, err := extract(archive)
+	bin, err := releaseBinary(ctx, d, rel)
 	if err != nil {
 		return "", "", err
 	}
@@ -145,65 +158,10 @@ func download(ctx context.Context, d Deps, binDir string) (path, hash string, er
 		os.Remove(tmp)
 		return "", "", err
 	}
-	sum := sha256.Sum256(bin)
-	return path, hex.EncodeToString(sum[:]), nil
+	return path, hashOf(bin), nil
 }
 
-func fetch(ctx context.Context, client *http.Client, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxDownload {
-		return nil, fmt.Errorf("GET %s: larger than %d bytes", url, maxDownload)
-	}
-	return data, nil
-}
-
-func verifyChecksum(sums []byte, name string, archive []byte) error {
-	got := sha256.Sum256(archive)
-	sc := bufio.NewScanner(bytes.NewReader(sums))
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) != 2 || strings.TrimPrefix(fields[1], "*") != name {
-			continue
-		}
-		if !strings.EqualFold(fields[0], hex.EncodeToString(got[:])) {
-			return fmt.Errorf("checksum mismatch for %s; nothing was installed", name)
-		}
-		return nil
-	}
-	return fmt.Errorf("no checksum for %s in checksums.txt; nothing was installed", name)
-}
-
-func extract(archive []byte) ([]byte, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(archive))
-	if err != nil {
-		return nil, err
-	}
-	tr := tar.NewReader(gz)
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil, errors.New("the engram archive holds no engram binary")
-		}
-		if err != nil {
-			return nil, err
-		}
-		if h.Typeflag == tar.TypeReg && filepath.Base(h.Name) == "engram" {
-			return io.ReadAll(io.LimitReader(tr, maxDownload))
-		}
-	}
+func hashOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
