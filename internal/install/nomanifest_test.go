@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/manifest"
 )
 
@@ -61,5 +62,18 @@ func TestUninstallWithoutAManifestDryRunChangesNothing(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "restore          engram.protocol-mode.claude-code full") {
 		t.Errorf("dry run lacks the plan line:\n%s", out.String())
+	}
+}
+
+func TestRemoveEngramPlanWithoutAManifestSaysTheBinaryStays(t *testing.T) {
+	opts, _ := installedWithPlugin(t, true)
+	path, hash := downloadedBinary(t, opts, "bin")
+	setBinary(t, opts, globalrecord.EngramBinary{Method: globalrecord.MethodDownload, Path: path, Hash: hash})
+	os.Remove(manifest.Path(opts.Adapter.ConfigDir()))
+	var out bytes.Buffer
+	opts.Out, opts.DryRun, opts.RemoveEngram = &out, true, true
+	Uninstall(opts)
+	if strings.Contains(out.String(), "engram.binary") || !strings.Contains(out.String(), "engram stays: an Engram plugin Bushi cannot remove remains") {
+		t.Errorf("plan:\n%s", out.String())
 	}
 }

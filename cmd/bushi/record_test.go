@@ -71,6 +71,35 @@ func TestRemoveEngramIsAcceptedAndNotImpliedByYes(t *testing.T) {
 	}
 }
 
+func TestDoctorAllReportsEveryRecordedInstall(t *testing.T) {
+	t.Setenv(globalrecord.HomeEnv, t.TempDir())
+	var dirs []string
+	for i := 0; i < 2; i++ {
+		dir, _ := filepath.EvalSymlinks(t.TempDir())
+		dirs = append(dirs, dir)
+		t.Setenv("CLAUDE_CONFIG_DIR", dir)
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
+			t.Fatalf("install exit %d: %s", code, stderr.String())
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"doctor", "--all", "--offline"}, &stdout, &stderr)
+	for _, d := range dirs {
+		if !bytes.Contains(stdout.Bytes(), []byte("== "+d)) {
+			t.Errorf("report lacks %s:\n%s", d, stdout.String())
+		}
+	}
+	if code != 0 {
+		t.Errorf("exit %d, stderr %q", code, stderr.String())
+	}
+	os.RemoveAll(filepath.Join(dirs[1], "bushi"))
+	stdout.Reset()
+	if code := run([]string{"doctor", "--all", "--offline"}, &stdout, &stderr); code != 1 || !bytes.Contains(stdout.Bytes(), []byte("stale-installs")) {
+		t.Errorf("with a stale install: exit %d\n%s", code, stdout.String())
+	}
+}
+
 func TestARelativeBushiHomeFailsTheInstall(t *testing.T) {
 	t.Setenv(globalrecord.HomeEnv, "relative")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
