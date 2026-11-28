@@ -22,6 +22,8 @@ type fakeOps struct {
 	calls       []string
 	install     func(install.Options) error
 	doctor      doctor.Report
+	uninstalls  []install.Options
+	planErr     error
 }
 
 func (f *fakeOps) Status() (ops.Status, error) {
@@ -38,7 +40,17 @@ func (f *fakeOps) Install(o install.Options) error {
 	}
 	return nil
 }
-func (f *fakeOps) Uninstall(install.Options) error { return nil }
+func (f *fakeOps) Uninstall(o install.Options) error {
+	f.uninstalls = append(f.uninstalls, o)
+	if o.Out == nil || o.Confirm != nil {
+		return errors.New("uninstall called without a plain Out writer")
+	}
+	if o.DryRun {
+		fmt.Fprintln(o.Out, "would remove agents")
+		return f.planErr
+	}
+	return nil
+}
 func (f *fakeOps) Doctor(offline bool) (doctor.Report, error) {
 	f.calls = append(f.calls, fmt.Sprintf("doctor offline=%v", offline))
 	return f.doctor, nil
@@ -58,6 +70,10 @@ func key(s string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "space":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
 	case "ctrl+c":
 		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
 	}
