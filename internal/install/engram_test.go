@@ -17,6 +17,8 @@ type fakeEngram struct {
 	present, brew bool
 	calls         []string
 	onSetup       func()
+	mode          string
+	version       string
 }
 
 func (f *fakeEngram) deps() engram.Deps {
@@ -26,10 +28,23 @@ func (f *fakeEngram) deps() engram.Deps {
 			if argv[0] == "/b/brew" {
 				f.present = true
 			}
-			if len(argv) > 1 && argv[1] == "setup" && f.onSetup != nil {
-				f.onSetup()
+			if len(argv) > 1 && argv[1] == "setup" {
+				f.mode = "slim"
+				if f.onSetup != nil {
+					f.onSetup()
+				}
 			}
-			return execrun.Result{Stdout: []byte("engram 3.7.2\n")}, nil
+			if len(argv) > 1 && argv[1] == "protocol-mode" {
+				if f.mode == "" {
+					return execrun.Result{}, errors.New("protocol-mode: exit 1")
+				}
+				return execrun.Result{Stdout: []byte(f.mode + "\n")}, nil
+			}
+			v := f.version
+			if v == "" {
+				v = "3.7.2"
+			}
+			return execrun.Result{Stdout: []byte("engram " + v + "\n")}, nil
 		},
 		LookPath: func(name string) (string, error) {
 			if name == "engram" && f.present {

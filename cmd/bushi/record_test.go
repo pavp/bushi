@@ -21,7 +21,7 @@ func TestMain(m *testing.M) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		panic(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "engram"), []byte("#!/bin/sh\necho engram 3.7.2\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "engram"), []byte("#!/bin/sh\ncase \"$1\" in version) echo engram 3.7.2 ;; protocol-mode) echo full ;; esac\n"), 0o755); err != nil {
 		panic(err)
 	}
 	os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
