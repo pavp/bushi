@@ -51,6 +51,8 @@ type Options struct {
 	NoEngram bool
 	// RecordDir holds the global record and lock; empty leaves the record untouched.
 	RecordDir string
+	// RecordLocked means the caller (bushi upgrade) already holds the global lock for the whole run.
+	RecordLocked bool
 	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step.
 	Engram engram.Deps
 	// Agent replaces one agent's model override, saved to the Bushi config after a successful run.
