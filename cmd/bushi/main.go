@@ -550,7 +550,7 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	if !flags["--check"] && !flags["--dry-run"] {
 		return runUpgradeApply(stdout, stderr)
 	}
-	report, err := selfupdate.Check(context.Background(), upgradeDeps())
+	report, err := operations.CheckUpdate(context.Background())
 	if flags["--check"] {
 		return selfupdate.WriteCheck(stdout, report, err)
 	}
