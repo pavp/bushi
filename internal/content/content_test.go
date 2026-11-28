@@ -285,3 +285,16 @@ func TestSlicesUseTheOneLineForm(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteRuleStaysInThePromptWithoutTheSuppressedPromptClaim(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(style, "Permission to develop locally does not authorize remote work") {
+		t.Error("output style lost the remote-operation rule")
+	}
+	if strings.Contains(strings.ToLower(style), "suppress") {
+		t.Error("output style claims that some mode suppresses prompts; Bushi's ask rules prompt in every mode")
+	}
+}

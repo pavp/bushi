@@ -155,6 +155,7 @@ Status: decided.
   - `Bash(ssh *)`, `Bash(scp *)`, `Bash(sftp *)`, `Bash(rsync *)`
 - Precedence: deny, then ask, then allow; rule lists merge across settings files, so a user or project allow cannot silence a Bushi ask rule, and a user deny still wins.
 - Ownership: each rule is recorded in the install manifest; a rule the user already had is not claimed, so uninstall never removes it.
+- A Bushi rule the user deletes is added back on the next install: guards are not removable (decided 2026-11-28, M4). A user allow cannot silence an ask and a deny blocks outright, so an exit, if one is ever needed, is a new opt-out in the Bushi config, not a remembered removal.
 - Secret and destructive-path denies (from the base list) are seeded only when `deny` is absent, with home-anchored paths (`~/.ssh/*`, `~/.aws/credentials`, ...); bare paths are relative to the working directory and protect nothing in `$HOME`. Read/Edit denies also cover recognized Bash file commands but not `grep -r` or scripts; the sandbox `filesystem.denyRead` option is documented as opt-in.
 - The remote-operation rule (no ambient SSH, credentials or remote sessions without explicit authorization) stays in the prompt, without the claim that automation modes suppress prompts.
 - `bushi doctor` reports missing Bushi rules, user allows shadowed by Bushi asks, cwd-relative secret rules, and `dontAsk` or headless sessions (where ask means deny).

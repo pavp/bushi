@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
 )
@@ -44,6 +45,13 @@ var wantIDs = []string{
 	"skill.bushi-slice-diff/references/slicing-details.md",
 	"skill.bushi-slice-plan/SKILL.md",
 	"skill.bushi-work-unit-commits/SKILL.md",
+}
+
+func init() {
+	for _, g := range content.Guards() {
+		wantIDs = append(wantIDs, "settings.permissions.ask.Bash("+g.Command+" *)")
+	}
+	sort.Strings(wantIDs)
 }
 
 func read(t *testing.T, path string) []byte {

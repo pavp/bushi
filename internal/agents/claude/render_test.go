@@ -107,6 +107,50 @@ func TestRenderPlacesSkillsAfterAgentsWithTheEntryLast(t *testing.T) {
 	}
 }
 
+var specAskRules = []string{
+	"Bash(git push *)", "Bash(git -C * push *)",
+	"Bash(git reset --hard *)", "Bash(git -C * reset --hard *)",
+	"Bash(git clean *)", "Bash(git -C * clean *)",
+	"Bash(git branch -D *)", "Bash(git -C * branch -D *)",
+	"Bash(git checkout -- *)", "Bash(git restore *)",
+	"Bash(gh pr create *)", "Bash(gh pr merge *)",
+	"Bash(ssh *)", "Bash(scp *)", "Bash(sftp *)", "Bash(rsync *)",
+}
+
+func TestRenderAddsEveryGuardAsAnAskRule(t *testing.T) {
+	got, err := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []string
+	for _, d := range got {
+		if strings.Join(d.JSONPath, ".") != "permissions.ask" {
+			continue
+		}
+		var rule string
+		if err := json.Unmarshal(d.Content, &rule); err != nil {
+			t.Fatalf("%s: %v", d.ID, err)
+		}
+		if d.Kind != manifest.KindJSONElement || d.Match != rule || d.File != "/cfg/settings.json" || d.OnForeign != "" {
+			t.Errorf("%s: kind %s match %q file %s foreign %q", d.ID, d.Kind, d.Match, d.File, d.OnForeign)
+		}
+		rules = append(rules, rule)
+	}
+	if !slices.Equal(rules, specAskRules) {
+		t.Errorf("ask rules = %v\nwant %v", rules, specAskRules)
+	}
+}
+
+func TestRenderNeverSetsThePermissionModeOrAPreToolUseHook(t *testing.T) {
+	got, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
+	for _, d := range got {
+		switch p := strings.Join(d.JSONPath, "."); p {
+		case "permissions.defaultMode", "hooks.PreToolUse":
+			t.Errorf("%s renders %s", d.ID, p)
+		}
+	}
+}
+
 func TestRenderHashesMatchContent(t *testing.T) {
 	got, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	for _, d := range got {
