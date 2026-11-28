@@ -9,9 +9,29 @@ const (
 	SessionStart Consumer = "session-start"
 )
 
+type Level string
+
+const (
+	OK   Level = "ok"
+	Warn Level = "warn"
+	Fail Level = "fail"
+)
+
 type Finding struct {
+	// ID is stable across releases: doctor's --json output exposes it.
+	ID        string
+	Level     Level
 	Consumers []Consumer
 	Message   string
+	Remedy    string
+}
+
+// Text is the message followed by its remedy, for consumers that print one line.
+func (f Finding) Text() string {
+	if f.Remedy == "" {
+		return f.Message
+	}
+	return f.Message + "; " + f.Remedy
 }
 
 // For returns the findings tagged for consumer, in order.

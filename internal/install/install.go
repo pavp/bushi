@@ -73,7 +73,7 @@ func Install(opts Options) (err error) {
 		return err
 	}
 	for _, f := range check.For(opts.Adapter.RuntimeChecks(opts.BushiPath), check.Install) {
-		fmt.Fprintf(opts.Out, "warning: %s\n", f.Message)
+		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
 	}
 	printPlan(opts.Out, decisions)
 	if opts.DryRun {

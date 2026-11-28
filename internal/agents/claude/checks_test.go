@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/check"
 )
 
 func stubVersion(out string, err error) func(context.Context) (string, error) {
@@ -51,6 +53,23 @@ func TestSamePurposeSkillsAreReported(t *testing.T) {
 	}
 }
 
+func TestFindingsCarryAStableIDALevelAndARemedy(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("Always use tabs."), 0o644)
+	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "other-tool"}]}]}}`), 0o644)
+	os.MkdirAll(filepath.Join(dir, "skills", "slice-plan"), 0o755)
+	got := Adapter{Root: Root{Dir: dir}, Version: stubVersion("2.0.1", nil)}.RuntimeChecks("/opt/bin/bushi")
+	want := []string{"claude-version", "existing-instructions", "foreign-hooks", "same-purpose-skill"}
+	if len(got) != len(want) {
+		t.Fatalf("findings = %+v, want %v", got, want)
+	}
+	for i, f := range got {
+		if f.ID != want[i] || f.Level != check.Warn || f.Remedy == "" || strings.Contains(f.Message, f.Remedy) {
+			t.Errorf("finding %d = %+v, want id %q, level warn and a remedy apart from the message", i, f, want[i])
+		}
+	}
+}
+
 func TestNilVersionSkipsTheCheck(t *testing.T) {
 	if got := (Adapter{Root: Root{Dir: t.TempDir()}}).RuntimeChecks("/opt/bin/bushi"); len(got) != 0 {
 		t.Errorf("findings = %+v", got)
@@ -68,7 +87,7 @@ func TestExistingConfigurationFindings(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("findings = %+v, want CLAUDE.md and one foreign hook", got)
 	}
-	if !strings.Contains(got[0].Message, "about 1000 tokens") || !strings.Contains(got[0].Message, "CLAUDE_CONFIG_DIR") {
+	if !strings.Contains(got[0].Message, "about 1000 tokens") || !strings.Contains(got[0].Text(), "CLAUDE_CONFIG_DIR") {
 		t.Errorf("CLAUDE.md finding = %q", got[0].Message)
 	}
 	if !strings.Contains(got[1].Message, "1 hook command(s) Bushi does not own") {
