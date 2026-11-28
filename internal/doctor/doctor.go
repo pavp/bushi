@@ -21,7 +21,9 @@ type Report struct {
 
 // Run gathers every doctor finding; an error means doctor itself could not run.
 func Run(opts Options) (Report, error) {
-	return Report{Findings: check.For(opts.Adapter.RuntimeChecks(opts.BushiPath), check.Doctor)}, nil
+	findings := install.Check(opts.Adapter, opts.BushiPath)
+	findings = append(findings, opts.Adapter.RuntimeChecks(opts.BushiPath)...)
+	return Report{Findings: check.For(findings, check.Doctor)}, nil
 }
 
 func (r Report) Failed() bool {
