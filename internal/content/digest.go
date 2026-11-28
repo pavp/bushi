@@ -14,6 +14,10 @@ func Digest(renderVersion int) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return digestOf(state, renderVersion)
+}
+
+func digestOf(state DesiredState, renderVersion int) (string, error) {
 	data, err := json.Marshal(struct {
 		State         DesiredState
 		Style         string

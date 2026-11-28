@@ -10,7 +10,7 @@ import (
 	"unicode"
 )
 
-// startupBudgetEstimate is the user's 7,500 measured start-up tokens divided by 1.235, the measured/estimated ratio observed on 2026-11-27.
+// startupBudgetEstimate is the user's 7,500 measured start-up tokens (output style, agent and skill descriptions) divided by 1.235, the measured/estimated ratio observed on 2026-11-27.
 const startupBudgetEstimate = 6070
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
@@ -65,10 +65,18 @@ func TestStartupContentFitsTheBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
 	chars := len(got)
 	for _, a := range agents {
 		chars += len(a.Description)
 	}
+	for _, s := range skills {
+		chars += len(s.Name) + len(s.Description)
+	}
+	t.Logf("start-up content: about %d estimated tokens", chars/4)
 	if tokens := chars / 4; tokens > startupBudgetEstimate {
 		t.Errorf("start-up content is about %d estimated tokens, budget %d", tokens, startupBudgetEstimate)
 	}

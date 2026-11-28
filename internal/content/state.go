@@ -5,6 +5,7 @@ type DesiredState struct {
 	Thresholds  Thresholds
 	OutputStyle string
 	Agents      []Agent
+	Skills      []Skill
 }
 
 func Desired(th Thresholds) (DesiredState, error) {
@@ -16,5 +17,9 @@ func Desired(th Thresholds) (DesiredState, error) {
 	if err != nil {
 		return DesiredState{}, err
 	}
-	return DesiredState{Thresholds: th, OutputStyle: style, Agents: agents}, nil
+	skills, err := Skills(th)
+	if err != nil {
+		return DesiredState{}, err
+	}
+	return DesiredState{Thresholds: th, OutputStyle: style, Agents: agents, Skills: skills}, nil
 }
