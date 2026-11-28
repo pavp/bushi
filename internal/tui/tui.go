@@ -19,6 +19,8 @@ const (
 	menuScreen screen = iota
 	runScreen
 	resultScreen
+	uninstallScreen
+	confirmScreen
 )
 
 type Model struct {
@@ -32,6 +34,9 @@ type Model struct {
 	lines     []string
 	result    doneMsg
 	height    int
+	// removeEngram is the one-shot --remove-engram box, cleared each time Uninstall opens.
+	removeEngram bool
+	planning     bool
 }
 
 func New(o ops.Ops) Model {
@@ -51,6 +56,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.op.next()
 	case doneMsg:
 		m.screen, m.result, m.op = resultScreen, msg, nil
+		if m.planning && msg.err == nil {
+			m.screen = confirmScreen
+		}
+		m.planning = false
 	case tea.KeyPressMsg:
 		return m.key(msg.String())
 	}
@@ -66,6 +75,23 @@ func (m Model) key(k string) (tea.Model, tea.Cmd) {
 			m.screen, m.lines = menuScreen, nil
 			m.status, m.statusErr = m.ops.Status()
 		}
+		return m, nil
+	case uninstallScreen:
+		switch k {
+		case "space", "x":
+			m.removeEngram = !m.removeEngram
+		case "enter":
+			m.planning = true
+			return m.uninstall(true)
+		case "esc", "q":
+			m.screen = menuScreen
+		}
+		return m, nil
+	case confirmScreen:
+		if k == "y" {
+			return m.uninstall(false)
+		}
+		m.screen, m.lines = menuScreen, nil
 		return m, nil
 	}
 	switch k {
@@ -85,6 +111,9 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	switch item {
 	case "Quit":
 		return m, tea.Quit
+	case "Uninstall":
+		m.screen, m.removeEngram = uninstallScreen, false
+		return m, nil
 	case "Install":
 		return m.run("install", func(w *lineWriter) (string, error) {
 			return "", m.ops.Install(install.Options{Out: w})
@@ -105,6 +134,15 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// uninstall shows the plan with a dry run and then runs for real, so no lock is held while the user reads it.
+func (m Model) uninstall(dryRun bool) (tea.Model, tea.Cmd) {
+	opts := install.Options{DryRun: dryRun, RemoveEngram: m.removeEngram}
+	return m.run("uninstall", func(w *lineWriter) (string, error) {
+		opts.Out = w
+		return "", m.ops.Uninstall(opts)
+	})
+}
+
 func (m Model) run(name string, op func(w *lineWriter) (string, error)) (tea.Model, tea.Cmd) {
 	m.screen, m.running, m.lines = runScreen, name, nil
 	m.op = start(op)
@@ -116,6 +154,14 @@ func (m Model) View() tea.View {
 	switch m.screen {
 	case menuScreen:
 		m.viewMenu(&b)
+	case uninstallScreen:
+		box := " "
+		if m.removeEngram {
+			box = "x"
+		}
+		fmt.Fprintf(&b, "Uninstall Bushi from %s\n\n", m.status.ConfigDir)
+		fmt.Fprintf(&b, "[%s] also remove engram (only when this is the last Bushi install)\n\n", box)
+		b.WriteString("space toggles; enter shows the plan; esc goes back\n")
 	default:
 		m.viewRun(&b)
 	}
@@ -158,6 +204,8 @@ func (m Model) viewRun(b *strings.Builder) {
 	switch {
 	case m.screen == runScreen:
 		fmt.Fprintf(b, "%s running; wait for it to finish\n", m.running)
+	case m.screen == confirmScreen:
+		b.WriteString("Proceed with this uninstall? [y/N]\n")
 	case m.result.err != nil:
 		fmt.Fprintf(b, "%s failed: %v; enter returns to the menu\n", m.running, m.result.err)
 	case m.result.summary != "":
