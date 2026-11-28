@@ -108,23 +108,33 @@ func Save(dir string, r *Record) error {
 	return err
 }
 
+// canonical resolves symlinks once the directory exists, so the path a first install recorded before
+// creating the directory and the resolved path a later run sees name the same install.
+func canonical(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return filepath.Clean(dir)
+}
+
 func (r *Record) index(configDir string) int {
-	clean := filepath.Clean(configDir)
-	return slices.IndexFunc(r.Installs, func(i Install) bool { return i.ConfigDir == clean })
+	want := canonical(configDir)
+	return slices.IndexFunc(r.Installs, func(i Install) bool { return canonical(i.ConfigDir) == want })
 }
 
 func (r *Record) Has(configDir string) bool { return r.index(configDir) >= 0 }
 
 // Add records an install and reports whether the record changed.
 func (r *Record) Add(configDir, runtime string) bool {
+	dir := canonical(configDir)
 	if i := r.index(configDir); i >= 0 {
-		if r.Installs[i].Runtime == runtime {
+		if r.Installs[i] == (Install{ConfigDir: dir, Runtime: runtime}) {
 			return false
 		}
-		r.Installs[i].Runtime = runtime
+		r.Installs[i] = Install{ConfigDir: dir, Runtime: runtime}
 		return true
 	}
-	r.Installs = append(r.Installs, Install{ConfigDir: filepath.Clean(configDir), Runtime: runtime})
+	r.Installs = append(r.Installs, Install{ConfigDir: dir, Runtime: runtime})
 	return true
 }
 

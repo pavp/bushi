@@ -18,6 +18,15 @@ func withRecord(t *testing.T, opts Options) Options {
 	return opts
 }
 
+func resolved(t *testing.T, dir string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func loadRecord(t *testing.T, dir string) *globalrecord.Record {
 	t.Helper()
 	r, err := globalrecord.Load(dir)
@@ -38,7 +47,7 @@ func TestInstallRecordsTheConfigDirAndPrunesStaleInstalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := loadRecord(t, opts.RecordDir)
-	want := globalrecord.Install{ConfigDir: opts.Adapter.ConfigDir(), Runtime: "claude-code"}
+	want := globalrecord.Install{ConfigDir: resolved(t, opts.Adapter.ConfigDir()), Runtime: "claude-code"}
 	if len(r.Installs) != 1 || r.Installs[0] != want {
 		t.Errorf("installs = %+v, want only %+v", r.Installs, want)
 	}
@@ -103,10 +112,10 @@ func TestUninstallDropsTheInstallAndListsTheRemainingOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := loadRecord(t, opts.RecordDir)
-	if len(r.Installs) != 1 || r.Installs[0].ConfigDir != other.Adapter.ConfigDir() {
+	if len(r.Installs) != 1 || r.Installs[0].ConfigDir != resolved(t, other.Adapter.ConfigDir()) {
 		t.Errorf("installs = %+v", r.Installs)
 	}
-	if !strings.Contains(out.String(), "Bushi is still installed in:\n  "+other.Adapter.ConfigDir()) {
+	if !strings.Contains(out.String(), "Bushi is still installed in:\n  "+resolved(t, other.Adapter.ConfigDir())) {
 		t.Errorf("report misses the remaining install:\n%s", out.String())
 	}
 	if strings.Contains(out.String(), "remove the bushi binary") {
