@@ -12,6 +12,7 @@ import (
 
 	"github.com/pavp/bushi/internal/backstop"
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 // tailSize bounds the transcript read; the last assistant entry sits near the end.
@@ -98,6 +99,19 @@ func lastUsage(path string) (int, bool, error) {
 		return 0, false, fmt.Errorf("the last assistant entry of %s has no input, cache creation and cache read token counts", path)
 	}
 	return *u.Input + *u.Creation + *u.Read, true, nil
+}
+
+// docLimits are the task-document size limits from the Bushi config, else the defaults.
+func docLimits() taskdoc.Limits {
+	dir, err := configDir()
+	if err != nil {
+		return taskdoc.DefaultLimits()
+	}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return taskdoc.DefaultLimits()
+	}
+	return taskdoc.LimitsFrom(cfg.Resolve(nil))
 }
 
 func configDir() (string, error) {

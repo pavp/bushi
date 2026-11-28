@@ -62,7 +62,7 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
-	results, err := taskdoc.CheckDir(dir)
+	results, err := taskdoc.CheckDirWith(dir, docLimits())
 	if err != nil {
 		return err
 	}
@@ -155,7 +155,7 @@ func announce(input hookInput) (string, error) {
 	if err != nil {
 		return "", nil
 	}
-	results, err := taskdoc.CheckDir(filepath.Join(root, taskdoc.Dir))
+	results, err := taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), docLimits())
 	if err != nil {
 		return "", err
 	}

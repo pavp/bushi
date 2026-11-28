@@ -222,7 +222,7 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 2 {
 		results, err = checkOne(args[1])
 	} else {
-		results, err = taskdoc.CheckDir(filepath.Join(repoRoot(), taskdoc.Dir))
+		results, err = taskdoc.CheckDirWith(filepath.Join(repoRoot(), taskdoc.Dir), taskLimits())
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task check: %v\n", err)
@@ -300,7 +300,7 @@ func runTaskStatus(args []string, stdout, stderr io.Writer) int {
 		in.Path = args[0]
 		results, err = checkOne(in.Path)
 	} else {
-		results, err = taskdoc.CheckDir(filepath.Join(root, taskdoc.Dir))
+		results, err = taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), taskLimits())
 		for _, p := range slices.Sorted(maps.Keys(results)) {
 			src, _ := os.ReadFile(p)
 			if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), in.Branch) {
@@ -327,18 +327,28 @@ func runTaskStatus(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// taskLimits are the task-document size limits from the Bushi config, else the defaults.
+func taskLimits() taskdoc.Limits {
+	if adapter, _, err := resolve(); err == nil {
+		if cfg, err := config.Load(adapter.ConfigDir()); err == nil {
+			return taskdoc.LimitsFrom(cfg.Resolve(nil))
+		}
+	}
+	return taskdoc.DefaultLimits()
+}
+
 func checkOne(path string) (map[string]taskdoc.Result, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	all, err := taskdoc.CheckDir(filepath.Dir(path))
+	all, err := taskdoc.CheckDirWith(filepath.Dir(path), taskLimits())
 	if err != nil {
 		return nil, err
 	}
 	r, ok := all[filepath.Join(filepath.Dir(path), filepath.Base(path))]
 	if !ok {
-		r = taskdoc.Check(strings.TrimSuffix(filepath.Base(path), ".md"), src)
+		r = taskdoc.CheckWith(strings.TrimSuffix(filepath.Base(path), ".md"), src, taskLimits())
 	}
 	return map[string]taskdoc.Result{path: r}, nil
 }
