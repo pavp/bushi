@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -15,14 +16,33 @@ import (
 )
 
 type fakeOps struct {
-	status    ops.Status
-	statusErr error
+	status      ops.Status
+	statusErr   error
+	statusReads int
+	calls       []string
+	install     func(install.Options) error
+	doctor      doctor.Report
 }
 
-func (f *fakeOps) Status() (ops.Status, error)        { return f.status, f.statusErr }
-func (f *fakeOps) Install(install.Options) error      { return nil }
-func (f *fakeOps) Uninstall(install.Options) error    { return nil }
-func (f *fakeOps) Doctor(bool) (doctor.Report, error) { return doctor.Report{}, nil }
+func (f *fakeOps) Status() (ops.Status, error) {
+	f.statusReads++
+	return f.status, f.statusErr
+}
+func (f *fakeOps) Install(o install.Options) error {
+	f.calls = append(f.calls, "install")
+	if o.Out == nil || o.DryRun || o.Confirm != nil {
+		return errors.New("install called without a plain Out writer")
+	}
+	if f.install != nil {
+		return f.install(o)
+	}
+	return nil
+}
+func (f *fakeOps) Uninstall(install.Options) error { return nil }
+func (f *fakeOps) Doctor(offline bool) (doctor.Report, error) {
+	f.calls = append(f.calls, fmt.Sprintf("doctor offline=%v", offline))
+	return f.doctor, nil
+}
 func (f *fakeOps) DoctorAll(bool) (ops.DoctorAll, error) {
 	return ops.DoctorAll{}, nil
 }
