@@ -1,0 +1,127 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/ops"
+	"github.com/pavp/bushi/internal/selfupdate"
+)
+
+type fakeOps struct {
+	status    ops.Status
+	statusErr error
+}
+
+func (f *fakeOps) Status() (ops.Status, error)        { return f.status, f.statusErr }
+func (f *fakeOps) Install(install.Options) error      { return nil }
+func (f *fakeOps) Uninstall(install.Options) error    { return nil }
+func (f *fakeOps) Doctor(bool) (doctor.Report, error) { return doctor.Report{}, nil }
+func (f *fakeOps) DoctorAll(bool) (ops.DoctorAll, error) {
+	return ops.DoctorAll{}, nil
+}
+func (f *fakeOps) CheckUpdate(context.Context) (selfupdate.Report, error) {
+	return selfupdate.Report{}, nil
+}
+
+func key(s string) tea.KeyPressMsg {
+	switch s {
+	case "down":
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "up":
+		return tea.KeyPressMsg{Code: tea.KeyUp}
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "ctrl+c":
+		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	}
+	return tea.KeyPressMsg{Code: rune(s[0]), Text: s}
+}
+
+func press(t *testing.T, m tea.Model, keys ...string) (tea.Model, tea.Cmd) {
+	t.Helper()
+	var cmd tea.Cmd
+	for _, k := range keys {
+		m, cmd = m.Update(key(k))
+	}
+	return m, cmd
+}
+
+func quits(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+func TestMenuShowsTheConfigDirectoryVersionAndInstallState(t *testing.T) {
+	tests := []struct {
+		name   string
+		fake   fakeOps
+		want   []string
+		absent []string
+	}{
+		{"current install", fakeOps{status: ops.Status{ConfigDir: "/c", Version: "0.2.0", Installed: true, Current: true}},
+			[]string{"bushi 0.2.0", "/c", "installed"}, []string{"not installed", "run install"}},
+		{"not installed", fakeOps{status: ops.Status{ConfigDir: "/c", Version: "0.2.0"}},
+			[]string{"/c", "not installed"}, []string{"another bushi version"}},
+		{"installed by another version", fakeOps{status: ops.Status{ConfigDir: "/c", Version: "0.2.0", Installed: true}},
+			[]string{"installed by another bushi version", "run install"}, nil},
+		{"status error", fakeOps{status: ops.Status{Version: "0.2.0"}, statusErr: errors.New("no home")},
+			[]string{"bushi 0.2.0", "no home"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			view := New(&tt.fake).View().Content
+			for _, w := range tt.want {
+				if !strings.Contains(view, w) {
+					t.Errorf("view lacks %q:\n%s", w, view)
+				}
+			}
+			for _, a := range tt.absent {
+				if strings.Contains(view, a) {
+					t.Errorf("view has %q:\n%s", a, view)
+				}
+			}
+		})
+	}
+}
+
+func TestMenuListsEveryAction(t *testing.T) {
+	view := New(&fakeOps{}).View().Content
+	for _, item := range []string{"Install", "Upgrade", "Uninstall", "Doctor", "Models", "Quit"} {
+		if !strings.Contains(view, item) {
+			t.Errorf("menu lacks %s:\n%s", item, view)
+		}
+	}
+}
+
+func TestMenuCursorMovesWithinTheItems(t *testing.T) {
+	m, _ := press(t, New(&fakeOps{}), "up")
+	if got := m.(Model).cursor; got != 0 {
+		t.Errorf("up at the top: cursor %d, want 0", got)
+	}
+	m, _ = press(t, m, "down", "down")
+	if got := m.(Model).cursor; got != 2 {
+		t.Errorf("two downs: cursor %d, want 2", got)
+	}
+	m, _ = press(t, m, "down", "down", "down", "down", "down")
+	if got := m.(Model).cursor; got != len(menu)-1 {
+		t.Errorf("past the bottom: cursor %d, want %d", got, len(menu)-1)
+	}
+}
+
+func TestMenuQuits(t *testing.T) {
+	for _, keys := range [][]string{{"q"}, {"ctrl+c"}, {"down", "down", "down", "down", "down", "enter"}} {
+		if _, cmd := press(t, New(&fakeOps{}), keys...); !quits(cmd) {
+			t.Errorf("%v does not quit", keys)
+		}
+	}
+}

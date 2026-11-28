@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/install"
@@ -29,6 +30,8 @@ func (cliOps) Status() (ops.Status, error) {
 		return s, err
 	}
 	s.Installed = len(m.Artifacts) > 0
+	digest, err := content.Digest(adapter.RenderVersion())
+	s.Current = err == nil && digest == m.Digest
 	return s, nil
 }
 

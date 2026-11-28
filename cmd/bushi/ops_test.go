@@ -11,6 +11,7 @@ import (
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/selfupdate"
 )
@@ -117,7 +118,18 @@ func TestStatusReportsTheConfigDirectoryVersionAndInstallState(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, _ := filepath.EvalSymlinks(configDir)
-	if !after.Installed || after.ConfigDir != want {
-		t.Errorf("after install: %+v, want installed in %s", after, want)
+	if !after.Installed || !after.Current || after.ConfigDir != want {
+		t.Errorf("after install: %+v, want installed and current in %s", after, want)
+	}
+	m, err := manifest.Load(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Digest = "written-by-another-bushi"
+	if err := manifest.Save(want, m); err != nil {
+		t.Fatal(err)
+	}
+	if skewed, err := (cliOps{}).Status(); err != nil || !skewed.Installed || skewed.Current {
+		t.Errorf("another digest: %+v %v, want installed and not current", skewed, err)
 	}
 }

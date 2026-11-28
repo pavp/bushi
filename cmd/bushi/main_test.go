@@ -283,3 +283,35 @@ func TestRisk(t *testing.T) {
 		t.Fatalf("--base: exit %d, stdout %q", code, stdout.String())
 	}
 }
+
+func TestNoArgumentsOpenTheTUIOnlyOnATerminal(t *testing.T) {
+	for _, tt := range []struct {
+		name             string
+		stdinTTY, outTTY bool
+		wantTUI          bool
+	}{
+		{"both terminals", true, true, true},
+		{"piped output", true, false, false},
+		{"piped input", false, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			prevIn, prevOut, prevTUI := stdinIsTerminal, stdoutIsTerminal, runTUI
+			t.Cleanup(func() { stdinIsTerminal, stdoutIsTerminal, runTUI = prevIn, prevOut, prevTUI })
+			stdinIsTerminal = func() bool { return tt.stdinTTY }
+			stdoutIsTerminal = func() bool { return tt.outTTY }
+			opened := false
+			runTUI = func(stdout, stderr io.Writer) int { opened = true; return 7 }
+			var stdout, stderr bytes.Buffer
+			code := run(nil, &stdout, &stderr)
+			if opened != tt.wantTUI {
+				t.Fatalf("TUI opened %v, want %v", opened, tt.wantTUI)
+			}
+			if tt.wantTUI && code != 7 {
+				t.Errorf("exit %d, want the TUI's 7", code)
+			}
+			if !tt.wantTUI && (code != 0 || !strings.Contains(stdout.String(), "Usage: bushi <command>")) {
+				t.Errorf("exit %d, stdout %q, want usage and 0", code, stdout.String())
+			}
+		})
+	}
+}
