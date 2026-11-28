@@ -20,6 +20,8 @@ func TestDeclared(t *testing.T) {
 		{"Risk: item 2 (auth), item 3 (shared parser used by 4 commands)", []int{2, 3}, true},
 		{"Risk: item 1\nlater text\nRisk: none", nil, true},
 		{"No risk line here; item 5 mentioned in prose.", nil, false},
+		{"Fixed the typo. Risk: none, the script stands alone.", nil, true},
+		{"Updated go.mod (Risk: item 5, dependency manifest).", []int{5}, true},
 	}
 	for _, tt := range tests {
 		items, found := Declared(tt.msg)

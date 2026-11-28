@@ -43,16 +43,20 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 		return runStop(t, in)
 	}
 	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
-	if got := stop("Hi.", nil); got.Decision != "" || got.HookSpecificOutput != nil {
+	if got := stop("Hi.", nil); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
 		t.Errorf("no change since SessionStart: %+v", got)
 	}
 
 	write("a.go", "package a\n")
 	got := stop("Fixed it.", nil)
-	if got.Decision != "" || got.HookSpecificOutput == nil || got.HookSpecificOutput.HookEventName != "Stop" || !strings.Contains(got.HookSpecificOutput.AdditionalContext, "Risk: none") {
-		t.Errorf("changed code without a Risk line: %+v", got)
+	if got.Decision != "" || got.HookSpecificOutput != nil || !strings.Contains(got.SystemMessage, "no Risk line") {
+		t.Errorf("changed code without a Risk line: want a user-only systemMessage, got %+v", got)
 	}
-	if got := stop("Fixed it.", nil); got.Decision != "" || got.HookSpecificOutput != nil {
+	write("b.go", "package a\n")
+	if got := stop("Fixed it; Risk: none, nothing shared.", nil); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
+		t.Errorf("an inline Risk line: %+v", got)
+	}
+	if got := stop("Fixed it.", nil); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
 		t.Errorf("nagged twice for the same change: %+v", got)
 	}
 
@@ -62,7 +66,7 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 		t.Errorf("a raised item missing from the Risk line: %+v", got)
 	}
 	write("go.mod", "module x\n\ngo 1.25\n")
-	if got := stop("Risk: item 5 (dependency manifest go.mod)", nil); got.Decision != "" || got.HookSpecificOutput != nil {
+	if got := stop("Risk: item 5 (dependency manifest go.mod)", nil); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
 		t.Errorf("a Risk line naming the raised item: %+v", got)
 	}
 
@@ -72,7 +76,7 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 		"background tasks": {"background_tasks": []any{map[string]any{"id": "b1"}}},
 	} {
 		write("go.mod", "module x // "+name+"\n")
-		if got := stop("Risk: none", extra); got.Decision != "" || got.HookSpecificOutput != nil {
+		if got := stop("Risk: none", extra); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
@@ -83,7 +87,7 @@ func TestStopOutsideARepositoryIsSilent(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
 	}
-	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": t.TempDir(), "last_assistant_message": "x"}); got.Decision != "" || got.HookSpecificOutput != nil {
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": t.TempDir(), "last_assistant_message": "x"}); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
 		t.Errorf("outside a repository: %+v", got)
 	}
 }
