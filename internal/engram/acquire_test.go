@@ -35,15 +35,15 @@ func tarball(t *testing.T, name string, body []byte) []byte {
 	return buf.Bytes()
 }
 
-type release struct {
+type fakeRelease struct {
 	srv      *httptest.Server
 	archive  []byte
 	checksum string
 }
 
-func serveRelease(t *testing.T, archive []byte, checksums func(sum string) string) *release {
+func serveRelease(t *testing.T, archive []byte, checksums func(sum string) string) *fakeRelease {
 	t.Helper()
-	r := &release{archive: archive}
+	r := &fakeRelease{archive: archive}
 	sum := sha256.Sum256(archive)
 	r.checksum = hex.EncodeToString(sum[:])
 	mux := http.NewServeMux()
@@ -67,7 +67,7 @@ func versionRunner(calls *[]string) execrun.Runner {
 	}
 }
 
-func downloadDeps(r *release, calls *[]string) Deps {
+func downloadDeps(r *fakeRelease, calls *[]string) Deps {
 	return Deps{
 		Run:        versionRunner(calls),
 		LookPath:   func(string) (string, error) { return "", errors.New("not found") },
