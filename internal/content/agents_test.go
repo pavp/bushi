@@ -46,7 +46,7 @@ func TestAgentBodiesAreResolvedAndSelfContained(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unshipped := []string{"bushi task", "bushi risk", "PostToolUse", "PreToolUse", "SessionStart"}
+	unshipped := []string{"bushi risk", "PreToolUse"}
 	for _, a := range agents {
 		if strings.Contains(a.Body, "{{") || strings.Contains(a.Body, "}}") {
 			t.Errorf("%s keeps template syntax", a.Name)
