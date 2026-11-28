@@ -149,6 +149,19 @@ func (c *Config) SetAgent(name string, o AgentOverride) error {
 	return nil
 }
 
+// Describe states the override in words, as config set and doctor print it.
+func (o AgentOverride) Describe() string {
+	switch {
+	case o.Model == "" && o.Effort == "":
+		return "inherits the session model and effort"
+	case o.Model == "":
+		return "session model, effort " + o.Effort
+	case o.Effort == "":
+		return "model " + o.Model + ", no effort setting"
+	}
+	return "model " + o.Model + ", effort " + o.Effort
+}
+
 // ResetAgent removes an agent's override so it inherits again.
 func (c *Config) ResetAgent(name string) error {
 	if !slices.Contains(content.AgentNames(), name) {
