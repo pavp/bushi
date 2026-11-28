@@ -63,3 +63,21 @@ func TestLeftoverNewFinding(t *testing.T) {
 		t.Errorf("leftovers: %v", warned)
 	}
 }
+
+func TestLeftoverRemedyNamesWhatRemovesEachFile(t *testing.T) {
+	dir := t.TempDir()
+	bin, eng := filepath.Join(dir, "bushi"), filepath.Join(dir, "engram")
+	for _, p := range []string{bin, eng, bin + ".new", eng + ".new"} {
+		os.WriteFile(p, []byte("x"), 0o755)
+	}
+	realEng, _ := filepath.EvalSymlinks(eng)
+	remedies := map[string]string{}
+	for _, f := range upgradeFindings(Upgrade{Version: "1.0.0", Resolved: bin, LookPath: func(string) (string, error) { return eng, nil }}) {
+		if f.ID == "upgrade-leftover" {
+			remedies[strings.Fields(f.Message)[0]] = f.Remedy
+		}
+	}
+	if remedies[bin+".new"] != "remove it, or run bushi upgrade, which removes it first" || remedies[realEng+".new"] != "remove it" {
+		t.Errorf("remedies = %v", remedies)
+	}
+}

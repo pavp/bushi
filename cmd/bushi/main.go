@@ -572,8 +572,11 @@ const (
 )
 
 // execUpgraded runs the new binary through the stable path with the lock descriptor inherited; it returns only on failure.
-var execUpgraded = func(stable string, lockFD uintptr, from string) error {
-	env := append(os.Environ(), fmt.Sprintf("%s=%d", upgradeLockFDEnv, lockFD), upgradeFromEnv+"="+from)
+var execUpgraded = func(stable string, lock *os.File, from string) error {
+	if err := globalrecord.Inherit(lock); err != nil {
+		return err
+	}
+	env := append(os.Environ(), fmt.Sprintf("%s=%d", upgradeLockFDEnv, lock.Fd()), upgradeFromEnv+"="+from)
 	return syscall.Exec(stable, []string{stable, "upgrade"}, env)
 }
 
@@ -653,7 +656,7 @@ func runUpgradeApply(stdout, stderr io.Writer) int {
 	if fd := os.Getenv(upgradeLockFDEnv); fd != "" {
 		return finishUpgrade(recordDir, fd, os.Getenv(upgradeFromEnv), stdout, stderr)
 	}
-	lock, release, err := globalrecord.LockInheritable(recordDir, 5*time.Second)
+	lock, release, err := globalrecord.LockHandle(recordDir, 5*time.Second)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
 		return selfupdate.ExitFailed
@@ -667,7 +670,7 @@ func runUpgradeApply(stdout, stderr io.Writer) int {
 	if !o.Replaced {
 		return convergeAndReport(recordDir, "", stdout, stderr)
 	}
-	err = execUpgraded(d.Stable, lock.Fd(), o.From)
+	err = execUpgraded(d.Stable, lock, o.From)
 	runtime.KeepAlive(lock)
 	fmt.Fprintf(stderr, "bushi upgrade: bushi %s is installed, but it could not start (%v); run bushi upgrade again\n", o.To, err)
 	return selfupdate.ExitFailed
@@ -692,13 +695,13 @@ func finishUpgrade(recordDir, fd, from string, stdout, stderr io.Writer) int {
 }
 
 // upgradeEngram is replaced in tests, which must not reach the Engram release server.
-var upgradeEngram = func() engram.Upgraded {
+var upgradeEngram = func(recordDir string) engram.Upgraded {
 	home, _ := os.UserHomeDir()
-	return engram.Upgrade(context.Background(), engramDeps(home))
+	return engram.Upgrade(context.Background(), engramDeps(home), engram.BinDir(recordDir))
 }
 
 func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
-	u := upgradeEngram()
+	u := upgradeEngram(recordDir)
 	if u.Replaced != nil {
 		if err := recordReplacedEngram(recordDir, *u.Replaced); err != nil {
 			u.Notes = append(u.Notes, fmt.Sprintf("could not record the new engram hash (%v); bushi uninstall --remove-engram will refuse to remove it", err))
@@ -724,8 +727,10 @@ func writeEngramUpgrade(w io.Writer, u engram.Upgraded) {
 	case u.From == "" && u.To == "":
 	case u.From != u.To:
 		fmt.Fprintf(w, "upgraded engram %s -> %s\n", u.From, u.To)
-	default:
+	case u.Current:
 		fmt.Fprintf(w, "engram %s is current\n", u.From)
+	default:
+		fmt.Fprintf(w, "engram %s was not upgraded\n", u.From)
 	}
 	for _, n := range u.Notes {
 		fmt.Fprintf(w, "warning: %s\n", n)

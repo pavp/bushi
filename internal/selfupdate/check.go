@@ -47,6 +47,12 @@ func (r Report) Available() bool {
 	return ok && cur.Less(r.Latest)
 }
 
+// Newer reports whether the running release build is newer than the latest release.
+func (r Report) Newer() bool {
+	cur, ok := ParseVersion(r.Version)
+	return ok && r.Latest.Less(cur)
+}
+
 // Check finds the latest release and how this bushi would be replaced; it writes nothing.
 func Check(ctx context.Context, d Deps) (Report, error) {
 	r := Report{Version: d.Version, Installed: DetectMethod(d.Resolved, d.Version, d.LookPath, d.Writable)}
@@ -79,11 +85,12 @@ func writeHead(w io.Writer, r Report, err error) (int, bool) {
 	if r.Installed.Method == Manual {
 		fmt.Fprintf(w, "bushi upgrade cannot replace this bushi: %s\n  run: %s\n", r.Installed.Reason, r.Installed.Command)
 	}
+	if errors.Is(err, ErrUnknown) {
+		fmt.Fprintf(w, "%v; nothing changed\n", err)
+		return ExitUnknown, true
+	}
 	if err != nil {
 		fmt.Fprintf(w, "could not verify the latest release (%v); nothing changed\n", err)
-		if errors.Is(err, ErrUnknown) {
-			return ExitUnknown, true
-		}
 		return ExitFailed, true
 	}
 	if r.BrewTarget != nil && r.BrewTarget.Less(r.Latest) {
@@ -96,9 +103,14 @@ func WriteCheck(w io.Writer, r Report, err error) int {
 	if code, done := writeHead(w, r, err); done {
 		return code
 	}
-	if r.Available() {
+	switch {
+	case r.Available() && r.Installed.Method == Manual:
+		fmt.Fprintf(w, "%s is available; upgrade by hand with the command above\n", r.Latest)
+	case r.Available():
 		fmt.Fprintf(w, "%s is available: run bushi upgrade\n", r.Latest)
-	} else if r.Installed.Method != Manual {
+	case r.Newer():
+		fmt.Fprintln(w, newerLine(r))
+	case r.Installed.Method != Manual:
 		fmt.Fprintf(w, "bushi %s is the latest release\n", r.Version)
 	}
 	return ExitOK
@@ -112,6 +124,8 @@ func WriteDryRun(w io.Writer, r Report, err error, installs []string) int {
 	switch {
 	case r.Installed.Method == Manual:
 		fmt.Fprintln(w, "would not replace bushi")
+	case r.Newer():
+		fmt.Fprintf(w, "%s; would not replace it\n", newerLine(r))
 	case !r.Available():
 		fmt.Fprintf(w, "bushi %s is the latest release; would not replace it\n", r.Version)
 	case r.Installed.Method == Brew:
@@ -124,4 +138,8 @@ func WriteDryRun(w io.Writer, r Report, err error, installs []string) int {
 	}
 	fmt.Fprintln(w, "dry run: nothing changed")
 	return ExitOK
+}
+
+func newerLine(r Report) string {
+	return fmt.Sprintf("bushi %s is newer than the latest release %s", r.Version, r.Latest)
 }

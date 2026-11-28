@@ -107,3 +107,16 @@ func TestInstallShRefusesAWrongOrMissingChecksum(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallShRejectsAVersionThatIsNotXYZBeforeDownloading(t *testing.T) {
+	for _, v := range []string{"1.2", "1.2.3.4", "v1..2"} {
+		requests := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests++; http.NotFound(w, r) }))
+		dir := t.TempDir()
+		out, err := runInstallSh(t, srv, dir, v)
+		srv.Close()
+		if err == nil || !strings.Contains(out, "is not X.Y.Z") || requests != 0 {
+			t.Errorf("%s: err %v, %d requests, output:\n%s", v, err, requests, out)
+		}
+	}
+}

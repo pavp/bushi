@@ -56,12 +56,12 @@ func TestReplacedBinaryAdoptsTheLockAndConverges(t *testing.T) {
 	installIn(t, a)
 	agent := filepath.Join(a, "agents", "bushi-writer.md")
 	os.Remove(agent)
-	lock, release, err := globalrecord.LockInheritable(home, 0)
+	lock, release, err := globalrecord.LockHandle(home, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	upgradeEngram = func() engram.Upgraded { return engram.Upgraded{From: "3.7.2", To: "3.7.2"} }
+	upgradeEngram = func(string) engram.Upgraded { return engram.Upgraded{From: "3.7.2", To: "3.7.2", Current: true} }
 	t.Cleanup(func() { upgradeEngram = defaultUpgradeEngram })
 	t.Setenv(upgradeLockFDEnv, fmt.Sprint(lock.Fd()))
 	t.Setenv(upgradeFromEnv, "1.3.0")
@@ -115,6 +115,14 @@ func TestConvergeRecordedRepairsEveryInstallAndSkipsALockedOne(t *testing.T) {
 		t.Errorf("the removed agent was not restored in %s: %v", a, err)
 	}
 	if !strings.Contains(out.String(), "converged "+a) || !strings.Contains(out.String(), "failed "+b) {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestEngramReportSaysCurrentOnlyWhenVerified(t *testing.T) {
+	var out bytes.Buffer
+	writeEngramUpgrade(&out, engram.Upgraded{From: "3.6.0", To: "3.6.0", Notes: []string{"could not download the latest engram"}})
+	if !strings.Contains(out.String(), "engram 3.6.0 was not upgraded") || strings.Contains(out.String(), "is current") {
 		t.Errorf("output:\n%s", out.String())
 	}
 }

@@ -15,16 +15,23 @@ import (
 type Upgraded struct {
 	From, To string
 	Notes    []string
+	// Current is set only when engram was confirmed at its target, never after a failed step.
+	Current bool
 	// Replaced is set when a release binary was swapped; its hash goes to the global record only when Bushi owns it.
 	Replaced *ReplacedBinary
 }
 
 type ReplacedBinary struct{ Path, Hash string }
 
-// Upgrade brings the first engram on PATH to its latest version, whoever installed it, and never
-// installs one. It warns about engrams that PATH shadows.
-func Upgrade(ctx context.Context, d Deps) Upgraded {
+// Upgrade brings the first engram on PATH, else the one Bushi downloaded into binDir, to its latest
+// version, whoever installed it, and never installs one. It warns about engrams that PATH shadows.
+func Upgrade(ctx context.Context, d Deps, binDir string) Upgraded {
 	b := Detect(ctx, d.Run, d.LookPath)
+	if b.Status == Missing && binDir != "" {
+		if dl, ok := Downloaded(ctx, d.Run, binDir); ok {
+			b = dl
+		}
+	}
 	if b.Status == Missing {
 		return Upgraded{}
 	}
@@ -62,6 +69,7 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 		return u
 	}
 	if cur, ok := selfupdate.ParseVersion(u.From); ok && !cur.Less(target) {
+		u.Current = true
 		return u
 	}
 	if _, err := d.Run(ctx, []string{brew, "upgrade", Formula}, brewTimeout); err != nil {
@@ -72,7 +80,9 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 	u.To = after.Version
 	if v, ok := selfupdate.ParseVersion(after.Version); !ok || v.Less(target) {
 		u.Notes = append(u.Notes, fmt.Sprintf("engram is still %s after brew upgrade, below brew's %s; it may be pinned (brew unpin engram)", after.Version, target))
+		return u
 	}
+	u.Current = true
 	return u
 }
 
@@ -117,17 +127,23 @@ func userOwnedFile(path string) bool {
 func upgradeRelease(ctx context.Context, d Deps, path string, u Upgraded) Upgraded {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
-	tag, bin, err := latestRelease(ctx, d)
+	rel, err := latestRelease(ctx, d)
 	if err != nil {
 		u.Notes = append(u.Notes, fmt.Sprintf("could not download the latest engram (%v); engram left at %s", err, u.From))
 		return u
 	}
-	target, ok := selfupdate.ParseVersion(tag)
-	if !ok || !strings.HasPrefix(tag, "v") {
-		u.Notes = append(u.Notes, fmt.Sprintf("latest engram tag %q is not vX.Y.Z; engram left at %s", tag, u.From))
+	target, ok := selfupdate.ParseVersion(rel.Tag)
+	if !ok || !strings.HasPrefix(rel.Tag, "v") {
+		u.Notes = append(u.Notes, fmt.Sprintf("latest engram tag %q is not vX.Y.Z; engram left at %s", rel.Tag, u.From))
 		return u
 	}
 	if cur, ok := selfupdate.ParseVersion(u.From); ok && !cur.Less(target) {
+		u.Current = true
+		return u
+	}
+	bin, err := releaseBinary(ctx, d, rel)
+	if err != nil {
+		u.Notes = append(u.Notes, fmt.Sprintf("could not download the latest engram (%v); engram left at %s", err, u.From))
 		return u
 	}
 	err = selfupdate.Replace(path, bin, func(staged string) error {
@@ -141,6 +157,6 @@ func upgradeRelease(ctx context.Context, d Deps, path string, u Upgraded) Upgrad
 		u.Notes = append(u.Notes, fmt.Sprintf("engram upgrade to %s failed (%v); engram left at %s", target, err, u.From))
 		return u
 	}
-	u.To, u.Replaced = target.String(), &ReplacedBinary{Path: path, Hash: hashOf(bin)}
+	u.To, u.Current, u.Replaced = target.String(), true, &ReplacedBinary{Path: path, Hash: hashOf(bin)}
 	return u
 }

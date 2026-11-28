@@ -2,8 +2,10 @@ package engram
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +30,7 @@ func releaseEngram(t *testing.T, current, served string) (Deps, string) {
 
 func TestUpgradeReplacesAReleaseEngram(t *testing.T) {
 	d, path := releaseEngram(t, "3.6.0", "engram 3.7.2\n")
-	u := Upgrade(context.Background(), d)
+	u := Upgrade(context.Background(), d, "")
 	if u.From != "3.6.0" || u.To != "3.7.2" || len(u.Notes) != 0 || u.Replaced == nil {
 		t.Fatalf("Upgrade = %+v", u)
 	}
@@ -42,7 +44,7 @@ func TestUpgradeReplacesAReleaseEngram(t *testing.T) {
 
 func TestUpgradeKeepsTheOldEngramWhenTheNewOneReportsAnotherVersion(t *testing.T) {
 	d, path := releaseEngram(t, "3.6.0", "engram 3.7.1\n")
-	u := Upgrade(context.Background(), d)
+	u := Upgrade(context.Background(), d, "")
 	if u.To != "3.6.0" || u.Replaced != nil || len(u.Notes) != 1 || !strings.Contains(u.Notes[0], "left at 3.6.0") {
 		t.Fatalf("Upgrade = %+v", u)
 	}
@@ -54,7 +56,7 @@ func TestUpgradeKeepsTheOldEngramWhenTheNewOneReportsAnotherVersion(t *testing.T
 func TestUpgradeLeavesTheLatestReleaseEngramAlone(t *testing.T) {
 	d, path := releaseEngram(t, "3.7.2", "engram 3.7.2\n")
 	before, _ := os.Stat(path)
-	if u := Upgrade(context.Background(), d); u.Replaced != nil || len(u.Notes) != 0 {
+	if u := Upgrade(context.Background(), d, ""); u.Replaced != nil || len(u.Notes) != 0 || !u.Current {
 		t.Fatalf("Upgrade = %+v", u)
 	}
 	if after, _ := os.Stat(path); !os.SameFile(before, after) {
@@ -64,7 +66,52 @@ func TestUpgradeLeavesTheLatestReleaseEngramAlone(t *testing.T) {
 
 func TestUpgradeLeavesADevBuildEngramToItsOwner(t *testing.T) {
 	d, _ := releaseEngram(t, "dev", "engram 3.7.2\n")
-	if u := Upgrade(context.Background(), d); u.Replaced != nil || len(u.Notes) != 1 {
+	if u := Upgrade(context.Background(), d, ""); u.Replaced != nil || len(u.Notes) != 1 {
+		t.Fatalf("Upgrade = %+v", u)
+	}
+}
+
+type pathRecorder struct {
+	paths *[]string
+	next  http.RoundTripper
+}
+
+func (p pathRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
+	*p.paths = append(*p.paths, r.URL.Path)
+	return p.next.RoundTrip(r)
+}
+
+func TestUpgradeComparesTheTagBeforeDownloadingTheArchive(t *testing.T) {
+	d, _ := releaseEngram(t, "3.7.2", "engram 3.7.2\n")
+	var paths []string
+	client := *d.HTTP
+	client.Transport = pathRecorder{&paths, d.HTTP.Transport}
+	d.HTTP = &client
+	if u := Upgrade(context.Background(), d, ""); u.Replaced != nil || len(u.Notes) != 0 {
+		t.Fatalf("Upgrade = %+v", u)
+	}
+	if !slices.Contains(paths, "/latest") || slices.Contains(paths, "/a.tar.gz") || slices.Contains(paths, "/checksums.txt") {
+		t.Errorf("requested %v; an engram at the latest tag needs only the release info", paths)
+	}
+}
+
+func TestUpgradeReplacesTheDownloadedEngramOffPath(t *testing.T) {
+	d, path := releaseEngram(t, "3.6.0", "engram 3.7.2\n")
+	d.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	d.PathEnv = t.TempDir()
+	u := Upgrade(context.Background(), d, filepath.Dir(path))
+	if u.From != "3.6.0" || u.To != "3.7.2" || u.Replaced == nil || !u.Current {
+		t.Fatalf("Upgrade = %+v", u)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "engram 3.7.2\n" {
+		t.Errorf("engram = %q", got)
+	}
+}
+
+func TestUpgradeIsNotCurrentWhenTheDownloadFails(t *testing.T) {
+	d, _ := releaseEngram(t, "3.6.0", "engram 3.7.2\n")
+	d.ReleaseURL += "-missing"
+	if u := Upgrade(context.Background(), d, t.TempDir()); u.Current || u.To != "3.6.0" || len(u.Notes) != 1 {
 		t.Fatalf("Upgrade = %+v", u)
 	}
 }

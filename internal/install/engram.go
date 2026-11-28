@@ -3,7 +3,6 @@ package install
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,7 +36,7 @@ func planEngram(opts Options, memory bool, m *manifest.Manifest) {
 	fmt.Fprintf(opts.Out, "engram is not on PATH; install would add it with %s\n", how)
 }
 
-func binDir(opts Options) string { return filepath.Join(opts.RecordDir, "bin") }
+func binDir(opts Options) string { return engram.BinDir(opts.RecordDir) }
 
 // detectEngram looks on PATH, then in Bushi's bin directory, so an engram downloaded there earlier is reused.
 func detectEngram(ctx context.Context, opts Options) engram.Binary {

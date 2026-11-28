@@ -104,3 +104,30 @@ func TestApplyFailsWhenBrewLeavesTheSameVersion(t *testing.T) {
 		t.Fatalf("brew failure: outcome = %+v, output:\n%s", o, out.String())
 	}
 }
+
+func TestApplyDoesNotReplaceANewerRunningRelease(t *testing.T) {
+	d, target := releaseDeps(t, "1.5.0", func(string) string { return "bushi 1.4.0\n" })
+	var out bytes.Buffer
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitOK || o.Replaced || !strings.Contains(out.String(), "bushi 1.5.0 is newer than the latest release 1.4.0") {
+		t.Fatalf("outcome = %+v, output:\n%s", o, out.String())
+	}
+	if got, _ := os.ReadFile(target); string(got) != "old" {
+		t.Errorf("target = %q, want untouched", got)
+	}
+}
+
+func TestApplySkipsBrewWhenItsTargetIsNotNewer(t *testing.T) {
+	d, f := brewDeps(t, "bushi 1.3.0\n", nil)
+	f.out["info --json=v2 "+Formula] = `{"formulae":[{"versions":{"stable":"1.3.0"}}]}`
+	var out bytes.Buffer
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitOK || o.Replaced || !strings.Contains(out.String(), "brew offers 1.3.0, not newer than bushi 1.3.0; nothing to upgrade with brew yet") {
+		t.Fatalf("outcome = %+v, output:\n%s", o, out.String())
+	}
+	for _, c := range f.calls {
+		if strings.Join(c[1:], " ") == "upgrade "+Formula {
+			t.Error("ran brew upgrade although brew offers nothing newer")
+		}
+	}
+}

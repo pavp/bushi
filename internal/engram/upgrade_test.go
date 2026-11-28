@@ -52,7 +52,7 @@ func upgradeDeps(link string, w *brewWorld) Deps {
 func TestUpgradeBrewEngramToBrewsTarget(t *testing.T) {
 	link, _ := brewEngram(t)
 	w := &brewWorld{version: "1.0.0", target: "1.2.0", after: "1.2.0"}
-	u := Upgrade(context.Background(), upgradeDeps(link, w))
+	u := Upgrade(context.Background(), upgradeDeps(link, w), "")
 	if !w.upgraded || u.From != "1.0.0" || u.To != "1.2.0" || len(u.Notes) != 0 {
 		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
 	}
@@ -64,7 +64,7 @@ func TestUpgradeBrewEngramToBrewsTarget(t *testing.T) {
 func TestUpgradeSkipsBrewWhenEngramIsAtTheTarget(t *testing.T) {
 	link, _ := brewEngram(t)
 	w := &brewWorld{version: "1.2.0", target: "1.2.0"}
-	if u := Upgrade(context.Background(), upgradeDeps(link, w)); w.upgraded || u.To != "1.2.0" {
+	if u := Upgrade(context.Background(), upgradeDeps(link, w), ""); w.upgraded || u.To != "1.2.0" || !u.Current {
 		t.Errorf("Upgrade = %+v, upgraded %v", u, w.upgraded)
 	}
 }
@@ -72,7 +72,7 @@ func TestUpgradeSkipsBrewWhenEngramIsAtTheTarget(t *testing.T) {
 func TestUpgradeWarnsWhenBrewLeavesEngramBelowItsTarget(t *testing.T) {
 	link, _ := brewEngram(t)
 	w := &brewWorld{version: "1.0.0", target: "1.2.0", after: "1.0.0"}
-	u := Upgrade(context.Background(), upgradeDeps(link, w))
+	u := Upgrade(context.Background(), upgradeDeps(link, w), "")
 	if len(u.Notes) != 1 || !strings.Contains(u.Notes[0], "still 1.0.0") || !strings.Contains(u.Notes[0], "pinned") {
 		t.Errorf("Upgrade = %+v", u)
 	}
@@ -84,7 +84,7 @@ func TestUpgradePrintsTheCommandForAnEngramBushiCannotUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &brewWorld{version: "1.0.0"}
-	u := Upgrade(context.Background(), upgradeDeps(path, w))
+	u := Upgrade(context.Background(), upgradeDeps(path, w), "")
 	if w.upgraded || len(u.Notes) != 1 || !strings.Contains(u.Notes[0], "/bin/sh") {
 		t.Errorf("Upgrade = %+v", u)
 	}
@@ -97,7 +97,7 @@ func TestUpgradeWarnsAboutShadowedEngrams(t *testing.T) {
 	w := &brewWorld{version: "1.2.0", target: "1.2.0"}
 	d := upgradeDeps(link, w)
 	d.PathEnv = filepath.Dir(link) + string(os.PathListSeparator) + other
-	u := Upgrade(context.Background(), d)
+	u := Upgrade(context.Background(), d, "")
 	if len(u.Notes) != 1 || !strings.Contains(u.Notes[0], filepath.Join(other, "engram")) || !strings.Contains(u.Notes[0], "shadowed") {
 		t.Errorf("Upgrade = %+v", u)
 	}
@@ -106,7 +106,7 @@ func TestUpgradeWarnsAboutShadowedEngrams(t *testing.T) {
 func TestUpgradeDoesNothingWithoutEngram(t *testing.T) {
 	w := &brewWorld{}
 	d := Deps{Run: w.run, LookPath: func(string) (string, error) { return "", os.ErrNotExist }}
-	if u := Upgrade(context.Background(), d); u.From != "" || len(u.Notes) != 0 || len(w.calls) != 0 {
+	if u := Upgrade(context.Background(), d, ""); u.From != "" || len(u.Notes) != 0 || len(w.calls) != 0 {
 		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
 	}
 }
