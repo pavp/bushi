@@ -24,6 +24,14 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 - Each milestone is re-forecast and sliced when it starts.
 - Plans and design decisions are reviewed by an independent agent before they are adopted.
 
+## Start-up budget targets
+
+Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,900 estimated tokens (23 left).
+
+- M6 must free start-up text: at least 250 estimated tokens net (target 250-400), measured by `TestStartupContentFitsTheBudget` before and after and live per ADR 0005. Main lever: the task-document grammar in the prompt (frontmatter keys, body sections, task and log line formats, about 475 estimated tokens) shrinks to what a first valid write needs once the validator blocks with a reason; the announcer replaces the session-start lookup rule (about 75). `bushi risk` frees nothing (the risk line stays self-declared). Re-run the Haiku slicing scenario (8 runs) on the reduced text.
+- M7 is expected to free 100-150 more (context backstop and size hook rules), while its hook output adds to the reported total.
+- Expected additions to Bushi-authored text, M5-M11: about 230-480 estimated tokens, mostly the Engram rules in M8 (150-250; more if M8 falls back to the base Engram block). Each milestone plans its additions against the headroom left by the previous one.
+
 ## Open decisions
 
 - Config format (M2): decided 2026-11-27, JSON at `<config dir>/bushi/config.json` (see feature decisions, Thresholds).
