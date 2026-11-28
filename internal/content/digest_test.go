@@ -16,3 +16,17 @@ func TestDigestIsStableAndKeyedByRenderVersion(t *testing.T) {
 		t.Error("digest ignores the adapter render version")
 	}
 }
+
+func TestDigestCoversSkillFiles(t *testing.T) {
+	state, err := Desired(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := digestOf(state, 1)
+	last := &state.Skills[0].Files[len(state.Skills[0].Files)-1]
+	last.Content += "changed"
+	after, _ := digestOf(state, 1)
+	if before == after {
+		t.Error("digest ignores skill file content")
+	}
+}

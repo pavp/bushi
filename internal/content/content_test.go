@@ -10,7 +10,7 @@ import (
 	"unicode"
 )
 
-// startupBudgetEstimate is the user's 7,500 measured start-up tokens divided by 1.235, the measured/estimated ratio observed on 2026-11-27.
+// startupBudgetEstimate is the user's 7,500 measured start-up tokens (output style, agent and skill descriptions) divided by 1.235, the measured/estimated ratio observed on 2026-11-27.
 const startupBudgetEstimate = 6070
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
@@ -65,10 +65,18 @@ func TestStartupContentFitsTheBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
 	chars := len(got)
 	for _, a := range agents {
 		chars += len(a.Description)
 	}
+	for _, s := range skills {
+		chars += len(s.Name) + len(s.Description)
+	}
+	t.Logf("start-up content: about %d estimated tokens", chars/4)
 	if tokens := chars / 4; tokens > startupBudgetEstimate {
 		t.Errorf("start-up content is about %d estimated tokens, budget %d", tokens, startupBudgetEstimate)
 	}
@@ -84,11 +92,18 @@ func TestTemplatesHaveNoThresholdLiterals(t *testing.T) {
 		DefaultThresholds.SliceBudget,
 		DefaultThresholds.ContextBackstopTokensK,
 	}
-	err := fs.WalkDir(templates, ".", func(path string, d fs.DirEntry, err error) error {
+	for _, fsys := range []fs.FS{templates, skillFiles} {
+		assertNoThresholdLiterals(t, fsys, values)
+	}
+}
+
+func assertNoThresholdLiterals(t *testing.T, fsys fs.FS, values []int) {
+	t.Helper()
+	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		body, err := fs.ReadFile(templates, path)
+		body, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			return err
 		}
@@ -211,10 +226,43 @@ func TestSlicingRulesRenderTheBudgetAndTheFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	slicing := section(t, style, "### Delivery and slicing")
-	for _, want := range []string{fmt.Sprint(DefaultThresholds.SliceBudget), "budget: exception", "git diff --numstat -M", "itemized forecast", "build", "ceiling"} {
+	for _, want := range []string{fmt.Sprint(DefaultThresholds.SliceBudget), "bushi-slice-plan", "bushi-work-unit-commits", "bushi-slice-diff", "git diff --numstat -M", "itemized forecast", "build", "ceiling"} {
 		if !strings.Contains(slicing, want) {
 			t.Errorf("slicing section lacks %q", want)
 		}
+	}
+}
+
+func TestTaskDocumentKeepsThePlanWhetherOrNotTheSkillLoads(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskdoc := section(t, style, "### Task document")
+	skill, doc, exclude := strings.Index(taskdoc, "call the Skill tool with `bushi-slice-plan`"), strings.Index(taskdoc, "write `.bushi/tasks/<name>.md`"), strings.Index(taskdoc, "git check-ignore -q .bushi/")
+	if skill < 0 || doc < skill || exclude < doc || !strings.Contains(taskdoc, "never stopping for it") || strings.Contains(taskdoc, "`slices` empty when unknown") {
+		t.Error("task document section must call bushi-slice-plan, then write the document, then keep it out of git without ever stopping for that step")
+	}
+	slicing := section(t, style, "### Delivery and slicing")
+	for _, want := range []string{"Whether or not a skill loaded", "`budget`, `budget-source`, `forecast` and `slices`", "budget: exception"} {
+		if !strings.Contains(slicing, want) {
+			t.Errorf("slicing section lacks %q", want)
+		}
+	}
+}
+
+func TestOverBudgetPlanStopsEvenWhenTheWholeChangeWasAsked(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskdoc := section(t, style, "### Task document")
+	stop, exclude := strings.Index(taskdoc, "end the turn there and wait"), strings.Index(taskdoc, "git check-ignore -q .bushi/")
+	if stop < 0 || exclude < stop || !strings.Contains(taskdoc[:exclude], "\n- ") {
+		t.Error("the over-budget stop must come before, and in another bullet than, the exclude step")
+	}
+	if !strings.Contains(style, "A request for the whole change at once never authorizes building a large task over the slice budget") {
+		t.Error("routing must say a request for the whole change does not lift the over-budget stop")
 	}
 }
 

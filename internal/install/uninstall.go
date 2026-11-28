@@ -103,12 +103,8 @@ func Uninstall(opts Options) error {
 		}
 	}
 	for _, e := range files {
-		if err := os.Remove(e.File); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeOwnedFile(e); err != nil {
 			return err
-		}
-		dir := filepath.Dir(e.File)
-		for k := 0; k < e.NewDirs && os.Remove(dir) == nil; k++ {
-			dir = filepath.Dir(dir)
 		}
 	}
 	if err := os.RemoveAll(filepath.Dir(manifest.Path(opts.Adapter.ConfigDir()))); err != nil {

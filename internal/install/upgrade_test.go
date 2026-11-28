@@ -75,7 +75,7 @@ func TestUpgradeFromSkeletonReplacesStyleAndAddsAgents(t *testing.T) {
 	if err := Uninstall(opts); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md", "bushi"} {
+	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md", "skills", "bushi"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
 			t.Errorf("%s left after uninstall", f)
 		}

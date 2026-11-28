@@ -42,6 +42,10 @@ Found while verifying M2 (2026-11-27); none blocks M2.
 - The newer-schema config error does not name the file or the schema numbers.
 - A write by another program landing between Bushi's re-read of a shared JSON file and its rename is lost; the re-read, compare and retry only covers changes before the compare.
 
-## Proposed: milestone support in Bushi
+## Follow-ups found in M3
 
-Status: proposal, not designed. Bushi plans and slices one task at a time; nothing tracks a roadmap of milestones above task documents, and the slicing skill has no milestone concept. Bushi should support milestones officially: a versioned roadmap, each milestone linked to its task document and chain, re-forecast and sliced when it starts. Candidate homes: M3 (Bushi's own skills) or M6 (task-document grammar).
+- Milestone support (user decision 2026-11-28): build it first in skillkit's slicing skills (a versioned roadmap of milestones above task documents, each milestone re-forecast and sliced when it starts), then bring it to Bushi once Bushi is more mature. Not in M3 or M6.
+- Add `work-unit-commits` to skillkit, then record its upstream commit in `internal/content/skills/PROVENANCE.md`.
+- `.git` is a protected path: Claude Code prompts for (or, under `claude -p`, denies) the `.bushi/` exclude edit, and `permissions.allow` cannot pre-approve it. M3 made the step last and non-blocking; the fix belongs to `bushi task new` (M6), which must be checked live against the protected-path check.
+- Models write placeholders (`pending`, `(pending confirmation)`, `<start sha pending>`) in `slices` rows for slices not yet started; the task-document grammar (M6) should say what an unstarted slice records.
+- Rendered prompt joins some bullets on one line ("...unless the user asks.- The slice budget is..."); present on main too.

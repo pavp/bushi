@@ -182,7 +182,7 @@ func recordedEntries(decisions []plan.Decision) ([]manifest.Entry, error) {
 
 func apply(decisions []plan.Decision) error {
 	var changes []jsonChange
-	var retiredFiles []string
+	var retiredFiles []manifest.Entry
 	for _, d := range decisions {
 		switch d.State {
 		case plan.Create, plan.Missing, plan.Update, plan.Overwrite:
@@ -201,7 +201,7 @@ func apply(decisions []plan.Decision) error {
 			e := *d.Recorded
 			switch e.Kind {
 			case manifest.KindFile:
-				retiredFiles = append(retiredFiles, e.File)
+				retiredFiles = append(retiredFiles, e)
 			case manifest.KindJSON:
 				changes = append(changes, deleteChange(e))
 			default:
@@ -212,10 +212,22 @@ func apply(decisions []plan.Decision) error {
 	if err := applyJSON(changes); err != nil {
 		return err
 	}
-	for _, f := range retiredFiles {
-		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+	for _, e := range retiredFiles {
+		if err := removeOwnedFile(e); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// removeOwnedFile also removes the directories Bushi created for the file, stopping at the first one that is not empty.
+func removeOwnedFile(e manifest.Entry) error {
+	if err := os.Remove(e.File); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	dir := filepath.Dir(e.File)
+	for k := 0; k < e.NewDirs && os.Remove(dir) == nil; k++ {
+		dir = filepath.Dir(dir)
 	}
 	return nil
 }
