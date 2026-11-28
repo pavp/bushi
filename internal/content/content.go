@@ -52,7 +52,7 @@ type TaskField struct {
 	Key, Value string
 }
 
-// TaskFrontmatter is the one grammar of a task document's frontmatter; the instructions render it and later validators must parse it.
+// TaskFrontmatter is the one grammar of a task document's frontmatter; the scaffold, the validator and the skills share it.
 var TaskFrontmatter = []TaskField{
 	{"task", "<name, as in the file name>"},
 	{"branch", "<feature branch>"},
@@ -64,7 +64,7 @@ var TaskFrontmatter = []TaskField{
 	{"budget-source", "<default or user>"},
 	{"forecast", "<low-high changed lines>"},
 	{"delivery", "<stacked or chain; empty until the user wants to deliver>"},
-	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\">"},
+	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\", without the start sha until the slice starts>"},
 }
 
 const StyleDescription = "Bushi working instructions"
@@ -75,10 +75,9 @@ func OutputStyle(th Thresholds, f Features) (string, error) {
 }
 
 type templateData struct {
-	Thresholds      Thresholds
-	Sections        sectionNames
-	TaskFrontmatter []TaskField
-	DocsLookup      bool
+	Thresholds Thresholds
+	Sections   sectionNames
+	DocsLookup bool
 }
 
 func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error) {
@@ -87,7 +86,7 @@ func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, templateData{th, Sections, TaskFrontmatter, !f.NoDocsLookup}); err != nil {
+	if err := t.ExecuteTemplate(&b, name, templateData{th, Sections, !f.NoDocsLookup}); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil

@@ -3,6 +3,8 @@ package taskdoc
 import (
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/content"
 )
 
 func TestScaffoldPassesUnfilled(t *testing.T) {
@@ -17,6 +19,20 @@ func TestScaffoldPassesUnfilled(t *testing.T) {
 	for _, want := range []string{"- S1: ", "- [ ] T1 S1 <name>: <what>. Route: inline.", "Commit <sha>.", "- L1 <YYYY-MM-DD> user: "} {
 		if !strings.Contains(src, want) {
 			t.Errorf("scaffold lacks %q", want)
+		}
+	}
+}
+
+func TestScaffoldCarriesTheWholeGrammar(t *testing.T) {
+	src := Scaffold{Name: "demo"}.Render()
+	for _, f := range content.TaskFrontmatter {
+		if !strings.Contains(src, "\n"+f.Key+":") {
+			t.Errorf("scaffold lacks frontmatter key %q", f.Key)
+		}
+	}
+	for _, s := range Sections {
+		if !strings.Contains(src, "\n## "+s+"\n") {
+			t.Errorf("scaffold lacks ## %s", s)
 		}
 	}
 }
