@@ -14,7 +14,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 1
+	RenderVersion = 2
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -66,7 +66,20 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	return append(out, style, attribution, hook), nil
+	out = append(out, style, attribution, hook)
+	for _, g := range state.Guards {
+		rule := "Bash(" + g.Command + " *)"
+		value, err := json.Marshal(rule)
+		if err != nil {
+			return nil, err
+		}
+		ask, err := jsonEntry("settings.permissions.ask."+rule, manifest.KindJSONElement, settings, []string{"permissions", "ask"}, rule, value)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ask)
+	}
+	return out, nil
 }
 
 func agentFile(a content.Agent) string {
