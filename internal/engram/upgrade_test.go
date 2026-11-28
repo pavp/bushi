@@ -85,7 +85,8 @@ func TestUpgradePrintsTheCommandForAnEngramBushiCannotUpgrade(t *testing.T) {
 	}
 	w := &brewWorld{version: "1.0.0"}
 	u := Upgrade(context.Background(), upgradeDeps(path, w), "")
-	if w.upgraded || len(u.Notes) != 1 || !strings.Contains(u.Notes[0], "/bin/sh") {
+	shim, _ := filepath.EvalSymlinks("/bin/sh")
+	if w.upgraded || len(u.Notes) != 1 || !strings.Contains(u.Notes[0], shim) {
 		t.Errorf("Upgrade = %+v", u)
 	}
 }
