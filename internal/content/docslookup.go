@@ -14,4 +14,5 @@ func DocsServer() DocsLookup { return context7 }
 // Features turns optional parts of the desired state off; the zero value installs everything.
 type Features struct {
 	NoDocsLookup bool
+	NoMemory     bool
 }

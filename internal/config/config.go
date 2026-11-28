@@ -26,7 +26,10 @@ var (
 // OptOutContext7 is persisted by --no-context7 so the next convergent run does not undo it.
 const OptOutContext7 = "context7"
 
-var knownOptOuts = []string{OptOutContext7}
+// OptOutEngram is persisted by --no-engram the same way.
+const OptOutEngram = "engram"
+
+var knownOptOuts = []string{OptOutContext7, OptOutEngram}
 
 // Thresholds overrides built-in thresholds; a nil field keeps the value of the layer below.
 type Thresholds struct {

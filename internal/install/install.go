@@ -30,6 +30,8 @@ type Options struct {
 	DryRun    bool
 	// NoContext7 opts out of the Context7 server and persists the opt-out in the Bushi config.
 	NoContext7 bool
+	// NoEngram opts out of Engram and its memory rules, persisted the same way.
+	NoEngram bool
 	// RecordDir holds the global record and lock; empty leaves the record untouched.
 	RecordDir string
 	Out       io.Writer
@@ -61,9 +63,13 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	persistOptOut := opts.NoContext7 && !cfg.OptedOut(config.OptOutContext7)
-	if opts.NoContext7 {
-		if err := cfg.SetOptOut(config.OptOutContext7, true); err != nil {
+	persistOptOut := false
+	for name, set := range map[string]bool{config.OptOutContext7: opts.NoContext7, config.OptOutEngram: opts.NoEngram} {
+		if !set || cfg.OptedOut(name) {
+			continue
+		}
+		persistOptOut = true
+		if err := cfg.SetOptOut(name, true); err != nil {
 			return err
 		}
 	}
@@ -116,7 +122,7 @@ func Install(opts Options) (err error) {
 }
 
 func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired, error) {
-	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7)})
+	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7), NoMemory: cfg.OptedOut(config.OptOutEngram)})
 	if err != nil {
 		return nil, err
 	}

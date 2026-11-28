@@ -39,9 +39,10 @@ var (
 const usage = `Usage: bushi <command>
 
 Commands:
-  install [--dry-run] [--no-context7]
+  install [--dry-run] [--no-context7] [--no-engram]
                                 Install or converge Bushi in the Claude Code config directory;
-                                --no-context7 skips the Context7 docs server, and the choice is kept
+                                --no-context7 skips the Context7 docs server and --no-engram
+                                skips Engram memory, and each choice is kept
   uninstall [--dry-run] [--yes] Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given
   doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
@@ -137,11 +138,11 @@ func logHookError(event, msg string) {
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("install", args, stderr, "--dry-run", "--no-context7")
+	flags, ok := parseFlags("install", args, stderr, "--dry-run", "--no-context7", "--no-engram")
 	if !ok {
 		return 2
 	}
-	return runOperation("install", install.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"]}, stdout, stderr)
+	return runOperation("install", install.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"]}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
