@@ -39,6 +39,7 @@ func TestWrite(t *testing.T) {
 	want := "x.md (branch feat/x-2-b)\n" +
 		"tasks: 1 of 3 done; next: T2 b\n" +
 		"slice: 2 b since " + base + ": 3 of 400 committed changed lines\n" +
+		"backup: missing\n" +
 		"check: ok, 1 warning (run bushi task check)\n"
 	if out.String() != want {
 		t.Errorf("status =\n%s\nwant\n%s", out.String(), want)
