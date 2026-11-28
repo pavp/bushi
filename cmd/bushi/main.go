@@ -99,6 +99,7 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 	"post-tool-use":      claude.PostToolUse,
 	"post-tool-use-bash": claude.PostToolUseBash,
 	"post-tool-batch":    claude.PostToolBatch,
+	"stop":               claude.Stop,
 	"session-start":      claude.SessionStart,
 }
 
@@ -353,7 +354,7 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 	}
 	root := repoRoot()
 	if base == "" {
-		base = riskBase(root)
+		base = risk.Base(root)
 	}
 	paths, err := risk.ChangedPaths(root, base)
 	if err != nil {
@@ -373,25 +374,6 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Risk: item %d (%s)\n", item, strings.Join(byItem[item], ", "))
 	}
 	return 0
-}
-
-// riskBase is the base-commit of the current branch's task document, else the merge-base with the default branch.
-func riskBase(root string) string {
-	branch, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if results, err := taskdoc.CheckDir(filepath.Join(root, taskdoc.Dir)); err == nil {
-		for _, p := range slices.Sorted(maps.Keys(results)) {
-			src, err := os.ReadFile(p)
-			if err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), strings.TrimSpace(string(branch))) {
-				if c := taskdoc.FrontmatterValue(src, "base-commit"); c != "" {
-					return c
-				}
-			}
-		}
-	}
-	if out, err := exec.Command("git", "-C", root, "merge-base", "HEAD", taskdoc.DefaultBranch(root)).Output(); err == nil {
-		return strings.TrimSpace(string(out))
-	}
-	return "HEAD"
 }
 
 func repoRoot() string {
