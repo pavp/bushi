@@ -2,5 +2,5 @@
 
 - Before the first Engram read, call `mem_current_project` and pass its exact `project`; on several candidates or `ambiguous_project`, ask the user to pick one, never guess.
 - Memory never overrides the task document: on resume read the document first, and search memory only for a named gap.
-- When a tracked task closes, save one memory (what was built, decisions, document path, commits) under a stable topic key; skip it silently when Engram is unavailable.
+- Persistent memory is Engram, not Claude Code's file memory: save each durable fact (user preference, decision, root cause) with `mem_save` when it appears, and one summary when a tracked task closes (what was built, decisions, document path, commits) under a stable topic key; skip silently when Engram is unavailable.
 {{end}}

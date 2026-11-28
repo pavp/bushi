@@ -10,7 +10,7 @@ func TestOutputStyleCarriesTheMemoryRulesUnlessOptedOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"### Memory", "`mem_current_project`", "`ambiguous_project`", "Memory never overrides the task document", "skip it silently when Engram is unavailable"} {
+	for _, want := range []string{"### Memory", "`mem_current_project`", "`ambiguous_project`", "Memory never overrides the task document", "not Claude Code's file memory", "with `mem_save` when it appears", "one summary when a tracked task closes", "skip silently when Engram is unavailable"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("style lacks %q", want)
 		}
