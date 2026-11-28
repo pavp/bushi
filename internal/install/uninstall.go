@@ -86,6 +86,7 @@ func Uninstall(opts Options) error {
 		}
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", action, e.ID, e.File)
 	}
+	planEngramUninstall(opts, m)
 	if opts.DryRun {
 		return nil
 	}
@@ -111,6 +112,7 @@ func Uninstall(opts Options) error {
 			return err
 		}
 	}
+	uninstallEngram(opts, m)
 	if err := os.RemoveAll(filepath.Dir(manifest.Path(opts.Adapter.ConfigDir()))); err != nil {
 		return err
 	}
