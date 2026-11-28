@@ -169,28 +169,6 @@ func TestOutputStyleListsEveryHighRiskItem(t *testing.T) {
 	}
 }
 
-func TestUnfamiliarBugfixStartsWithAnExplorer(t *testing.T) {
-	style, err := OutputStyle(DefaultThresholds, Features{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(style, "Bugfix in an unfamiliar flow: an explorer maps it, you fix inline") {
-		t.Error("output style lost the unfamiliar-bugfix explorer rule")
-	}
-}
-
-func TestRiskLineRunsBushiRiskFirst(t *testing.T) {
-	style, err := OutputStyle(DefaultThresholds, Features{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"run `bushi risk`", "never lowers it", "when it cannot run"} {
-		if !strings.Contains(style, want) {
-			t.Errorf("output style lacks %q", want)
-		}
-	}
-}
-
 func TestTaskFrontmatterGrammarIsPinned(t *testing.T) {
 	var got []string
 	for _, f := range TaskFrontmatter {

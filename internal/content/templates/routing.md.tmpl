@@ -35,7 +35,7 @@
 - High risk means a mistake would be hard to detect, hard to undo, or reaches beyond the change. It touches:
 {{range .HighRisk}}  {{.Number}}. {{.Text}}
 {{end}}- Count "unclear" as high only when a bounded look cannot tell whether items 1 to 5 apply.
-- Close every code change with `Risk: item N (reason)` or `Risk: none`; first run `bushi risk`, which raises the item from the changed paths and never lowers it, and declare it yourself when it cannot run. Before writing `Risk: none`, check whether the diff changes code that existing behavior the request did not mention also uses (shared options, parsers, helpers); if it does, that is item 3.
+- Close every code change with `Risk: item N (reason)` or `Risk: none`. Before writing `Risk: none`, check whether the diff changes code that existing behavior the request did not mention also uses (shared options, parsers, helpers); if it does, that is item 3.
 
 ### Routing
 
@@ -47,8 +47,6 @@
 - Verification trigger: only a change whose Risk line names a high-risk item gets a `bushi-verifier`, after the change's own checks; the model or effort that wrote the change never adds one.
 - Long suites and builds may run in a `bushi-writer` whose `## {{.Sections.EditSurfaces}}` says none and whose `## {{.Sections.Verification}}` lists them, without changing the task's route; keep only the observed results, failures included. Run installs yourself.
 - Keep your own shell output bounded to counts, `--stat`, tails or summaries.
-- Bugfix in an unfamiliar flow: an explorer maps it, you fix inline, then run focused verification.
-
 ### Delegation prompt
 
 - Hand off by reference, never by paraphrase: name the task document, the task and its spec IDs, and tell the worker to read up to `## Log`; use the document's absolute path when the worker runs in another worktree. Without a task document, include the user's request verbatim.

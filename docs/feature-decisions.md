@@ -33,7 +33,7 @@ Status: decided. Analyses (local): `docs/analysis/working-instructions-rules.md`
 
 - The agent creates the task document and commits work units on a feature branch without asking; never pushes or opens PRs.
 - Commit and pull request attribution is off by default: install sets `settings.json` `attribution` to `false` (hides the commit trailer, the PR text and the session link; requires Claude Code 2.1.281, below the supported minimum). A user's own `attribution` value is foreign: kept and reported. Decided by the user 2026-11-27.
-- Risk gate: the agent's self-declared risk line is kept. A `bushi risk` command, run before the risk line is written, checks the diff paths against a narrow list (migrations, auth, CI, dependency manifests) and can raise the risk, never lower it.
+- Risk gate: the agent's self-declared risk line is kept. A `bushi risk` command, run before the risk line is written, checks the diff paths against a narrow list (migrations, auth, CI, dependency manifests) and can raise the risk, never lower it. M6 ships it as a manual and CI command; the prompt does not ask the agent to run it (Haiku never did in 20 runs, and in default mode each call would ask for approval, since Bushi installs no allow rules and a name rule misses an absolute-path call). M7 runs the same check from a Stop hook (user decision 2026-11-28, after Fable).
 - Added rules: state where a failure originated (the change, the base, or the environment); only change-caused findings block; record the reason for delegating a task in a Log entry that references the task.
 
 ### Task document
