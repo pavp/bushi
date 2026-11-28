@@ -61,6 +61,9 @@ func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 	if a.Version != nil {
 		out = append(out, versionFinding(a.Version))
 	}
+	if a.Getenv != nil && a.GOOS == "darwin" {
+		out = append(out, spellingFinding(a.Getenv("CLAUDE_CONFIG_DIR"), a.Home))
+	}
 	out = append(out, existingConfigFindings(a.Root.Dir, bushiPath)...)
 	return append(out, samePurposeSkillFindings(a.Root.Dir)...)
 }

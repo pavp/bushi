@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -31,8 +32,8 @@ Commands:
                                 --no-context7 skips the Context7 docs server, and the choice is kept
   uninstall [--dry-run] [--yes] Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given
-  doctor                        Report, without changing anything, whether Bushi works as installed;
-                                exits 1 when a check fails
+  doctor [--json]               Report, without changing anything, whether Bushi works as installed;
+                                exits 1 when a check fails; --json prints a versioned report
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -115,19 +116,24 @@ func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) 
 }
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	if _, ok := parseFlags("doctor", args, stderr); !ok {
+	flags, ok := parseFlags("doctor", args, stderr, "--json")
+	if !ok {
 		return 2
 	}
 	adapter, self, err := resolve()
 	var report doctor.Report
 	if err == nil {
-		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self})
+		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH")})
+	}
+	if err == nil && flags["--json"] {
+		err = report.WriteJSON(stdout)
+	} else if err == nil {
+		report.WriteText(stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
 		return 2
 	}
-	report.WriteText(stdout)
 	if report.Failed() {
 		return 1
 	}
@@ -141,7 +147,7 @@ func resolve() (claude.Adapter, string, error) {
 		return claude.Adapter{}, "", err
 	}
 	self, err := os.Executable()
-	return claude.Adapter{Root: root, Version: claude.CommandVersion}, self, err
+	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS}, self, err
 }
 
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {

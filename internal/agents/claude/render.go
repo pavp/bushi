@@ -23,6 +23,10 @@ type Adapter struct {
 	Root Root
 	// Version reads the installed Claude Code version; nil skips the minimum-version check.
 	Version func(context.Context) (string, error)
+	// Getenv reads the raw environment for doctor's checks; nil skips them.
+	Getenv func(string) string
+	Home   string
+	GOOS   string
 }
 
 func (a Adapter) RuntimeID() string  { return RuntimeID }
