@@ -1,0 +1,60 @@
+package content
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// EffortLevels lists every effort level a runtime accepts, lowest first.
+var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// Model is one entry of an adapter's model catalog; no Efforts means the model has no effort setting.
+type Model struct {
+	ID      string
+	Efforts []string
+}
+
+// AgentNames returns Bushi's agent names in install order.
+func AgentNames() []string {
+	out := make([]string, 0, len(agentSpecs))
+	for _, s := range agentSpecs {
+		out = append(out, s.name)
+	}
+	return out
+}
+
+// CheckOverride validates a model and effort pair against a catalog. Only a pinned catalog model
+// that supports effort without one is an error: the session effort does not carry over to it.
+func CheckOverride(catalog []Model, model, effort string) (warnings []string, err error) {
+	if model == "" {
+		return nil, nil
+	}
+	base, _, _ := strings.Cut(model, "[")
+	i := slices.IndexFunc(catalog, func(m Model) bool { return m.ID == base })
+	if i < 0 {
+		return []string{fmt.Sprintf("model %q is not in the catalog; it is written as given and its effort is not checked", model)}, nil
+	}
+	efforts := catalog[i].Efforts
+	switch {
+	case len(efforts) == 0 && effort != "":
+		return []string{fmt.Sprintf("model %q does not support effort; %q is ignored", model, effort)}, nil
+	case len(efforts) == 0:
+		return nil, nil
+	case effort == "":
+		return nil, fmt.Errorf("model %q needs an effort (one of %s)", model, strings.Join(efforts, ", "))
+	case !slices.Contains(efforts, effort):
+		return []string{fmt.Sprintf("model %q has no %q effort; it runs as %s", model, effort, fallback(efforts, effort))}, nil
+	}
+	return nil, nil
+}
+
+func fallback(supported []string, effort string) string {
+	out := supported[0]
+	for _, l := range EffortLevels[:slices.Index(EffortLevels, effort)] {
+		if slices.Contains(supported, l) {
+			out = l
+		}
+	}
+	return out
+}
