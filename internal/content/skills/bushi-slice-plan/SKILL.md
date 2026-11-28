@@ -105,7 +105,7 @@ Each row is a capability the plan hands to the implementer; the command column i
 
 This section is Bushi's own; where it conflicts with the rules above, it wins.
 
-- In a Bushi task, the plan lives in its task document at `.bushi/tasks/<name>.md`: record the active budget in `budget` with `budget-source` (`user` or `default`), the forecast's total range in `forecast`, and the planned slices in `slices`, one line each: `- <number> <name> <tasks, comma-separated> <start sha>`. For a unit over budget that cannot be cut, write `budget: exception` with the reason in the task's Log.
+- In a Bushi task, the plan lives in its task document at `.bushi/tasks/<name>.md`: record the active budget in `budget` with `budget-source` (`user` or `default`), the forecast's total range in `forecast`, and the planned slices in `slices`, one line each: `- <number> <name> <tasks, comma-separated> <start sha>`, leaving out the start sha until that slice starts (never a placeholder). For a unit over budget that cannot be cut, write `budget: exception` with the reason in the task's Log.
 - Delivery is decided later. On a slice plan, show the plan without the delivery-strategy block and stop for confirmation; once confirmed, implementation follows it. Ask for the strategy, as above, only when the user wants to deliver, and record the answer in `delivery` as `stacked` or `chain`.
 - The checkpoint's `<base>` is the current slice's start sha in `slices`, or `base-commit` while there is one slice.
 - Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits. The budget is a ceiling, never an exact-count gate. The last slice closes the task.
