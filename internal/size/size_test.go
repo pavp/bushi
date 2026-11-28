@@ -1,0 +1,165 @@
+package size
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func repo(t *testing.T) (string, func(args ...string) string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	return dir, git
+}
+
+func writeFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func lines(n int) string { return strings.Repeat("x\n", n) }
+
+func TestMeasureSkipsWhatTheSkillsSkip(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "HEAD")
+	writeFile(t, dir, "main.go", lines(10))
+	writeFile(t, dir, "old.go", lines(20))
+	writeFile(t, dir, "go.sum", lines(50))
+	writeFile(t, dir, "web/package-lock.json", lines(50))
+	writeFile(t, dir, "ui/__snapshots__/a.snap", lines(50))
+	writeFile(t, dir, "gen/api.pb.go", lines(50))
+	writeFile(t, dir, ".gitattributes", "gen/** linguist-generated\n")
+	writeFile(t, dir, ".bushi/tasks/x.md", lines(50))
+	writeFile(t, dir, "logo.png", "\x00\x01\x02binary")
+	git("add", "-A", "-f")
+	git("commit", "-q", "-m", "one")
+	got, err := Measure(dir, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 31 {
+		t.Errorf("Measure = %d, want 31 (main.go 10, old.go 20, .gitattributes 1)", got)
+	}
+	start := git("rev-parse", "HEAD")
+	git("mv", "old.go", "renamed.go")
+	writeFile(t, dir, "renamed.go", lines(21))
+	git("commit", "-q", "-am", "rename")
+	if got, err := Measure(dir, start); err != nil || got != 1 {
+		t.Errorf("rename with one added line measured %d, %v; want 1", got, err)
+	}
+}
+
+func TestLockfilesMatchTheSlicingSkill(t *testing.T) {
+	src, err := os.ReadFile("../content/skills/bushi-slice-diff/references/slicing-details.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile("lockfiles \\(([^)]*)\\)").FindSubmatch(src)
+	if m == nil {
+		t.Fatal("slicing-details.md no longer lists its lockfiles")
+	}
+	for _, name := range regexp.MustCompile("`([^`]+)`").FindAllSubmatch(m[1], -1) {
+		if !slices.Contains(lockfiles, string(name[1])) {
+			t.Errorf("the skill skips %s but Measure counts it", name[1])
+		}
+	}
+}
+
+func doc(budget string, rows ...string) []byte {
+	s := "---\ntask: x\nbranch: feat/x\nbase: main\nbase-commit: BASE\ntest: go test ./...\ncreated: 2026-11-28\nbudget: " + budget + "\nbudget-source: default\nforecast:\ndelivery:\nslices:\n"
+	for _, r := range rows {
+		s += "  - " + r + "\n"
+	}
+	return []byte(s + "---\n")
+}
+
+func TestStart(t *testing.T) {
+	tests := []struct {
+		name, branch string
+		rows         []string
+		want         string
+	}{
+		{"no rows uses base-commit", "feat/x", nil, "BASE"},
+		{"unstarted rows use base-commit", "feat/x", []string{"1 a T1", "2 b T2"}, "BASE"},
+		{"the last started row", "feat/x", []string{"1 a T1 aaaaaaa", "2 b T2 bbbbbbb", "3 c T3"}, "bbbbbbb"},
+		{"the slice branch's own row", "feat/x-1-a", []string{"1 a T1 aaaaaaa", "2 b T2 bbbbbbb"}, "aaaaaaa"},
+		{"a slice branch whose row is unstarted", "feat/x-3-c", []string{"1 a T1 aaaaaaa", "3 c T3"}, "aaaaaaa"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Start(doc("400", tt.rows...), tt.branch); got != tt.want {
+				t.Errorf("Start = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestObserveReportsOncePerSliceStartAndBudget(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "HEAD")
+	d := func(budget string) []byte { return []byte(strings.Replace(string(doc(budget)), "BASE", base, 1)) }
+	commit := func(name string, n int) {
+		writeFile(t, dir, name, lines(n))
+		git("add", "-A")
+		git("commit", "-q", "-m", name)
+	}
+	observe := func(src []byte) (Report, bool) {
+		t.Helper()
+		r, ok, err := Observe(dir, src, "feat/x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, ok
+	}
+	commit("a.go", 30)
+	if _, ok := observe(d("50")); ok {
+		t.Error("reported a slice under budget")
+	}
+	commit("b.go", 30)
+	r, ok := observe(d("50"))
+	if !ok || r.Lines != 60 || r.Budget != 50 || r.Start != base {
+		t.Errorf("over budget: %+v, %v", r, ok)
+	}
+	if _, ok := observe(d("50")); ok {
+		t.Error("reported again without a HEAD change")
+	}
+	commit("c.go", 5)
+	if _, ok := observe(d("50")); ok {
+		t.Error("reported the same slice and budget twice")
+	}
+	commit("d.go", 5)
+	if r, ok := observe(d("60")); !ok || r.Budget != 60 {
+		t.Errorf("a new budget was not reported: %+v, %v", r, ok)
+	}
+	commit("e.go", 5)
+	if _, ok := observe(d("exception")); ok {
+		t.Error("reported under budget: exception")
+	}
+	gitDir := git("rev-parse", "--absolute-git-dir")
+	if _, err := os.Stat(filepath.Join(gitDir, "bushi", "size.json")); err != nil {
+		t.Errorf("no state under the git dir: %v", err)
+	}
+}
