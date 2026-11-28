@@ -108,13 +108,26 @@
     "Kind": "json-element",
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook session-start",
-    "Hash": "016122535588e4fb7821193b7d37edb1fc59133d3bc189f8530ad110cdb9aca0",
+    "Hash": "408dd1d71bf5f1d7fecf2c1a3073b23531aa056dcc8da7704986e05a866a66bb",
     "OnForeign": "",
     "JSONPath": [
       "hooks",
       "SessionStart"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook session-start\",\"type\":\"command\"}]}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook session-start\",\"timeout\":10,\"type\":\"command\"}]}"
+  },
+  {
+    "ID": "settings.hooks.PostToolUse",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook post-tool-use",
+    "Hash": "c33ee6247362a230b3f71cad5069f1c2c733d6b3d17012d9a1fda41812b8f4ab",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "PostToolUse"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Write|Edit\"}"
   },
   {
     "ID": "settings.permissions.deny.Bash(rm -rf /)",
