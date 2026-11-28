@@ -46,6 +46,13 @@ func TestRun(t *testing.T) {
 		{"task new without a name fails", []string{"task", "new"}, 2, "", "task new <name>"},
 		{"task without a subcommand fails with usage", []string{"task"}, 2, "", "bushi task: unknown subcommand"},
 		{"task check of a missing file fails", []string{"task", "check", "missing.md"}, 2, "", "missing.md"},
+		{"usage documents config set", []string{"help"}, 0, "config set <agent> [--model <model>] [--effort <level>] [--dry-run]", ""},
+		{"usage documents config reset", []string{"help"}, 0, "config reset <agent> [--dry-run]", ""},
+		{"config without a subcommand fails", []string{"config"}, 2, "", "bushi config: unknown subcommand"},
+		{"config set without a model or effort fails", []string{"config", "set", "verifier"}, 2, "", "config set <agent>"},
+		{"config set without an agent fails", []string{"config", "set", "--model", "opus"}, 2, "", "config set <agent>"},
+		{"config set rejects unknown flags", []string{"config", "set", "verifier", "--fast"}, 2, "", "config set <agent>"},
+		{"config reset without an agent fails", []string{"config", "reset"}, 2, "", "config reset <agent>"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
