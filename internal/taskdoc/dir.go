@@ -77,6 +77,7 @@ func FrontmatterValue(src []byte, key string) string {
 
 type SliceRow struct {
 	Number int
+	Name   string
 	// Start is the commit the slice starts at, empty until the slice starts.
 	Start string
 }
@@ -99,7 +100,7 @@ func SliceRows(src []byte) []SliceRow {
 			if err != nil || len(f) < 3 || len(f) > 4 {
 				continue
 			}
-			row := SliceRow{Number: n}
+			row := SliceRow{Number: n, Name: f[1]}
 			if len(f) == 4 && sha.MatchString(f[3]) {
 				row.Start = f[3]
 			}

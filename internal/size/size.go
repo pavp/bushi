@@ -31,20 +31,28 @@ type Report struct {
 // Start returns the commit the current slice starts at: the slice branch's own row, else the last
 // started row, else base-commit.
 func Start(doc []byte, branch string) string {
+	if r, ok := Current(doc, branch); ok {
+		return r.Start
+	}
+	return taskdoc.FrontmatterValue(doc, "base-commit")
+}
+
+// Current returns the slice branch's own started row, else the last started row.
+func Current(doc []byte, branch string) (taskdoc.SliceRow, bool) {
 	rows := taskdoc.SliceRows(doc)
 	if n, ok := taskdoc.SliceNumber(taskdoc.FrontmatterValue(doc, "branch"), branch); ok {
 		for _, r := range rows {
 			if r.Number == n && r.Start != "" {
-				return r.Start
+				return r, true
 			}
 		}
 	}
 	for i := len(rows) - 1; i >= 0; i-- {
 		if rows[i].Start != "" {
-			return rows[i].Start
+			return rows[i], true
 		}
 	}
-	return taskdoc.FrontmatterValue(doc, "base-commit")
+	return taskdoc.SliceRow{}, false
 }
 
 // Measure sums additions and deletions from start to HEAD, skipping binaries, lockfiles, snapshots,
