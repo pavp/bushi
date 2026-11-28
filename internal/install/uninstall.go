@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
@@ -166,14 +165,9 @@ func looksLikeBushi(d plan.Desired) (bool, error) {
 		obs, err := observe(d.Entry)
 		return obs.Present && obs.Hash == d.Hash, err
 	default:
-		_, _, ok, err := findElementWhere(data, d.JSONPath, isBushiHookCommand)
+		_, _, ok, err := findElementWhere(data, d.JSONPath, content.IsBushiHookCommand)
 		return ok, wrap(d.File, err)
 	}
-}
-
-func isBushiHookCommand(s string) bool {
-	fields := strings.Fields(s)
-	return len(fields) >= 2 && strings.HasPrefix(filepath.Base(fields[0]), "bushi") && fields[1] == "hook"
 }
 
 func removeIfEmpty(path string) error {

@@ -134,6 +134,33 @@ func TestCheckReportsMalformedFilesAsFails(t *testing.T) {
 	wantOne(t, got, "artifacts", check.Warn, "not checked")
 }
 
+func TestCheckReportsTheHookPath(t *testing.T) {
+	bin := t.TempDir()
+	oldPath, newPath := filepath.Join(bin, "old", "bushi"), filepath.Join(bin, "new", "bushi")
+	for _, p := range []string{oldPath, newPath} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755)
+	}
+	opts := setup(t)
+	opts.BushiPath = oldPath
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	wantOne(t, Check(opts.Adapter, oldPath), "hook-path", check.OK, oldPath)
+
+	got := Check(opts.Adapter, newPath)
+	wantOne(t, got, "hook-path", check.Warn, oldPath)
+	wantOne(t, got, "hook-path", check.Warn, "bushi install")
+	for _, f := range findingsByID(got, "artifacts") {
+		if strings.Contains(f.Message, "settings.hooks.SessionStart") {
+			t.Errorf("a moved hook was also reported as an artifact: %+v", f)
+		}
+	}
+
+	os.Remove(oldPath)
+	wantOne(t, Check(opts.Adapter, newPath), "hook-path", check.Fail, "does not exist")
+}
+
 func TestCheckReportsAnInterruptedInstallAndSkew(t *testing.T) {
 	opts := installed(t)
 	m, err := manifest.Load(opts.Adapter.ConfigDir())

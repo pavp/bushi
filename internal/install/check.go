@@ -72,9 +72,15 @@ func artifactFindings(a Adapter, bushiPath string, cfg *config.Config, m *manife
 	if err != nil {
 		return []check.Finding{finding("artifacts", check.Fail, err.Error(), "fix the JSON in that file, then run bushi install")}
 	}
-	var out []check.Finding
+	var out, hooks []check.Finding
 	ok := 0
 	for _, d := range decisions {
+		if f, isHook := hookFinding(d, bushiPath); isHook {
+			hooks = append(hooks, f)
+			if f.Level != check.OK {
+				continue
+			}
+		}
 		level, text, remedy := artifactState(d.State)
 		if level == check.OK {
 			ok++
@@ -89,7 +95,26 @@ func artifactFindings(a Adapter, bushiPath string, cfg *config.Config, m *manife
 	if len(out) == 0 {
 		out = append(out, finding("artifacts", check.OK, fmt.Sprintf("%d artifacts as Bushi wrote them", ok), ""))
 	}
-	return out
+	return append(out, hooks...)
+}
+
+// hookFinding looks up a Bushi hook by the command the manifest recorded, since a moved binary
+// renders a different command and would otherwise read as a missing hook.
+func hookFinding(d plan.Decision, bushiPath string) (check.Finding, bool) {
+	if d.Desired == nil || d.Desired.Kind != manifest.KindJSONElement || !content.IsBushiHookCommand(d.Desired.Match) {
+		return check.Finding{}, false
+	}
+	if d.Recorded == nil || d.Recorded.Match == d.Desired.Match {
+		return finding("hook-path", check.OK, "Bushi's hooks run "+bushiPath, ""), true
+	}
+	if obs, err := observe(*d.Recorded); err != nil || !obs.Present {
+		return finding("hook-path", check.OK, "Bushi's hooks run "+bushiPath, ""), true
+	}
+	recorded := content.HookBinary(d.Recorded.Match)
+	if _, err := os.Stat(recorded); err != nil {
+		return finding("hook-path", check.Fail, fmt.Sprintf("%s runs %s, which does not exist, so the hook fails", d.ID(), recorded), "run bushi install with the bushi you use now"), true
+	}
+	return finding("hook-path", check.Warn, fmt.Sprintf("%s runs %s, not this bushi (%s)", d.ID(), recorded, bushiPath), "run bushi install with the bushi you want the hooks to run"), true
 }
 
 func artifactState(s plan.State) (check.Level, string, string) {

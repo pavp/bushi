@@ -135,6 +135,39 @@ func TestMalformedProjectSettingsAreReportedAndSkipped(t *testing.T) {
 	}
 }
 
+func TestDisabledHooksFail(t *testing.T) {
+	tests := []struct {
+		name, user, managed string
+		level               check.Level
+		mention             string
+	}{
+		{"hooks enabled", `{}`, "", check.OK, ""},
+		{"disableAllHooks in user settings", `{"disableAllHooks": true}`, "", check.Fail, "disableAllHooks"},
+		{"allowManagedHooksOnly in managed settings", `{}`, `{"allowManagedHooksOnly": true}`, check.Fail, "allowManagedHooksOnly"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newSettingsFixture(t)
+			f.write(t, filepath.Join(f.config, "settings.json"), tt.user)
+			if tt.managed != "" {
+				f.write(t, filepath.Join(f.managed, "managed-settings.json"), tt.managed)
+			}
+			got := only(f.adapter(f.project).RuntimeChecks("/opt/bin/bushi"), "hooks-enabled")
+			if len(got) != 1 || got[0].Level != tt.level || !strings.Contains(got[0].Message, tt.mention) {
+				t.Errorf("hooks-enabled = %+v, want %s mentioning %q", got, tt.level, tt.mention)
+			}
+		})
+	}
+}
+
+func TestABushiHookFromAnotherPathIsNotForeign(t *testing.T) {
+	f := newSettingsFixture(t)
+	f.write(t, filepath.Join(f.config, "settings.json"), `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/old/prefix/bin/bushi hook session-start"}]}]}}`)
+	if got := only(f.adapter(f.project).RuntimeChecks("/opt/bin/bushi"), "foreign-hooks"); len(got) != 1 || got[0].Level != check.OK {
+		t.Errorf("foreign-hooks = %+v, want ok", got)
+	}
+}
+
 func TestWithoutAWorkingDirectorySettingsChecksAreSkipped(t *testing.T) {
 	f := newSettingsFixture(t)
 	got := f.adapter("").RuntimeChecks("/opt/bin/bushi")

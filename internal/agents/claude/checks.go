@@ -67,10 +67,10 @@ func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 	if a.Cwd != "" {
 		layers, problems := a.settingsLayers()
 		out = append(out, problems...)
-		out = append(out, outputStyleFinding(layers))
+		out = append(out, outputStyleFinding(layers), hooksEnabledFinding(layers))
 		out = append(out, a.agentShadowingFindings()...)
 	}
-	out = append(out, existingConfigFindings(a.Root.Dir, bushiPath)...)
+	out = append(out, existingConfigFindings(a.Root.Dir)...)
 	return append(out, samePurposeSkillFindings(a.Root.Dir)...)
 }
 
@@ -121,7 +121,7 @@ func versionFinding(version func(context.Context) (string, error)) check.Finding
 
 const isolationAdvice = "for a clean setup, install into an isolated config directory: CLAUDE_CONFIG_DIR=~/.claude-bushi bushi install"
 
-func existingConfigFindings(dir, bushiPath string) []check.Finding {
+func existingConfigFindings(dir string) []check.Finding {
 	consumers := []check.Consumer{check.Install, check.Doctor}
 	var out []check.Finding
 	if data, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")); err == nil && len(strings.TrimSpace(string(data))) > 0 {
@@ -131,7 +131,7 @@ func existingConfigFindings(dir, bushiPath string) []check.Finding {
 	} else {
 		out = append(out, check.Finding{ID: "existing-instructions", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: "no instructions in " + filepath.Join(dir, "CLAUDE.md")})
 	}
-	if n, err := foreignHooks(filepath.Join(dir, "settings.json"), bushiPath); err == nil && n > 0 {
+	if n, err := foreignHooks(filepath.Join(dir, "settings.json")); err == nil && n > 0 {
 		out = append(out, check.Finding{ID: "foreign-hooks", Level: check.Warn, Consumers: consumers, Message: fmt.Sprintf(
 			"%s has %d hook command(s) Bushi does not own; Bushi does not migrate or remove them", filepath.Join(dir, "settings.json"), n), Remedy: isolationAdvice})
 	} else if err == nil {
@@ -140,9 +140,9 @@ func existingConfigFindings(dir, bushiPath string) []check.Finding {
 	return out
 }
 
-// foreignHooks counts hook commands that are not `<bushi> hook ...`; an unreadable file counts none,
+// foreignHooks counts hook commands that are not a bushi binary's `hook`, wherever it lives; an unreadable file counts none,
 // since install reports malformed settings on its own.
-func foreignHooks(path, bushiPath string) (int, error) {
+func foreignHooks(path string) (int, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -164,7 +164,7 @@ func foreignHooks(path, bushiPath string) (int, error) {
 	for _, groups := range settings.Hooks {
 		for _, g := range groups {
 			for _, h := range g.Hooks {
-				if !strings.HasPrefix(h.Command, bushiPath+" hook ") {
+				if !content.IsBushiHookCommand(h.Command) {
 					n++
 				}
 			}
