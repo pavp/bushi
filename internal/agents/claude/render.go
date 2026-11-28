@@ -27,6 +27,10 @@ type Adapter struct {
 	Getenv func(string) string
 	Home   string
 	GOOS   string
+	// Cwd is the project directory doctor evaluates project settings and agents for; empty skips those checks.
+	Cwd string
+	// ManagedDir holds managed-settings.json and managed-settings.d/ (empty when the OS has none).
+	ManagedDir string
 }
 
 func (a Adapter) RuntimeID() string  { return RuntimeID }
