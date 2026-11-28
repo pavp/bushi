@@ -30,6 +30,8 @@ func TestRun(t *testing.T) {
 		{"hook for an unknown event exits quietly", []string{"hook", "retired-event"}, 0, "", ""},
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
 		{"usage documents task check", []string{"help"}, 0, "task check [<path>]", ""},
+		{"usage documents task new", []string{"help"}, 0, "task new <name> [--test <command>]", ""},
+		{"task new without a name fails", []string{"task", "new"}, 2, "", "task new <name>"},
 		{"task without a subcommand fails with usage", []string{"task"}, 2, "", "bushi task: unknown subcommand"},
 		{"task check of a missing file fails", []string{"task", "check", "missing.md"}, 2, "", "missing.md"},
 	}

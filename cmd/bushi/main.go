@@ -12,8 +12,11 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -39,6 +42,9 @@ Commands:
   doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
                                 --offline skips the Context7 reachability check
+  task new <name> [--test <command>]
+                                Write the unfilled task document .bushi/tasks/<name>.md for the
+                                current feature branch and keep .bushi/ out of git
   task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
                                 exits 1 when a document has errors
   help                          Show this help
@@ -153,8 +159,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 }
 
 func runTask(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "new" {
+		return runTaskNew(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
-		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task check [<path>]\n")
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>] or task check [<path>]\n")
 		return 2
 	}
 	var results map[string]taskdoc.Result
@@ -183,6 +192,47 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if failed {
+		return 1
+	}
+	return 0
+}
+
+func runTaskNew(args []string, stdout, stderr io.Writer) int {
+	opts := taskdoc.NewOptions{Repo: repoRoot(), Today: time.Now().Format(time.DateOnly), BudgetSource: "default"}
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--test" && i+1 < len(args):
+			i++
+			opts.Test = args[i]
+		case opts.Name == "" && !strings.HasPrefix(args[i], "-"):
+			opts.Name = args[i]
+		default:
+			opts.Name = ""
+			i = len(args)
+		}
+	}
+	if opts.Name == "" {
+		fmt.Fprintln(stderr, "bushi task: use task new <name> [--test <command>]")
+		return 2
+	}
+	opts.Budget = content.DefaultThresholds.SliceBudget
+	if adapter, _, err := resolve(); err == nil {
+		if cfg, err := config.Load(adapter.ConfigDir()); err == nil {
+			opts.Budget = cfg.Resolve(nil).SliceBudget
+			if cfg.Thresholds.SliceBudget != nil {
+				opts.BudgetSource = "user"
+			}
+		}
+	}
+	path, err := taskdoc.New(opts)
+	if path != "" {
+		fmt.Fprintf(stdout, "wrote %s\n", path)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task new: %v\n", err)
+		if path != "" {
+			return 0
+		}
 		return 1
 	}
 	return 0
