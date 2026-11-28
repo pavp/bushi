@@ -81,6 +81,25 @@ func TestInstallRefusesWhileTheGlobalLockIsHeld(t *testing.T) {
 	}
 }
 
+func TestInstallRunsUnderAGlobalLockTheCallerHolds(t *testing.T) {
+	opts := withRecord(t, setup(t))
+	release, err := globalrecord.Lock(opts.RecordDir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	opts.RecordLocked = true
+	if err := Install(opts); err != nil {
+		t.Fatalf("Install under the caller's lock: %v", err)
+	}
+	if r := loadRecord(t, opts.RecordDir); !r.Has(opts.Adapter.ConfigDir()) {
+		t.Errorf("install not recorded: %+v", r.Installs)
+	}
+	if _, err := globalrecord.Lock(opts.RecordDir, 0); !errors.Is(err, globalrecord.ErrLocked) {
+		t.Errorf("Install released the caller's lock: %v", err)
+	}
+}
+
 func TestInstallRefusesANewerRecordBeforeWriting(t *testing.T) {
 	opts := withRecord(t, setup(t))
 	if err := os.MkdirAll(opts.RecordDir, 0o700); err != nil {
