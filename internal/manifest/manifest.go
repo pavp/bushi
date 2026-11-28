@@ -66,6 +66,10 @@ type Engram struct {
 	PluginOwned bool `json:"pluginOwned,omitempty"`
 	// SetupVersion is the engram version the last successful engram setup ran with.
 	SetupVersion string `json:"setupVersion,omitempty"`
+	// Keys are the settings entries engram setup added (absent before it ran), removed on uninstall while unchanged.
+	Keys []Entry `json:"keys,omitempty"`
+	// MCP is the server entry setup registered, removed through the runtime's own command.
+	MCP *Entry `json:"mcp,omitempty"`
 }
 
 type Manifest struct {

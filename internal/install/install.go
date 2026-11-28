@@ -26,6 +26,9 @@ type Adapter interface {
 	EngramSetup(engramPath string) []string
 	EngramPlugin() (version string, present bool)
 	EngramPluginUninstall() []string
+	EngramSetupKeys() []manifest.Entry
+	EngramAllowRules() (file string, path []string, prefixes []string)
+	EngramMCP() (entry manifest.Entry, remove []string)
 }
 
 type Options struct {
@@ -93,7 +96,7 @@ func Install(opts Options) (err error) {
 	printPlan(opts.Out, decisions)
 	memory := !cfg.OptedOut(config.OptOutEngram)
 	if opts.DryRun {
-		planEngram(opts, memory)
+		planEngram(opts, memory, m)
 		return nil
 	}
 
