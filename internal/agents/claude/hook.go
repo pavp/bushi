@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
@@ -23,6 +24,7 @@ type hookInput struct {
 	AgentType string `json:"agent_type"`
 	ToolInput struct {
 		FilePath string `json:"file_path"`
+		Command  string `json:"command"`
 	} `json:"tool_input"`
 }
 
@@ -106,8 +108,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	}
 	var b strings.Builder
 	for _, path := range slices.Sorted(maps.Keys(results)) {
-		src, err := os.ReadFile(path)
-		if err != nil || !taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
+		if _, ok := ownedBy(path, branch); !ok {
 			continue
 		}
 		r := results[path]
@@ -124,6 +125,45 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	}
 	_ = taskdoc.EnsureExcluded(root)
 	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "SessionStart", AdditionalContext: limit(b.String())}})
+}
+
+// PostToolUseBash reports, once per slice start and budget, a slice over its budget after a git command
+// moved HEAD. Subagents get nothing: git belongs to the main thread.
+func PostToolUseBash(in io.Reader, out io.Writer) error {
+	var input hookInput
+	if err := json.NewDecoder(in).Decode(&input); err != nil {
+		return err
+	}
+	if input.AgentType != "" || !strings.Contains(input.ToolInput.Command, "git") {
+		return nil
+	}
+	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil
+	}
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return nil
+	}
+	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+	for _, path := range paths {
+		src, ok := ownedBy(path, branch)
+		if !ok {
+			continue
+		}
+		r, over, err := size.Observe(root, src, branch)
+		if err != nil || !over {
+			return err
+		}
+		msg := fmt.Sprintf("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget)
+		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: msg}})
+	}
+	return nil
+}
+
+func ownedBy(path, branch string) ([]byte, bool) {
+	src, err := os.ReadFile(path)
+	return src, err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch)
 }
 
 func gitOutput(dir string, args ...string) (string, error) {

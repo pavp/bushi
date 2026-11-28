@@ -92,8 +92,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 var hooks = map[string]func(io.Reader, io.Writer) error{
-	"post-tool-use": claude.PostToolUse,
-	"session-start": claude.SessionStart,
+	"post-tool-use":      claude.PostToolUse,
+	"post-tool-use-bash": claude.PostToolUseBash,
+	"session-start":      claude.SessionStart,
 }
 
 // runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
