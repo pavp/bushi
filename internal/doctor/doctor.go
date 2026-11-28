@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/install"
@@ -29,6 +30,7 @@ func Run(opts Options) (Report, error) {
 	if opts.Path != "" {
 		findings = append(findings, pathFinding(opts.Path))
 	}
+	findings = append(findings, hookLogFinding(opts.Adapter.ConfigDir(), time.Now()))
 	return Report{Findings: check.For(findings, check.Doctor)}, nil
 }
 

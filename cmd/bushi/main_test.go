@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/pavp/bushi/internal/hooklog"
 )
 
 func TestRun(t *testing.T) {
@@ -35,6 +38,10 @@ func TestRun(t *testing.T) {
 		{"usage documents task check", []string{"help"}, 0, "task check [<path>]", ""},
 		{"usage documents task new", []string{"help"}, 0, "task new <name> [--test <command>]", ""},
 		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
+		{"usage documents task status", []string{"help"}, 0, "task status [<path>]", ""},
+		{"usage documents task compact", []string{"help"}, 0, "task compact [<path>]", ""},
+		{"task compact of a missing file fails", []string{"task", "compact", "missing.md"}, 2, "", "missing.md"},
+		{"task status of a missing file fails", []string{"task", "status", "missing.md"}, 2, "", "missing.md"},
 		{"risk rejects unknown flags", []string{"risk", "--lower"}, 2, "", "unknown flag"},
 		{"task new without a name fails", []string{"task", "new"}, 2, "", "task new <name>"},
 		{"task without a subcommand fails with usage", []string{"task"}, 2, "", "bushi task: unknown subcommand"},
@@ -175,6 +182,8 @@ func TestTaskCheck(t *testing.T) {
 }
 
 func TestHookFailsOpen(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
 	saved := hooks["post-tool-use"]
 	t.Cleanup(func() { hooks["post-tool-use"] = saved })
 	hooks["post-tool-use"] = func(io.Reader, io.Writer) error { panic("boom") }
@@ -185,6 +194,45 @@ func TestHookFailsOpen(t *testing.T) {
 	hooks["post-tool-use"] = func(_ io.Reader, w io.Writer) error { io.WriteString(w, "{partial"); return errors.New("failed") }
 	if code := run([]string{"hook", "post-tool-use"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
 		t.Fatalf("failing hook: exit %d, stdout %q", code, stdout.String())
+	}
+	run([]string{"hook", "retired-event"}, &stdout, &stderr)
+	lines, err := hooklog.Since(configDir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 || !strings.Contains(lines[0], "post-tool-use panic: boom") || !strings.Contains(lines[1], "post-tool-use failed") {
+		t.Errorf("hook log = %q, want the panic and the error, not the retired event", lines)
+	}
+}
+
+func TestTaskStatus(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"}, {"switch", "-q", "-c", "feat/x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "status"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "no task document") {
+		t.Fatalf("without a document: exit %d, stderr %q", code, stderr.String())
+	}
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"task", "status"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "tasks: 0 of 0 done") || !strings.Contains(stdout.String(), "check: ok, ") {
+		t.Errorf("unfilled scaffold: exit %d, stdout %q", code, stdout.String())
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".bushi", "tasks", "x.md"), []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := run([]string{"task", "status", filepath.Join(".bushi", "tasks", "x.md")}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "1 error (run bushi task check)") {
+		t.Errorf("invalid document: exit %d, stdout %q", code, stdout.String())
 	}
 }
 

@@ -19,8 +19,10 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"golang.org/x/term"
 )
@@ -49,6 +51,12 @@ Commands:
                                 current feature branch and keep .bushi/ out of git
   task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
                                 exits 1 when a document has errors
+  task status [<path>]          Show the progress of the current branch's task document, or the given
+                                file: tasks done, the next task, the current slice's committed size
+                                against its budget, and the check result; exits 1 when it has errors
+  task compact [<path>]         Move the current branch's task document Log entries L2 to the
+                                tenth-last into .bushi/tasks/archive/<name>.md, keeping L1 and the
+                                last ten; exits 1 when the document has errors
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
@@ -91,26 +99,40 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 var hooks = map[string]func(io.Reader, io.Writer) error{
-	"post-tool-use": claude.PostToolUse,
-	"session-start": claude.SessionStart,
+	"post-tool-use":      claude.PostToolUse,
+	"post-tool-use-bash": claude.PostToolUseBash,
+	"post-tool-batch":    claude.PostToolBatch,
+	"stop":               claude.Stop,
+	"session-start":      claude.SessionStart,
 }
 
 // runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
 // with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
+// Errors and panics go to the hook log instead.
 func runHook(args []string, stdout io.Writer) (code int) {
-	defer func() {
-		if recover() != nil {
-			code = 0
-		}
-	}()
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			logHookError(args[0], fmt.Sprintf("panic: %v", r))
+			code = 0
+		}
+	}()
 	var out bytes.Buffer
-	if err := hooks[args[0]](stdin, &out); err == nil {
-		stdout.Write(out.Bytes())
+	if err := hooks[args[0]](stdin, &out); err != nil {
+		logHookError(args[0], err.Error())
+		return 0
 	}
+	stdout.Write(out.Bytes())
 	return 0
+}
+
+func logHookError(event, msg string) {
+	home, _ := os.UserHomeDir()
+	if root, err := claude.ResolveRoot(os.Getenv, home); err == nil {
+		_ = hooklog.Append(root.Dir, time.Now(), event, msg)
+	}
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
@@ -191,8 +213,14 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "new" {
 		return runTaskNew(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "status" && len(args) <= 2 {
+		return runTaskStatus(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "compact" && len(args) <= 2 {
+		return runTaskCompact(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
-		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>] or task check [<path>]\n")
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>], task status [<path>] or task compact [<path>]\n")
 		return 2
 	}
 	var results map[string]taskdoc.Result
@@ -200,7 +228,7 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 2 {
 		results, err = checkOne(args[1])
 	} else {
-		results, err = taskdoc.CheckDir(filepath.Join(repoRoot(), taskdoc.Dir))
+		results, err = taskdoc.CheckDirWith(filepath.Join(repoRoot(), taskdoc.Dir), taskLimits())
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task check: %v\n", err)
@@ -268,18 +296,92 @@ func runTaskNew(args []string, stdout, stderr io.Writer) int {
 }
 
 // checkOne validates path together with its sibling documents, so a shared branch is reported too.
+// branchDocument returns the given path, or the task document owning the current branch, with the
+// check results of its directory.
+func branchDocument(args []string) (root, branch, path string, results map[string]taskdoc.Result, err error) {
+	root = repoRoot()
+	out, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	branch = strings.TrimSpace(string(out))
+	if len(args) == 1 {
+		results, err = checkOne(args[0])
+		return root, branch, args[0], results, err
+	}
+	results, err = taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), taskLimits())
+	for _, p := range slices.Sorted(maps.Keys(results)) {
+		src, _ := os.ReadFile(p)
+		if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
+			return root, branch, p, results, err
+		}
+	}
+	if err == nil {
+		err = fmt.Errorf("no task document in %s owns branch %s", taskdoc.Dir, branch)
+	}
+	return root, branch, "", results, err
+}
+
+func runTaskCompact(args []string, stdout, stderr io.Writer) int {
+	root, _, path, results, err := branchDocument(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task compact: %v\n", err)
+		return 2
+	}
+	if len(results[path].Errors) > 0 {
+		fmt.Fprintf(stderr, "bushi task compact: %s has errors; run bushi task check %s and fix them first\n", path, path)
+		return 1
+	}
+	moved, archive, err := taskdoc.Compact(root, path)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task compact: %v\n", err)
+		return 1
+	}
+	if moved == 0 {
+		fmt.Fprintf(stdout, "%s: nothing to compact; L1 and the last 10 Log entries always stay\n", path)
+		return 0
+	}
+	fmt.Fprintf(stdout, "%s: moved %d Log entries to %s\n", path, moved, archive)
+	return 0
+}
+
+func runTaskStatus(args []string, stdout, stderr io.Writer) int {
+	root, branch, path, results, err := branchDocument(args)
+	in := status.Input{Repo: root, Branch: branch, Path: path}
+	if err == nil {
+		in.Src, err = os.ReadFile(in.Path)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi task status: %v\n", err)
+		return 2
+	}
+	in.Result = results[in.Path]
+	status.Write(stdout, in)
+	if len(in.Result.Errors) > 0 {
+		return 1
+	}
+	return 0
+}
+
+// taskLimits are the task-document size limits from the Bushi config, else the defaults.
+func taskLimits() taskdoc.Limits {
+	if adapter, _, err := resolve(); err == nil {
+		if cfg, err := config.Load(adapter.ConfigDir()); err == nil {
+			return taskdoc.LimitsFrom(cfg.Resolve(nil))
+		}
+	}
+	return taskdoc.DefaultLimits()
+}
+
 func checkOne(path string) (map[string]taskdoc.Result, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	all, err := taskdoc.CheckDir(filepath.Dir(path))
+	all, err := taskdoc.CheckDirWith(filepath.Dir(path), taskLimits())
 	if err != nil {
 		return nil, err
 	}
 	r, ok := all[filepath.Join(filepath.Dir(path), filepath.Base(path))]
 	if !ok {
-		r = taskdoc.Check(strings.TrimSuffix(filepath.Base(path), ".md"), src)
+		r = taskdoc.CheckWith(strings.TrimSuffix(filepath.Base(path), ".md"), src, taskLimits())
 	}
 	return map[string]taskdoc.Result{path: r}, nil
 }
@@ -295,7 +397,7 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 	}
 	root := repoRoot()
 	if base == "" {
-		base = riskBase(root)
+		base = risk.Base(root)
 	}
 	paths, err := risk.ChangedPaths(root, base)
 	if err != nil {
@@ -315,25 +417,6 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Risk: item %d (%s)\n", item, strings.Join(byItem[item], ", "))
 	}
 	return 0
-}
-
-// riskBase is the base-commit of the current branch's task document, else the merge-base with the default branch.
-func riskBase(root string) string {
-	branch, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if results, err := taskdoc.CheckDir(filepath.Join(root, taskdoc.Dir)); err == nil {
-		for _, p := range slices.Sorted(maps.Keys(results)) {
-			src, err := os.ReadFile(p)
-			if err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), strings.TrimSpace(string(branch))) {
-				if c := taskdoc.FrontmatterValue(src, "base-commit"); c != "" {
-					return c
-				}
-			}
-		}
-	}
-	if out, err := exec.Command("git", "-C", root, "merge-base", "HEAD", taskdoc.DefaultBranch(root)).Output(); err == nil {
-		return strings.TrimSpace(string(out))
-	}
-	return "HEAD"
 }
 
 func repoRoot() string {

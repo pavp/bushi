@@ -38,7 +38,7 @@ func TestMissingConfigResolvesToDefaults(t *testing.T) {
 }
 
 func TestPrecedenceFrontmatterThenConfigThenDefault(t *testing.T) {
-	dir := writeConfig(t, `{"schema": 1, "thresholds": {"sliceBudget": 600, "sequentialLookups": 7}}`)
+	dir := writeConfig(t, `{"schema": 1, "thresholds": {"sliceBudget": 600, "sequentialLookups": 7, "taskLogEntries": 50}}`)
 	c, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +47,7 @@ func TestPrecedenceFrontmatterThenConfigThenDefault(t *testing.T) {
 	want := content.DefaultThresholds
 	want.SliceBudget = 800
 	want.SequentialLookups = 7
+	want.TaskLogEntries = 50
 	if got != want {
 		t.Errorf("Resolve = %+v, want %+v", got, want)
 	}
@@ -65,7 +66,7 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 		"unknown opt":   {`{"schema": 1, "optOuts": ["engram-typo"]}`, ErrInvalid, "engram-typo"},
 		"no schema":     {`{"optOuts": ["context7"]}`, ErrInvalid, "schema"},
 		"trailing data": {`{"schema": 1} {}`, ErrInvalid, "after top-level value"},
-		"newer schema":  {`{"schema": 2, "future": true}`, ErrNewerSchema, ""},
+		"newer schema":  {`{"schema": 3, "future": true}`, ErrNewerSchema, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

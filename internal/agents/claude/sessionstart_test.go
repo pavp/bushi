@@ -24,6 +24,18 @@ func repoOnBranch(t *testing.T, branch string) string {
 	return dir
 }
 
+// withBushiConfig isolates the config directory with Bushi's output style, so SessionStart's user
+// warnings stay out of tests about the announcement.
+func withBushiConfig(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"outputStyle":"`+styleName+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func runSessionStart(t *testing.T, input map[string]any) string {
 	t.Helper()
 	raw, _ := json.Marshal(input)
@@ -63,6 +75,7 @@ func putDoc(t *testing.T, repo, name, content string) string {
 }
 
 func TestSessionStartAnnouncesTheBranchDocument(t *testing.T) {
+	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")
 	path := putDoc(t, repo, "demo", hookDoc)
 	putDoc(t, repo, "other", strings.NewReplacer("task: demo", "task: other", "branch: feat/demo", "branch: feat/other").Replace(hookDoc))
@@ -76,6 +89,7 @@ func TestSessionStartAnnouncesTheBranchDocument(t *testing.T) {
 }
 
 func TestSessionStartAnnouncesOnASliceBranch(t *testing.T) {
+	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo-2-rules")
 	path := putDoc(t, repo, "demo", hookDoc)
 	if got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"}); !strings.Contains(got, path) {
@@ -84,6 +98,7 @@ func TestSessionStartAnnouncesOnASliceBranch(t *testing.T) {
 }
 
 func TestSessionStartReportsValidationErrors(t *testing.T) {
+	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")
 	putDoc(t, repo, "demo", strings.Replace(hookDoc, " Route: inline.", "", 1))
 	if got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"}); !strings.Contains(got, "Route: inline.") {
@@ -92,6 +107,7 @@ func TestSessionStartReportsValidationErrors(t *testing.T) {
 }
 
 func TestSessionStartIsSilent(t *testing.T) {
+	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/none")
 	putDoc(t, repo, "demo", hookDoc)
 	tests := []struct {

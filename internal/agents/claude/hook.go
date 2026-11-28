@@ -8,10 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/pavp/bushi/internal/backstop"
+	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
@@ -19,10 +23,14 @@ import (
 const fieldLimit = 9500
 
 type hookInput struct {
-	Cwd       string `json:"cwd"`
-	AgentType string `json:"agent_type"`
-	ToolInput struct {
+	Cwd            string `json:"cwd"`
+	AgentType      string `json:"agent_type"`
+	SessionID      string `json:"session_id"`
+	TranscriptPath string `json:"transcript_path"`
+	Source         string `json:"source"`
+	ToolInput      struct {
 		FilePath string `json:"file_path"`
+		Command  string `json:"command"`
 	} `json:"tool_input"`
 }
 
@@ -34,6 +42,7 @@ type hookSpecific struct {
 type hookOutput struct {
 	Decision           string        `json:"decision,omitempty"`
 	Reason             string        `json:"reason,omitempty"`
+	SystemMessage      string        `json:"systemMessage,omitempty"`
 	HookSpecificOutput *hookSpecific `json:"hookSpecificOutput,omitempty"`
 }
 
@@ -53,7 +62,7 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
-	results, err := taskdoc.CheckDir(dir)
+	results, err := taskdoc.CheckDirWith(dir, docLimits())
 	if err != nil {
 		return err
 	}
@@ -63,6 +72,11 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	}
 	var o hookOutput
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
+	if len(r.Errors) == 0 {
+		if src, err := os.ReadFile(path); err == nil {
+			_ = taskdoc.Backup(filepath.Dir(filepath.Dir(dir)), path, src)
+		}
+	}
 	if len(r.Errors) > 0 {
 		o.Decision = "block"
 		o.Reason = limit(fmt.Sprintf("Task document %s is invalid; fix it now:\n%s", path, r.Report(name)))
@@ -82,7 +96,8 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 }
 
 // SessionStart announces the task document of the current branch, with its validation findings,
-// so a fresh, resumed or compacted session knows it exists. Sessions started as an agent get nothing.
+// so a fresh, resumed or compacted session knows it exists, and warns the user on startup and resume
+// about settings that keep Bushi from loading. Sessions started as an agent get nothing.
 func SessionStart(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -91,23 +106,66 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	if input.AgentType != "" {
 		return nil
 	}
-	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return nil
+	if input.Source == "compact" || input.Source == "clear" {
+		if dir, err := configDir(); err == nil {
+			_ = backstop.Rearm(dir, input.SessionID)
+		}
 	}
-	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return nil
+	var o hookOutput
+	if input.Source == "startup" || input.Source == "resume" {
+		o.SystemMessage = sessionWarnings(input.Cwd)
 	}
-	dir := filepath.Join(root, taskdoc.Dir)
-	results, err := taskdoc.CheckDir(dir)
+	announcement, err := announce(input)
 	if err != nil {
 		return err
 	}
+	if announcement != "" {
+		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
+	}
+	if o.SystemMessage == "" && o.HookSpecificOutput == nil {
+		return nil
+	}
+	return json.NewEncoder(out).Encode(o)
+}
+
+func sessionWarnings(cwd string) string {
+	home, _ := os.UserHomeDir()
+	root, err := ResolveRoot(os.Getenv, home)
+	if err != nil || cwd == "" {
+		return ""
+	}
+	a := Adapter{Root: root, Cwd: cwd, ManagedDir: ManagedDir(runtime.GOOS)}
+	layers, _ := a.settingsLayers()
 	var b strings.Builder
+	for _, f := range check.For(append([]check.Finding{outputStyleFinding(layers)}, a.agentShadowingFindings()...), check.SessionStart) {
+		if f.Level != check.OK {
+			fmt.Fprintf(&b, "Bushi: %s\n", f.Text())
+		}
+	}
+	return limit(strings.TrimSuffix(b.String(), "\n"))
+}
+
+func announce(input hookInput) (string, error) {
+	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", nil
+	}
+	seedFingerprint(root, input.SessionID)
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return "", nil
+	}
+	results, err := taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), docLimits())
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, m := range taskdoc.MissingWithCopy(root, branch) {
+		doc, cp := relTo(root, m.Doc), relTo(root, m.Copy)
+		fmt.Fprintf(&b, "Task document %s for branch %s is missing (git worktree remove and git clean -fdx delete .bushi/); restore its last valid copy from the repository root: mkdir -p %s && cp %s %s\n", doc, branch, filepath.Dir(doc), cp, doc)
+	}
 	for _, path := range slices.Sorted(maps.Keys(results)) {
-		src, err := os.ReadFile(path)
-		if err != nil || !taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
+		if _, ok := ownedBy(path, branch); !ok {
 			continue
 		}
 		r := results[path]
@@ -119,11 +177,56 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			fmt.Fprintf(&b, "warning: %s\n", w)
 		}
 	}
-	if b.Len() == 0 {
+	if b.Len() > 0 {
+		_ = taskdoc.EnsureExcluded(root)
+	}
+	return limit(b.String()), nil
+}
+
+// PostToolUseBash reports, once per slice start and budget, a slice over its budget after a git command
+// moved HEAD. Subagents get nothing: git belongs to the main thread.
+func PostToolUseBash(in io.Reader, out io.Writer) error {
+	var input hookInput
+	if err := json.NewDecoder(in).Decode(&input); err != nil {
+		return err
+	}
+	if input.AgentType != "" || !strings.Contains(input.ToolInput.Command, "git") {
 		return nil
 	}
-	_ = taskdoc.EnsureExcluded(root)
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "SessionStart", AdditionalContext: limit(b.String())}})
+	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil
+	}
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return nil
+	}
+	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+	for _, path := range paths {
+		src, ok := ownedBy(path, branch)
+		if !ok {
+			continue
+		}
+		r, over, err := size.Observe(root, src, branch)
+		if err != nil || !over {
+			return err
+		}
+		msg := fmt.Sprintf("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget)
+		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: msg}})
+	}
+	return nil
+}
+
+func relTo(root, path string) string {
+	if rel, err := filepath.Rel(root, path); err == nil && !strings.HasPrefix(rel, "..") {
+		return rel
+	}
+	return path
+}
+
+func ownedBy(path, branch string) ([]byte, bool) {
+	src, err := os.ReadFile(path)
+	return src, err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch)
 }
 
 func gitOutput(dir string, args ...string) (string, error) {

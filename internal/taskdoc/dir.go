@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/pavp/bushi/internal/atomicfile"
@@ -16,7 +17,10 @@ import (
 const Dir = ".bushi/tasks"
 
 // CheckDir validates every task document in dir; a missing dir holds none.
-func CheckDir(dir string) (map[string]Result, error) {
+func CheckDir(dir string) (map[string]Result, error) { return CheckDirWith(dir, DefaultLimits()) }
+
+// CheckDirWith validates like CheckDir, with the size warnings at lim.
+func CheckDirWith(dir string, lim Limits) (map[string]Result, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.md"))
 	if err != nil {
 		return nil, err
@@ -28,7 +32,7 @@ func CheckDir(dir string) (map[string]Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		results[p] = Check(strings.TrimSuffix(filepath.Base(p), ".md"), src)
+		results[p] = CheckWith(strings.TrimSuffix(filepath.Base(p), ".md"), src, lim)
 		if b := FrontmatterValue(src, "branch"); b != "" {
 			byBranch[b] = append(byBranch[b], p)
 		}
@@ -72,6 +76,54 @@ func FrontmatterValue(src []byte, key string) string {
 		}
 	}
 	return ""
+}
+
+type SliceRow struct {
+	Number int
+	Name   string
+	// Start is the commit the slice starts at, empty until the slice starts.
+	Start string
+}
+
+// SliceRows returns the frontmatter's slices rows that parse as "<number> <name> <tasks> [<start sha>]".
+func SliceRows(src []byte) []SliceRow {
+	lines := strings.Split(string(src), "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return nil
+	}
+	var out []SliceRow
+	inSlices := false
+	for _, l := range lines[1:] {
+		if strings.TrimSpace(l) == "---" {
+			break
+		}
+		if m := sliceLine.FindStringSubmatch(l); m != nil && inSlices {
+			f := strings.Fields(m[1])
+			n, err := strconv.Atoi(f[0])
+			if err != nil || len(f) < 3 || len(f) > 4 {
+				continue
+			}
+			row := SliceRow{Number: n, Name: f[1]}
+			if len(f) == 4 && sha.MatchString(f[3]) {
+				row.Start = f[3]
+			}
+			out = append(out, row)
+			continue
+		}
+		inSlices = strings.HasPrefix(l, "slices:")
+	}
+	return out
+}
+
+// SliceNumber returns n for a chain slice branch <feature>-<n>-<slug> of feature.
+func SliceNumber(feature, current string) (int, bool) {
+	rest, ok := strings.CutPrefix(current, feature+"-")
+	if !ok || !sliceSuffix.MatchString("-"+rest) {
+		return 0, false
+	}
+	num, _, _ := strings.Cut(rest, "-")
+	n, err := strconv.Atoi(num)
+	return n, err == nil
 }
 
 // EnsureExcluded adds .bushi/ to the repository's info/exclude unless git already ignores it.

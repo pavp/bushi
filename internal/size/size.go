@@ -1,0 +1,204 @@
+// Package size measures the current slice of a task document against its budget, reporting each
+// overrun once per slice start and budget.
+package size
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/pavp/bushi/internal/atomicfile"
+	"github.com/pavp/bushi/internal/taskdoc"
+)
+
+// lockfiles are the lockfiles bushi-slice-diff names; TestLockfilesMatchTheSlicingSkill keeps them in step.
+var lockfiles = []string{"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock", "go.sum"}
+
+type Report struct {
+	Start  string
+	Lines  int
+	Budget int
+}
+
+// Start returns the commit the current slice starts at: the slice branch's own row, else the last
+// started row, else base-commit.
+func Start(doc []byte, branch string) string {
+	if r, ok := Current(doc, branch); ok {
+		return r.Start
+	}
+	return taskdoc.FrontmatterValue(doc, "base-commit")
+}
+
+// Current returns the slice branch's own started row, else the last started row.
+func Current(doc []byte, branch string) (taskdoc.SliceRow, bool) {
+	rows := taskdoc.SliceRows(doc)
+	if n, ok := taskdoc.SliceNumber(taskdoc.FrontmatterValue(doc, "branch"), branch); ok {
+		for _, r := range rows {
+			if r.Number == n && r.Start != "" {
+				return r, true
+			}
+		}
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].Start != "" {
+			return rows[i], true
+		}
+	}
+	return taskdoc.SliceRow{}, false
+}
+
+// Measure sums additions and deletions from start to HEAD, skipping binaries, lockfiles, snapshots,
+// linguist-generated paths and .bushi/, as the slicing skills count.
+func Measure(repo, start string) (int, error) {
+	out, err := git(repo, "diff", "--numstat", "-M", "-z", start+"..HEAD")
+	if err != nil {
+		return 0, err
+	}
+	type row struct {
+		path     string
+		add, del int
+	}
+	var rows []row
+	tok := strings.Split(out, "\x00")
+	for i := 0; i < len(tok); i++ {
+		f := strings.SplitN(tok[i], "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		p := f[2]
+		if p == "" && i+2 < len(tok) {
+			p = tok[i+2]
+			i += 2
+		}
+		add, errA := strconv.Atoi(f[0])
+		del, errD := strconv.Atoi(f[1])
+		if errA != nil || errD != nil || skipped(p) {
+			continue
+		}
+		rows = append(rows, row{p, add, del})
+	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	paths := make([]string, len(rows))
+	for i, r := range rows {
+		paths[i] = r.path
+	}
+	generated, err := linguistGenerated(repo, paths)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, r := range rows {
+		if !generated[r.path] {
+			total += r.add + r.del
+		}
+	}
+	return total, nil
+}
+
+func skipped(p string) bool {
+	return strings.HasPrefix(p, ".bushi/") || slices.Contains(lockfiles, path.Base(p)) ||
+		slices.Contains(strings.Split(path.Dir(p), "/"), "__snapshots__")
+}
+
+func linguistGenerated(repo string, paths []string) (map[string]bool, error) {
+	out, err := git(repo, append([]string{"check-attr", "-z", "linguist-generated", "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	tok := strings.Split(out, "\x00")
+	gen := map[string]bool{}
+	for i := 0; i+2 < len(tok); i += 3 {
+		if v := tok[i+2]; v == "set" || v == "true" {
+			gen[tok[i]] = true
+		}
+	}
+	return gen, nil
+}
+
+type warned struct {
+	Start  string `json:"start"`
+	Budget int    `json:"budget"`
+}
+
+type state struct {
+	Head   string   `json:"head"`
+	Warned []warned `json:"warned"`
+}
+
+// Observe measures the slice when HEAD moved since the last call, and returns a report only when the
+// slice is over a numeric budget not yet reported for the same slice start.
+func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
+	head, err := git(repo, "rev-parse", "HEAD")
+	if err != nil {
+		return Report{}, false, err
+	}
+	gitDir, err := git(repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return Report{}, false, err
+	}
+	file := filepath.Join(gitDir, "bushi", "size.json")
+	var st state
+	if data, err := os.ReadFile(file); err == nil {
+		if err := json.Unmarshal(data, &st); err != nil {
+			st = state{}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Report{}, false, err
+	}
+	if st.Head == head {
+		return Report{}, false, nil
+	}
+	st.Head = head
+	r, ok, err := over(repo, doc, branch, st.Warned)
+	if err != nil {
+		return Report{}, false, err
+	}
+	if ok {
+		st.Warned = append(st.Warned, warned{r.Start, r.Budget})
+	}
+	return r, ok, save(file, st)
+}
+
+func over(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
+	budget, err := strconv.Atoi(taskdoc.FrontmatterValue(doc, "budget"))
+	start := Start(doc, branch)
+	if err != nil || budget < 1 || start == "" {
+		return Report{}, false, nil
+	}
+	lines, err := Measure(repo, start)
+	if err != nil {
+		return Report{}, false, err
+	}
+	r := Report{Start: start, Lines: lines, Budget: budget}
+	return r, lines > budget && !slices.Contains(done, warned{start, budget}), nil
+}
+
+func save(file string, st state) error {
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	_, err = atomicfile.Write(file, data, 0o644)
+	return err
+}
+
+func git(repo string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return strings.TrimRight(string(out), "\n"), nil
+}
