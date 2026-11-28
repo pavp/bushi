@@ -9,8 +9,36 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/globalrecord"
 )
+
+var defaultUpgradeEngram = upgradeEngram
+
+func TestRecordReplacedEngramUpdatesOnlyAnOwnedBinary(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(t.TempDir(), "engram")
+	os.WriteFile(path, []byte("x"), 0o755)
+	r := globalrecord.New()
+	r.Engram.Binary = &globalrecord.EngramBinary{Method: globalrecord.MethodDownload, Path: path, Hash: "old"}
+	if err := globalrecord.Save(home, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordReplacedEngram(home, engram.ReplacedBinary{Path: path, Hash: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := globalrecord.Load(home); got.Engram.Binary.Hash != "new" {
+		t.Errorf("hash = %q, want new", got.Engram.Binary.Hash)
+	}
+	other := t.TempDir()
+	globalrecord.Save(other, globalrecord.New())
+	if err := recordReplacedEngram(other, engram.ReplacedBinary{Path: path, Hash: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := globalrecord.Load(other); got.Engram.Binary != nil {
+		t.Errorf("upgrade created ownership: %+v", got.Engram.Binary)
+	}
+}
 
 func installIn(t *testing.T, configDir string) {
 	t.Helper()
@@ -33,13 +61,15 @@ func TestReplacedBinaryAdoptsTheLockAndConverges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
+	upgradeEngram = func() engram.Upgraded { return engram.Upgraded{From: "3.7.2", To: "3.7.2"} }
+	t.Cleanup(func() { upgradeEngram = defaultUpgradeEngram })
 	t.Setenv(upgradeLockFDEnv, fmt.Sprint(lock.Fd()))
 	t.Setenv(upgradeFromEnv, "1.3.0")
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"upgrade"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d, stderr: %s\nstdout:\n%s", code, stderr.String(), stdout.String())
 	}
-	for _, w := range []string{"upgraded bushi 1.3.0 -> dev", "engram 3.7.2 is current", "not installed with brew", "converged " + a, "Restart your Claude Code sessions"} {
+	for _, w := range []string{"upgraded bushi 1.3.0 -> dev", "engram 3.7.2 is current", "converged " + a, "Restart your Claude Code sessions"} {
 		if !strings.Contains(stdout.String(), w) {
 			t.Errorf("missing %q in:\n%s", w, stdout.String())
 		}
