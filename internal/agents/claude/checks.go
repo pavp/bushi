@@ -67,7 +67,8 @@ func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 	if a.Cwd != "" {
 		layers, problems := a.settingsLayers()
 		out = append(out, problems...)
-		out = append(out, outputStyleFinding(layers), hooksEnabledFinding(layers))
+		out = append(out, outputStyleFinding(layers), hooksEnabledFinding(layers), permissionModeFinding(layers))
+		out = append(out, shadowedAllowFindings(layers)...)
 		out = append(out, a.agentShadowingFindings()...)
 	}
 	out = append(out, existingConfigFindings(a.Root.Dir)...)

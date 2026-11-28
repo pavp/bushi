@@ -107,7 +107,7 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		out = append(out, entry)
 	}
 	for _, g := range state.Guards {
-		rule := "Bash(" + g.Command + " *)"
+		rule := askRule(g)
 		value, err := json.Marshal(rule)
 		if err != nil {
 			return nil, err
@@ -120,6 +120,8 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	}
 	return out, nil
 }
+
+func askRule(g content.Guard) string { return "Bash(" + g.Command + " *)" }
 
 func noDenyList(doc []byte) bool {
 	_, ok, err := jsonedit.Get(doc, []string{"permissions", "deny"})
