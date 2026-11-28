@@ -1,4 +1,4 @@
-// Package taskdoc validates task documents.
+// Package taskdoc validates task documents: the frontmatter, the closed set of sections and their lines.
 package taskdoc
 
 import (
@@ -32,6 +32,8 @@ func (r *Result) warnf(line int, format string, a ...any) {
 	r.Warnings = append(r.Warnings, Finding{line, fmt.Sprintf(format, a...)})
 }
 
+var Sections = []string{"Specs", "Scope", "Tasks", "Notes", "Log"}
+
 var (
 	keyLine   = regexp.MustCompile(`^([a-z][a-z-]*):(?: (.*))?$`)
 	sliceLine = regexp.MustCompile(`^  - (.*)$`)
@@ -55,6 +57,7 @@ func Check(name string, src []byte) Result {
 		return r
 	}
 	checkFrontmatter(&r, name, lines[1:end], 2)
+	checkBody(&r, lines[end+1:], end+2)
 	return r
 }
 
@@ -174,4 +177,62 @@ func checkSlices(r *Result, lines []string, first int, rows []int, v map[string]
 			r.errorf(n, "slice start sha %q is not a commit sha; write the sha once the slice starts, and until then omit the start sha (never a placeholder)", f[3])
 		}
 	}
+}
+
+func checkBody(r *Result, lines []string, first int) {
+	current := ""
+	last := -1
+	seen := map[string]bool{}
+	nonBlank := map[string]int{}
+	inFence := false
+	for i, l := range lines {
+		n := first + i
+		if strings.HasPrefix(l, "```") {
+			inFence = !inFence
+		}
+		switch {
+		case inFence || strings.HasPrefix(l, "```"):
+		case strings.HasPrefix(l, "## "):
+			title := strings.TrimSpace(l[3:])
+			idx := slices.Index(Sections, title)
+			switch {
+			case idx < 0:
+				r.errorf(n, "unknown section ## %s; %s; move it under ## Notes as ### %s", title, sectionOrder(), title)
+				continue
+			case seen[title]:
+				r.errorf(n, "## %s appears more than once; each section appears once", title)
+			case idx < last:
+				r.errorf(n, "## %s is out of order; %s", title, sectionOrder())
+			}
+			seen[title] = true
+			last = max(last, idx)
+			current = title
+			continue
+		case strings.HasPrefix(l, "###"):
+			if current != "Notes" {
+				r.errorf(n, "%q: ### subsections are allowed only inside ## Notes; move it there or make it a plain line", l)
+			}
+		}
+		if strings.TrimSpace(l) != "" {
+			nonBlank[current]++
+		}
+	}
+	end := first + len(lines) - 1
+	for _, s := range Sections {
+		if !seen[s] {
+			r.errorf(end, "the document lacks ## %s; %s", s, sectionOrder())
+		}
+	}
+	if nonBlank[""] == 0 {
+		r.warnf(first, "the goal is missing; write a two- or three-line goal before ## Specs")
+	}
+	for _, s := range []string{"Specs", "Scope", "Tasks", "Log"} {
+		if seen[s] && nonBlank[s] == 0 {
+			r.warnf(end, "## %s is empty; fill it before the first source write", s)
+		}
+	}
+}
+
+func sectionOrder() string {
+	return "the sections are, in this order: ## Specs, ## Scope, ## Tasks, ## Notes, ## Log"
 }
