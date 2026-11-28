@@ -23,6 +23,7 @@ type Adapter interface {
 	RenderVersion() int
 	RuntimeChecks(bushiPath string) []check.Finding
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
+	EngramSetup(engramPath string) []string
 }
 
 type Options struct {
