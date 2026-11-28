@@ -32,8 +32,9 @@ Commands:
                                 --no-context7 skips the Context7 docs server, and the choice is kept
   uninstall [--dry-run] [--yes] Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given
-  doctor [--json]               Report, without changing anything, whether Bushi works as installed;
-                                exits 1 when a check fails; --json prints a versioned report
+  doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
+                                exits 1 when a check fails; --json prints a versioned report;
+                                --offline skips the Context7 reachability check
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -116,11 +117,14 @@ func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) 
 }
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("doctor", args, stderr, "--json")
+	flags, ok := parseFlags("doctor", args, stderr, "--json", "--offline")
 	if !ok {
 		return 2
 	}
 	adapter, self, err := resolve()
+	if !flags["--offline"] {
+		adapter.Probe = claude.HTTPProbe
+	}
 	var report doctor.Report
 	if err == nil {
 		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH")})

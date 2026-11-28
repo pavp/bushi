@@ -69,6 +69,7 @@ func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 		out = append(out, problems...)
 		out = append(out, outputStyleFinding(layers), hooksEnabledFinding(layers), permissionModeFinding(layers))
 		out = append(out, shadowedAllowFindings(layers)...)
+		out = append(out, a.context7Findings(layers)...)
 		out = append(out, a.agentShadowingFindings()...)
 	}
 	out = append(out, existingConfigFindings(a.Root.Dir)...)
