@@ -1,0 +1,123 @@
+package selfupdate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	"github.com/pavp/bushi/internal/execrun"
+)
+
+// Exit codes of bushi upgrade; unknown (offline, rate limited) and manual stay apart from failed.
+const (
+	ExitOK      = 0
+	ExitFailed  = 1
+	ExitUnknown = 3
+	ExitManual  = 4
+)
+
+type Deps struct {
+	HTTP     *http.Client
+	Run      execrun.Runner
+	LookPath func(string) (string, error)
+	Writable func(dir string) bool
+	Repo     string
+	// Version is the running bushi's build version; Resolved its symlink-resolved path.
+	Version  string
+	Resolved string
+}
+
+type Report struct {
+	Version   string
+	Installed Installed
+	Latest    Version
+	// BrewTarget is what brew would install, set only for a brew install whose info was readable.
+	BrewTarget *Version
+}
+
+// Available reports whether the latest release is newer than the running release build.
+func (r Report) Available() bool {
+	cur, ok := ParseVersion(r.Version)
+	return ok && cur.Less(r.Latest)
+}
+
+// Check finds the latest release and how this bushi would be replaced; it writes nothing.
+func Check(ctx context.Context, d Deps) (Report, error) {
+	r := Report{Version: d.Version, Installed: DetectMethod(d.Resolved, d.Version, d.LookPath, d.Writable)}
+	tag, err := LatestTag(ctx, d.HTTP, d.Repo)
+	if err != nil {
+		return r, err
+	}
+	r.Latest, _ = ParseVersion(tag)
+	if r.Installed.Method == Brew {
+		if v, err := BrewTarget(ctx, d.Run, r.Installed.Brew); err == nil {
+			r.BrewTarget = &v
+		}
+	}
+	return r, nil
+}
+
+func methodName(m Method) string {
+	switch m {
+	case Brew:
+		return "brew"
+	case Release:
+		return "release download"
+	}
+	return "manual install"
+}
+
+// writeHead prints what both --check and --dry-run report, returning the exit code when it is final.
+func writeHead(w io.Writer, r Report, err error) (int, bool) {
+	fmt.Fprintf(w, "bushi %s (%s at %s)\n", r.Version, methodName(r.Installed.Method), r.Installed.Resolved)
+	if r.Installed.Method == Manual {
+		fmt.Fprintf(w, "bushi upgrade cannot replace this bushi: %s\n  run: %s\n", r.Installed.Reason, r.Installed.Command)
+	}
+	if err != nil {
+		fmt.Fprintf(w, "could not verify the latest release (%v); nothing changed\n", err)
+		if errors.Is(err, ErrUnknown) {
+			return ExitUnknown, true
+		}
+		return ExitFailed, true
+	}
+	if r.BrewTarget != nil && r.BrewTarget.Less(r.Latest) {
+		fmt.Fprintf(w, "brew offers %s; the formula lags release %s, so brew installs %s\n", r.BrewTarget, r.Latest, r.BrewTarget)
+	}
+	return ExitOK, false
+}
+
+func WriteCheck(w io.Writer, r Report, err error) int {
+	if code, done := writeHead(w, r, err); done {
+		return code
+	}
+	if r.Available() {
+		fmt.Fprintf(w, "%s is available: run bushi upgrade\n", r.Latest)
+	} else if r.Installed.Method != Manual {
+		fmt.Fprintf(w, "bushi %s is the latest release\n", r.Version)
+	}
+	return ExitOK
+}
+
+// WriteDryRun prints the steps bushi upgrade would take for the installs the global record lists.
+func WriteDryRun(w io.Writer, r Report, err error, installs []string) int {
+	if code, done := writeHead(w, r, err); done {
+		return code
+	}
+	switch {
+	case r.Installed.Method == Manual:
+		fmt.Fprintln(w, "would not replace bushi")
+	case !r.Available():
+		fmt.Fprintf(w, "bushi %s is the latest release; would not replace it\n", r.Version)
+	case r.Installed.Method == Brew:
+		fmt.Fprintf(w, "would replace bushi %s with brew upgrade %s\n", r.Version, Formula)
+	default:
+		fmt.Fprintf(w, "would replace bushi %s with %s from the release download\n", r.Version, r.Latest)
+	}
+	for _, dir := range installs {
+		fmt.Fprintf(w, "would converge %s\n", dir)
+	}
+	fmt.Fprintln(w, "dry run: nothing changed")
+	return ExitOK
+}
