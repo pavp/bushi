@@ -52,6 +52,7 @@ Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,9
 
 Found while verifying M8 (2026-11-28); none blocks M8 unless marked.
 
+- The PostToolBatch context backstop logged "no assistant entry in the last 256 KiB" in 2 of 160 short `claude -p` runs (first tool batch, transcript not yet holding an assistant entry), which doctor then reports as hook errors for 7 days; treat a transcript with no assistant entry yet as silent, not as an error.
 - Unprompted saves were never observed in one-shot Haiku runs with any memory text (M8 evidence, fd Engram); measure them in a long multi-turn session, where Engram's reminder hook fires, before relying on them.
 - Installs made before M8 are missing from the global record until `bushi install` runs again in them, so an uninstall elsewhere can report that no install remains and `--remove-engram` can treat itself as the last install.
 - The `--remove-engram` plan line comes before the brew-path and hash checks, so a run can end in "kept" after a plan that said remove; the real-run restore line does not re-read the mode either.
