@@ -30,6 +30,14 @@ Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,9
 
 - M6 must free start-up text: at least 250 estimated tokens net (target 250-400), measured by `TestStartupContentFitsTheBudget` before and after and live per ADR 0005. Main lever: the task-document grammar in the prompt (frontmatter keys, body sections, task and log line formats, about 475 estimated tokens) shrinks to what a first valid write needs once the validator blocks with a reason; the announcer replaces the session-start lookup rule (about 75). `bushi risk` frees nothing (the risk line stays self-declared). Re-run the Haiku slicing scenario (8 runs) on the reduced text.
 - M7 is expected to free 100-150 more (context backstop and size hook rules), while its hook output adds to the reported total.
+- Behavioral evidence for a prompt cut: every moved or removed rule gets one scenario where it must fire and one where it must stay silent, old and new text run interleaved on Haiku. A rule a hook enforces needs 8 passing runs per scenario; a rule moved or cut with nothing enforcing it needs at least 20, since 8 of 8 only bounds the real failure rate below about 31% at 95% confidence (20 of 20: about 14%).
+- M6 builds that scenario set and re-checks the three routing phrases M4 removed (no polling, the verifier checks only committed work, an explorer maps an unfamiliar bugfix flow), whose only evidence so far is 8 slicing runs that do not exercise them.
+- Options to keep the same behavior with fewer tokens (research 2026-11-28), each in the milestone that already touches that text:
+  - M6: the validator plus a `bushi task new` scaffold that carries the document format, leaving one prompt line for the grammar (about 350-450 estimated tokens); the announcer replaces the session-start lookup.
+  - M7: the context and size hooks replace their rules (with the M6 announcer, about 150-250); the delegation-prompt rules move into a skill loaded before launching a Bushi agent, backed by a hook that rejects a prompt missing its sections (about 600-800, needs its own delegation scenario); testing and blocking-prompt rules that only workers need move into agent bodies (300-450, higher risk because the parent also writes inline).
+  - M8: the Engram rules arrive as hook or MCP server text instead of output-style text (avoids the 150-250 addition).
+  - Any milestone: dedup and tables without removing a rule (200-400, 20-run evidence required).
+  - Not recommended: a path-scoped rule for the task-document grammar (it loads only when the file is touched, too late for the first write).
 - Expected additions to Bushi-authored text, M5-M11: about 230-480 estimated tokens, mostly the Engram rules in M8 (150-250; more if M8 falls back to the base Engram block). Each milestone plans its additions against the headroom left by the previous one.
 
 ## Open decisions
