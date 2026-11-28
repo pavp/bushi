@@ -45,6 +45,10 @@ func planRemoveEngram(opts Options, m *manifest.Manifest, record *globalrecord.R
 		fmt.Fprintf(opts.Out, "engram stays: %s\n", reason)
 		return
 	}
+	if _, ok := opts.Adapter.EngramPlugin(); ok && !ownsPlugin(opts, m) {
+		fmt.Fprintf(opts.Out, "engram stays: an Engram plugin Bushi cannot remove remains in %s\n", opts.Adapter.ConfigDir())
+		return
+	}
 	b := record.Engram.Binary
 	target := b.Path
 	if b.Method == globalrecord.MethodBrew {
