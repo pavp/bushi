@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -76,12 +77,33 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "task":
 		return runTask(args[1:], stdout, stderr)
 	case "hook":
-		// Hooks fail open: an event this binary does not know, such as one retired after an upgrade, must never break a session.
-		return 0
+		return runHook(args[1:], stdout)
 	default:
 		fmt.Fprintf(stderr, "bushi: unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
+}
+
+var hooks = map[string]func(io.Reader, io.Writer) error{
+	"post-tool-use": claude.PostToolUse,
+}
+
+// runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
+// with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
+func runHook(args []string, stdout io.Writer) (code int) {
+	defer func() {
+		if recover() != nil {
+			code = 0
+		}
+	}()
+	if len(args) == 0 || hooks[args[0]] == nil {
+		return 0
+	}
+	var out bytes.Buffer
+	if err := hooks[args[0]](stdin, &out); err == nil {
+		stdout.Write(out.Bytes())
+	}
+	return 0
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
