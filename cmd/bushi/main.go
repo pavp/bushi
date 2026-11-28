@@ -59,6 +59,8 @@ var (
 
 const usage = `Usage: bushi <command>
 
+Run bushi with no command in a terminal to open the menu.
+
 Commands:
   install [--dry-run] [--no-context7] [--no-engram]
                                 Install or converge Bushi in the Claude Code config directory;
