@@ -23,10 +23,10 @@ var (
 // Uninstall removes only what the manifest proves Bushi wrote and still holds Bushi's content.
 func Uninstall(opts Options) error {
 	if _, err := os.Stat(manifest.Path(opts.Adapter.ConfigDir())); errors.Is(err, fs.ErrNotExist) {
-		return reportUnrecorded(opts)
+		return uninstallUnrecorded(opts)
 	}
 	if _, err := manifest.Load(opts.Adapter.ConfigDir()); errors.Is(err, manifest.ErrCorrupt) {
-		return reportUnrecorded(opts)
+		return uninstallUnrecorded(opts)
 	}
 	releaseRecord, record, err := lockRecord(opts)
 	if err != nil {
