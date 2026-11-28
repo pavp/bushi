@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/pavp/bushi/internal/backstop"
 	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -114,6 +117,11 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	var o hookOutput
 	if input.Source == "startup" || input.Source == "resume" {
 		o.SystemMessage = sessionWarnings(input.Cwd)
+	}
+	if input.Source == "startup" {
+		if s := skewWarning(); s != "" {
+			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+		}
 	}
 	announcement, err := announce(input)
 	if err != nil {
@@ -243,4 +251,25 @@ func limit(s string) string {
 		cut--
 	}
 	return s[:cut] + "\n... (truncated; run bushi task check for the full list)"
+}
+
+// skewWarning compares the digest this binary would install with the manifest's, reading only the
+// manifest: hooks never converge and take no lock.
+func skewWarning() string {
+	home, _ := os.UserHomeDir()
+	root, err := ResolveRoot(os.Getenv, home)
+	if err != nil {
+		return ""
+	}
+	m, err := manifest.Load(root.Dir)
+	if errors.Is(err, manifest.ErrNewerSchema) {
+		return "Bushi: this install was written by a newer bushi: upgrade bushi"
+	}
+	if err != nil || len(m.Artifacts) == 0 {
+		return ""
+	}
+	if digest, err := content.Digest(Adapter{}.RenderVersion()); err == nil && digest != m.Digest {
+		return "Bushi: this install was written by another bushi version: run bushi install"
+	}
+	return ""
 }
