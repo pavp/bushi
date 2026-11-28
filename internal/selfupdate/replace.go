@@ -39,7 +39,7 @@ func Replace(path string, bin []byte, check func(staged string) error) (err erro
 		return fmt.Errorf("%s: read back differs from the download", staged)
 	}
 	if err := check(staged); err != nil {
-		return fmt.Errorf("the new bushi does not run (%v); the current one is kept", err)
+		return fmt.Errorf("the new binary does not run (%v); the current one is kept", err)
 	}
 	if err := os.Rename(staged, target); err != nil {
 		return err

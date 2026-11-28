@@ -23,18 +23,31 @@ func Lock(dir string, wait time.Duration) (release func(), err error) {
 	return unlocker(f), nil
 }
 
-// LockInheritable is Lock with a descriptor that survives exec, so bushi upgrade keeps the lock
-// while the new binary converges; the new process takes it over with Adopt.
-func LockInheritable(dir string, wait time.Duration) (*os.File, func(), error) {
+// LockHandle is Lock that also returns the descriptor, so bushi upgrade can hand the lock to the new
+// binary with Inherit; the descriptor stays close-on-exec until then.
+func LockHandle(dir string, wait time.Duration) (*os.File, func(), error) {
 	f, err := lockFile(dir, wait)
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_SETFD, 0); errno != 0 {
-		unlocker(f)()
-		return nil, nil, errno
-	}
 	return f, unlocker(f), nil
+}
+
+// Inherit makes the lock descriptor survive exec. Call it immediately before exec: every child
+// started after it would hold the lock too, past the death of this process.
+func Inherit(f *os.File) error {
+	return setCloseOnExec(f.Fd(), false)
+}
+
+func setCloseOnExec(fd uintptr, on bool) error {
+	var flags uintptr
+	if on {
+		flags = syscall.FD_CLOEXEC
+	}
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, flags); errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 // Adopt takes over the global lock inherited as descriptor fd; it refuses a descriptor that is not
@@ -56,6 +69,10 @@ func Adopt(dir string, fd uintptr) (release func(), err error) {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, ErrLocked
 		}
+		return nil, err
+	}
+	if err := setCloseOnExec(fd, true); err != nil {
+		unlocker(f)()
 		return nil, err
 	}
 	return unlocker(f), nil

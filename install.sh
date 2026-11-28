@@ -37,6 +37,7 @@ version="${version#v}"
 case "$version" in
 *[!0-9.]* | "") fail "version $version is not X.Y.Z" ;;
 esac
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "version $version is not X.Y.Z"
 
 name="bushi_${version}_${os}_${arch}.tar.gz"
 url="$base/releases/download/v$version"

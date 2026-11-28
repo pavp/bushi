@@ -85,3 +85,36 @@ func TestDryRunListsTheStepsWithoutDoingThem(t *testing.T) {
 		t.Errorf("exit %d", code)
 	}
 }
+
+func TestCheckSaysWhenTheRunningReleaseIsNewerThanTheLatest(t *testing.T) {
+	r, err := Check(context.Background(), checkDeps(t, "1.5.0", "/home/u/.local/bin/bushi", http.StatusFound, ""))
+	var out bytes.Buffer
+	if code := WriteCheck(&out, r, err); code != ExitOK || !strings.Contains(out.String(), "bushi 1.5.0 is newer than the latest release 1.4.0") || strings.Contains(out.String(), "is the latest release") {
+		t.Errorf("exit %d, output:\n%s", code, out.String())
+	}
+	out.Reset()
+	WriteDryRun(&out, r, err, nil)
+	if !strings.Contains(out.String(), "bushi 1.5.0 is newer than the latest release 1.4.0; would not replace it") {
+		t.Errorf("dry run output:\n%s", out.String())
+	}
+}
+
+func TestCheckTellsAManualInstallToUpgradeByHand(t *testing.T) {
+	d := checkDeps(t, "1.3.0", "/usr/local/bin/bushi", http.StatusFound, "")
+	d.Writable = func(string) bool { return false }
+	r, err := Check(context.Background(), d)
+	var out bytes.Buffer
+	WriteCheck(&out, r, err)
+	if !strings.Contains(out.String(), "1.4.0 is available; upgrade by hand with the command above") || strings.Contains(out.String(), "run bushi upgrade") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestCheckPrintsTheUnknownReasonOnce(t *testing.T) {
+	r, err := Check(context.Background(), checkDeps(t, "1.3.0", "/home/u/.local/bin/bushi", http.StatusTooManyRequests, ""))
+	var out bytes.Buffer
+	WriteCheck(&out, r, err)
+	if n := strings.Count(out.String(), "could not verify the latest release"); n != 1 || !strings.Contains(out.String(), "429 Too Many Requests; nothing changed") {
+		t.Errorf("%d times, output:\n%s", n, out.String())
+	}
+}

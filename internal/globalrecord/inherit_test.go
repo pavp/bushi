@@ -12,11 +12,14 @@ import (
 
 func TestInheritableLockSurvivesIntoAChildProcess(t *testing.T) {
 	dir := t.TempDir()
-	f, release, err := LockInheritable(dir, 0)
+	f, release, err := LockHandle(dir, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
+	if err := Inherit(f); err != nil {
+		t.Fatal(err)
+	}
 	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_GETFD, 0)
 	if errno != 0 || flags&syscall.FD_CLOEXEC != 0 {
 		t.Fatalf("lock fd is close-on-exec (flags %d, errno %v)", flags, errno)
@@ -57,5 +60,46 @@ func TestAdoptRefusesAnotherFile(t *testing.T) {
 	defer other.Close()
 	if _, err := Adopt(dir, other.Fd()); err == nil {
 		t.Error("Adopt accepted a descriptor that is not the global lock")
+	}
+}
+
+func closeOnExec(t *testing.T, fd uintptr) bool {
+	t.Helper()
+	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_GETFD, 0)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	return flags&syscall.FD_CLOEXEC != 0
+}
+
+func TestLockedDescriptorIsCloseOnExec(t *testing.T) {
+	f, release, err := LockHandle(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if !closeOnExec(t, f.Fd()) {
+		t.Error("child processes run while the lock is held would inherit it")
+	}
+}
+
+func TestAdoptMakesTheDescriptorCloseOnExec(t *testing.T) {
+	dir := t.TempDir()
+	f, release, err := LockHandle(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	dup, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adopted, err := Adopt(dir, uintptr(dup))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adopted()
+	if !closeOnExec(t, uintptr(dup)) {
+		t.Error("the adopted lock descriptor would leak into child processes")
 	}
 }

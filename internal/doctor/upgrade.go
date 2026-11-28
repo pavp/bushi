@@ -28,17 +28,18 @@ func upgradeFindings(u Upgrade) []check.Finding {
 		method.Level, method.Message, method.Remedy = check.Warn, "bushi upgrade cannot replace this bushi: "+in.Reason, in.Command
 	}
 	out := []check.Finding{method}
-	candidates := []string{u.Resolved}
+	type leftover struct{ path, remedy string }
+	candidates := []leftover{{u.Resolved, "remove it, or run bushi upgrade, which removes it first"}}
 	if p, err := u.LookPath("engram"); err == nil {
 		if real, err := filepath.EvalSymlinks(p); err == nil {
 			p = real
 		}
-		candidates = append(candidates, p)
+		candidates = append(candidates, leftover{p, "remove it"})
 	}
 	for _, c := range candidates {
-		if _, err := os.Stat(c + ".new"); err == nil {
+		if _, err := os.Stat(c.path + ".new"); err == nil {
 			out = append(out, check.Finding{ID: "upgrade-leftover", Level: check.Warn, Consumers: doctorOnly,
-				Message: fmt.Sprintf("%s.new is left from an interrupted upgrade", c), Remedy: "remove it, or run bushi upgrade, which removes it first"})
+				Message: fmt.Sprintf("%s.new is left from an interrupted upgrade", c.path), Remedy: c.remedy})
 		}
 	}
 	if len(out) == 1 {

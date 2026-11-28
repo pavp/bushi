@@ -70,6 +70,9 @@ func Acquire(ctx context.Context, d Deps, binDir string) (Acquired, error) {
 	return a, nil
 }
 
+// BinDir is where Bushi downloads engram when brew is missing, under the global record directory.
+func BinDir(recordDir string) string { return filepath.Join(recordDir, "bin") }
+
 // Downloaded finds an engram an earlier run downloaded into binDir, which PATH may not include.
 func Downloaded(ctx context.Context, run execrun.Runner, binDir string) (Binary, bool) {
 	path := filepath.Join(binDir, "engram")
@@ -87,47 +90,55 @@ type releaseInfo struct {
 	} `json:"assets"`
 }
 
-// latestRelease fetches the newest engram release binary for this platform, refusing an archive
-// whose checksum is missing or wrong.
-func latestRelease(ctx context.Context, d Deps) (tag string, bin []byte, err error) {
+// latestRelease reads the newest engram release's tag and assets, without downloading them.
+func latestRelease(ctx context.Context, d Deps) (releaseInfo, error) {
 	if d.GOOS != "darwin" && d.GOOS != "linux" {
-		return "", nil, fmt.Errorf("no engram download for %s; install engram yourself", d.GOOS)
+		return releaseInfo{}, fmt.Errorf("no engram download for %s; install engram yourself", d.GOOS)
 	}
 	data, err := release.Fetch(ctx, d.HTTP, d.ReleaseURL)
 	if err != nil {
-		return "", nil, err
+		return releaseInfo{}, err
 	}
 	var rel releaseInfo
 	if err := json.Unmarshal(data, &rel); err != nil {
-		return "", nil, fmt.Errorf("unreadable engram release info: %v", err)
+		return releaseInfo{}, fmt.Errorf("unreadable engram release info: %v", err)
 	}
+	return rel, nil
+}
+
+// releaseBinary downloads rel's engram binary for this platform, refusing an archive whose checksum
+// is missing or wrong.
+func releaseBinary(ctx context.Context, d Deps, rel releaseInfo) ([]byte, error) {
 	name := fmt.Sprintf("engram_%s_%s_%s.tar.gz", strings.TrimPrefix(rel.Tag, "v"), d.GOOS, d.GOARCH)
 	urls := map[string]string{}
 	for _, a := range rel.Assets {
 		urls[a.Name] = a.URL
 	}
 	if urls[name] == "" || urls["checksums.txt"] == "" {
-		return "", nil, fmt.Errorf("engram release %s has no %s with a checksum", rel.Tag, name)
+		return nil, fmt.Errorf("engram release %s has no %s with a checksum", rel.Tag, name)
 	}
 	sums, err := release.Fetch(ctx, d.HTTP, urls["checksums.txt"])
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	archive, err := release.Fetch(ctx, d.HTTP, urls[name])
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	if err := release.VerifyChecksum(sums, name, archive); err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	bin, err = release.Extract(archive, "engram")
-	return rel.Tag, bin, err
+	return release.Extract(archive, "engram")
 }
 
 func download(ctx context.Context, d Deps, binDir string) (path, hash string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
-	_, bin, err := latestRelease(ctx, d)
+	rel, err := latestRelease(ctx, d)
+	if err != nil {
+		return "", "", err
+	}
+	bin, err := releaseBinary(ctx, d, rel)
 	if err != nil {
 		return "", "", err
 	}

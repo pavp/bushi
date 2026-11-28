@@ -26,11 +26,19 @@ func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
 		o.Code = ExitManual
 		return o
 	}
+	if r.Newer() {
+		fmt.Fprintln(w, newerLine(r))
+		return o
+	}
 	if !r.Available() {
 		fmt.Fprintf(w, "bushi %s is the latest release\n", r.Version)
 		return o
 	}
 	prev, _ := ParseVersion(d.Version)
+	if r.Installed.Method == Brew && r.BrewTarget != nil && !prev.Less(*r.BrewTarget) {
+		fmt.Fprintf(w, "brew offers %s, not newer than bushi %s; nothing to upgrade with brew yet\n", r.BrewTarget, d.Version)
+		return o
+	}
 	var to Version
 	if r.Installed.Method == Brew {
 		to, err = upgradeWithBrew(ctx, d, r.Installed.Brew, prev)

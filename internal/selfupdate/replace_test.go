@@ -105,3 +105,10 @@ func TestReplaceFailsWithoutTouchingAnUnwritableDirectory(t *testing.T) {
 		t.Errorf("content = %q, want old", got)
 	}
 }
+
+func TestReplaceFailureDoesNotNameBushi(t *testing.T) {
+	err := Replace(installed(t), []byte("broken"), func(string) error { return errors.New("exit 1") })
+	if err == nil || err.Error() != "the new binary does not run (exit 1); the current one is kept" {
+		t.Errorf("err = %v", err)
+	}
+}
