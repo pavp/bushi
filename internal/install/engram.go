@@ -17,13 +17,17 @@ const setupTimeout = 5 * time.Minute
 
 func engramOn(opts Options, memory bool) bool { return memory && opts.Engram.Run != nil }
 
-func planEngram(opts Options, memory bool) {
+func planEngram(opts Options, memory bool, m *manifest.Manifest) {
 	if !engramOn(opts, memory) {
 		return
 	}
-	b := detectEngram(context.Background(), opts)
+	ctx := context.Background()
+	b := detectEngram(ctx, opts)
 	if b.Status != engram.Missing {
-		fmt.Fprintf(opts.Out, "install would run: %s\n", strings.Join(opts.Adapter.EngramSetup(b.Path), " "))
+		mode, _ := protocolMode(ctx, opts, b.Path, opts.Adapter.RuntimeID())
+		if !setupCurrent(opts, b, m, mode) {
+			fmt.Fprintf(opts.Out, "install would run: %s\n", strings.Join(opts.Adapter.EngramSetup(b.Path), " "))
+		}
 		return
 	}
 	how := "a checksum-verified download into " + binDir(opts)
@@ -74,21 +78,37 @@ func ensureEngram(opts Options, memory bool, m *manifest.Manifest, record *globa
 	if b.Status != engram.Current && b.Status != engram.BelowFloor {
 		return
 	}
-	slug := opts.Adapter.RuntimeID()
-	mode, modeKnown := protocolMode(ctx, opts, b.Path, slug)
-	if record != nil && modeKnown {
-		if _, seen := record.Engram.PreviousProtocolMode[slug]; !seen {
-			if record.Engram.PreviousProtocolMode == nil {
-				record.Engram.PreviousProtocolMode = map[string]string{}
-			}
-			record.Engram.PreviousProtocolMode[slug] = mode
-		}
+	mode, modeKnown := protocolMode(ctx, opts, b.Path, opts.Adapter.RuntimeID())
+	if setupCurrent(opts, b, m, mode) {
+		return
 	}
-	_, hasPlugin := opts.Adapter.EngramPlugin()
-	if m.Engram != nil && m.Engram.SetupVersion == b.Version && hasPlugin && mode == "slim" {
+	if err := keepPreviousMode(opts, record, mode, modeKnown); err != nil {
+		fmt.Fprintf(opts.Out, "warning: could not record the Engram protocol mode before changing it (%v); skipped engram setup\n", err)
 		return
 	}
 	runSetup(ctx, opts, b, m)
+}
+
+func setupCurrent(opts Options, b engram.Binary, m *manifest.Manifest, mode string) bool {
+	_, hasPlugin := opts.Adapter.EngramPlugin()
+	return m.Engram != nil && m.Engram.SetupVersion == b.Version && hasPlugin && mode == "slim"
+}
+
+// keepPreviousMode saves the mode found before the first setup to disk before setup changes it, so a
+// failure later in the run cannot lose it; it is never overwritten.
+func keepPreviousMode(opts Options, record *globalrecord.Record, mode string, known bool) error {
+	slug := opts.Adapter.RuntimeID()
+	if record == nil || !known {
+		return nil
+	}
+	if _, seen := record.Engram.PreviousProtocolMode[slug]; seen {
+		return nil
+	}
+	if record.Engram.PreviousProtocolMode == nil {
+		record.Engram.PreviousProtocolMode = map[string]string{}
+	}
+	record.Engram.PreviousProtocolMode[slug] = mode
+	return globalrecord.Save(opts.RecordDir, record)
 }
 
 const modeTimeout = 5 * time.Second

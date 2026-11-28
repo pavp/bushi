@@ -96,7 +96,7 @@ func Install(opts Options) (err error) {
 	printPlan(opts.Out, decisions)
 	memory := !cfg.OptedOut(config.OptOutEngram)
 	if opts.DryRun {
-		planEngram(opts, memory)
+		planEngram(opts, memory, m)
 		return nil
 	}
 
