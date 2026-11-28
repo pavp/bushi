@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -49,7 +50,8 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case k == "esc":
 			m.screen, m.sel = modelScreen, 0
 		case k == "backspace" && m.typed != "":
-			m.typed = m.typed[:len(m.typed)-1]
+			_, size := utf8.DecodeLastRuneInString(m.typed)
+			m.typed = m.typed[:len(m.typed)-size]
 		case k == "enter" && m.typed != "":
 			m.pending = config.AgentOverride{Model: m.typed}
 			m.screen, m.sel, m.efforts, m.freeID = effortScreen, 0, content.EffortLevels, true
@@ -62,7 +64,7 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		m.sel = max(m.sel-1, 0)
 	case "down", "j":
-		m.sel = min(m.sel+1, len(m.choices())-1)
+		m.sel = max(min(m.sel+1, len(m.choices())-1), 0)
 	case "esc", "q":
 		m.sel = 0
 		switch m.screen {

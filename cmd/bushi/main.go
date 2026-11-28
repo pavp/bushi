@@ -2,9 +2,7 @@ package main
 
 import (
 	"bufio"
-
 	"bytes"
-	tea "charm.land/bubbletea/v2"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/config"
@@ -156,9 +156,6 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 	"session-start":      claude.SessionStart,
 }
 
-// runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
-// with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
-// Errors and panics go to the hook log instead.
 func afterTUI(final tea.Model, stdout, stderr io.Writer) int {
 	if m, ok := final.(tui.Model); ok && m.UpgradeRequested() {
 		return applyUpgrade(stdout, stderr)
@@ -166,6 +163,9 @@ func afterTUI(final tea.Model, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
+// with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
+// Errors and panics go to the hook log instead.
 func runHook(args []string, stdout io.Writer) (code int) {
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0

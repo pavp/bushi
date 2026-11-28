@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestUninstallShowsTheDryRunPlanThenRunsWithTheSameChoice(t *testing.T) {
@@ -50,6 +52,18 @@ func TestUninstallDeclinedChangesNothingAndTheBoxIsOneShot(t *testing.T) {
 		if !strings.Contains(m.View().Content, "[ ] also remove engram") {
 			t.Errorf("%s: the engram box was kept:\n%s", answer, m.View().Content)
 		}
+	}
+}
+
+func TestUninstallConfirmAcceptsAnUppercaseY(t *testing.T) {
+	f := &fakeOps{}
+	m, _ := choose(t, New(f), "Uninstall")
+	m, cmd := m.Update(key("enter"))
+	m = settle(t, m, cmd)
+	m, cmd = m.Update(tea.KeyPressMsg{Code: 'y', ShiftedCode: 'Y', Mod: tea.ModShift, Text: "Y"})
+	settle(t, m, cmd)
+	if len(f.uninstalls) != 2 || f.uninstalls[1].DryRun {
+		t.Errorf("Y: calls %+v, want the real run after the plan", f.uninstalls)
 	}
 }
 

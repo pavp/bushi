@@ -2,16 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
+	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"context"
-	"errors"
-	"path/filepath"
-	"testing"
 
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
