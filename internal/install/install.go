@@ -324,6 +324,10 @@ func apply(decisions []plan.Decision) error {
 			case manifest.KindJSON:
 				changes = append(changes, setChange(e, d.Desired.Content))
 			default:
+				// A moved bushi renders a new hook command; drop the recorded element or both would run.
+				if d.Recorded != nil && d.Recorded.Kind == manifest.KindJSONElement && d.Recorded.Match != e.Match {
+					changes = append(changes, elementChange(*d.Recorded, nil))
+				}
 				changes = append(changes, elementChange(e, d.Desired.Content))
 			}
 		case plan.Retire:
