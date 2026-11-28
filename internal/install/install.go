@@ -100,6 +100,7 @@ func Install(opts Options) (err error) {
 	memory := !cfg.OptedOut(config.OptOutEngram)
 	if opts.DryRun {
 		planEngram(opts, memory, m)
+		planRetire(opts, memory, m, record)
 		return nil
 	}
 
@@ -124,6 +125,7 @@ func Install(opts Options) (err error) {
 		return err
 	}
 	ensureEngram(opts, memory, m, record)
+	retireEngram(opts, memory, m, record)
 	if err := m.Finalize(opts.Adapter.ConfigDir(), entries); err != nil {
 		return err
 	}

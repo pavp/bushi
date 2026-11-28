@@ -69,8 +69,8 @@ func removeEngramBinary(opts Options, record *globalrecord.Record, pluginOK, mod
 		return
 	}
 	stays := func(reason string) { fmt.Fprintf(opts.Out, "engram stays: %s\n", reason) }
-	if reason := removeBlocked(opts, record); reason != "" {
-		stays(reason)
+	// A blocked removal was already explained by the plan, which always runs first.
+	if removeBlocked(opts, record) != "" {
 		return
 	}
 	b := *record.Engram.Binary
