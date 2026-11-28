@@ -69,6 +69,8 @@ type Model struct {
 	// question and onYes describe the confirmation that follows a successful dry-run plan.
 	question string
 	onYes    func(Model) (tea.Model, tea.Cmd)
+	// back counts the output lines scrolled up from the end; 0 follows the tail.
+	back int
 }
 
 func New(o ops.Ops) Model {
@@ -132,6 +134,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
+	if m.screen == runScreen || m.screen == resultScreen || m.screen == confirmScreen {
+		if back, ok := m.scroll(k); ok {
+			m.back = back
+			return m, nil
+		}
+	}
 	switch m.screen {
 	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
 		return m.modelsKey(msg)
@@ -220,7 +228,7 @@ func (m Model) uninstall(dryRun bool) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) run(name string, op func(w *lineWriter) (string, error)) (tea.Model, tea.Cmd) {
-	m.screen, m.running, m.lines = runScreen, name, nil
+	m.screen, m.running, m.lines, m.back = runScreen, name, nil, 0
 	m.op = start(op)
 	return m, m.op.next()
 }
@@ -271,10 +279,41 @@ func (m Model) viewMenu(b *strings.Builder) {
 	}
 }
 
+// room is how many output lines fit above the status and scroll lines.
+func (m Model) room() int { return max(m.height-4, 1) }
+
+func (m Model) scroll(k string) (int, bool) {
+	limit := 0
+	if m.height > 0 {
+		limit = max(len(m.lines)-m.room(), 0)
+	}
+	back := m.back
+	switch k {
+	case "up", "k":
+		back++
+	case "down", "j":
+		back--
+	case "pgup":
+		back += m.room()
+	case "pgdown":
+		back -= m.room()
+	case "home", "g":
+		back = limit
+	case "end", "G":
+		back = 0
+	default:
+		return 0, false
+	}
+	return min(max(back, 0), limit), true
+}
+
 func (m Model) viewRun(b *strings.Builder) {
-	lines := m.lines
-	if room := m.height - 3; m.height > 0 && len(lines) > room {
-		lines = lines[len(lines)-max(room, 1):]
+	lines, hint := m.lines, ""
+	if m.height > 0 && len(lines) > m.room() {
+		end := len(lines) - m.back
+		start := max(end-m.room(), 0)
+		lines = lines[start:end]
+		hint = fmt.Sprintf("lines %d-%d of %d; up/down and pgup/pgdn scroll", start+1, end, len(m.lines))
 	}
 	for _, l := range lines {
 		fmt.Fprintln(b, l)
@@ -291,5 +330,8 @@ func (m Model) viewRun(b *strings.Builder) {
 		fmt.Fprintf(b, "%s; enter returns to the menu\n", m.result.summary)
 	default:
 		fmt.Fprintf(b, "%s finished; enter returns to the menu\n", m.running)
+	}
+	if hint != "" {
+		fmt.Fprintln(b, hint)
 	}
 }
