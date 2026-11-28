@@ -61,6 +61,9 @@ func New(o NewOptions) (string, error) {
 	if err := errors.Join(werr, f.Close()); err != nil {
 		return "", err
 	}
+	if src, err := os.ReadFile(path); err == nil {
+		_ = Backup(o.Repo, path, src)
+	}
 	return path, EnsureExcluded(o.Repo)
 }
 

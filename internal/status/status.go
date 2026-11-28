@@ -35,6 +35,7 @@ func Write(w io.Writer, in Input) {
 	}
 	fmt.Fprintln(w)
 	writeSlice(w, in)
+	fmt.Fprintf(w, "backup: %s\n", taskdoc.BackupState(in.Repo, in.Path, in.Src))
 	writeCheck(w, in.Result)
 }
 

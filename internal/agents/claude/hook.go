@@ -72,6 +72,11 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	}
 	var o hookOutput
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
+	if len(r.Errors) == 0 {
+		if src, err := os.ReadFile(path); err == nil {
+			_ = taskdoc.Backup(filepath.Dir(filepath.Dir(dir)), path, src)
+		}
+	}
 	if len(r.Errors) > 0 {
 		o.Decision = "block"
 		o.Reason = limit(fmt.Sprintf("Task document %s is invalid; fix it now:\n%s", path, r.Report(name)))
@@ -155,6 +160,9 @@ func announce(input hookInput) (string, error) {
 		return "", err
 	}
 	var b strings.Builder
+	for _, m := range taskdoc.MissingWithCopy(root, branch) {
+		fmt.Fprintf(&b, "Task document %s for branch %s is missing (git worktree remove and git clean -fdx delete .bushi/); its last valid copy is %s. Restore it with: mkdir -p %s && cp %s %s\n", m.Doc, branch, m.Copy, filepath.Dir(m.Doc), m.Copy, m.Doc)
+	}
 	for _, path := range slices.Sorted(maps.Keys(results)) {
 		if _, ok := ownedBy(path, branch); !ok {
 			continue
