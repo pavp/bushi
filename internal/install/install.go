@@ -43,7 +43,9 @@ type Options struct {
 	RecordDir string
 	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step.
 	Engram engram.Deps
-	Out    io.Writer
+	// RemoveEngram asks uninstall to also remove an engram binary Bushi installed; one-shot, never persisted.
+	RemoveEngram bool
+	Out          io.Writer
 	// Confirm is asked after the uninstall plan is shown; nil means the user already confirmed.
 	Confirm func() (bool, error)
 }

@@ -21,7 +21,7 @@ func installedWithPlugin(t *testing.T, owned bool) (Options, *fakeEngram) {
 	if !owned {
 		writePluginRegistry(t, opts.Adapter.ConfigDir())
 	}
-	fake := &fakeEngram{present: true, mode: "full", onSetup: func() { writePluginRegistry(t, opts.Adapter.ConfigDir()) }}
+	fake := &fakeEngram{present: true, mode: "full", configDir: opts.Adapter.ConfigDir(), onSetup: func() { writePluginRegistry(t, opts.Adapter.ConfigDir()) }}
 	opts.Engram = fake.deps()
 	if err := Install(opts); err != nil {
 		t.Fatal(err)

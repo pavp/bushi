@@ -55,6 +55,22 @@ func TestInstallAndUninstallKeepTheGlobalRecord(t *testing.T) {
 	}
 }
 
+func TestRemoveEngramIsAcceptedAndNotImpliedByYes(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("install exit %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"uninstall", "--dry-run", "--remove-engram"}, &stdout, &stderr); code != 0 || !bytes.Contains(stdout.Bytes(), []byte("engram stays: Bushi did not install it")) {
+		t.Errorf("--remove-engram dry run: exit %d, stdout:\n%s", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"uninstall", "--yes"}, &stdout, &stderr); code != 0 || bytes.Contains(stdout.Bytes(), []byte("engram stays")) {
+		t.Errorf("--yes alone touched engram: exit %d, stdout:\n%s", code, stdout.String())
+	}
+}
+
 func TestARelativeBushiHomeFailsTheInstall(t *testing.T) {
 	t.Setenv(globalrecord.HomeEnv, "relative")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
