@@ -1,0 +1,110 @@
+package main
+
+import (
+	"bytes"
+	"path/filepath"
+	"testing"
+
+	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/globalrecord"
+	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/ops"
+)
+
+type call struct {
+	op      string
+	opts    install.Options
+	offline bool
+}
+
+type fakeOps struct{ calls []call }
+
+func (f *fakeOps) Status() (ops.Status, error) { return ops.Status{}, nil }
+func (f *fakeOps) Install(o install.Options) error {
+	f.calls = append(f.calls, call{op: "install", opts: o})
+	return nil
+}
+func (f *fakeOps) Uninstall(o install.Options) error {
+	f.calls = append(f.calls, call{op: "uninstall", opts: o})
+	return nil
+}
+func (f *fakeOps) Doctor(offline bool) (doctor.Report, error) {
+	f.calls = append(f.calls, call{op: "doctor", offline: offline})
+	return doctor.Report{}, nil
+}
+func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
+	f.calls = append(f.calls, call{op: "doctor-all", offline: offline})
+	return ops.DoctorAll{}, nil
+}
+
+func withFakeOps(t *testing.T) *fakeOps {
+	t.Helper()
+	f := &fakeOps{}
+	prev := operations
+	operations = f
+	t.Cleanup(func() { operations = prev })
+	return f
+}
+
+func TestCommandsCallTheirOperation(t *testing.T) {
+	verifier := install.AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}}
+	tests := []struct {
+		args []string
+		want call
+	}{
+		{[]string{"install", "--no-engram", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, NoEngram: true}}},
+		{[]string{"install", "--no-context7"}, call{op: "install", opts: install.Options{NoContext7: true}}},
+		{[]string{"uninstall", "--yes", "--remove-engram"}, call{op: "uninstall", opts: install.Options{RemoveEngram: true}}},
+		{[]string{"uninstall", "--dry-run"}, call{op: "uninstall", opts: install.Options{DryRun: true}}},
+		{[]string{"doctor", "--offline"}, call{op: "doctor", offline: true}},
+		{[]string{"doctor"}, call{op: "doctor"}},
+		{[]string{"doctor", "--all", "--offline"}, call{op: "doctor-all", offline: true}},
+		{[]string{"config", "set", "verifier", "--model", "opus", "--effort", "high"}, call{op: "install", opts: install.Options{Agent: &verifier}}},
+		{[]string{"config", "reset", "verifier", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, Agent: &install.AgentChange{Name: "bushi-verifier"}}}},
+	}
+	for _, tt := range tests {
+		f := withFakeOps(t)
+		var stdout, stderr bytes.Buffer
+		if code := run(tt.args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%v: exit %d, stderr %q", tt.args, code, stderr.String())
+		}
+		if len(f.calls) != 1 {
+			t.Fatalf("%v: %d operation calls, want 1", tt.args, len(f.calls))
+		}
+		got := f.calls[0]
+		if got.op != tt.want.op || got.offline != tt.want.offline || got.opts.DryRun != tt.want.opts.DryRun ||
+			got.opts.NoEngram != tt.want.opts.NoEngram || got.opts.NoContext7 != tt.want.opts.NoContext7 ||
+			got.opts.RemoveEngram != tt.want.opts.RemoveEngram || (got.op == "install" || got.op == "uninstall") != (got.opts.Out == &stdout) {
+			t.Errorf("%v: called %s %+v offline=%v, want %s %+v offline=%v", tt.args, got.op, got.opts, got.offline, tt.want.op, tt.want.opts, tt.want.offline)
+		}
+		if (got.opts.Agent == nil) != (tt.want.opts.Agent == nil) || (got.opts.Agent != nil && *got.opts.Agent != *tt.want.opts.Agent) {
+			t.Errorf("%v: agent change %+v, want %+v", tt.args, got.opts.Agent, tt.want.opts.Agent)
+		}
+		if got.opts.Confirm != nil {
+			t.Errorf("%v: confirm callback set without a terminal prompt", tt.args)
+		}
+	}
+}
+
+func TestStatusReportsTheConfigDirectoryVersionAndInstallState(t *testing.T) {
+	t.Setenv(globalrecord.HomeEnv, t.TempDir())
+	configDir := filepath.Join(t.TempDir(), "claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	before, err := cliOps{}.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Installed || before.Version != version {
+		t.Errorf("before install: %+v, want not installed, version %s", before, version)
+	}
+	installIn(t, configDir)
+	after, err := cliOps{}.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := filepath.EvalSymlinks(configDir)
+	if !after.Installed || after.ConfigDir != want {
+		t.Errorf("after install: %+v, want installed in %s", after, want)
+	}
+}
