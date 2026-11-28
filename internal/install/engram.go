@@ -71,9 +71,33 @@ func ensureEngram(opts Options, memory bool, m *manifest.Manifest, record *globa
 	if f := b.Finding(); f.Level != check.OK {
 		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
 	}
-	if b.Status == engram.Current || b.Status == engram.BelowFloor {
-		runSetup(ctx, opts, b, m)
+	if b.Status != engram.Current && b.Status != engram.BelowFloor {
+		return
 	}
+	slug := opts.Adapter.RuntimeID()
+	mode, modeKnown := protocolMode(ctx, opts, b.Path, slug)
+	if record != nil && modeKnown {
+		if _, seen := record.Engram.PreviousProtocolMode[slug]; !seen {
+			if record.Engram.PreviousProtocolMode == nil {
+				record.Engram.PreviousProtocolMode = map[string]string{}
+			}
+			record.Engram.PreviousProtocolMode[slug] = mode
+		}
+	}
+	_, hasPlugin := opts.Adapter.EngramPlugin()
+	if m.Engram != nil && m.Engram.SetupVersion == b.Version && hasPlugin && mode == "slim" {
+		return
+	}
+	runSetup(ctx, opts, b, m)
+}
+
+const modeTimeout = 5 * time.Second
+
+// protocolMode reads the agent slug's Engram protocol mode, which is global to the user, not per config directory.
+func protocolMode(ctx context.Context, opts Options, engramPath, slug string) (string, bool) {
+	res, err := opts.Engram.Run(ctx, []string{engramPath, "protocol-mode", slug}, modeTimeout)
+	mode := strings.TrimSpace(string(res.Stdout))
+	return mode, err == nil && mode != ""
 }
 
 // runSetup claims the plugin only when setup added it; a plugin already present stays the user's.
