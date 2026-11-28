@@ -19,6 +19,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -97,20 +98,31 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 
 // runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
 // with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
+// Errors and panics go to the hook log instead.
 func runHook(args []string, stdout io.Writer) (code int) {
-	defer func() {
-		if recover() != nil {
-			code = 0
-		}
-	}()
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			logHookError(args[0], fmt.Sprintf("panic: %v", r))
+			code = 0
+		}
+	}()
 	var out bytes.Buffer
-	if err := hooks[args[0]](stdin, &out); err == nil {
-		stdout.Write(out.Bytes())
+	if err := hooks[args[0]](stdin, &out); err != nil {
+		logHookError(args[0], err.Error())
+		return 0
 	}
+	stdout.Write(out.Bytes())
 	return 0
+}
+
+func logHookError(event, msg string) {
+	home, _ := os.UserHomeDir()
+	if root, err := claude.ResolveRoot(os.Getenv, home); err == nil {
+		_ = hooklog.Append(root.Dir, time.Now(), event, msg)
+	}
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
