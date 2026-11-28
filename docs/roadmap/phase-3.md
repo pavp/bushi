@@ -52,7 +52,7 @@ Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,9
 
 Found while verifying M8 (2026-11-28); none blocks M8 unless marked.
 
-- Blocks merging M8 to main: behavioral evidence for the deduplicated Engram rules (the cadence and failure lines dropped from the output style): save and close frequency with and without a task, old and new text interleaved on Haiku, 20 runs per scenario.
+- Unprompted saves were never observed in one-shot Haiku runs with any memory text (M8 evidence, fd Engram); measure them in a long multi-turn session, where Engram's reminder hook fires, before relying on them.
 - Installs made before M8 are missing from the global record until `bushi install` runs again in them, so an uninstall elsewhere can report that no install remains and `--remove-engram` can treat itself as the last install.
 - The `--remove-engram` plan line comes before the brew-path and hash checks, so a run can end in "kept" after a plan that said remove; the real-run restore line does not re-read the mode either.
 - After a failed `claude plugin uninstall`, uninstall still removes `enabledPlugins.engram@engram` and restores the mode, leaving the plugin registered but disabled.
