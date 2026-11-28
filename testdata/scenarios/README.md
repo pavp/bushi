@@ -1,5 +1,5 @@
 # Behavioral scenarios
 
-Prompts for live smoke runs of the working instructions: `claude -p` with Haiku, `CLAUDE_CONFIG_DIR=~/.claude-bushi` after `bushi install`, each in a fresh scratch repository built as the scenario describes. They are smoke checks, not calibration: one run per scenario, the observed result recorded in the task document.
+Prompts for live smoke runs of the working instructions: `claude -p` with Haiku, `CLAUDE_CONFIG_DIR=~/.claude-bushi` after `bushi install`, each in a fresh scratch repository built as the scenario describes. Most are smoke checks, one run per scenario. A scenario that backs a prompt cut has a fire case and a silent counterpart. The pass bar applies to the new text: 8 of 8 runs per case for a rule a hook enforces, 20 of 20 for a rule nothing enforces, and one miss extends the case (8 to 20, 20 to 30 with at most one miss). Fire cases also run a few times on the old text, interleaved, as a difficulty baseline; a silent case the hook decides alone, and a rule whose text the change does not touch, run on the new text only. Cases with the same setup share runs (routing-small-inline.md is the shared silent case). Observed results go in the task document.
 
 Scenarios never push or open pull requests: Bushi's ask rules deny those commands under `claude -p`, where nobody can answer the prompt.
