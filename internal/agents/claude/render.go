@@ -38,6 +38,12 @@ type Adapter struct {
 func (a Adapter) RuntimeID() string  { return RuntimeID }
 func (a Adapter) ConfigDir() string  { return a.Root.Dir }
 func (a Adapter) RenderVersion() int { return RenderVersion }
+
+// EngramSetup is the command that installs Engram's Claude Code plugin; it targets the config
+// directory through the inherited CLAUDE_CONFIG_DIR, the same variable Bushi resolved.
+func (a Adapter) EngramSetup(engramPath string) []string {
+	return []string{engramPath, "setup", RuntimeID, "--protocol=slim", "--allow-memory-writes"}
+}
 func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
 	return Render(a.Root, state, bushiPath)
 }

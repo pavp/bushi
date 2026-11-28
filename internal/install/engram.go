@@ -4,11 +4,15 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/globalrecord"
 )
+
+const setupTimeout = 5 * time.Minute
 
 func engramOn(opts Options, memory bool) bool { return memory && opts.Engram.Run != nil }
 
@@ -18,6 +22,7 @@ func planEngram(opts Options, memory bool) {
 	}
 	b := engram.Detect(context.Background(), opts.Engram.Run, opts.Engram.LookPath)
 	if b.Status != engram.Missing {
+		fmt.Fprintf(opts.Out, "install would run: %s\n", strings.Join(opts.Adapter.EngramSetup(b.Path), " "))
 		return
 	}
 	how := "a checksum-verified download into " + filepath.Join(opts.RecordDir, "bin")
@@ -51,5 +56,14 @@ func ensureEngram(opts Options, memory bool, record *globalrecord.Record) {
 	}
 	if f := b.Finding(); f.Level != check.OK {
 		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
+	}
+	if b.Status == engram.Current || b.Status == engram.BelowFloor {
+		runSetup(ctx, opts, b.Path)
+	}
+}
+
+func runSetup(ctx context.Context, opts Options, engramPath string) {
+	if _, err := opts.Engram.Run(ctx, opts.Adapter.EngramSetup(engramPath), setupTimeout); err != nil {
+		fmt.Fprintf(opts.Out, "warning: engram setup failed (%v); memory tools stay unavailable until it succeeds: run bushi install again\n", err)
 	}
 }
