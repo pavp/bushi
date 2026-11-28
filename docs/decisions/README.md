@@ -8,3 +8,4 @@
 | [0004](0004-repository-layout.md) | Repository layout and adapter model | Accepted; adapter model superseded by 0006 |
 | [0005](0005-startup-context-measurement.md) | Startup context measurement | Accepted |
 | [0006](0006-adapter-describes-core-writes.md) | Adapter describes, core writes | Accepted |
+| [0007](0007-global-record-location.md) | Global record and lock location | Accepted |
