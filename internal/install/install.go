@@ -11,6 +11,7 @@ import (
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
@@ -22,6 +23,13 @@ type Adapter interface {
 	RenderVersion() int
 	RuntimeChecks(bushiPath string) []check.Finding
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
+	EngramSetup(engramPath string) []string
+	EngramPlugin() (version string, present bool)
+	EngramPluginUninstall() []string
+	EngramSetupKeys() []manifest.Entry
+	EngramAllowRules() (file string, path []string, prefixes []string)
+	EngramMCP() (entry manifest.Entry, remove []string)
+	EngramPluginShipsMCP() bool
 }
 
 type Options struct {
@@ -30,12 +38,25 @@ type Options struct {
 	DryRun    bool
 	// NoContext7 opts out of the Context7 server and persists the opt-out in the Bushi config.
 	NoContext7 bool
-	Out        io.Writer
+	// NoEngram opts out of Engram and its memory rules, persisted the same way.
+	NoEngram bool
+	// RecordDir holds the global record and lock; empty leaves the record untouched.
+	RecordDir string
+	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step.
+	Engram engram.Deps
+	// RemoveEngram asks uninstall to also remove an engram binary Bushi installed; one-shot, never persisted.
+	RemoveEngram bool
+	Out          io.Writer
 	// Confirm is asked after the uninstall plan is shown; nil means the user already confirmed.
 	Confirm func() (bool, error)
 }
 
 func Install(opts Options) (err error) {
+	releaseRecord, record, err := lockRecord(opts)
+	if err != nil {
+		return err
+	}
+	defer releaseRecord()
 	if !opts.DryRun {
 		release, created, lockErr := lock(opts.Adapter.ConfigDir())
 		if lockErr != nil {
@@ -54,9 +75,13 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	persistOptOut := opts.NoContext7 && !cfg.OptedOut(config.OptOutContext7)
-	if opts.NoContext7 {
-		if err := cfg.SetOptOut(config.OptOutContext7, true); err != nil {
+	persistOptOut := false
+	for name, set := range map[string]bool{config.OptOutContext7: opts.NoContext7, config.OptOutEngram: opts.NoEngram} {
+		if !set || cfg.OptedOut(name) {
+			continue
+		}
+		persistOptOut = true
+		if err := cfg.SetOptOut(name, true); err != nil {
 			return err
 		}
 	}
@@ -72,7 +97,10 @@ func Install(opts Options) (err error) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
 	}
 	printPlan(opts.Out, decisions)
+	memory := !cfg.OptedOut(config.OptOutEngram)
 	if opts.DryRun {
+		planEngram(opts, memory, m)
+		planRetire(opts, memory, m, record)
 		return nil
 	}
 
@@ -96,7 +124,12 @@ func Install(opts Options) (err error) {
 	if m.Digest, err = content.Digest(opts.Adapter.RenderVersion()); err != nil {
 		return err
 	}
+	ensureEngram(opts, memory, m, record)
+	retireEngram(opts, memory, m, record)
 	if err := m.Finalize(opts.Adapter.ConfigDir(), entries); err != nil {
+		return err
+	}
+	if err := recordInstall(opts, record); err != nil {
 		return err
 	}
 	if persistOptOut {
@@ -106,7 +139,7 @@ func Install(opts Options) (err error) {
 }
 
 func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired, error) {
-	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7)})
+	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7), NoMemory: cfg.OptedOut(config.OptOutEngram)})
 	if err != nil {
 		return nil, err
 	}

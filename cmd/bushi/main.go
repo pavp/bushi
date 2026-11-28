@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,9 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/engram"
+	"github.com/pavp/bushi/internal/execrun"
+	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/risk"
@@ -38,14 +42,20 @@ var (
 const usage = `Usage: bushi <command>
 
 Commands:
-  install [--dry-run] [--no-context7]
+  install [--dry-run] [--no-context7] [--no-engram]
                                 Install or converge Bushi in the Claude Code config directory;
-                                --no-context7 skips the Context7 docs server, and the choice is kept
-  uninstall [--dry-run] [--yes] Remove what Bushi installed, restoring overwritten values;
-                                asks before changing anything unless --yes is given
-  doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
+                                --no-context7 skips the Context7 docs server and --no-engram
+                                skips Engram memory, and each choice is kept
+  uninstall [--dry-run] [--yes] [--remove-engram]
+                                Remove what Bushi installed, restoring overwritten values;
+                                asks before changing anything unless --yes is given;
+                                --remove-engram also removes an engram binary Bushi installed,
+                                when this is the last Bushi install (never implied by --yes)
+  doctor [--json] [--offline] [--all]
+                                Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
-                                --offline skips the Context7 reachability check
+                                --offline skips the Context7 reachability check; --all checks
+                                every install the global record lists
   task new <name> [--test <command>]
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git
@@ -136,19 +146,19 @@ func logHookError(event, msg string) {
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("install", args, stderr, "--dry-run", "--no-context7")
+	flags, ok := parseFlags("install", args, stderr, "--dry-run", "--no-context7", "--no-engram")
 	if !ok {
 		return 2
 	}
-	return runOperation("install", install.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"]}, stdout, stderr)
+	return runOperation("install", install.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"]}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("uninstall", args, stderr, "--dry-run", "--yes")
+	flags, ok := parseFlags("uninstall", args, stderr, "--dry-run", "--yes", "--remove-engram")
 	if !ok {
 		return 2
 	}
-	opts := install.Options{DryRun: flags["--dry-run"]}
+	opts := install.Options{DryRun: flags["--dry-run"], RemoveEngram: flags["--remove-engram"]}
 	if !opts.DryRun && !flags["--yes"] {
 		if !stdinIsTerminal() {
 			fmt.Fprintln(stderr, "bushi uninstall: no terminal to ask on; review the plan with --dry-run, then confirm with --yes")
@@ -157,6 +167,66 @@ func runUninstall(args []string, stdout, stderr io.Writer) int {
 		opts.Confirm = func() (bool, error) { return confirm(stdin, stdout) }
 	}
 	return runOperation("uninstall", install.Uninstall, opts, stdout, stderr)
+}
+
+// runDoctorAll checks every install the global record lists, each with its own config directory.
+func runDoctorAll(flags map[string]bool, stdout, stderr io.Writer) int {
+	home, _ := os.UserHomeDir()
+	recordDir, err := globalrecord.Dir(os.Getenv, home)
+	var record *globalrecord.Record
+	if err == nil {
+		record, err = globalrecord.Load(recordDir)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+		return 2
+	}
+	base, self, err := resolve()
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+		return 2
+	}
+	if !flags["--offline"] {
+		base.Probe = claude.HTTPProbe
+	}
+	var reports []doctor.InstallReport
+	for _, i := range record.Installs {
+		getenv := func(k string) string {
+			if k == "CLAUDE_CONFIG_DIR" {
+				return i.ConfigDir
+			}
+			return os.Getenv(k)
+		}
+		a := base
+		if a.Root, err = claude.ResolveRoot(getenv, home); err != nil {
+			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+			return 2
+		}
+		a.Getenv = getenv
+		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
+		reports = append(reports, doctor.InstallReport{ConfigDir: i.ConfigDir, Report: report})
+	}
+	failed := false
+	for _, r := range reports {
+		failed = failed || r.Report.Failed()
+	}
+	if flags["--json"] {
+		if err := doctor.WriteAllJSON(stdout, reports); err != nil {
+			fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+			return 2
+		}
+	} else if len(reports) == 0 {
+		fmt.Fprintf(stdout, "no Bushi install is recorded in %s\n", globalrecord.Path(recordDir))
+	} else {
+		for _, r := range reports {
+			fmt.Fprintf(stdout, "== %s\n", r.ConfigDir)
+			r.Report.WriteText(stdout)
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
 }
 
 func confirm(in io.Reader, out io.Writer) (bool, error) {
@@ -182,9 +252,12 @@ func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) 
 }
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("doctor", args, stderr, "--json", "--offline")
+	flags, ok := parseFlags("doctor", args, stderr, "--json", "--offline", "--all")
 	if !ok {
 		return 2
+	}
+	if flags["--all"] {
+		return runDoctorAll(flags, stdout, stderr)
 	}
 	adapter, self, err := resolve()
 	if !flags["--offline"] {
@@ -192,7 +265,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	var report doctor.Report
 	if err == nil {
-		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH")})
+		home, _ := os.UserHomeDir()
+		recordDir, _ := globalrecord.Dir(os.Getenv, home)
+		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir})
 	}
 	if err == nil && flags["--json"] {
 		err = report.WriteJSON(stdout)
@@ -438,10 +513,20 @@ func resolve() (claude.Adapter, string, error) {
 	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS, Cwd: cwd, ManagedDir: claude.ManagedDir(runtime.GOOS)}, self, err
 }
 
+func engramDeps(home string) engram.Deps {
+	return engram.Deps{Run: execrun.Exec, LookPath: exec.LookPath, HTTP: http.DefaultClient, ReleaseURL: engram.LatestRelease,
+		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH"), ModeFile: engram.ModeFilePath(os.Getenv, home)}
+}
+
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
 	adapter, self, err := resolve()
+	home, _ := os.UserHomeDir()
+	if err == nil {
+		opts.RecordDir, err = globalrecord.Dir(os.Getenv, home)
+	}
 	if err == nil {
 		opts.Adapter, opts.BushiPath, opts.Out = adapter, self, stdout
+		opts.Engram = engramDeps(home)
 		err = op(opts)
 	}
 	if err != nil {

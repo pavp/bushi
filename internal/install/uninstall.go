@@ -23,11 +23,16 @@ var (
 // Uninstall removes only what the manifest proves Bushi wrote and still holds Bushi's content.
 func Uninstall(opts Options) error {
 	if _, err := os.Stat(manifest.Path(opts.Adapter.ConfigDir())); errors.Is(err, fs.ErrNotExist) {
-		return reportUnrecorded(opts)
+		return uninstallUnrecorded(opts)
 	}
 	if _, err := manifest.Load(opts.Adapter.ConfigDir()); errors.Is(err, manifest.ErrCorrupt) {
-		return reportUnrecorded(opts)
+		return uninstallUnrecorded(opts)
 	}
+	releaseRecord, record, err := lockRecord(opts)
+	if err != nil {
+		return err
+	}
+	defer releaseRecord()
 	if !opts.DryRun {
 		release, _, err := lock(opts.Adapter.ConfigDir())
 		if err != nil {
@@ -40,7 +45,7 @@ func Uninstall(opts Options) error {
 		return err
 	}
 
-	var changes []jsonChange
+	var changes, prunes []jsonChange
 	var files []manifest.Entry
 	newFiles := map[string]bool{}
 	known := m.Known()
@@ -73,14 +78,15 @@ func Uninstall(opts Options) error {
 		case e.Kind == manifest.KindJSON:
 			action = "remove"
 			changes = append(changes, deleteChange(e))
-			changes = append(changes, pruneChanges(e, e.JSONPath[:len(e.JSONPath)-1])...)
+			prunes = append(prunes, pruneChanges(e, e.JSONPath[:len(e.JSONPath)-1])...)
 		default:
 			action = "remove"
 			changes = append(changes, elementChange(e, nil))
-			changes = append(changes, pruneChanges(e, e.JSONPath)...)
+			prunes = append(prunes, pruneChanges(e, e.JSONPath)...)
 		}
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", action, e.ID, e.File)
 	}
+	planEngramUninstall(opts, m, record)
 	if opts.DryRun {
 		return nil
 	}
@@ -93,16 +99,24 @@ func Uninstall(opts Options) error {
 			return ErrCancelled
 		}
 	}
-	if err := applyJSON(changes); err != nil {
+	if err := applyJSON(append(changes, prunes...)); err != nil {
 		return err
 	}
-	for f := range newFiles {
-		if err := removeIfEmpty(f); err != nil {
-			return err
-		}
+	if err := removeEmptyNewFiles(newFiles); err != nil {
+		return err
 	}
 	for _, e := range files {
 		if err := removeOwnedFile(e); err != nil {
+			return err
+		}
+	}
+	uninstallEngram(opts, m, record)
+	if m.Engram != nil {
+		// Engram entries kept some of Bushi's containers non-empty during the first pass; prune them again now.
+		if err := applyJSON(existingFiles(prunes)); err != nil {
+			return err
+		}
+		if err := removeEmptyNewFiles(newFiles); err != nil {
 			return err
 		}
 	}
@@ -110,6 +124,26 @@ func Uninstall(opts Options) error {
 		return err
 	}
 	fmt.Fprintln(opts.Out, "Restart running Claude Code sessions so they drop Bushi's settings and output style.")
+	return recordUninstall(opts, record)
+}
+
+// existingFiles drops changes to files already deleted, which applying would create again.
+func existingFiles(changes []jsonChange) []jsonChange {
+	var out []jsonChange
+	for _, c := range changes {
+		if _, err := os.Stat(c.file); err == nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func removeEmptyNewFiles(newFiles map[string]bool) error {
+	for f := range newFiles {
+		if err := removeIfEmpty(f); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

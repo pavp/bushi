@@ -85,6 +85,7 @@ type templateData struct {
 	Sections   sectionNames
 	HighRisk   []RiskItem
 	DocsLookup bool
+	Memory     bool
 }
 
 func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error) {
@@ -93,7 +94,7 @@ func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, templateData{th, Sections, HighRiskItems, !f.NoDocsLookup}); err != nil {
+	if err := t.ExecuteTemplate(&b, name, templateData{Thresholds: th, Sections: Sections, HighRisk: HighRiskItems, DocsLookup: !f.NoDocsLookup, Memory: !f.NoMemory}); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil
