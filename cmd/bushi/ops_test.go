@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"os"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"context"
@@ -11,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/install"
@@ -45,6 +49,7 @@ func (f *fakeOps) CheckUpdate(context.Context) (selfupdate.Report, error) {
 	f.calls = append(f.calls, call{op: "check-update"})
 	return selfupdate.Report{}, errors.New("offline")
 }
+func (f *fakeOps) Models() (ops.Models, error) { return ops.Models{}, nil }
 func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	f.calls = append(f.calls, call{op: "doctor-all", offline: offline})
 	return ops.DoctorAll{}, nil
@@ -153,5 +158,47 @@ func TestUpgradeFromTheTUIRunsTheUpgradeCommandAfterItExits(t *testing.T) {
 	}
 	if code := afterTUI(tui.New(&fakeOps{}), &stdout, &stderr); code != 0 || applied != 1 {
 		t.Errorf("after quit: exit %d, applied %d; want 0 and no upgrade", code, applied)
+	}
+}
+
+func TestModelsListsEveryAgentTheCatalogAndTheEnvWarning(t *testing.T) {
+	t.Setenv(globalrecord.HomeEnv, t.TempDir())
+	configDir := filepath.Join(t.TempDir(), "claude")
+	installIn(t, configDir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"config", "set", "verifier", "--model", "opus", "--effort", "high"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("config set: exit %d: %s", code, stderr.String())
+	}
+	got, err := cliOps{}.Models()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]config.AgentOverride{}
+	for _, a := range got.Agents {
+		names[a.Name] = a.Override
+	}
+	if len(got.Agents) != len(content.AgentNames()) || names["bushi-verifier"] != (config.AgentOverride{Model: "opus", Effort: "high"}) || names["bushi-writer"] != (config.AgentOverride{}) {
+		t.Errorf("agents %+v, want every agent with the verifier pinned", got.Agents)
+	}
+	if len(got.Catalog) == 0 || got.Catalog[0].ID != "sonnet" || got.Warning != "" {
+		t.Errorf("catalog %d entries starting %v, warning %q; want the adapter catalog and no warning", len(got.Catalog), got.Catalog, got.Warning)
+	}
+	settings := filepath.Join(configDir, "settings.json")
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s map[string]any
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatal(err)
+	}
+	s["env"] = map[string]any{"CLAUDE_CODE_EFFORT_LEVEL": "low"}
+	data, _ = json.Marshal(s)
+	if err := os.WriteFile(settings, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = cliOps{}.Models()
+	if err != nil || !strings.Contains(got.Warning, "CLAUDE_CODE_EFFORT_LEVEL") {
+		t.Errorf("warning %q (%v), want the CLAUDE_CODE_EFFORT_LEVEL warning", got.Warning, err)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"os"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/globalrecord"
@@ -62,6 +64,28 @@ func (cliOps) Doctor(offline bool) (doctor.Report, error) {
 	home, _ := os.UserHomeDir()
 	recordDir, _ := globalrecord.Dir(os.Getenv, home)
 	return doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
+}
+
+// Models reads the overrides and reuses doctor's model-override finding for the warning.
+func (cliOps) Models() (ops.Models, error) {
+	adapter, self, err := resolve()
+	if err != nil {
+		return ops.Models{}, err
+	}
+	cfg, err := config.Load(adapter.ConfigDir())
+	if err != nil {
+		return ops.Models{}, err
+	}
+	m := ops.Models{Catalog: adapter.Models()}
+	for _, name := range content.AgentNames() {
+		m.Agents = append(m.Agents, ops.Agent{Name: name, Override: cfg.Agents[name]})
+	}
+	for _, f := range adapter.RuntimeChecks(self) {
+		if f.ID == "model-override" && f.Level == check.Warn {
+			m.Warning = f.Text()
+		}
+	}
+	return m, nil
 }
 
 func (cliOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {

@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/selfupdate"
@@ -32,6 +33,11 @@ const (
 	resultScreen
 	uninstallScreen
 	confirmScreen
+	agentsScreen
+	modelScreen
+	effortScreen
+	typeScreen
+	reviewScreen
 )
 
 type Model struct {
@@ -52,6 +58,14 @@ type Model struct {
 	cancelCheck  context.CancelFunc
 	update       string
 	upgrade      bool
+	models       ops.Models
+	modelsErr    error
+	agent        int
+	sel          int
+	pending      config.AgentOverride
+	typed        string
+	efforts      []string
+	freeID       bool
 }
 
 func New(o ops.Ops) Model {
@@ -108,13 +122,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.planning = false
 	case tea.KeyPressMsg:
-		return m.key(msg.String())
+		return m.key(msg)
 	}
 	return m, nil
 }
 
-func (m Model) key(k string) (tea.Model, tea.Cmd) {
+func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	k := msg.String()
 	switch m.screen {
+	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
+		return m.modelsKey(msg)
 	case runScreen:
 		return m, nil
 	case resultScreen:
@@ -158,6 +175,10 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	switch item {
 	case "Quit":
 		return m.quit()
+	case "Models":
+		m.screen, m.sel = agentsScreen, 0
+		m.models, m.modelsErr = m.ops.Models()
+		return m, nil
 	case "Upgrade":
 		m.upgrade = true
 		return m.quit()
@@ -204,6 +225,8 @@ func (m Model) View() tea.View {
 	switch m.screen {
 	case menuScreen:
 		m.viewMenu(&b)
+	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
+		m.viewModels(&b)
 	case uninstallScreen:
 		box := " "
 		if m.removeEngram {
