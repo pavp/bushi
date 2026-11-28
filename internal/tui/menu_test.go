@@ -24,6 +24,9 @@ type fakeOps struct {
 	doctor      doctor.Report
 	uninstalls  []install.Options
 	planErr     error
+	update      selfupdate.Report
+	updateErr   error
+	checkCtx    context.Context
 }
 
 func (f *fakeOps) Status() (ops.Status, error) {
@@ -58,8 +61,10 @@ func (f *fakeOps) Doctor(offline bool) (doctor.Report, error) {
 func (f *fakeOps) DoctorAll(bool) (ops.DoctorAll, error) {
 	return ops.DoctorAll{}, nil
 }
-func (f *fakeOps) CheckUpdate(context.Context) (selfupdate.Report, error) {
-	return selfupdate.Report{}, nil
+func (f *fakeOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
+	f.calls = append(f.calls, "check-update")
+	f.checkCtx = ctx
+	return f.update, f.updateErr
 }
 
 func key(s string) tea.KeyPressMsg {

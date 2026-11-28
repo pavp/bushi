@@ -2,14 +2,25 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/ops"
+	"github.com/pavp/bushi/internal/selfupdate"
 )
+
+// checkTimeout keeps the menu's update check short; bushi upgrade --check itself allows minutes.
+const checkTimeout = 10 * time.Second
+
+type updateMsg struct {
+	report selfupdate.Report
+	err    error
+}
 
 var menu = []string{"Install", "Upgrade", "Uninstall", "Doctor", "Models", "Quit"}
 
@@ -37,18 +48,49 @@ type Model struct {
 	// removeEngram is the one-shot --remove-engram box, cleared each time Uninstall opens.
 	removeEngram bool
 	planning     bool
+	check        context.Context
+	cancelCheck  context.CancelFunc
+	update       string
 }
 
 func New(o ops.Ops) Model {
-	m := Model{ops: o}
+	m := Model{ops: o, update: "checking for updates"}
 	m.status, m.statusErr = o.Status()
+	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
 	return m
 }
 
-func (m Model) Init() tea.Cmd { return nil }
+func (m Model) Init() tea.Cmd {
+	return func() tea.Msg {
+		r, err := m.ops.CheckUpdate(m.check)
+		return updateMsg{r, err}
+	}
+}
+
+func released(version string) bool {
+	_, ok := selfupdate.ParseVersion(version)
+	return ok
+}
+
+func (m Model) quit() (tea.Model, tea.Cmd) {
+	m.cancelCheck()
+	return m, tea.Quit
+}
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case updateMsg:
+		m.cancelCheck()
+		switch {
+		case msg.err != nil:
+			m.update = "could not verify the latest release"
+		case !released(msg.report.Version):
+			m.update = fmt.Sprintf("development build; the latest release is %s", msg.report.Latest)
+		case msg.report.Available():
+			m.update = fmt.Sprintf("bushi %s is available; choose Upgrade", msg.report.Latest)
+		default:
+			m.update = "bushi is up to date"
+		}
 	case tea.WindowSizeMsg:
 		m.height = msg.Height
 	case lineMsg:
@@ -96,7 +138,7 @@ func (m Model) key(k string) (tea.Model, tea.Cmd) {
 	}
 	switch k {
 	case "q", "ctrl+c", "esc":
-		return m, tea.Quit
+		return m.quit()
 	case "up", "k":
 		m.cursor = max(m.cursor-1, 0)
 	case "down", "j":
@@ -110,7 +152,7 @@ func (m Model) key(k string) (tea.Model, tea.Cmd) {
 func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	switch item {
 	case "Quit":
-		return m, tea.Quit
+		return m.quit()
 	case "Uninstall":
 		m.screen, m.removeEngram = uninstallScreen, false
 		return m, nil
@@ -182,6 +224,7 @@ func (m Model) viewMenu(b *strings.Builder) {
 	default:
 		fmt.Fprintf(b, "%s: installed\n", m.status.ConfigDir)
 	}
+	fmt.Fprintln(b, m.update)
 	b.WriteString("\n")
 	for i, item := range menu {
 		cursor := "  "
