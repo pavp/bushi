@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/selfpath"
+	"github.com/pavp/bushi/internal/selfupdate"
 	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"golang.org/x/term"
@@ -77,6 +79,10 @@ Commands:
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
+  upgrade --check | --dry-run   --check reports the running and latest bushi and how this bushi
+                                would be replaced; --dry-run also lists the installs upgrade would
+                                converge; both change nothing; exit 3 when the latest release
+                                cannot be verified (offline or rate limited)
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -109,6 +115,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runTask(args[1:], stdout, stderr)
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
+	case "upgrade":
+		return runUpgrade(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdout)
 	default:
@@ -546,4 +554,39 @@ func runOperation(cmd string, op func(install.Options) error, opts install.Optio
 		return 1
 	}
 	return 0
+}
+
+var upgradeDeps = func() selfupdate.Deps {
+	exe, _ := os.Executable()
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		resolved = exe
+	}
+	return selfupdate.Deps{HTTP: &http.Client{Timeout: 30 * time.Second}, Run: execrun.Exec, LookPath: exec.LookPath,
+		Writable: selfupdate.Writable, Repo: selfupdate.Repo, Version: version, Resolved: resolved}
+}
+
+func runUpgrade(args []string, stdout, stderr io.Writer) int {
+	flags, ok := parseFlags("upgrade", args, stderr, "--check", "--dry-run")
+	if !ok {
+		return 2
+	}
+	if flags["--check"] == flags["--dry-run"] {
+		fmt.Fprintf(stderr, "bushi upgrade: give exactly one of --check or --dry-run\n\n%s", usage)
+		return 2
+	}
+	report, err := selfupdate.Check(context.Background(), upgradeDeps())
+	if flags["--check"] {
+		return selfupdate.WriteCheck(stdout, report, err)
+	}
+	var installs []string
+	home, _ := os.UserHomeDir()
+	if dir, derr := globalrecord.Dir(os.Getenv, home); derr == nil {
+		if record, lerr := globalrecord.Load(dir); lerr == nil {
+			for _, i := range record.Installs {
+				installs = append(installs, i.ConfigDir)
+			}
+		}
+	}
+	return selfupdate.WriteDryRun(stdout, report, err, installs)
 }
