@@ -24,9 +24,13 @@ type Deps struct {
 	LookPath func(string) (string, error)
 	Writable func(dir string) bool
 	Repo     string
-	// Version is the running bushi's build version; Resolved its symlink-resolved path.
+	// Version is the running bushi's build version; Resolved its symlink-resolved path, the file a
+	// release download replaces; Stable the path it is invoked by, which brew repoints.
 	Version  string
 	Resolved string
+	Stable   string
+	GOOS     string
+	GOARCH   string
 }
 
 type Report struct {
