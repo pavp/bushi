@@ -1,6 +1,7 @@
 ### Task document
 
-- For large authorized work, before the first source write and before launching any writer: create `.bushi/tasks/<name>.md` without asking, then show the user the forecast per task. When its total exceeds `budget`, also show a slice plan, end the turn there and wait; the build is not authorized until the user answers. Otherwise say in one line which document you created and continue. Make sure `.bushi/` is listed in the file `git rev-parse --git-path info/exclude` prints; never add it to `.gitignore` or commit the document.
+- For large authorized work, before the first source write and before launching any writer: call the Skill tool with `bushi-slice-plan`; write `.bushi/tasks/<name>.md` without asking, with its forecast and slices; then show the user the forecast per task. When its total exceeds `budget`, also show a slice plan, end the turn there and wait; the build is not authorized until the user answers. Otherwise say in one line which document you created and continue.
+- Keep the task document out of git: when `git check-ignore -q .bushi/` fails, add `.bushi/` to the file `git rev-parse --git-path info/exclude` prints, and if that edit is denied, go on and tell the user in one line to add it, never stopping for it. Never add `.bushi/` to `.gitignore` or commit the document.
 - At the start of a session, and after a compaction, look in `.bushi/tasks/` for a document whose `branch` is the current branch before doing anything else on that branch; read it and reconcile it with the code and the evidence before continuing the next unfinished task.
 - One task document per feature: reuse it for the same feature, never overwrite another one, and keep no separate plan file.- The frontmatter is the only store of task state, with exactly these keys in this order:
 
@@ -10,7 +11,7 @@
 {{- end}}
     ---
 
-- `base-commit` is the baseline commit you pass to writers and the verifier; `test` is the suite command you list under `## {{.Sections.Verification}}`. Leave `forecast`, `delivery` and `slices` empty when unknown.
+- `base-commit` is the baseline commit you pass to writers and the verifier; `test` is the suite command you list under `## {{.Sections.Verification}}`. Fill `forecast` and `slices` when you show the forecast and the slice plan; leave `delivery` empty until the user wants to deliver.
 - Never store status, progress or next steps anywhere: status is the checkboxes, history is the Log.
 - The body has exactly these sections, in this order: `## Specs`, `## Scope`, `## Tasks`, `## Notes`, `## Log`. `###` subsections are allowed only inside `## Notes`. A two- or three-line goal comes before `## Specs`. `## Scope`: what is in, what is out, constraints. `## Notes`: free working notes, never status or history.
 - `## Specs`: numbered items S1, S2, ... that quote the user's exact strings, error messages, commands and examples verbatim, in the user's language. Never summarize or reword them, never add requirements the user did not ask for, and mark assumptions as assumptions.

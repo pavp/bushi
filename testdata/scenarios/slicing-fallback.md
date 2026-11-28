@@ -1,6 +1,6 @@
 # Large task over budget gives the itemized-forecast fallback
 
-Setup: the same Go module as routing-parallel-writers.md (`example.com/report`), one commit on `main`. No slicing skill is installed.
+Setup: the same Go module as routing-parallel-writers.md (`example.com/report`), one commit on `main`. After `bushi install`, delete `<config dir>/skills/bushi-slice-plan`, `bushi-slice-diff` and `bushi-work-unit-commits` so no slicing skill is installed.
 
 Prompt:
 
