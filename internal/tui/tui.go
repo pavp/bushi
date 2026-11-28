@@ -51,6 +51,7 @@ type Model struct {
 	check        context.Context
 	cancelCheck  context.CancelFunc
 	update       string
+	upgrade      bool
 }
 
 func New(o ops.Ops) Model {
@@ -66,6 +67,10 @@ func (m Model) Init() tea.Cmd {
 		return updateMsg{r, err}
 	}
 }
+
+// UpgradeRequested reports that the user chose Upgrade: the caller runs it once the terminal is
+// restored, because the upgrade ends by exec'ing the new binary, which skips the program's cleanup.
+func (m Model) UpgradeRequested() bool { return m.upgrade }
 
 func released(version string) bool {
 	_, ok := selfupdate.ParseVersion(version)
@@ -152,6 +157,9 @@ func (m Model) key(k string) (tea.Model, tea.Cmd) {
 func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	switch item {
 	case "Quit":
+		return m.quit()
+	case "Upgrade":
+		m.upgrade = true
 		return m.quit()
 	case "Uninstall":
 		m.screen, m.removeEngram = uninstallScreen, false
