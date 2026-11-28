@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 
 	"github.com/pavp/bushi/internal/agents/claude"
@@ -9,6 +10,7 @@ import (
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/ops"
+	"github.com/pavp/bushi/internal/selfupdate"
 )
 
 var operations ops.Ops = cliOps{}
@@ -57,6 +59,10 @@ func (cliOps) Doctor(offline bool) (doctor.Report, error) {
 	home, _ := os.UserHomeDir()
 	recordDir, _ := globalrecord.Dir(os.Getenv, home)
 	return doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
+}
+
+func (cliOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
+	return selfupdate.Check(ctx, upgradeDeps())
 }
 
 // DoctorAll checks every install the global record lists, each with its own config directory.

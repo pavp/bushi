@@ -2,8 +2,11 @@
 package ops
 
 import (
+	"context"
+
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/selfupdate"
 )
 
 type Status struct {
@@ -25,4 +28,5 @@ type Ops interface {
 	Uninstall(opts install.Options) error
 	Doctor(offline bool) (doctor.Report, error)
 	DoctorAll(offline bool) (DoctorAll, error)
+	CheckUpdate(ctx context.Context) (selfupdate.Report, error)
 }

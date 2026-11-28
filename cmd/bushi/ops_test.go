@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/ops"
+	"github.com/pavp/bushi/internal/selfupdate"
 )
 
 type call struct {
@@ -33,6 +36,10 @@ func (f *fakeOps) Doctor(offline bool) (doctor.Report, error) {
 	f.calls = append(f.calls, call{op: "doctor", offline: offline})
 	return doctor.Report{}, nil
 }
+func (f *fakeOps) CheckUpdate(context.Context) (selfupdate.Report, error) {
+	f.calls = append(f.calls, call{op: "check-update"})
+	return selfupdate.Report{}, errors.New("offline")
+}
 func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	f.calls = append(f.calls, call{op: "doctor-all", offline: offline})
 	return ops.DoctorAll{}, nil
@@ -47,26 +54,32 @@ func withFakeOps(t *testing.T) *fakeOps {
 	return f
 }
 
+// anyCode skips the exit-code check for rows whose exit depends on the fake's report, not on the wiring.
+const anyCode = -1
+
 func TestCommandsCallTheirOperation(t *testing.T) {
 	verifier := install.AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}}
 	tests := []struct {
 		args []string
 		want call
+		code int
 	}{
-		{[]string{"install", "--no-engram", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, NoEngram: true}}},
-		{[]string{"install", "--no-context7"}, call{op: "install", opts: install.Options{NoContext7: true}}},
-		{[]string{"uninstall", "--yes", "--remove-engram"}, call{op: "uninstall", opts: install.Options{RemoveEngram: true}}},
-		{[]string{"uninstall", "--dry-run"}, call{op: "uninstall", opts: install.Options{DryRun: true}}},
-		{[]string{"doctor", "--offline"}, call{op: "doctor", offline: true}},
-		{[]string{"doctor"}, call{op: "doctor"}},
-		{[]string{"doctor", "--all", "--offline"}, call{op: "doctor-all", offline: true}},
-		{[]string{"config", "set", "verifier", "--model", "opus", "--effort", "high"}, call{op: "install", opts: install.Options{Agent: &verifier}}},
-		{[]string{"config", "reset", "verifier", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, Agent: &install.AgentChange{Name: "bushi-verifier"}}}},
+		{[]string{"install", "--no-engram", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, NoEngram: true}}, 0},
+		{[]string{"install", "--no-context7"}, call{op: "install", opts: install.Options{NoContext7: true}}, 0},
+		{[]string{"uninstall", "--yes", "--remove-engram"}, call{op: "uninstall", opts: install.Options{RemoveEngram: true}}, 0},
+		{[]string{"uninstall", "--dry-run"}, call{op: "uninstall", opts: install.Options{DryRun: true}}, 0},
+		{[]string{"doctor", "--offline"}, call{op: "doctor", offline: true}, 0},
+		{[]string{"doctor"}, call{op: "doctor"}, 0},
+		{[]string{"doctor", "--all", "--offline"}, call{op: "doctor-all", offline: true}, 0},
+		{[]string{"upgrade", "--check"}, call{op: "check-update"}, anyCode},
+		{[]string{"upgrade", "--dry-run"}, call{op: "check-update"}, anyCode},
+		{[]string{"config", "set", "verifier", "--model", "opus", "--effort", "high"}, call{op: "install", opts: install.Options{Agent: &verifier}}, 0},
+		{[]string{"config", "reset", "verifier", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, Agent: &install.AgentChange{Name: "bushi-verifier"}}}, 0},
 	}
 	for _, tt := range tests {
 		f := withFakeOps(t)
 		var stdout, stderr bytes.Buffer
-		if code := run(tt.args, &stdout, &stderr); code != 0 {
+		if code := run(tt.args, &stdout, &stderr); tt.code != anyCode && code != tt.code {
 			t.Fatalf("%v: exit %d, stderr %q", tt.args, code, stderr.String())
 		}
 		if len(f.calls) != 1 {
