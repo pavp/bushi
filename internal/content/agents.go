@@ -27,10 +27,10 @@ var agentSpecs = []struct {
 }
 
 // Agents returns Bushi's agent definitions in install order.
-func Agents(th Thresholds) ([]Agent, error) {
+func Agents(th Thresholds, f Features) ([]Agent, error) {
 	out := make([]Agent, 0, len(agentSpecs))
 	for _, s := range agentSpecs {
-		body, err := renderFS(templates, s.template, th)
+		body, err := renderFS(templates, s.template, th, f)
 		if err != nil {
 			return nil, err
 		}
