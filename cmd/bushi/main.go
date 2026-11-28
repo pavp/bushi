@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/install"
 	"golang.org/x/term"
 )
@@ -30,6 +32,9 @@ Commands:
                                 --no-context7 skips the Context7 docs server, and the choice is kept
   uninstall [--dry-run] [--yes] Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given
+  doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
+                                exits 1 when a check fails; --json prints a versioned report;
+                                --offline skips the Context7 reachability check
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -54,6 +59,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInstall(args[1:], stdout, stderr)
 	case "uninstall":
 		return runUninstall(args[1:], stdout, stderr)
+	case "doctor":
+		return runDoctor(args[1:], stdout, stderr)
 	case "hook":
 		// Hooks fail open: an event this binary does not know, such as one retired after an upgrade, must never break a session.
 		return 0
@@ -109,15 +116,50 @@ func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) 
 	return flags, true
 }
 
-func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
+func runDoctor(args []string, stdout, stderr io.Writer) int {
+	flags, ok := parseFlags("doctor", args, stderr, "--json", "--offline")
+	if !ok {
+		return 2
+	}
+	adapter, self, err := resolve()
+	if !flags["--offline"] {
+		adapter.Probe = claude.HTTPProbe
+	}
+	var report doctor.Report
+	if err == nil {
+		report, err = doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH")})
+	}
+	if err == nil && flags["--json"] {
+		err = report.WriteJSON(stdout)
+	} else if err == nil {
+		report.WriteText(stdout)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi doctor: %v\n", err)
+		return 2
+	}
+	if report.Failed() {
+		return 1
+	}
+	return 0
+}
+
+func resolve() (claude.Adapter, string, error) {
 	home, _ := os.UserHomeDir()
 	root, err := claude.ResolveRoot(os.Getenv, home)
+	if err != nil {
+		return claude.Adapter{}, "", err
+	}
+	self, err := os.Executable()
+	cwd, _ := os.Getwd()
+	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS, Cwd: cwd, ManagedDir: claude.ManagedDir(runtime.GOOS)}, self, err
+}
+
+func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
+	adapter, self, err := resolve()
 	if err == nil {
-		var self string
-		if self, err = os.Executable(); err == nil {
-			opts.Adapter, opts.BushiPath, opts.Out = claude.Adapter{Root: root, Version: claude.CommandVersion}, self, stdout
-			err = op(opts)
-		}
+		opts.Adapter, opts.BushiPath, opts.Out = adapter, self, stdout
+		err = op(opts)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi %s: %v\n", cmd, err)

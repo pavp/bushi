@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
@@ -116,23 +115,9 @@ func Uninstall(opts Options) error {
 
 // reportUnrecorded lists what looks like Bushi's without a manifest to prove ownership, and deletes nothing.
 func reportUnrecorded(opts Options) error {
-	state, err := content.Desired(content.DefaultThresholds, content.Features{})
+	found, err := unrecorded(opts.Adapter, opts.BushiPath)
 	if err != nil {
 		return err
-	}
-	desired, err := opts.Adapter.Render(state, opts.BushiPath)
-	if err != nil {
-		return err
-	}
-	var found []plan.Desired
-	for _, d := range desired {
-		ok, err := looksLikeBushi(d)
-		if err != nil {
-			return err
-		}
-		if ok {
-			found = append(found, d)
-		}
 	}
 	if len(found) == 0 {
 		fmt.Fprintf(opts.Out, "no Bushi install found in %s\n", opts.Adapter.ConfigDir())
@@ -143,6 +128,28 @@ func reportUnrecorded(opts Options) error {
 		fmt.Fprintf(opts.Out, "  %-28s %s\n", d.ID, d.File)
 	}
 	return ErrUnrecorded
+}
+
+func unrecorded(a Adapter, bushiPath string) ([]plan.Desired, error) {
+	state, err := content.Desired(content.DefaultThresholds, content.Features{})
+	if err != nil {
+		return nil, err
+	}
+	desired, err := a.Render(state, bushiPath)
+	if err != nil {
+		return nil, err
+	}
+	var found []plan.Desired
+	for _, d := range desired {
+		ok, err := looksLikeBushi(d)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			found = append(found, d)
+		}
+	}
+	return found, nil
 }
 
 // looksLikeBushi matches hooks by a bushi binary running "hook", not the exact path, because the binary may have moved.
@@ -158,14 +165,9 @@ func looksLikeBushi(d plan.Desired) (bool, error) {
 		obs, err := observe(d.Entry)
 		return obs.Present && obs.Hash == d.Hash, err
 	default:
-		_, _, ok, err := findElementWhere(data, d.JSONPath, isBushiHookCommand)
+		_, _, ok, err := findElementWhere(data, d.JSONPath, content.IsBushiHookCommand)
 		return ok, wrap(d.File, err)
 	}
-}
-
-func isBushiHookCommand(s string) bool {
-	fields := strings.Fields(s)
-	return len(fields) >= 2 && strings.HasPrefix(filepath.Base(fields[0]), "bushi") && fields[1] == "hook"
 }
 
 func removeIfEmpty(path string) error {

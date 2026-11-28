@@ -23,6 +23,16 @@ type Adapter struct {
 	Root Root
 	// Version reads the installed Claude Code version; nil skips the minimum-version check.
 	Version func(context.Context) (string, error)
+	// Getenv reads the raw environment for doctor's checks; nil skips them.
+	Getenv func(string) string
+	Home   string
+	GOOS   string
+	// Cwd is the project directory doctor evaluates project settings and agents for; empty skips those checks.
+	Cwd string
+	// ManagedDir holds managed-settings.json and managed-settings.d/ (empty when the OS has none).
+	ManagedDir string
+	// Probe checks that the docs server answers; nil skips the network check (--offline).
+	Probe func(ctx context.Context, url string) error
 }
 
 func (a Adapter) RuntimeID() string  { return RuntimeID }
@@ -99,7 +109,7 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		out = append(out, entry)
 	}
 	for _, g := range state.Guards {
-		rule := "Bash(" + g.Command + " *)"
+		rule := askRule(g)
 		value, err := json.Marshal(rule)
 		if err != nil {
 			return nil, err
@@ -112,6 +122,8 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	}
 	return out, nil
 }
+
+func askRule(g content.Guard) string { return "Bash(" + g.Command + " *)" }
 
 func noDenyList(doc []byte) bool {
 	_, ok, err := jsonedit.Get(doc, []string{"permissions", "deny"})

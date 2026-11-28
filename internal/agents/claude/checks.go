@@ -59,11 +59,20 @@ func less(a, b [3]int) bool {
 func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 	var out []check.Finding
 	if a.Version != nil {
-		if f, ok := versionFinding(a.Version); ok {
-			out = append(out, f)
-		}
+		out = append(out, versionFinding(a.Version))
 	}
-	out = append(out, existingConfigFindings(a.Root.Dir, bushiPath)...)
+	if a.Getenv != nil && a.GOOS == "darwin" {
+		out = append(out, spellingFinding(a.Getenv("CLAUDE_CONFIG_DIR"), a.Home))
+	}
+	if a.Cwd != "" {
+		layers, problems := a.settingsLayers()
+		out = append(out, problems...)
+		out = append(out, outputStyleFinding(layers), hooksEnabledFinding(layers), permissionModeFinding(layers))
+		out = append(out, shadowedAllowFindings(layers)...)
+		out = append(out, a.context7Findings(layers)...)
+		out = append(out, a.agentShadowingFindings()...)
+	}
+	out = append(out, existingConfigFindings(a.Root.Dir)...)
 	return append(out, samePurposeSkillFindings(a.Root.Dir)...)
 }
 
@@ -73,54 +82,69 @@ func samePurposeSkillFindings(dir string) []check.Finding {
 	if err != nil {
 		return nil
 	}
-	var out []check.Finding
+	out := []check.Finding{}
 	for _, s := range skills {
 		other := filepath.Join(dir, "skills", strings.TrimPrefix(s.Name, "bushi-"))
 		if _, err := os.Stat(other); err == nil {
-			out = append(out, check.Finding{Consumers: []check.Consumer{check.Install, check.Doctor}, Message: fmt.Sprintf(
-				"%s covers the same purpose as Bushi's %s and both will load; Bushi leaves it in place", other, s.Name)})
+			out = append(out, check.Finding{ID: "same-purpose-skill", Level: check.Warn, Consumers: []check.Consumer{check.Install, check.Doctor},
+				Message: fmt.Sprintf("%s covers the same purpose as Bushi's %s and both will load; Bushi leaves it in place", other, s.Name),
+				Remedy:  fmt.Sprintf("remove or rename %s to load only Bushi's", other)})
 		}
+	}
+	if len(out) == 0 {
+		out = append(out, check.Finding{ID: "same-purpose-skill", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: "no skill duplicates a Bushi skill"})
 	}
 	return out
 }
 
-func versionFinding(version func(context.Context) (string, error)) (check.Finding, bool) {
-	consumers := []check.Consumer{check.Install, check.Doctor}
+func versionFinding(version func(context.Context) (string, error)) check.Finding {
+	f := check.Finding{ID: "claude-version", Level: check.Warn, Consumers: []check.Consumer{check.Install, check.Doctor}}
 	raw, err := version(context.Background())
 	if err != nil {
-		return check.Finding{Consumers: consumers, Message: fmt.Sprintf("could not read the Claude Code version (claude --version: %v); Bushi needs %s or later", err, MinVersion)}, true
+		f.Message = fmt.Sprintf("could not read the Claude Code version (claude --version: %v)", err)
+		f.Remedy = fmt.Sprintf("put Claude Code %s or later on PATH", MinVersion)
+		return f
 	}
 	got, ok := parseVersion(raw)
 	if !ok {
-		return check.Finding{Consumers: consumers, Message: fmt.Sprintf("could not parse the Claude Code version from %q; Bushi needs %s or later", strings.TrimSpace(raw), MinVersion)}, true
+		f.Message = fmt.Sprintf("could not parse the Claude Code version from %q", strings.TrimSpace(raw))
+		f.Remedy = fmt.Sprintf("check that claude --version prints a version; Bushi needs %s or later", MinVersion)
+		return f
 	}
 	min, _ := parseVersion(MinVersion)
 	if less(got, min) {
-		return check.Finding{Consumers: consumers, Message: fmt.Sprintf("Claude Code %d.%d.%d is older than %s, the minimum Bushi supports; update Claude Code", got[0], got[1], got[2], MinVersion)}, true
+		f.Message = fmt.Sprintf("Claude Code %d.%d.%d is older than %s, the minimum Bushi supports", got[0], got[1], got[2], MinVersion)
+		f.Remedy = "update Claude Code"
+		return f
 	}
-	return check.Finding{}, false
+	f.Level, f.Consumers, f.Message = check.OK, []check.Consumer{check.Doctor}, fmt.Sprintf("Claude Code %d.%d.%d", got[0], got[1], got[2])
+	return f
 }
 
-const isolationAdvice = "Bushi does not migrate or remove them; for a clean setup, install into an isolated config directory: CLAUDE_CONFIG_DIR=~/.claude-bushi bushi install"
+const isolationAdvice = "for a clean setup, install into an isolated config directory: CLAUDE_CONFIG_DIR=~/.claude-bushi bushi install"
 
-func existingConfigFindings(dir, bushiPath string) []check.Finding {
+func existingConfigFindings(dir string) []check.Finding {
 	consumers := []check.Consumer{check.Install, check.Doctor}
 	var out []check.Finding
 	if data, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		out = append(out, check.Finding{Consumers: consumers, Message: fmt.Sprintf(
-			"%s already holds instructions (about %d tokens) that load alongside Bushi's. %s",
-			filepath.Join(dir, "CLAUDE.md"), len(data)/4, isolationAdvice)})
+		out = append(out, check.Finding{ID: "existing-instructions", Level: check.Warn, Consumers: consumers, Message: fmt.Sprintf(
+			"%s already holds instructions (about %d tokens) that load alongside Bushi's; Bushi does not migrate or remove them",
+			filepath.Join(dir, "CLAUDE.md"), len(data)/4), Remedy: isolationAdvice})
+	} else {
+		out = append(out, check.Finding{ID: "existing-instructions", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: "no instructions in " + filepath.Join(dir, "CLAUDE.md")})
 	}
-	if n, err := foreignHooks(filepath.Join(dir, "settings.json"), bushiPath); err == nil && n > 0 {
-		out = append(out, check.Finding{Consumers: consumers, Message: fmt.Sprintf(
-			"%s has %d hook command(s) Bushi does not own. %s", filepath.Join(dir, "settings.json"), n, isolationAdvice)})
+	if n, err := foreignHooks(filepath.Join(dir, "settings.json")); err == nil && n > 0 {
+		out = append(out, check.Finding{ID: "foreign-hooks", Level: check.Warn, Consumers: consumers, Message: fmt.Sprintf(
+			"%s has %d hook command(s) Bushi does not own; Bushi does not migrate or remove them", filepath.Join(dir, "settings.json"), n), Remedy: isolationAdvice})
+	} else if err == nil {
+		out = append(out, check.Finding{ID: "foreign-hooks", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: "no hooks Bushi does not own"})
 	}
 	return out
 }
 
-// foreignHooks counts hook commands that are not `<bushi> hook ...`; an unreadable file counts none,
+// foreignHooks counts hook commands that are not a bushi binary's `hook`, wherever it lives; an unreadable file counts none,
 // since install reports malformed settings on its own.
-func foreignHooks(path, bushiPath string) (int, error) {
+func foreignHooks(path string) (int, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -142,7 +166,7 @@ func foreignHooks(path, bushiPath string) (int, error) {
 	for _, groups := range settings.Hooks {
 		for _, g := range groups {
 			for _, h := range g.Hooks {
-				if !strings.HasPrefix(h.Command, bushiPath+" hook ") {
+				if !content.IsBushiHookCommand(h.Command) {
 					n++
 				}
 			}
