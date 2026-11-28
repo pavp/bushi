@@ -45,7 +45,7 @@ func Uninstall(opts Options) error {
 		return err
 	}
 
-	var changes []jsonChange
+	var changes, prunes []jsonChange
 	var files []manifest.Entry
 	newFiles := map[string]bool{}
 	known := m.Known()
@@ -78,11 +78,11 @@ func Uninstall(opts Options) error {
 		case e.Kind == manifest.KindJSON:
 			action = "remove"
 			changes = append(changes, deleteChange(e))
-			changes = append(changes, pruneChanges(e, e.JSONPath[:len(e.JSONPath)-1])...)
+			prunes = append(prunes, pruneChanges(e, e.JSONPath[:len(e.JSONPath)-1])...)
 		default:
 			action = "remove"
 			changes = append(changes, elementChange(e, nil))
-			changes = append(changes, pruneChanges(e, e.JSONPath)...)
+			prunes = append(prunes, pruneChanges(e, e.JSONPath)...)
 		}
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", action, e.ID, e.File)
 	}
@@ -99,13 +99,11 @@ func Uninstall(opts Options) error {
 			return ErrCancelled
 		}
 	}
-	if err := applyJSON(changes); err != nil {
+	if err := applyJSON(append(changes, prunes...)); err != nil {
 		return err
 	}
-	for f := range newFiles {
-		if err := removeIfEmpty(f); err != nil {
-			return err
-		}
+	if err := removeEmptyNewFiles(newFiles); err != nil {
+		return err
 	}
 	for _, e := range files {
 		if err := removeOwnedFile(e); err != nil {
@@ -113,11 +111,40 @@ func Uninstall(opts Options) error {
 		}
 	}
 	uninstallEngram(opts, m, record)
+	if m.Engram != nil {
+		// Engram entries kept some of Bushi's containers non-empty during the first pass; prune them again now.
+		if err := applyJSON(existingFiles(prunes)); err != nil {
+			return err
+		}
+		if err := removeEmptyNewFiles(newFiles); err != nil {
+			return err
+		}
+	}
 	if err := os.RemoveAll(filepath.Dir(manifest.Path(opts.Adapter.ConfigDir()))); err != nil {
 		return err
 	}
 	fmt.Fprintln(opts.Out, "Restart running Claude Code sessions so they drop Bushi's settings and output style.")
 	return recordUninstall(opts, record)
+}
+
+// existingFiles drops changes to files already deleted, which applying would create again.
+func existingFiles(changes []jsonChange) []jsonChange {
+	var out []jsonChange
+	for _, c := range changes {
+		if _, err := os.Stat(c.file); err == nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func removeEmptyNewFiles(newFiles map[string]bool) error {
+	for f := range newFiles {
+		if err := removeIfEmpty(f); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // reportUnrecorded lists what looks like Bushi's without a manifest to prove ownership, and deletes nothing.

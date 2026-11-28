@@ -3,6 +3,7 @@ package install
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -33,6 +34,10 @@ func (f *fakeEngram) deps() engram.Deps {
 			}
 			if strings.Join(argv, " ") == "claude plugin uninstall engram@engram --keep-data" && f.configDir != "" {
 				os.Remove(filepath.Join(f.configDir, "plugins", "installed_plugins.json"))
+				dropKey(filepath.Join(f.configDir, "settings.json"), "enabledPlugins", "engram@engram")
+			}
+			if strings.Join(argv, " ") == "claude mcp remove engram --scope user" && f.configDir != "" {
+				dropKey(filepath.Join(f.configDir, ".claude.json"), "mcpServers", "engram")
 			}
 			if len(argv) > 1 && argv[1] == "setup" {
 				f.mode = "slim"
@@ -132,4 +137,21 @@ func TestInstallSkipsEngramWhenOptedOutAndPlansItOnADryRun(t *testing.T) {
 	if fake.present || len(fake.calls) != 0 {
 		t.Errorf("opted-out install ran %v", fake.calls)
 	}
+}
+
+// dropKey removes one key the way Claude Code's CLI does, leaving its container even when empty.
+func dropKey(file, container, key string) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return
+	}
+	doc := map[string]any{}
+	if json.Unmarshal(data, &doc) != nil {
+		return
+	}
+	if m, ok := doc[container].(map[string]any); ok {
+		delete(m, key)
+	}
+	out, _ := json.MarshalIndent(doc, "", "  ")
+	os.WriteFile(file, out, 0o644)
 }

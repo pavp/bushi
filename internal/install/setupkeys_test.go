@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/agents/claude"
 )
 
 const mcpRemove = "claude mcp remove engram --scope user"
@@ -53,6 +55,10 @@ func engramSetupWrites(t *testing.T, configDir string) {
 	editJSON(t, filepath.Join(configDir, ".claude.json"), func(d map[string]any) {
 		sub(d, "mcpServers")["engram"] = map[string]any{"type": "stdio", "command": "/b/engram", "args": []any{"mcp", "--tools=agent"}}
 	})
+}
+
+func adapterAt(dir string) claude.Adapter {
+	return claude.Adapter{Root: claude.Root{Dir: dir, ClaudeJSON: filepath.Join(dir, ".claude.json")}}
 }
 
 func containsAny(list []any, v any) bool {
@@ -102,6 +108,26 @@ func TestUninstallRemovesTheKeysEngramSetupAdded(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "remove           engram.settings.extraKnownMarketplaces.engram") {
 		t.Errorf("plan:\n%s", out.String())
+	}
+}
+
+func TestUninstallLeavesNoEmptyContainerSetupOrBushiCreated(t *testing.T) {
+	dir := t.TempDir()
+	opts := withRecord(t, setup(t))
+	opts.Adapter = adapterAt(dir)
+	fake := &fakeEngram{present: true, mode: "full", configDir: dir, onSetup: func() { engramSetupWrites(t, dir) }}
+	opts.Engram = fake.deps()
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if s := readJSON(t, filepath.Join(dir, "settings.json")); len(s) != 0 {
+		t.Errorf("settings.json left %v", s)
+	}
+	if c := readJSON(t, filepath.Join(dir, ".claude.json")); c["mcpServers"] != nil {
+		t.Errorf(".claude.json left mcpServers %v", c["mcpServers"])
 	}
 }
 

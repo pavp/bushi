@@ -95,7 +95,7 @@ func claimSetupKeys(a Adapter, before setupSnapshot, m *manifest.Manifest) {
 	}
 	mcp, _ := a.EngramMCP()
 	if obs, err := observe(mcp); err == nil && obs.Present && !before.present[mcp.ID] && m.Engram.MCP == nil {
-		mcp.Hash = obs.Hash
+		mcp.Hash, mcp.NewContainers = obs.Hash, missingParents(before.docs[mcp.File], mcp.JSONPath[:len(mcp.JSONPath)-1])
 		m.Engram.MCP = &mcp
 	}
 }
@@ -138,14 +138,20 @@ func removeSetupKeys(opts Options, m *manifest.Manifest) {
 	}
 	var changes []jsonChange
 	for _, e := range m.Engram.Keys {
-		if keyAction(e) != "remove" {
+		action := keyAction(e)
+		if action == "keep" {
 			continue
 		}
+		// A key Claude already removed (the plugin uninstall drops enabledPlugins) still leaves its container to prune.
 		if e.Kind == manifest.KindJSONElement {
-			changes = append(changes, elementChange(e, nil))
+			if action == "remove" {
+				changes = append(changes, elementChange(e, nil))
+			}
 			changes = append(changes, pruneChanges(e, e.JSONPath)...)
 		} else {
-			changes = append(changes, deleteChange(e))
+			if action == "remove" {
+				changes = append(changes, deleteChange(e))
+			}
 			changes = append(changes, pruneChanges(e, e.JSONPath[:len(e.JSONPath)-1])...)
 		}
 	}
@@ -158,5 +164,10 @@ func removeSetupKeys(opts Options, m *manifest.Manifest) {
 	_, argv := opts.Adapter.EngramMCP()
 	if _, err := opts.Engram.Run(context.Background(), argv, pluginUninstallTimeout); err != nil {
 		fmt.Fprintf(opts.Out, "warning: could not remove the engram MCP server (%v); run: CLAUDE_CONFIG_DIR=%s %s\n", err, opts.Adapter.ConfigDir(), strings.Join(argv, " "))
+		return
+	}
+	mcp := *m.Engram.MCP
+	if err := applyJSON(pruneChanges(mcp, mcp.JSONPath[:len(mcp.JSONPath)-1])); err != nil {
+		fmt.Fprintf(opts.Out, "warning: could not prune %s (%v)\n", mcp.File, err)
 	}
 }
