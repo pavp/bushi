@@ -177,10 +177,7 @@ func TestOutputStyleTeachesTheTaskDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{".bushi/tasks/<name>.md", "git rev-parse --git-path info/exclude", "## Specs", "## Scope", "## Tasks", "## Notes", "## Log", "Never push"}
-	for _, f := range TaskFrontmatter {
-		wants = append(wants, f.Key+": ")
-	}
+	wants := []string{".bushi/tasks/<name>.md", "bushi task new <name>", "when that call is denied", "fix what the check reports", "`.gitignore`", "Never push"}
 	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("output style lacks %q", want)
@@ -240,9 +237,9 @@ func TestTaskDocumentKeepsThePlanWhetherOrNotTheSkillLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskdoc := section(t, style, "### Task document")
-	skill, doc, exclude := strings.Index(taskdoc, "call the Skill tool with `bushi-slice-plan`"), strings.Index(taskdoc, "write `.bushi/tasks/<name>.md`"), strings.Index(taskdoc, "git check-ignore -q .bushi/")
-	if skill < 0 || doc < skill || exclude < doc || !strings.Contains(taskdoc, "never stopping for it") || strings.Contains(taskdoc, "`slices` empty when unknown") {
-		t.Error("task document section must call bushi-slice-plan, then write the document, then keep it out of git without ever stopping for that step")
+	skill, doc := strings.Index(taskdoc, "call the Skill tool with `bushi-slice-plan`"), strings.Index(taskdoc, "bushi task new <name>")
+	if skill < 0 || doc < skill || strings.Contains(taskdoc, "`slices` empty when unknown") {
+		t.Error("task document section must call bushi-slice-plan, then create the document")
 	}
 	slicing := section(t, style, "### Delivery and slicing")
 	for _, want := range []string{"Whether or not a skill loaded", "`budget`, `budget-source`, `forecast` and `slices`", "budget: exception"} {
@@ -258,9 +255,8 @@ func TestOverBudgetPlanStopsEvenWhenTheWholeChangeWasAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskdoc := section(t, style, "### Task document")
-	stop, exclude := strings.Index(taskdoc, "end the turn there and wait"), strings.Index(taskdoc, "git check-ignore -q .bushi/")
-	if stop < 0 || exclude < stop || !strings.Contains(taskdoc[:exclude], "\n- ") {
-		t.Error("the over-budget stop must come before, and in another bullet than, the exclude step")
+	if !strings.Contains(taskdoc, "end the turn there and wait; the build is not authorized until the user answers") {
+		t.Error("the task document section lost the over-budget stop")
 	}
 	if !strings.Contains(style, "A request for the whole change at once never authorizes building a large task over the slice budget") {
 		t.Error("routing must say a request for the whole change does not lift the over-budget stop")
@@ -280,7 +276,7 @@ func TestMultiUnitTaskOverBudgetIsLarge(t *testing.T) {
 
 func TestSlicesUseTheOneLineForm(t *testing.T) {
 	for _, f := range TaskFrontmatter {
-		if f.Key == "slices" && !strings.Contains(f.Value, "- <number> <name> <tasks, comma-separated> <start sha>") {
+		if f.Key == "slices" && (!strings.Contains(f.Value, "- <number> <name> <tasks, comma-separated> <start sha>") || !strings.Contains(f.Value, "without the start sha until the slice starts")) {
 			t.Errorf("slices value = %q", f.Value)
 		}
 	}
