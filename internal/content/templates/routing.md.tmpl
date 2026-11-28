@@ -33,13 +33,8 @@
 - Small path: work inline, observe the failing test before the fix when one applies, then run the focused test and the suite once each. No explorer, writer, verifier, task document or commits unless the user asks.
 - High-risk path: a task that is understood and resumable but names a high-risk item is not small. Work inline, run the change's own checks, commit it alone on a feature branch, then launch `bushi-verifier` with the request verbatim and the commit before yours as baseline; add its returned probes yourself in a follow-up commit. No task document.
 - High risk means a mistake would be hard to detect, hard to undo, or reaches beyond the change. It touches:
-  1. data or irreversible effects that cannot be rebuilt: migrations, changing or deleting stored data, persisted format changes (not saving new records, nor a dev or test database a seed or backup rebuilds);
-  2. security: authentication, permissions, credentials, secrets, guards, sandboxing;
-  3. contracts others consume: changing or removing a public API, CLI flag, config format, published export or shared prompt (not adding a flag, command or optional field; a requested change is not high risk by itself, an unrequested break in shared code is);
-  4. concurrency: locks, races, async ordering;
-  5. delivery or environment: installers, release, CI, deploy, dependencies;
-  6. no test would catch a regression in what changes.
-- Count "unclear" as high only when a bounded look cannot tell whether items 1 to 5 apply.
+{{range .HighRisk}}  {{.Number}}. {{.Text}}
+{{end}}- Count "unclear" as high only when a bounded look cannot tell whether items 1 to 5 apply.
 - Close every code change with `Risk: item N (reason)` or `Risk: none`. Before writing `Risk: none`, check whether the diff changes code that existing behavior the request did not mention also uses (shared options, parsers, helpers); if it does, that is item 3.
 
 ### Routing

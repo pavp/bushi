@@ -154,6 +154,14 @@ func TestOutputStyleListsEveryHighRiskItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for i, item := range HighRiskItems {
+		if item.Number != i+1 {
+			t.Errorf("item %d is numbered %d", i+1, item.Number)
+		}
+		if line := fmt.Sprintf("  %d. %s\n", item.Number, item.Text); !strings.Contains(got, line) {
+			t.Errorf("risk list lacks %q", line)
+		}
+	}
 	for _, item := range []string{"1. data or irreversible effects", "2. security", "3. contracts others consume", "4. concurrency", "5. delivery or environment", "6. no test would catch"} {
 		if !strings.Contains(got, item) {
 			t.Errorf("risk list lacks %q", item)
