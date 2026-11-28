@@ -112,6 +112,19 @@ func outputStyleFinding(layers []settingsFile) check.Finding {
 	return f
 }
 
+func hooksEnabledFinding(layers []settingsFile) check.Finding {
+	f := check.Finding{ID: "hooks-enabled", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: "hooks are enabled"}
+	for _, key := range []string{"disableAllHooks", "allowManagedHooksOnly"} {
+		if v, from := effective(layers, key); v == true {
+			f.Level = check.Fail
+			f.Message = fmt.Sprintf("%s is true in %s (%s), so Bushi's hooks never run", key, from.scope, from.path)
+			f.Remedy = "remove " + key + " from " + from.path + ", or ask whoever manages it"
+			return f
+		}
+	}
+	return f
+}
+
 // agentShadowingFindings reports project agents named like Bushi's: project agents take precedence over user agents.
 func (a Adapter) agentShadowingFindings() []check.Finding {
 	agents, err := content.Agents(content.DefaultThresholds, content.Features{})
