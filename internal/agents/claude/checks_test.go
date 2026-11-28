@@ -41,6 +41,16 @@ func TestVersionFinding(t *testing.T) {
 	}
 }
 
+func TestSamePurposeSkillsAreReported(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "skills", "slice-plan"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "skills", "bushi-slice-plan"), 0o755)
+	got := Adapter{Root: Root{Dir: dir}}.RuntimeChecks("/opt/bin/bushi")
+	if len(got) != 1 || !strings.Contains(got[0].Message, filepath.Join(dir, "skills", "slice-plan")) || !strings.Contains(got[0].Message, "bushi-slice-plan") {
+		t.Errorf("findings = %+v, want one naming skills/slice-plan and bushi-slice-plan", got)
+	}
+}
+
 func TestNilVersionSkipsTheCheck(t *testing.T) {
 	if got := (Adapter{Root: Root{Dir: t.TempDir()}}).RuntimeChecks("/opt/bin/bushi"); len(got) != 0 {
 		t.Errorf("findings = %+v", got)

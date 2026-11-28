@@ -5,6 +5,8 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pavp/bushi/internal/content"
@@ -67,6 +69,40 @@ func TestRenderOrdersOwnedFilesBeforeSettings(t *testing.T) {
 		}
 		if d.Kind != manifest.KindFile {
 			seenJSON = true
+		}
+	}
+}
+
+func TestRenderPlacesSkillsAfterAgentsWithTheEntryLast(t *testing.T) {
+	got, err := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var skillFiles []string
+	seenSkill := false
+	for _, d := range got {
+		switch {
+		case strings.HasPrefix(d.ID, "skill."):
+			seenSkill = true
+			skillFiles = append(skillFiles, d.File)
+		case strings.HasPrefix(d.ID, "agent.") && seenSkill:
+			t.Errorf("agent %s rendered after a skill", d.ID)
+		}
+	}
+	for _, want := range []string{"/cfg/skills/bushi-slice-plan/SKILL.md", "/cfg/skills/bushi-slice-diff/references/slicing-details.md", "/cfg/skills/bushi-work-unit-commits/SKILL.md"} {
+		if !slices.Contains(skillFiles, want) {
+			t.Errorf("render lacks %s; got %v", want, skillFiles)
+		}
+	}
+	for i, f := range skillFiles {
+		dir := filepath.Dir(f)
+		if filepath.Base(f) != "SKILL.md" && filepath.Base(dir) == "references" {
+			dir = filepath.Dir(dir)
+		}
+		for _, later := range skillFiles[i+1:] {
+			if filepath.Base(f) == "SKILL.md" && strings.HasPrefix(later, dir+"/") {
+				t.Errorf("%s rendered after its skill's SKILL.md", later)
+			}
 		}
 	}
 }

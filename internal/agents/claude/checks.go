@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/content"
 )
 
 // MinVersion is advisory: install warns below it and proceeds. Bump it only together with the
@@ -62,7 +63,25 @@ func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 			out = append(out, f)
 		}
 	}
-	return append(out, existingConfigFindings(a.Root.Dir, bushiPath)...)
+	out = append(out, existingConfigFindings(a.Root.Dir, bushiPath)...)
+	return append(out, samePurposeSkillFindings(a.Root.Dir)...)
+}
+
+// samePurposeSkillFindings reports unprefixed skills that do what a Bushi skill does; both load, and Bushi never touches them.
+func samePurposeSkillFindings(dir string) []check.Finding {
+	skills, err := content.Skills(content.DefaultThresholds)
+	if err != nil {
+		return nil
+	}
+	var out []check.Finding
+	for _, s := range skills {
+		other := filepath.Join(dir, "skills", strings.TrimPrefix(s.Name, "bushi-"))
+		if _, err := os.Stat(other); err == nil {
+			out = append(out, check.Finding{Consumers: []check.Consumer{check.Install, check.Doctor}, Message: fmt.Sprintf(
+				"%s covers the same purpose as Bushi's %s and both will load; Bushi leaves it in place", other, s.Name)})
+		}
+	}
+	return out
 }
 
 func versionFinding(version func(context.Context) (string, error)) (check.Finding, bool) {

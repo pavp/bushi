@@ -48,6 +48,11 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	for _, a := range state.Agents {
 		out = append(out, file("agent."+a.Name, filepath.Join(root.Dir, "agents", a.Name+".md"), agentFile(a)))
 	}
+	for _, s := range state.Skills {
+		for _, f := range s.Files {
+			out = append(out, file("skill."+s.Name+"/"+f.Path, filepath.Join(root.Dir, "skills", s.Name, filepath.FromSlash(f.Path)), f.Content))
+		}
+	}
 	style, err := jsonEntry("settings.outputStyle", manifest.KindJSON, settings, []string{"outputStyle"}, "", styleValue)
 	if err != nil {
 		return nil, err
