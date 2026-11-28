@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pavp/bushi/internal/agents/claude"
@@ -79,10 +81,13 @@ Commands:
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
-  upgrade --check | --dry-run   --check reports the running and latest bushi and how this bushi
-                                would be replaced; --dry-run also lists the installs upgrade would
+  upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
+                                release download), then converge every install the global record
+                                lists; --check reports the running and latest bushi and how this
+                                one would be replaced; --dry-run also lists the installs it would
                                 converge; both change nothing; exit 3 when the latest release
-                                cannot be verified (offline or rate limited)
+                                cannot be verified (offline or rate limited), 4 when bushi must
+                                be upgraded by hand (the command is printed)
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -555,8 +560,21 @@ var upgradeDeps = func() selfupdate.Deps {
 	if err != nil {
 		resolved = exe
 	}
-	return selfupdate.Deps{HTTP: &http.Client{Timeout: 30 * time.Second}, Run: execrun.Exec, LookPath: exec.LookPath,
-		Writable: selfupdate.Writable, Repo: selfupdate.Repo, Version: version, Resolved: resolved}
+	return selfupdate.Deps{HTTP: &http.Client{Timeout: 2 * time.Minute}, Run: execrun.Exec, LookPath: exec.LookPath,
+		Writable: selfupdate.Writable, Repo: selfupdate.Repo, Version: version, Resolved: resolved,
+		Stable: selfpath.Stable(os.Args[0], exe, exec.LookPath), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
+}
+
+// The replaced binary learns from these that it runs the second half of bushi upgrade.
+const (
+	upgradeLockFDEnv = "BUSHI_UPGRADE_LOCK_FD"
+	upgradeFromEnv   = "BUSHI_UPGRADE_FROM"
+)
+
+// execUpgraded runs the new binary through the stable path with the lock descriptor inherited; it returns only on failure.
+var execUpgraded = func(stable string, lockFD uintptr, from string) error {
+	env := append(os.Environ(), fmt.Sprintf("%s=%d", upgradeLockFDEnv, lockFD), upgradeFromEnv+"="+from)
+	return syscall.Exec(stable, []string{stable, "upgrade"}, env)
 }
 
 func runUpgrade(args []string, stdout, stderr io.Writer) int {
@@ -564,9 +582,12 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	if flags["--check"] == flags["--dry-run"] {
-		fmt.Fprintf(stderr, "bushi upgrade: give exactly one of --check or --dry-run\n\n%s", usage)
+	if flags["--check"] && flags["--dry-run"] {
+		fmt.Fprintf(stderr, "bushi upgrade: give at most one of --check or --dry-run\n\n%s", usage)
 		return 2
+	}
+	if !flags["--check"] && !flags["--dry-run"] {
+		return runUpgradeApply(stdout, stderr)
 	}
 	report, err := selfupdate.Check(context.Background(), upgradeDeps())
 	if flags["--check"] {
@@ -620,4 +641,67 @@ func convergeRecorded(recordDir string, stdout io.Writer) (failed int, err error
 		}
 		return install.Install(install.Options{Adapter: a, BushiPath: self, RecordDir: recordDir, RecordLocked: true, Engram: engramDeps(home), Out: io.Discard})
 	}), nil
+}
+
+func runUpgradeApply(stdout, stderr io.Writer) int {
+	home, _ := os.UserHomeDir()
+	recordDir, err := globalrecord.Dir(os.Getenv, home)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
+		return selfupdate.ExitFailed
+	}
+	if fd := os.Getenv(upgradeLockFDEnv); fd != "" {
+		return finishUpgrade(recordDir, fd, os.Getenv(upgradeFromEnv), stdout, stderr)
+	}
+	lock, release, err := globalrecord.LockInheritable(recordDir, 5*time.Second)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
+		return selfupdate.ExitFailed
+	}
+	defer release()
+	d := upgradeDeps()
+	o := selfupdate.Apply(context.Background(), d, stdout)
+	if o.Code != selfupdate.ExitOK {
+		return o.Code
+	}
+	if !o.Replaced {
+		return convergeAndReport(recordDir, "", stdout, stderr)
+	}
+	err = execUpgraded(d.Stable, lock.Fd(), o.From)
+	runtime.KeepAlive(lock)
+	fmt.Fprintf(stderr, "bushi upgrade: bushi %s is installed, but it could not start (%v); run bushi upgrade again\n", o.To, err)
+	return selfupdate.ExitFailed
+}
+
+// finishUpgrade is the replaced binary's half: it takes over the inherited lock, then converges.
+func finishUpgrade(recordDir, fd, from string, stdout, stderr io.Writer) int {
+	os.Unsetenv(upgradeLockFDEnv)
+	os.Unsetenv(upgradeFromEnv)
+	n, err := strconv.ParseUint(fd, 10, 32)
+	var release func()
+	if err == nil {
+		release, err = globalrecord.Adopt(recordDir, uintptr(n))
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: bushi %s is installed, but it could not take over the lock (%v); run bushi install in each config directory\n", version, err)
+		return selfupdate.ExitFailed
+	}
+	defer release()
+	fmt.Fprintf(stdout, "upgraded bushi %s -> %s\n", from, version)
+	return convergeAndReport(recordDir, from, stdout, stderr)
+}
+
+func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
+	failed, err := convergeRecorded(recordDir, stdout)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
+		return selfupdate.ExitFailed
+	}
+	if from != "" {
+		fmt.Fprintln(stdout, "\nRestart your Claude Code sessions: running ones keep the old hooks and engram.")
+	}
+	if failed > 0 {
+		return selfupdate.ExitFailed
+	}
+	return selfupdate.ExitOK
 }

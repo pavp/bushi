@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,37 @@ func installIn(t *testing.T, configDir string) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("install in %s: exit %d: %s", configDir, code, stderr.String())
+	}
+}
+
+func TestReplacedBinaryAdoptsTheLockAndConverges(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, home)
+	a, _ := filepath.EvalSymlinks(t.TempDir())
+	installIn(t, a)
+	agent := filepath.Join(a, "agents", "bushi-writer.md")
+	os.Remove(agent)
+	lock, release, err := globalrecord.LockInheritable(home, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	t.Setenv(upgradeLockFDEnv, fmt.Sprint(lock.Fd()))
+	t.Setenv(upgradeFromEnv, "1.3.0")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"upgrade"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr: %s\nstdout:\n%s", code, stderr.String(), stdout.String())
+	}
+	for _, w := range []string{"upgraded bushi 1.3.0 -> dev", "converged " + a, "Restart your Claude Code sessions"} {
+		if !strings.Contains(stdout.String(), w) {
+			t.Errorf("missing %q in:\n%s", w, stdout.String())
+		}
+	}
+	if _, err := os.Stat(agent); err != nil {
+		t.Errorf("agent not restored: %v", err)
+	}
+	if os.Getenv(upgradeLockFDEnv) != "" {
+		t.Error("the lock descriptor variable leaked into later commands")
 	}
 }
 

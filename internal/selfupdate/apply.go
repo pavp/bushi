@@ -1,0 +1,79 @@
+package selfupdate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+)
+
+type Outcome struct {
+	Code     int
+	Replaced bool
+	From, To string
+}
+
+// Apply replaces the running bushi with the latest release when one is newer, with brew or from the
+// release download. It never converges: the caller does, in the new binary when Replaced.
+func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
+	r, err := Check(ctx, d)
+	o := Outcome{From: d.Version}
+	if code, done := writeHead(w, r, err); done {
+		o.Code = code
+		return o
+	}
+	if r.Installed.Method == Manual {
+		o.Code = ExitManual
+		return o
+	}
+	if !r.Available() {
+		fmt.Fprintf(w, "bushi %s is the latest release\n", r.Version)
+		return o
+	}
+	prev, _ := ParseVersion(d.Version)
+	var to Version
+	if r.Installed.Method == Brew {
+		to, err = upgradeWithBrew(ctx, d, r.Installed.Brew, prev)
+	} else {
+		to, err = r.Latest, replaceFromRelease(ctx, d, r.Latest)
+	}
+	if err != nil {
+		fmt.Fprintf(w, "bushi upgrade failed: %v\n", err)
+		o.Code = ExitFailed
+		return o
+	}
+	o.Replaced, o.To = true, to.String()
+	fmt.Fprintf(w, "replaced bushi %s with %s\n", d.Version, o.To)
+	return o
+}
+
+func upgradeWithBrew(ctx context.Context, d Deps, brew string, prev Version) (Version, error) {
+	if err := BrewUpgrade(ctx, d.Run, brew); err != nil {
+		return Version{}, err
+	}
+	got, err := VersionOf(ctx, d.Run, d.Stable)
+	if err != nil {
+		return Version{}, err
+	}
+	if !prev.Less(got) {
+		return Version{}, fmt.Errorf("brew upgrade left bushi at %s (still %s); the formula may lag the release or be pinned", d.Stable, got)
+	}
+	return got, nil
+}
+
+func replaceFromRelease(ctx context.Context, d Deps, latest Version) error {
+	bin, err := Download(ctx, d.HTTP, d.Repo, "v"+latest.String(), d.GOOS, d.GOARCH)
+	if err != nil {
+		return err
+	}
+	return Replace(d.Resolved, bin, func(staged string) error {
+		got, err := VersionOf(ctx, d.Run, staged)
+		if err != nil {
+			return err
+		}
+		if got != latest {
+			return errors.New("it reports version " + got.String() + ", not " + latest.String())
+		}
+		return nil
+	})
+}
