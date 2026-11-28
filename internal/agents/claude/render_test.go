@@ -175,6 +175,59 @@ func TestRenderAddsContext7AsAUserScopeHTTPServer(t *testing.T) {
 	}
 }
 
+var baseDenyRules = []string{
+	"Bash(rm -rf /)", "Bash(sudo rm -rf /)", "Bash(rm -rf ~)", "Bash(sudo rm -rf ~)",
+	"Read(.env)", "Edit(.env)", "Read(.env.*)", "Edit(.env.*)",
+	"Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Read(~/.credentials/**)", "Edit(~/.credentials/**)",
+	"Read(~/Library/Keychains/**)", "Edit(~/Library/Keychains/**)", "Read(~/.aws/credentials)", "Edit(~/.aws/credentials)",
+	"Read(~/.config/gh/hosts.yml)", "Edit(~/.config/gh/hosts.yml)", "Read(**/*.pem)", "Edit(**/*.pem)",
+	"Read(**/*.key)", "Edit(**/*.key)", "Read(**/secrets/*)", "Edit(**/secrets/*)",
+}
+
+func TestRenderSeedsTheBaseDenyRulesOnlyWithoutADenyList(t *testing.T) {
+	got, err := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []string
+	for _, d := range got {
+		if strings.Join(d.JSONPath, ".") != "permissions.deny" {
+			continue
+		}
+		var rule string
+		if err := json.Unmarshal(d.Content, &rule); err != nil {
+			t.Fatalf("%s: %v", d.ID, err)
+		}
+		rules = append(rules, rule)
+		if d.Kind != manifest.KindJSONElement || d.Match != rule || d.SeedIf == nil {
+			t.Fatalf("%s: kind %s match %q seed %v", d.ID, d.Kind, d.Match, d.SeedIf != nil)
+		}
+		for _, tt := range []struct {
+			doc  string
+			want bool
+		}{
+			{`{}`, true},
+			{`{"permissions":{"allow":["Bash(ls)"]}}`, true},
+			{`{"permissions":{"deny":[]}}`, false},
+			{`{"permissions":{"deny":["Read(./x)"]}}`, false},
+		} {
+			if got := d.SeedIf([]byte(tt.doc)); got != tt.want {
+				t.Errorf("%s seeds into %s = %v, want %v", d.ID, tt.doc, got, tt.want)
+			}
+		}
+	}
+	if !slices.Equal(rules, baseDenyRules) {
+		t.Errorf("deny rules = %v\nwant %v", rules, baseDenyRules)
+	}
+	for _, deny := range rules {
+		for _, ask := range specAskRules {
+			if strings.HasPrefix(deny, strings.TrimSuffix(ask, " *)")) {
+				t.Errorf("deny %s overlaps ask %s; deny wins and would block instead of asking", deny, ask)
+			}
+		}
+	}
+}
+
 func TestRenderNeverSetsThePermissionModeOrAPreToolUseHook(t *testing.T) {
 	got, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	for _, d := range got {

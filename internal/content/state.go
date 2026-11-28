@@ -7,6 +7,7 @@ type DesiredState struct {
 	Agents      []Agent
 	Skills      []Skill
 	Guards      []Guard
+	Deny        Deny
 	DocsLookup  *DocsLookup
 }
 
@@ -23,7 +24,7 @@ func Desired(th Thresholds, f Features) (DesiredState, error) {
 	if err != nil {
 		return DesiredState{}, err
 	}
-	state := DesiredState{Thresholds: th, OutputStyle: style, Agents: agents, Skills: skills, Guards: Guards()}
+	state := DesiredState{Thresholds: th, OutputStyle: style, Agents: agents, Skills: skills, Guards: Guards(), Deny: BaseDeny()}
 	if !f.NoDocsLookup {
 		docs := context7
 		state.DocsLookup = &docs

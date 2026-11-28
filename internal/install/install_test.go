@@ -52,6 +52,13 @@ func init() {
 	for _, g := range content.Guards() {
 		wantIDs = append(wantIDs, "settings.permissions.ask.Bash("+g.Command+" *)")
 	}
+	deny := content.BaseDeny()
+	for _, c := range deny.Commands {
+		wantIDs = append(wantIDs, "settings.permissions.deny.Bash("+c+")")
+	}
+	for _, p := range deny.Paths {
+		wantIDs = append(wantIDs, "settings.permissions.deny.Read("+p+")", "settings.permissions.deny.Edit("+p+")")
+	}
 	sort.Strings(wantIDs)
 }
 
