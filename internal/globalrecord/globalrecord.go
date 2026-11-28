@@ -117,6 +117,9 @@ func canonical(dir string) string {
 	return filepath.Clean(dir)
 }
 
+// SameDir reports whether two paths name the same config directory once symlinks are resolved.
+func SameDir(a, b string) bool { return canonical(a) == canonical(b) }
+
 func (r *Record) index(configDir string) int {
 	want := canonical(configDir)
 	return slices.IndexFunc(r.Installs, func(i Install) bool { return canonical(i.ConfigDir) == want })

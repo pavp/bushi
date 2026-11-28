@@ -445,14 +445,14 @@ func resolve() (claude.Adapter, string, error) {
 
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {
 	adapter, self, err := resolve()
+	home, _ := os.UserHomeDir()
 	if err == nil {
-		home, _ := os.UserHomeDir()
 		opts.RecordDir, err = globalrecord.Dir(os.Getenv, home)
 	}
 	if err == nil {
 		opts.Adapter, opts.BushiPath, opts.Out = adapter, self, stdout
 		opts.Engram = engram.Deps{Run: execrun.Exec, LookPath: exec.LookPath, HTTP: http.DefaultClient, ReleaseURL: engram.LatestRelease,
-			GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH")}
+			GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH"), ModeFile: engram.ModeFilePath(os.Getenv, home)}
 		err = op(opts)
 	}
 	if err != nil {
