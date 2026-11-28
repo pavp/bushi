@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
@@ -34,6 +35,12 @@ type Adapter interface {
 	EngramPluginShipsMCP() bool
 }
 
+// AgentChange replaces one agent's override; a zero Override resets the agent to inherit.
+type AgentChange struct {
+	Name     string
+	Override config.AgentOverride
+}
+
 type Options struct {
 	Adapter   Adapter
 	BushiPath string
@@ -46,6 +53,8 @@ type Options struct {
 	RecordDir string
 	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step.
 	Engram engram.Deps
+	// Agent replaces one agent's model override, saved to the Bushi config after a successful run.
+	Agent *AgentChange
 	// RemoveEngram asks uninstall to also remove an engram binary Bushi installed; one-shot, never persisted.
 	RemoveEngram bool
 	Out          io.Writer
@@ -77,15 +86,28 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	persistOptOut := false
+	saveConfig := false
 	for name, set := range map[string]bool{config.OptOutContext7: opts.NoContext7, config.OptOutEngram: opts.NoEngram} {
 		if !set || cfg.OptedOut(name) {
 			continue
 		}
-		persistOptOut = true
+		saveConfig = true
 		if err := cfg.SetOptOut(name, true); err != nil {
 			return err
 		}
+	}
+	if opts.Agent != nil {
+		if len(m.Artifacts) == 0 {
+			return errors.New("bushi is not installed in this config directory: run bushi install first")
+		}
+		if err := changeAgent(cfg, *opts.Agent); err != nil {
+			return err
+		}
+		saveConfig = true
+	}
+	overrideWarnings, err := checkOverrides(opts.Adapter, cfg)
+	if err != nil {
+		return err
 	}
 	desired, err := desiredFor(opts.Adapter, opts.BushiPath, cfg)
 	if err != nil {
@@ -98,7 +120,13 @@ func Install(opts Options) (err error) {
 	for _, f := range check.For(opts.Adapter.RuntimeChecks(opts.BushiPath), check.Install) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
 	}
+	for _, w := range overrideWarnings {
+		fmt.Fprintf(opts.Out, "warning: %s\n", w)
+	}
 	printPlan(opts.Out, decisions)
+	for _, w := range overridesNotApplied(decisions, cfg, opts.Agent) {
+		fmt.Fprintf(opts.Out, "warning: %s\n", w)
+	}
 	memory := !cfg.OptedOut(config.OptOutEngram)
 	if opts.DryRun {
 		planEngram(opts, memory, m)
@@ -134,7 +162,7 @@ func Install(opts Options) (err error) {
 	if err := recordInstall(opts, record); err != nil {
 		return err
 	}
-	if persistOptOut {
+	if saveConfig {
 		return config.Save(opts.Adapter.ConfigDir(), cfg)
 	}
 	return nil
@@ -145,7 +173,54 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired
 	if err != nil {
 		return nil, err
 	}
+	if _, err := checkOverrides(a, cfg); err != nil {
+		return nil, err
+	}
+	for i, ag := range state.Agents {
+		o := cfg.Agents[ag.Name]
+		state.Agents[i].Model, state.Agents[i].Effort = o.Model, o.Effort
+	}
 	return a.Render(state, bushiPath)
+}
+
+func changeAgent(cfg *config.Config, c AgentChange) error {
+	if c.Override == (config.AgentOverride{}) {
+		return cfg.ResetAgent(c.Name)
+	}
+	return cfg.SetAgent(c.Name, c.Override)
+}
+
+// checkOverrides runs the adapter catalog over every override, in agent order so warnings are stable.
+func checkOverrides(a Adapter, cfg *config.Config) ([]string, error) {
+	var warnings []string
+	for _, name := range content.AgentNames() {
+		o, ok := cfg.Agents[name]
+		if !ok {
+			continue
+		}
+		ws, err := content.CheckOverride(a.Models(), o.Model, o.Effort)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		for _, w := range ws {
+			warnings = append(warnings, name+": "+w)
+		}
+	}
+	return warnings, nil
+}
+
+func overridesNotApplied(decisions []plan.Decision, cfg *config.Config, change *AgentChange) []string {
+	var out []string
+	for _, d := range decisions {
+		name, ok := strings.CutPrefix(d.ID(), "agent.")
+		if !ok || d.State != plan.Modified {
+			continue
+		}
+		if _, set := cfg.Agents[name]; set || (change != nil && change.Name == name) {
+			out = append(out, fmt.Sprintf("%s override not applied: %s was changed by hand; delete it and run bushi install to apply", name, d.Desired.File))
+		}
+	}
+	return out
 }
 
 // classify observes the disk first, so a malformed settings file stops the run before any write.

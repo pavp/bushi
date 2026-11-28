@@ -187,6 +187,12 @@ func agentFile(a content.Agent) string {
 	if a.Access == content.AccessWrite {
 		tools = "disallowedTools: Agent"
 	}
+	if a.Model != "" {
+		tools += "\nmodel: " + a.Model
+	}
+	if a.Effort != "" {
+		tools += "\neffort: " + a.Effort
+	}
 	return "---\nname: " + a.Name + "\ndescription: " + a.Description + "\n" + tools + "\n---\n\n" + a.Body
 }
 
