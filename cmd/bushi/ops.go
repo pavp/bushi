@@ -1,0 +1,123 @@
+package main
+
+import (
+	"context"
+	"os"
+
+	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/globalrecord"
+	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/manifest"
+	"github.com/pavp/bushi/internal/ops"
+	"github.com/pavp/bushi/internal/selfupdate"
+)
+
+var operations ops.Ops = cliOps{}
+
+type cliOps struct{}
+
+func (cliOps) Status() (ops.Status, error) {
+	s := ops.Status{Version: version}
+	adapter, _, err := resolve()
+	if err != nil {
+		return s, err
+	}
+	s.ConfigDir = adapter.ConfigDir()
+	m, err := manifest.Load(s.ConfigDir)
+	if err != nil {
+		return s, err
+	}
+	s.Installed = len(m.Artifacts) > 0
+	digest, err := content.Digest(adapter.RenderVersion())
+	s.Current = err == nil && digest == m.Digest
+	return s, nil
+}
+
+func (cliOps) Install(opts install.Options) error   { return wired(install.Install, opts) }
+func (cliOps) Uninstall(opts install.Options) error { return wired(install.Uninstall, opts) }
+
+func wired(op func(install.Options) error, opts install.Options) error {
+	adapter, self, err := resolve()
+	home, _ := os.UserHomeDir()
+	if err == nil {
+		opts.RecordDir, err = globalrecord.Dir(os.Getenv, home)
+	}
+	if err != nil {
+		return err
+	}
+	opts.Adapter, opts.BushiPath, opts.Engram = adapter, self, engramDeps(home)
+	return op(opts)
+}
+
+func (cliOps) Doctor(offline bool) (doctor.Report, error) {
+	adapter, self, err := resolve()
+	if err != nil {
+		return doctor.Report{}, err
+	}
+	if !offline {
+		adapter.Probe = claude.HTTPProbe
+	}
+	home, _ := os.UserHomeDir()
+	recordDir, _ := globalrecord.Dir(os.Getenv, home)
+	return doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
+}
+
+// Models reads the overrides and reuses doctor's model-override finding for the warning.
+func (cliOps) Models() (ops.Models, error) {
+	adapter, self, err := resolve()
+	if err != nil {
+		return ops.Models{}, err
+	}
+	cfg, err := config.Load(adapter.ConfigDir())
+	if err != nil {
+		return ops.Models{}, err
+	}
+	m := ops.Models{Catalog: adapter.Models()}
+	for _, name := range content.AgentNames() {
+		m.Agents = append(m.Agents, ops.Agent{Name: name, Override: cfg.Agents[name]})
+	}
+	for _, f := range adapter.RuntimeChecks(self) {
+		if f.ID == "model-override" && f.Level == check.Warn {
+			m.Warning = f.Text()
+		}
+	}
+	return m, nil
+}
+
+func (cliOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
+	return selfupdate.Check(ctx, upgradeDeps())
+}
+
+// DoctorAll checks every install the global record lists, each with its own config directory.
+func (cliOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
+	home, _ := os.UserHomeDir()
+	recordDir, err := globalrecord.Dir(os.Getenv, home)
+	var record *globalrecord.Record
+	if err == nil {
+		record, err = globalrecord.Load(recordDir)
+	}
+	if err != nil {
+		return ops.DoctorAll{}, err
+	}
+	base, self, err := resolve()
+	if err != nil {
+		return ops.DoctorAll{}, err
+	}
+	if !offline {
+		base.Probe = claude.HTTPProbe
+	}
+	all := ops.DoctorAll{RecordPath: globalrecord.Path(recordDir)}
+	for _, i := range record.Installs {
+		a, err := adapterFor(base, i.ConfigDir, home)
+		if err != nil {
+			return ops.DoctorAll{}, err
+		}
+		report, _ := doctor.Run(doctor.Options{Adapter: a, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
+		all.Reports = append(all.Reports, doctor.InstallReport{ConfigDir: i.ConfigDir, Report: report})
+	}
+	return all, nil
+}

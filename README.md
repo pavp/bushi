@@ -23,3 +23,5 @@ bushi install
 ```
 
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
+
+Run `bushi` with no command in a terminal to open a menu for install, upgrade, uninstall, doctor and the agents' models; every action is also a command (`bushi help`).

@@ -16,7 +16,7 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 | M8 | Engram, global record and uninstall steps (re-forecast 2026-11-28: 3,489-4,689) | 1,315-2,180 |
 | M9 | Model override (re-forecast 2026-11-28: 490-860) | 355-615 |
 | M10 | Upgrade and `install.sh` (re-forecast 2026-11-28: 1,730-2,960; built in 15 slices, 2,827 changed lines with the roadmap update) | 1,400-2,280 |
-| M11 | TUI | 600-1,100 |
+| M11 | TUI (re-forecast 2026-11-28: 1,410-2,450; built in 10 slices, 1,794 changed lines without `go.sum`) | 600-1,100 |
 
 ## Delivery
 
@@ -46,7 +46,7 @@ Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,9
 - Task-document grammar (M6).
 - Global record and lock location (M8): decided 2026-11-28, `~/.bushi/installs.json` and `~/.bushi/lock` (ADR 0007).
 - Release infrastructure (M10): decided 2026-11-28, public repository, GoReleaser with the `pavp/homebrew-tap` formula, sha256 checksums without signing (see feature decisions, Upgrade).
-- TUI library (M11).
+- TUI library (M11): decided 2026-11-28, Bubble Tea v2 (see feature decisions, TUI).
 
 ## Follow-ups found in proactive saving
 

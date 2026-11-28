@@ -40,6 +40,7 @@ func TestRun(t *testing.T) {
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
 		{"usage documents task check", []string{"help"}, 0, "task check [<path>]", ""},
 		{"usage documents task new", []string{"help"}, 0, "task new <name> [--test <command>]", ""},
+		{"usage documents the menu", []string{"help"}, 0, "Run bushi with no command in a terminal to open the menu.", ""},
 		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
 		{"usage documents task status", []string{"help"}, 0, "task status [<path>]", ""},
 		{"usage documents task compact", []string{"help"}, 0, "task compact [<path>]", ""},
@@ -281,5 +282,37 @@ func TestRisk(t *testing.T) {
 	stdout.Reset()
 	if code := run([]string{"risk", "--base", "HEAD"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "item 1") {
 		t.Fatalf("--base: exit %d, stdout %q", code, stdout.String())
+	}
+}
+
+func TestNoArgumentsOpenTheTUIOnlyOnATerminal(t *testing.T) {
+	for _, tt := range []struct {
+		name             string
+		stdinTTY, outTTY bool
+		wantTUI          bool
+	}{
+		{"both terminals", true, true, true},
+		{"piped output", true, false, false},
+		{"piped input", false, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			prevIn, prevOut, prevTUI := stdinIsTerminal, stdoutIsTerminal, runTUI
+			t.Cleanup(func() { stdinIsTerminal, stdoutIsTerminal, runTUI = prevIn, prevOut, prevTUI })
+			stdinIsTerminal = func() bool { return tt.stdinTTY }
+			stdoutIsTerminal = func() bool { return tt.outTTY }
+			opened := false
+			runTUI = func(stdout, stderr io.Writer) int { opened = true; return 7 }
+			var stdout, stderr bytes.Buffer
+			code := run(nil, &stdout, &stderr)
+			if opened != tt.wantTUI {
+				t.Fatalf("TUI opened %v, want %v", opened, tt.wantTUI)
+			}
+			if tt.wantTUI && code != 7 {
+				t.Errorf("exit %d, want the TUI's 7", code)
+			}
+			if !tt.wantTUI && (code != 0 || !strings.Contains(stdout.String(), "Usage: bushi <command>")) {
+				t.Errorf("exit %d, stdout %q, want usage and 0", code, stdout.String())
+			}
+		})
 	}
 }
