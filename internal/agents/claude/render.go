@@ -15,7 +15,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 3
+	RenderVersion = 4
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -60,6 +60,28 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
+	bashCommand := bushiPath + " hook post-tool-use-bash"
+	bashEntry, err := json.Marshal(map[string]any{
+		"matcher": "Bash",
+		"hooks":   []map[string]any{{"type": "command", "command": bashCommand, "timeout": 5, "if": "Bash(git *)"}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	batchCommand := bushiPath + " hook post-tool-batch"
+	batchEntry, err := json.Marshal(map[string]any{
+		"hooks": []map[string]any{{"type": "command", "command": batchCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	stopCommand := bushiPath + " hook stop"
+	stopEntry, err := json.Marshal(map[string]any{
+		"hooks": []map[string]any{{"type": "command", "command": stopCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
 	styleValue, _ := json.Marshal(styleName)
 	outputStyle := "---\nname: " + styleName + "\ndescription: " + content.StyleDescription + "\n---\n\n" + state.OutputStyle
 
@@ -89,7 +111,19 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, style, attribution, hook, post)
+	bash, err := jsonEntry("settings.hooks.PostToolUse.Bash", manifest.KindJSONElement, settings, []string{"hooks", "PostToolUse"}, bashCommand, bashEntry)
+	if err != nil {
+		return nil, err
+	}
+	batch, err := jsonEntry("settings.hooks.PostToolBatch", manifest.KindJSONElement, settings, []string{"hooks", "PostToolBatch"}, batchCommand, batchEntry)
+	if err != nil {
+		return nil, err
+	}
+	stop, err := jsonEntry("settings.hooks.Stop", manifest.KindJSONElement, settings, []string{"hooks", "Stop"}, stopCommand, stopEntry)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, style, attribution, hook, post, bash, batch, stop)
 	var deny []string
 	for _, c := range state.Deny.Commands {
 		deny = append(deny, "Bash("+c+")")
