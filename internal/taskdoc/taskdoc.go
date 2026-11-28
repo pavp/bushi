@@ -57,7 +57,9 @@ func Check(name string, src []byte) Result {
 		return r
 	}
 	checkFrontmatter(&r, name, lines[1:end], 2)
-	checkBody(&r, lines[end+1:], end+2)
+	body := checkBody(&r, lines[end+1:], end+2)
+	specs := checkSpecs(&r, body["Specs"])
+	checkTasks(&r, body["Tasks"], specs)
 	return r
 }
 
@@ -179,7 +181,14 @@ func checkSlices(r *Result, lines []string, first int, rows []int, v map[string]
 	}
 }
 
-func checkBody(r *Result, lines []string, first int) {
+type bodyLine struct {
+	n      int
+	text   string
+	fenced bool
+}
+
+func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
+	body := map[string][]bodyLine{}
 	current := ""
 	last := -1
 	seen := map[string]bool{}
@@ -187,7 +196,8 @@ func checkBody(r *Result, lines []string, first int) {
 	inFence := false
 	for i, l := range lines {
 		n := first + i
-		if strings.HasPrefix(l, "```") {
+		fence := strings.HasPrefix(l, "```")
+		if fence {
 			inFence = !inFence
 		}
 		switch {
@@ -215,6 +225,7 @@ func checkBody(r *Result, lines []string, first int) {
 		}
 		if strings.TrimSpace(l) != "" {
 			nonBlank[current]++
+			body[current] = append(body[current], bodyLine{n, l, inFence || fence})
 		}
 	}
 	end := first + len(lines) - 1
@@ -231,6 +242,7 @@ func checkBody(r *Result, lines []string, first int) {
 			r.warnf(end, "## %s is empty; fill it before the first source write", s)
 		}
 	}
+	return body
 }
 
 func sectionOrder() string {
