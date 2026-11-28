@@ -117,6 +117,318 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook session-start\",\"type\":\"command\"}]}"
   },
   {
+    "ID": "settings.permissions.deny.Bash(rm -rf /)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Bash(rm -rf /)",
+    "Hash": "96d9cebb4737c0412e94b2b11372fbf12aed923229a303406e7ff92abc9ffd43",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Bash(rm -rf /)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Bash(sudo rm -rf /)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Bash(sudo rm -rf /)",
+    "Hash": "d4c1a3690a48081772140819cb84ac137b14a33c53e2cc6af69177f58e37e32f",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Bash(sudo rm -rf /)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Bash(rm -rf ~)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Bash(rm -rf ~)",
+    "Hash": "fe1bb5a75e4c25f99dc7951244614ad8cc23c7c2d6fac216c5998d982b915510",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Bash(rm -rf ~)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Bash(sudo rm -rf ~)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Bash(sudo rm -rf ~)",
+    "Hash": "25dced04d20e9b6abd8386ab568d6379a055c78c98885b1b43e7cd9e956b8131",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Bash(sudo rm -rf ~)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(.env)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(.env)",
+    "Hash": "3918fbac8c6a27c8b72de74e470f274f3dc06a4dc3f200b1ef42df864a943445",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(.env)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(.env)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(.env)",
+    "Hash": "11fe6ebabd37fd83025dfd354be5b795ccb021bded0d535f20995e9cab66eaa9",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(.env)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(.env.*)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(.env.*)",
+    "Hash": "315e8ca5e57f1b647849c81baa77fca24be023b867406ac77b7142236a5b972d",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(.env.*)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(.env.*)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(.env.*)",
+    "Hash": "22931adde9d9b229de26bbe7d5d96a9fa04f800d28625079ae6f4ab0364bd079",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(.env.*)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(~/.ssh/**)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(~/.ssh/**)",
+    "Hash": "b66006b277b7a70767543ffd6953f8f2c65ac492323e0f4f413b6358504b9522",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(~/.ssh/**)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(~/.ssh/**)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(~/.ssh/**)",
+    "Hash": "4d93c838ce73d0f010426dddad693296234712cabce646017413e5a7cae56cb9",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(~/.ssh/**)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(~/.credentials/**)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(~/.credentials/**)",
+    "Hash": "2b8c1d0b5a4e277f8b0e42d854ac958014f5a30f684a49b830bdf1a3527d6465",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(~/.credentials/**)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(~/.credentials/**)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(~/.credentials/**)",
+    "Hash": "106b18de569618a0e2a78eba22fa6a70299bb8997d6ce6e56f6c5bf443b3e102",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(~/.credentials/**)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(~/Library/Keychains/**)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(~/Library/Keychains/**)",
+    "Hash": "8ecc96b599a5d022b147a04d8e4616a001b3a00169361a67a8a5c053929fca72",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(~/Library/Keychains/**)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(~/Library/Keychains/**)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(~/Library/Keychains/**)",
+    "Hash": "f620e4d693de4c9a8ac473d109f30e55a284828b55aceb5870acb70789b322fc",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(~/Library/Keychains/**)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(~/.aws/credentials)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(~/.aws/credentials)",
+    "Hash": "b55ee8c137c5691e35a0d4b0233a9781c88d7afb06baabe5af8859761cb83014",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(~/.aws/credentials)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(~/.aws/credentials)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(~/.aws/credentials)",
+    "Hash": "d624f8d4a4be357e5fc16872d2e137e1026f4f9ca89945e8c52297532bd084dd",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(~/.aws/credentials)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(~/.config/gh/hosts.yml)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(~/.config/gh/hosts.yml)",
+    "Hash": "0b85d947d484c0d0ab7ffb55674376eedaf90bc2ab45faee13b9e938764b4ac9",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(~/.config/gh/hosts.yml)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(~/.config/gh/hosts.yml)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(~/.config/gh/hosts.yml)",
+    "Hash": "321cfe0f0975d7835762484a502dfb40cf789bd0e91f47682fcc2fd7aafc3767",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(~/.config/gh/hosts.yml)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(**/*.pem)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(**/*.pem)",
+    "Hash": "2e0856ed753a81f1b68e4abde27bf318c972601a1f3521b7880aa604245cb9f4",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(**/*.pem)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(**/*.pem)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(**/*.pem)",
+    "Hash": "daea52ea89a6b905c2317cf5594c9676f5e3e28ee891bb12bff159b13626abe7",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(**/*.pem)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(**/*.key)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(**/*.key)",
+    "Hash": "e75d1775d0685f522fa552f6d1dd0a3742d56dd96b0860a2dc61913ccef981dd",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(**/*.key)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(**/*.key)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(**/*.key)",
+    "Hash": "0340b3cf786cf23bea55d9e355c8971814c6da846aad6e04ad533671f5a3adcb",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(**/*.key)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Read(**/secrets/*)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Read(**/secrets/*)",
+    "Hash": "3e855fe27c9e7babad8e5cddb3339e5dd959c518a3a2aca241fb069c765a9feb",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Read(**/secrets/*)\""
+  },
+  {
+    "ID": "settings.permissions.deny.Edit(**/secrets/*)",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "Edit(**/secrets/*)",
+    "Hash": "90fa9d2940114a5ca35df2d42504dae6723383508240ca63ecbe1d26c121b96c",
+    "OnForeign": "",
+    "JSONPath": [
+      "permissions",
+      "deny"
+    ],
+    "Content": "\"Edit(**/secrets/*)\""
+  },
+  {
     "ID": "claude.mcpServers.context7",
     "Kind": "json",
     "File": "/cfg/.claude.json",
