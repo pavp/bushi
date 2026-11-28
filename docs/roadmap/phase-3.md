@@ -66,3 +66,12 @@ Found while verifying M2 (2026-11-27); none blocks M2.
 - Models write placeholders (`pending`, `(pending confirmation)`, `<start sha pending>`) in `slices` rows for slices not yet started; the task-document grammar (M6) should say what an unstarted slice records.
 - Rendered prompt joins some bullets on one line ("...unless the user asks.- The slice budget is..."); present on main too.
 - Bushi's skill descriptions were shortened to fit the start-up budget (2026-11-28); shorten the upstream skillkit descriptions of `slice-plan` and `slice-diff` the same way, so a manual pull keeps them short.
+
+## Follow-ups found in M5
+
+Found while verifying M5 (2026-11-28); none blocks M5.
+
+- The local-scope Context7 check looks up `.claude.json` `projects` by doctor's working directory; a verification run outside a git repository did not report a local entry, so check how Claude Code keys `projects` (working directory, git root, symlinked paths) and look up the same key.
+- With `CLAUDE_CONFIG_DIR` pointing at a regular file, the context7 and foreign-hooks lines drop out of the report (the manifest line still fails).
+- `doctor.Run` never returns an error today, so exit 2 is reachable only through bad usage.
+- Allow rules in the legacy `Bash(cmd:*)` form are not reported as shadowed (outside the narrow definition chosen in M5).
