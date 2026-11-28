@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ func TestRun(t *testing.T) {
 		{"usage documents --no-context7", []string{"help"}, 0, "--no-context7", ""},
 		{"uninstall without a terminal requires --yes", []string{"uninstall"}, 2, "", "confirm with --yes"},
 		{"doctor rejects unknown flags", []string{"doctor", "--all"}, 2, "", "unknown flag \"--all\""},
-		{"usage documents doctor", []string{"help"}, 0, "doctor", ""},
+		{"usage documents doctor", []string{"help"}, 0, "doctor [--json]", ""},
 		{"hook for a known event exits quietly", []string{"hook", "session-start"}, 0, "", ""},
 		{"hook for an unknown event exits quietly", []string{"hook", "retired-event"}, 0, "", ""},
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
@@ -65,6 +66,25 @@ func TestDoctorExitCodes(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "existing-instructions") || !strings.Contains(stdout.String(), " fail\n") {
 		t.Errorf("stdout lacks the check lines and the summary:\n%s", stdout.String())
+	}
+}
+
+func TestDoctorJSON(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"doctor", "--json"}, &stdout, &stderr)
+	var report struct {
+		Schema   int  `json:"schema"`
+		Failed   bool `json:"failed"`
+		Findings []struct {
+			ID string `json:"id"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, stdout.String())
+	}
+	if code != 1 || report.Schema != 1 || !report.Failed || len(report.Findings) == 0 || report.Findings[0].ID != "manifest" {
+		t.Errorf("exit %d, report %+v", code, report)
 	}
 }
 

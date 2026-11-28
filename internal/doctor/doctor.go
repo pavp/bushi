@@ -2,6 +2,7 @@
 package doctor
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -13,6 +14,8 @@ import (
 type Options struct {
 	Adapter   install.Adapter
 	BushiPath string
+	// Path is the PATH value searched for duplicate bushi binaries; empty skips the check.
+	Path string
 }
 
 type Report struct {
@@ -23,6 +26,9 @@ type Report struct {
 func Run(opts Options) (Report, error) {
 	findings := install.Check(opts.Adapter, opts.BushiPath)
 	findings = append(findings, opts.Adapter.RuntimeChecks(opts.BushiPath)...)
+	if opts.Path != "" {
+		findings = append(findings, pathFinding(opts.Path))
+	}
 	return Report{Findings: check.For(findings, check.Doctor)}, nil
 }
 
@@ -93,6 +99,28 @@ func (r Report) WriteText(w io.Writer) {
 		}
 	}
 	fmt.Fprintf(w, "\n%d ok, %d warn, %d fail\n", counts[check.OK], counts[check.Warn], counts[check.Fail])
+}
+
+// JSONSchema versions the --json output; bump it when a field changes meaning or goes away.
+const JSONSchema = 1
+
+type jsonFinding struct {
+	ID      string      `json:"id"`
+	Level   check.Level `json:"level"`
+	Message string      `json:"message"`
+	Remedy  string      `json:"remedy,omitempty"`
+}
+
+func (r Report) WriteJSON(w io.Writer) error {
+	out := struct {
+		Schema   int           `json:"schema"`
+		Failed   bool          `json:"failed"`
+		Findings []jsonFinding `json:"findings"`
+	}{JSONSchema, r.Failed(), []jsonFinding{}}
+	for _, f := range r.Findings {
+		out.Findings = append(out.Findings, jsonFinding{f.ID, f.Level, f.Message, f.Remedy})
+	}
+	return json.NewEncoder(w).Encode(out)
 }
 
 func writeRemedy(w io.Writer, f check.Finding) {
