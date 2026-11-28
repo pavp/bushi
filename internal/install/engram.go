@@ -1,0 +1,55 @@
+package install
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+
+	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/engram"
+	"github.com/pavp/bushi/internal/globalrecord"
+)
+
+func engramOn(opts Options, memory bool) bool { return memory && opts.Engram.Run != nil }
+
+func planEngram(opts Options, memory bool) {
+	if !engramOn(opts, memory) {
+		return
+	}
+	b := engram.Detect(context.Background(), opts.Engram.Run, opts.Engram.LookPath)
+	if b.Status != engram.Missing {
+		return
+	}
+	how := "a checksum-verified download into " + filepath.Join(opts.RecordDir, "bin")
+	if _, err := opts.Engram.LookPath("brew"); err == nil {
+		how = "brew install " + engram.Formula
+	}
+	fmt.Fprintf(opts.Out, "engram is not on PATH; install would add it with %s\n", how)
+}
+
+// ensureEngram never fails the install: every Engram problem is printed as a warning. It records
+// ownership only for a binary it installed, so uninstall never removes one Bushi did not add.
+func ensureEngram(opts Options, memory bool, record *globalrecord.Record) {
+	if !engramOn(opts, memory) {
+		return
+	}
+	ctx := context.Background()
+	b := engram.Detect(ctx, opts.Engram.Run, opts.Engram.LookPath)
+	if b.Status == engram.Missing {
+		a, err := engram.Acquire(ctx, opts.Engram, filepath.Join(opts.RecordDir, "bin"))
+		if err != nil {
+			fmt.Fprintf(opts.Out, "warning: could not install engram: %v; Bushi runs without memory until engram %s or later is on PATH\n", err, engram.Floor)
+			return
+		}
+		b = a.Binary
+		if record != nil {
+			record.Engram.Binary = a.Owned
+		}
+		for _, n := range a.Notes {
+			fmt.Fprintf(opts.Out, "warning: %s\n", n)
+		}
+	}
+	if f := b.Finding(); f.Level != check.OK {
+		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
+	}
+}
