@@ -75,3 +75,16 @@ Found while verifying M5 (2026-11-28); none blocks M5.
 - With `CLAUDE_CONFIG_DIR` pointing at a regular file, the context7 and foreign-hooks lines drop out of the report (the manifest line still fails).
 - `doctor.Run` never returns an error today, so exit 2 is reachable only through bad usage.
 - Allow rules in the legacy `Bash(cmd:*)` form are not reported as shadowed (outside the narrow definition chosen in M5).
+
+## Follow-ups found in M6
+
+Found while verifying M6 (2026-11-28).
+
+- Risk check from a Stop hook (M7): run `risk.Classify` on the changed paths and block with a reason when a raised item is missing from the Risk line, or a non-empty diff has none (Risk line present in 10/20 small Haiku runs, 12/20 on the old text).
+- Explorer mapping (M7): neither the generic mapping trigger nor the restored M4 recap made Haiku launch `bushi-explorer` (0/20 each); a `PostToolBatch` hook could count read-only lookups before the first edit. Test it with a harder fixture than testdata/scenarios/routing-explorer-bugfix.md (40+ files, no single grep finds the cause), which one grep solves today.
+- `bushi task new` asks for approval once per large task in default mode (no allow rule); hand-written documents work (18/20 vs 19/20 on the old text). Document "don't ask again" in the user docs.
+- Haiku writes a valid task document first time (0 validator blocks in 40 runs), so the block-then-repair path is only probed (a block reaches the model), not observed in a natural run.
+- The uninstall downgrade probe (new install, then an older binary) is checked by hand but not pinned by a test.
+- A hand-written Bushi-shaped PostToolUse hook is reported foreign and kept, without the timeout.
+- Earlier task documents in this repository predate the grammar (no `## Scope` or `## Notes`) and fail `bushi task check`.
+- Hook errors are silent: no Bushi log yet (M7).
