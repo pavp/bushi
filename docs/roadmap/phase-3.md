@@ -48,12 +48,20 @@ Set 2026-11-28 after M4, when Bushi-authored start-up text stood at 5,877 of 5,9
 - Release infrastructure (M10).
 - TUI library (M11).
 
+## Follow-ups found in proactive saving
+
+Found 2026-11-28 while measuring unprompted saves on Opus (feature decisions, Engram).
+
+- A root cause the agent finds on its own was saved 0/5 (S1, a generic Go time-zone bug); measure it on a fixture whose cause is specific to the repository before deciding whether it is a gap or Engram's selectivity working.
+- Engram's reminder fires only on a user prompt (after 15 minutes without a save), so a long autonomous turn never gets it; a `PostToolBatch` clock nudge (once per 15 minutes without a save, naming Engram, allowing "nothing to save") is the candidate, built only if a multi-turn baseline shows the gap.
+- Opus runs cost about 0.22-0.45 USD each (API-equivalent); keep batches small and reuse the one-turn harness where the question allows it.
+
 ## Follow-ups found in M8
 
 Found while verifying M8 (2026-11-28); none blocks M8 unless marked.
 
 - The PostToolBatch context backstop logged "no assistant entry in the last 256 KiB" in 2 of 160 short `claude -p` runs (first tool batch, transcript not yet holding an assistant entry), which doctor then reports as hook errors for 7 days; treat a transcript with no assistant entry yet as silent, not as an error.
-- Unprompted saves were never observed in one-shot Haiku runs with any memory text (M8 evidence, fd Engram); measure them in a long multi-turn session, where Engram's reminder hook fires, before relying on them.
+- Unprompted saves were never observed in one-shot Haiku runs with any memory text (M8 evidence, fd Engram); measure them in a long multi-turn session, where Engram's reminder hook fires, before relying on them. Measured on Opus 2026-11-28: the M8 task-close bullet suppressed them; see the proactive-saving follow-ups.
 - Installs made before M8 are missing from the global record until `bushi install` runs again in them, so an uninstall elsewhere can report that no install remains and `--remove-engram` can treat itself as the last install.
 - The `--remove-engram` plan line comes before the brew-path and hash checks, so a run can end in "kept" after a plan that said remove; the real-run restore line does not re-read the mode either.
 - After a failed `claude plugin uninstall`, uninstall still removes `enabledPlugins.engram@engram` and restores the mode, leaving the plugin registered but disabled.
