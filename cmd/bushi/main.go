@@ -46,8 +46,11 @@ Commands:
                                 Install or converge Bushi in the Claude Code config directory;
                                 --no-context7 skips the Context7 docs server and --no-engram
                                 skips Engram memory, and each choice is kept
-  uninstall [--dry-run] [--yes] Remove what Bushi installed, restoring overwritten values;
-                                asks before changing anything unless --yes is given
+  uninstall [--dry-run] [--yes] [--remove-engram]
+                                Remove what Bushi installed, restoring overwritten values;
+                                asks before changing anything unless --yes is given;
+                                --remove-engram also removes an engram binary Bushi installed,
+                                when this is the last Bushi install (never implied by --yes)
   doctor [--json] [--offline]   Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
                                 --offline skips the Context7 reachability check
@@ -149,11 +152,11 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("uninstall", args, stderr, "--dry-run", "--yes")
+	flags, ok := parseFlags("uninstall", args, stderr, "--dry-run", "--yes", "--remove-engram")
 	if !ok {
 		return 2
 	}
-	opts := install.Options{DryRun: flags["--dry-run"]}
+	opts := install.Options{DryRun: flags["--dry-run"], RemoveEngram: flags["--remove-engram"]}
 	if !opts.DryRun && !flags["--yes"] {
 		if !stdinIsTerminal() {
 			fmt.Fprintln(stderr, "bushi uninstall: no terminal to ask on; review the plan with --dry-run, then confirm with --yes")

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ type fakeEngram struct {
 	onSetup       func()
 	mode          string
 	version       string
+	configDir     string
 }
 
 func (f *fakeEngram) deps() engram.Deps {
@@ -27,6 +30,9 @@ func (f *fakeEngram) deps() engram.Deps {
 			f.calls = append(f.calls, strings.Join(argv, " "))
 			if argv[0] == "/b/brew" {
 				f.present = true
+			}
+			if strings.Join(argv, " ") == "claude plugin uninstall engram@engram --keep-data" && f.configDir != "" {
+				os.Remove(filepath.Join(f.configDir, "plugins", "installed_plugins.json"))
 			}
 			if len(argv) > 1 && argv[1] == "setup" {
 				f.mode = "slim"

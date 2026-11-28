@@ -15,10 +15,14 @@ const defaultGlobalLockWait = 5 * time.Second
 var globalLockWait = defaultGlobalLockWait
 
 // lockRecord takes the global lock, which always comes before the config directory's, and loads the
-// record so a newer schema refuses before any write. Without a RecordDir, or on a dry run, there is no record.
+// record so a newer schema refuses before any write. A dry run reads it without the lock; without a RecordDir there is none.
 func lockRecord(opts Options) (release func(), r *globalrecord.Record, err error) {
-	if opts.RecordDir == "" || opts.DryRun {
+	if opts.RecordDir == "" {
 		return func() {}, nil, nil
+	}
+	if opts.DryRun {
+		r, err = globalrecord.Load(opts.RecordDir)
+		return func() {}, r, err
 	}
 	release, err = globalrecord.Lock(opts.RecordDir, globalLockWait)
 	if err != nil {

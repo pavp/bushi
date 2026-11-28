@@ -44,39 +44,44 @@ func planEngramUninstall(opts Options, m *manifest.Manifest, record *globalrecor
 	if prev, ok := modeToRestore(opts, record); ok {
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", "restore", "engram.protocol-mode."+opts.Adapter.RuntimeID(), prev)
 	}
+	planRemoveEngram(opts, m, record)
 }
 
 // uninstallEngram never fails the uninstall: a failure is a warning with the command to finish by hand.
 func uninstallEngram(opts Options, m *manifest.Manifest, record *globalrecord.Record) {
-	uninstallPlugin(opts, m)
+	pluginOK := uninstallPlugin(opts, m)
 	removeSetupKeys(opts, m)
-	restoreMode(opts, record)
+	modeOK := restoreMode(opts, record)
+	removeEngramBinary(opts, record, pluginOK, modeOK)
 }
 
 // restoreMode runs last because the plugin uninstall and key removal need the mode left alone until then.
-func restoreMode(opts Options, record *globalrecord.Record) {
+func restoreMode(opts Options, record *globalrecord.Record) bool {
 	prev, ok := modeToRestore(opts, record)
 	if !ok {
-		return
+		return true
 	}
 	slug := opts.Adapter.RuntimeID()
 	restored, current, err := engram.RestoreMode(opts.Engram.ModeFile, slug, prev)
 	switch {
 	case err != nil:
 		fmt.Fprintf(opts.Out, "warning: could not restore the Engram protocol mode (%v); run: engram setup %s --protocol=%s\n", err, slug, prev)
-		return
+		return false
 	case !restored && current != "":
 		fmt.Fprintf(opts.Out, "the Engram protocol mode for %s is no longer slim; left as it is (%s)\n", slug, current)
 	}
 	delete(record.Engram.PreviousProtocolMode, slug)
+	return true
 }
 
-func uninstallPlugin(opts Options, m *manifest.Manifest) {
+func uninstallPlugin(opts Options, m *manifest.Manifest) bool {
 	if !ownsPlugin(opts, m) {
-		return
+		return true
 	}
 	argv := opts.Adapter.EngramPluginUninstall()
 	if _, err := opts.Engram.Run(context.Background(), argv, pluginUninstallTimeout); err != nil {
 		fmt.Fprintf(opts.Out, "warning: could not uninstall the Engram plugin (%v); run: CLAUDE_CONFIG_DIR=%s %s\n", err, opts.Adapter.ConfigDir(), strings.Join(argv, " "))
+		return false
 	}
+	return true
 }
