@@ -1,6 +1,7 @@
 package install
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ type Adapter interface {
 	// Models is the catalog an agent model override is checked against.
 	Models() []content.Model
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
+	PermissionMode(mode string) (plan.Desired, error)
 	EngramSetup(engramPath string) []string
 	EngramPlugin() (version string, present bool)
 	EngramPluginUninstall() []string
@@ -52,6 +54,8 @@ type Options struct {
 	NoContext7 bool
 	// NoEngram opts out of Engram and its memory rules, persisted the same way.
 	NoEngram bool
+	// PermissionMode sets the runtime's default permission mode; empty keeps the mode an earlier run set, if any.
+	PermissionMode string
 	// RecordDir holds the global record and lock; empty leaves the record untouched.
 	RecordDir string
 	// RecordLocked means the caller (bushi upgrade) already holds the global lock for the whole run.
@@ -112,7 +116,7 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	desired, err := desiredFor(opts.Adapter, opts.BushiPath, cfg)
+	desired, err := desiredFor(opts.Adapter, opts.BushiPath, cfg, m, opts.PermissionMode)
 	if err != nil {
 		return err
 	}
@@ -171,7 +175,7 @@ func Install(opts Options) (err error) {
 	return nil
 }
 
-func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired, error) {
+func desiredFor(a Adapter, bushiPath string, cfg *config.Config, m *manifest.Manifest, mode string) ([]plan.Desired, error) {
 	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7), NoMemory: cfg.OptedOut(config.OptOutEngram)})
 	if err != nil {
 		return nil, err
@@ -183,7 +187,37 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired
 		o := cfg.Agents[ag.Name]
 		state.Agents[i].Model, state.Agents[i].Effort = o.Model, o.Effort
 	}
-	return a.Render(state, bushiPath)
+	desired, err := a.Render(state, bushiPath)
+	if err != nil {
+		return nil, err
+	}
+	modeEntry, err := permissionMode(a, mode, m)
+	if err != nil || modeEntry == nil {
+		return desired, err
+	}
+	return append(desired, *modeEntry), nil
+}
+
+// permissionMode is the mode the user passed or, without one, the mode an earlier run set while the
+// settings still hold it; Bushi sets no mode otherwise.
+func permissionMode(a Adapter, mode string, m *manifest.Manifest) (*plan.Desired, error) {
+	if mode != "" {
+		d, err := a.PermissionMode(mode)
+		return &d, err
+	}
+	probe, err := a.PermissionMode("")
+	if err != nil {
+		return nil, err
+	}
+	obs, err := observe(probe.Entry)
+	if err != nil || !obs.Present || !m.Owns(probe.ID, obs.Hash) {
+		return nil, err
+	}
+	if err := json.Unmarshal(obs.Raw, &mode); err != nil {
+		return nil, err
+	}
+	d, err := a.PermissionMode(mode)
+	return &d, err
 }
 
 func changeAgent(cfg *config.Config, c AgentChange) error {

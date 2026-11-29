@@ -266,6 +266,21 @@ func onlyBushiHooks(foreign []byte) bool {
 	return true
 }
 
+// PermissionModes are the values Claude Code takes for permissions.defaultMode; its manual alias for
+// default is left out because Claude Code before 2.1.200 does not know it.
+var PermissionModes = []string{"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"}
+
+// PermissionMode sets permissions.defaultMode, keeping the value it replaces for uninstall.
+func (a Adapter) PermissionMode(mode string) (plan.Desired, error) {
+	value, err := json.Marshal(mode)
+	if err != nil {
+		return plan.Desired{}, err
+	}
+	d, err := jsonEntry("settings.permissions.defaultMode", manifest.KindJSON, filepath.Join(a.Root.Dir, "settings.json"), []string{"permissions", "defaultMode"}, "", value)
+	d.OnForeign = plan.OverwritePrevious
+	return d, err
+}
+
 func askRule(g content.Guard) string { return "Bash(" + g.Command + " *)" }
 
 func noDenyList(doc []byte) bool {

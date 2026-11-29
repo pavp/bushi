@@ -1,6 +1,7 @@
 package install
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -95,5 +96,35 @@ func TestAHookEntryMixingAUserCommandWithBushisStaysForeign(t *testing.T) {
 	}
 	if got := postEntry(t, path); !reflect.DeepEqual(got, decode(t, original)) {
 		t.Errorf("uninstall changed the user's entry: %v", got)
+	}
+}
+
+func TestAHandWrittenEntryRunningTwoBushiHooksIsTakenOverOnceAndRestoredOnce(t *testing.T) {
+	opts := setup(t)
+	out := &bytes.Buffer{}
+	opts.Out = out
+	original := `{"matcher":"*","hooks":[{"type":"command","command":"` + postCommand + `"},{"type":"command","command":"/opt/bin/bushi hook post-tool-use-agent"}]}`
+	path := seedPostToolUse(t, opts, original)
+	before := decode(t, string(read(t, path)))
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 {
+			states[f[1]] = f[0]
+		}
+	}
+	if got := states["settings.hooks.PostToolUse"]; got != "overwrite" {
+		t.Errorf("settings.hooks.PostToolUse: %q, want overwrite", got)
+	}
+	if got := states["settings.hooks.PostToolUse.Agent"]; got != "create" {
+		t.Errorf("settings.hooks.PostToolUse.Agent: %q, want create", got)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := decode(t, string(read(t, path))); !reflect.DeepEqual(got, before) {
+		t.Errorf("uninstall did not restore the original settings:\n%s", read(t, path))
 	}
 }
