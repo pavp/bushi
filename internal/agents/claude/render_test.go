@@ -11,6 +11,7 @@ import (
 
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
+	"github.com/pavp/bushi/internal/plan"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -247,6 +248,21 @@ func TestRenderNeverSetsThePermissionModeOrAPreToolUseHookBesidesTheCommitChecks
 	}
 	if !slices.Equal(pre, want) {
 		t.Errorf("PreToolUse entries = %v\nwant %v", pre, want)
+	}
+}
+
+func TestThePermissionModeReplacesTheUsersValueAndKeepsItForUninstall(t *testing.T) {
+	d, err := Adapter{Root: Root{Dir: "/cfg"}}.PermissionMode("bypassPermissions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := manifest.HashJSON([]byte(`"bypassPermissions"`))
+	want := manifest.Entry{ID: "settings.permissions.defaultMode", Kind: manifest.KindJSON, File: "/cfg/settings.json", JSONPath: []string{"permissions", "defaultMode"}, Hash: hash}
+	if d.ID != want.ID || d.Kind != want.Kind || d.File != want.File || !slices.Equal(d.JSONPath, want.JSONPath) || d.Hash != want.Hash || string(d.Content) != `"bypassPermissions"` || d.OnForeign != plan.OverwritePrevious {
+		t.Errorf("PermissionMode = %+v %s %q", d.Entry, d.Content, d.OnForeign)
+	}
+	if want := []string{"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"}; !slices.Equal(PermissionModes, want) {
+		t.Errorf("PermissionModes = %v, want %v", PermissionModes, want)
 	}
 }
 
