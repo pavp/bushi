@@ -6,11 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/pavp/bushi/internal/commitmsg"
+	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
@@ -29,37 +31,55 @@ type commitCall struct {
 	stagedIn []string
 }
 
-// PreToolUseBash denies a git commit that follows a staging command in the same Bash command, whose staged diff adds conflict markers, whose -m subject is not a
+// PreToolUseBash denies a git commit that follows a staging command in the same Bash command, whose staged diff adds conflict markers or takes the slice over budget, whose -m subject is not a
 // Conventional Commit, or that lands on the default branch while a task document owns open work. It runs
-// in every agent, subagents included, since a subagent's commit lands on the same branch.
+// in every agent, subagents included, since a subagent's commit lands on the same branch. Staged secrets ask instead.
 func PreToolUseBash(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
 	}
-	var problems []string
+	var problems, secrets []string
 	for _, c := range commitCalls(input.ToolInput.Command, input.Cwd) {
-		problems = append(problems, commitProblems(c)...)
+		p, s := commitProblems(c)
+		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
-	if len(problems) == 0 {
+	var decision, reason string
+	switch {
+	case len(problems) > 0:
+		if len(secrets) > 0 {
+			problems = append(problems, "the commit may hold secrets: "+strings.Join(secrets, ", ")+"; take them out of the commit unless the user confirms they are not secrets")
+		}
+		decision, reason = "deny", stamp("this commit was not run; fix each problem, then commit again:\n- %s", strings.Join(problems, "\n- "))
+	case len(secrets) > 0:
+		decision, reason = "ask", stamp("this commit may hold secrets (%s); commit only if they are not secrets", strings.Join(secrets, ", "))
+	default:
 		return nil
 	}
-	reason := stamp("this commit was not run; fix each problem, then commit again:\n- %s", strings.Join(problems, "\n- "))
 	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
-		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: limit(reason),
+		HookEventName: "PreToolUse", PermissionDecision: decision, PermissionDecisionReason: limit(reason),
 	}})
 }
 
-func commitProblems(c commitCall) []string {
+// commitProblems returns the problems that deny the commit and the secret findings that ask about it.
+func commitProblems(c commitCall) ([]string, []string) {
 	root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var problems []string
+	var secrets []string
 	if stagesFirst(root, c) {
 		problems = append(problems, "the same Bash command changes the index before it commits, so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run git commit alone")
-	} else if markers := conflictMarkers(root, c); len(markers) > 0 {
-		problems = append(problems, fmt.Sprintf("the commit adds conflict markers at %s: resolve the conflict, remove the markers and stage the files again", strings.Join(markers, ", ")))
+	} else {
+		added := addedLines(root, c)
+		if markers := conflictMarkers(added); len(markers) > 0 {
+			problems = append(problems, fmt.Sprintf("the commit adds conflict markers at %s: resolve the conflict, remove the markers and stage the files again", strings.Join(markers, ", ")))
+		}
+		if p := sizeProblem(root, c); p != "" {
+			problems = append(problems, p)
+		}
+		secrets = secretFindings(root, c, added)
 	}
 	if c.known && !commitmsg.Conventional(c.subject) {
 		problems = append(problems, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject))
@@ -67,7 +87,88 @@ func commitProblems(c commitCall) []string {
 	if p := defaultBranchProblem(root); p != "" {
 		problems = append(problems, p)
 	}
-	return problems
+	return problems, secrets
+}
+
+func sizeProblem(root string, c commitCall) string {
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return ""
+	}
+	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+	for _, path := range paths {
+		src, ok := ownedBy(path, branch)
+		if !ok {
+			continue
+		}
+		budget, err := strconv.Atoi(taskdoc.FrontmatterValue(src, "budget"))
+		start := size.Start(root, src, branch)
+		if err != nil || budget < 1 || start == "" {
+			return ""
+		}
+		lines, err := size.MeasureNext(root, start, size.Next{Worktree: c.all, Paths: c.paths})
+		if err != nil || lines <= budget {
+			return ""
+		}
+		return fmt.Sprintf("with this commit the current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped): split it with bushi-slice-diff, or, if the user accepts the overrun, set budget: exception in the document and record the user's words in its Log", path, lines, start, budget)
+	}
+	return ""
+}
+
+// secretPatterns name the credential formats whose added lines make the hook ask; the reason names the
+// kind and place, never the value.
+var secretPatterns = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)},
+	{"AWS access key", regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
+	{"GitHub token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})`)},
+	{"GitLab token", regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`)},
+	{"Anthropic API key", regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
+	{"OpenAI API key", regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|[A-Za-z0-9]{40,})`)},
+	{"Slack token", regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`)},
+	{"Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`)},
+	{"Stripe live key", regexp.MustCompile(`\b[rs]k_live_[0-9A-Za-z]{20,}`)},
+}
+
+func secretFindings(root string, c commitCall, added []addedLine) []string {
+	var found []string
+	for _, a := range added {
+		for _, p := range secretPatterns {
+			if m := p.re.FindString(a.text); m != "" && !strings.HasSuffix(m, "EXAMPLE") {
+				found = append(found, fmt.Sprintf("%s at %s:%d", p.name, a.path, a.line))
+				break
+			}
+		}
+	}
+	for _, f := range committedFiles(root, c) {
+		if base := filepath.Base(f); base == ".env" || strings.HasPrefix(base, ".env.") && !envTemplate(base) {
+			found = append(found, "environment file "+f)
+		}
+	}
+	return found
+}
+
+func envTemplate(base string) bool {
+	for _, s := range []string{".example", ".sample", ".template", ".dist"} {
+		if strings.HasSuffix(base, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func committedFiles(root string, c commitCall) []string {
+	args := []string{"diff", "--cached", "--name-only", "--diff-filter=AMR"}
+	if c.all || len(c.paths) > 0 {
+		args = []string{"diff", headOrEmpty(root), "--name-only", "--diff-filter=AMR"}
+	}
+	out, err := gitOutput(root, append(append(args, "--"), c.paths...)...)
+	if err != nil || out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
 }
 
 func stagesFirst(root string, c commitCall) bool {
@@ -79,19 +180,37 @@ func stagesFirst(root string, c commitCall) bool {
 	return false
 }
 
+type addedLine struct {
+	path string
+	line int
+	text string
+}
+
 // conflictMarkers lists path:line for each added line that opens or closes a conflict; a bare =======
 // is left alone, since it is also a Markdown heading underline.
-func conflictMarkers(root string, c commitCall) []string {
+func conflictMarkers(added []addedLine) []string {
+	var found []string
+	for _, a := range added {
+		if isMarker(a.text) {
+			found = append(found, a.path+":"+strconv.Itoa(a.line))
+		}
+	}
+	return found
+}
+
+// addedLines reads the lines the commit would add: the staged diff, or the tracked changes for -a and
+// pathspec commits.
+func addedLines(root string, c commitCall) []addedLine {
 	args := []string{"diff", "--cached"}
 	if c.all || len(c.paths) > 0 {
-		args = []string{"diff", "HEAD"}
+		args = []string{"diff", headOrEmpty(root)}
 	}
 	args = append(args, "-U0", "--no-color", "--no-ext-diff", "--")
 	diff, err := gitOutput(root, append(args, c.paths...)...)
 	if err != nil {
 		return nil
 	}
-	var found []string
+	var added []addedLine
 	var path, prev string
 	line := 0
 	for _, l := range strings.Split(diff, "\n") {
@@ -101,14 +220,20 @@ func conflictMarkers(root string, c commitCall) []string {
 		case strings.HasPrefix(l, "@@ "):
 			line = hunkStart(l)
 		case strings.HasPrefix(l, "+"):
-			if isMarker(l[1:]) {
-				found = append(found, path+":"+strconv.Itoa(line))
-			}
+			added = append(added, addedLine{path, line, l[1:]})
 			line++
 		}
 		prev = l
 	}
-	return found
+	return added
+}
+
+// headOrEmpty is HEAD, or git's empty tree before the first commit.
+func headOrEmpty(root string) string {
+	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+	}
+	return "HEAD"
 }
 
 func isMarker(l string) bool {

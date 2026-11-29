@@ -77,7 +77,38 @@ func Current(repo string, doc []byte, branch string) (taskdoc.SliceRow, bool) {
 // Measure sums additions and deletions from start to HEAD, skipping binaries, lockfiles, snapshots,
 // linguist-generated paths and .bushi/, as the slicing skills count.
 func Measure(repo, start string) (int, error) {
-	out, err := git(repo, "diff", "--numstat", "-M", "-z", start+"..HEAD")
+	return measure(repo, start+"..HEAD")
+}
+
+// Next is what the next commit takes: the index, the tracked working tree (commit -a), or HEAD with the
+// working tree of its pathspecs.
+type Next struct {
+	Worktree bool
+	Paths    []string
+}
+
+// MeasureNext counts as Measure does from start to what the next commit would hold.
+func MeasureNext(repo, start string, next Next) (int, error) {
+	switch {
+	case len(next.Paths) > 0:
+		rest := []string{start, "HEAD", "--"}
+		for _, p := range next.Paths {
+			rest = append(rest, ":(exclude)"+p)
+		}
+		kept, err := measure(repo, rest...)
+		if err != nil {
+			return 0, err
+		}
+		paths, err := measure(repo, append([]string{start, "--"}, next.Paths...)...)
+		return kept + paths, err
+	case next.Worktree:
+		return measure(repo, start)
+	}
+	return measure(repo, "--cached", start)
+}
+
+func measure(repo string, rev ...string) (int, error) {
+	out, err := git(repo, append([]string{"diff", "--numstat", "-M", "-z"}, rev...)...)
 	if err != nil {
 		return 0, err
 	}

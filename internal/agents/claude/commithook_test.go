@@ -13,6 +13,15 @@ import (
 // runPreToolUseBash returns the deny reason, or "" when the hook let the command run.
 func runPreToolUseBash(t *testing.T, cwd, command, agent string) string {
 	t.Helper()
+	decision, reason := preToolUseBashDecision(t, cwd, command, agent)
+	if decision != "" && decision != "deny" {
+		t.Fatalf("decision %q, want deny: %s", decision, reason)
+	}
+	return reason
+}
+
+func preToolUseBashDecision(t *testing.T, cwd, command, agent string) (string, string) {
+	t.Helper()
 	raw, err := json.Marshal(map[string]any{"cwd": cwd, "agent_type": agent, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +31,7 @@ func runPreToolUseBash(t *testing.T, cwd, command, agent string) string {
 		t.Fatal(err)
 	}
 	if out.Len() == 0 {
-		return ""
+		return "", ""
 	}
 	var got struct {
 		HookSpecificOutput struct {
@@ -35,10 +44,77 @@ func runPreToolUseBash(t *testing.T, cwd, command, agent string) string {
 		t.Fatalf("output is not JSON: %v\n%s", err, out.String())
 	}
 	h := got.HookSpecificOutput
-	if h.HookEventName != "PreToolUse" || h.PermissionDecision != "deny" || h.PermissionDecisionReason == "" {
-		t.Fatalf("output is not a PreToolUse deny with a reason: %s", out.String())
+	if h.HookEventName != "PreToolUse" || h.PermissionDecision == "" || h.PermissionDecisionReason == "" {
+		t.Fatalf("output is not a PreToolUse decision with a reason: %s", out.String())
 	}
-	return h.PermissionDecisionReason
+	return h.PermissionDecision, h.PermissionDecisionReason
+}
+
+// sizedDoc is a document for feat/demo whose slice starts at the repository's first commit.
+func sizedDoc(t *testing.T, repo, budget string) string {
+	t.Helper()
+	base, err := exec.Command("git", "-C", repo, "rev-parse", "--short", "main").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.Replace(hookDoc, "base-commit: b850a76", "base-commit: "+strings.TrimSpace(string(base)), 1)
+	return putDoc(t, repo, "demo", strings.Replace(doc, "budget: 400", "budget: "+budget, 1))
+}
+
+func TestPreToolUseBashDeniesASliceOverBudgetOnTheStagedDiff(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	path := sizedDoc(t, repo, "5")
+	stage(t, repo, "a.txt", "1\n2\n3\n")
+	if out, err := exec.Command("git", "-C", repo, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "feat: a").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	stage(t, repo, "b.txt", "1\n2\n")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, ""); got != "" {
+		t.Errorf("5 lines against a budget of 5: %q", got)
+	}
+	stage(t, repo, "b.txt", "1\n2\n3\n")
+	stage(t, repo, "go.sum", "x\ny\nz\n")
+	got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, "bushi-writer")
+	for _, want := range []string{"6 changed lines", "budget of 5", path, "bushi-slice-diff", "budget: exception"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason lacks %q: %q", want, got)
+		}
+	}
+	sizedDoc(t, repo, "exception")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, ""); got != "" {
+		t.Errorf("under budget: exception: %q", got)
+	}
+}
+
+func TestPreToolUseBashAsksAboutStagedSecrets(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	key := "AKIA" + "ABCDEFGHIJKLMNOP"
+	stage(t, repo, "conf.go", "package conf\n\nconst id = \""+key+"\"\n")
+	stage(t, repo, ".env", "TOKEN=x\n")
+	stage(t, repo, ".env.example", "TOKEN=\n")
+	decision, reason := preToolUseBashDecision(t, repo, `git commit -m "feat: conf"`, "")
+	if decision != "ask" {
+		t.Fatalf("decision %q: %s", decision, reason)
+	}
+	for _, want := range []string{"conf.go:3", "AWS access key", ".env"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("reason lacks %q: %q", want, reason)
+		}
+	}
+	if strings.Contains(reason, key) || strings.Contains(reason, ".env.example") {
+		t.Errorf("reason shows the secret or flags the example file: %q", reason)
+	}
+	got := runPreToolUseBash(t, repo, `git commit -m "wip"`, "")
+	if !strings.Contains(got, "Conventional Commit") || !strings.Contains(got, "conf.go:3") {
+		t.Errorf("a deny keeps the secret finding: %q", got)
+	}
+}
+
+func gitIn(t *testing.T, repo string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
 }
 
 func stage(t *testing.T, repo, name, content string) {
@@ -207,6 +283,60 @@ func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) 
 	}
 	if got := runPreToolUseBash(t, clean, `git stash && git commit -m "feat: a"`, ""); !strings.Contains(got, "changes the index") {
 		t.Errorf("git stash before a commit: %q", got)
+	}
+}
+
+func TestPreToolUseBashMeasuresOnlyThePathspecOfACommit(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	sizedDoc(t, repo, "5")
+	stage(t, repo, "a.txt", "1\n")
+	stage(t, repo, "b.txt", "1\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("1\n2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "b.txt"), []byte(strings.Repeat("x\n", 20)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -- a.txt`, ""); got != "" {
+		t.Errorf("unstaged b.txt counted: %q", got)
+	}
+	stage(t, repo, "b.txt", strings.Repeat("x\n", 20))
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" a.txt`, ""); got != "" {
+		t.Errorf("staged b.txt counted for a pathspec commit: %q", got)
+	}
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, ""); !strings.Contains(got, "over its budget") {
+		t.Errorf("the staged b.txt: %q", got)
+	}
+}
+
+func TestPreToolUseBashSecretFormatsAndFirstCommits(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	stage(t, repo, "k.txt", "gh"+"p_"+strings.Repeat("A", 36)+"\n")
+	if d, r := preToolUseBashDecision(t, repo, `git commit -am "feat: init"`, ""); d != "ask" {
+		t.Errorf("first commit -a: decision %q: %s", d, r)
+	}
+	repo = repoOnBranch(t, "feat/demo")
+	for name, line := range map[string]string{
+		"OpenAI API key": "sk-" + "proj-" + strings.Repeat("Ab_-", 15),
+		"private key":    "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----",
+		"GitLab token":   "glpat-" + strings.Repeat("x", 20),
+	} {
+		stage(t, repo, "s.txt", line+"\n")
+		if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "ask" || !strings.Contains(r, name) {
+			t.Errorf("%s: decision %q: %s", name, d, r)
+		}
+	}
+	stage(t, repo, "s.txt", "AKIA"+"IOSFODNN7EXAMPLE\n")
+	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "" {
+		t.Errorf("the AWS documentation key: %q %s", d, r)
+	}
+	stage(t, repo, "env.txt", "A=1\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: env")
+	gitIn(t, repo, "mv", "env.txt", ".env")
+	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "ask" || !strings.Contains(r, ".env") {
+		t.Errorf("a file renamed to .env: %q %s", d, r)
 	}
 }
 
