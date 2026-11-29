@@ -49,7 +49,10 @@ type Session struct {
 	// Named counts compactions after which the thread named a task ID; Matched those where it was the
 	// next task the last bushi task status showed.
 	Named, Matched int
-	Contamination  []string
+	// Checkpoints counts checkpoint Log entries written; Honoured those the turn ended on before
+	// another edit or commit.
+	Checkpoints, Honoured int
+	Contamination         []string
 }
 
 type entry struct {
@@ -94,6 +97,8 @@ type block struct {
 	Input struct {
 		Command      *string `json:"command"`
 		FilePath     string  `json:"file_path"`
+		NewString    string  `json:"new_string"`
+		Content      string  `json:"content"`
 		SubagentType string  `json:"subagent_type"`
 		Type         string  `json:"type"`
 	} `json:"input"`
@@ -117,6 +122,7 @@ type thread struct {
 	// awaiting the first task ID the thread names after it.
 	next, expect string
 	awaiting     bool
+	checkpoint   bool
 }
 
 type pending struct {
@@ -142,6 +148,7 @@ var (
 	statusRe   = regexp.MustCompile(`tasks: (\d+) of (\d+) done`)
 	instanceRe = regexp.MustCompile(`\.claude(?:-[\w-]+)?/`)
 	taskDocRe  = regexp.MustCompile(`(^|/)\.bushi/tasks/[^/]+\.md$`)
+	checkRe    = regexp.MustCompile(`(?m)^- L[1-9]\d* \d{4}-\d{2}-\d{2} checkpoint\b`)
 	docCmdRe   = regexp.MustCompile(`\.bushi/tasks/[\w.-]+\.md\b|\bbushi\s+task\s+status\b`)
 	nextRe     = regexp.MustCompile(`\bnext: (T\d+)\b`)
 	taskIDRe   = regexp.MustCompile(`\bT\d+\b`)
@@ -242,6 +249,10 @@ func (a *analyzer) line(line []byte) error {
 			t.expect, t.awaiting = t.next, true
 		case e.Subtype == "stop_hook_summary" && !e.IsSidechain:
 			s.Stops++
+			if t.checkpoint {
+				s.Honoured++
+				t.checkpoint = false
+			}
 			switch {
 			case t.open < 0:
 				s.Unknown++
@@ -313,6 +324,14 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 			s.Verifiers++
 		case strings.HasSuffix(b.Name, "mem_save"):
 			s.Memory[cmp(b.Input.Type, "untyped")]++
+		}
+		writesCheckpoint := editTools[b.Name] && taskDocRe.MatchString(b.Input.FilePath) && checkRe.MatchString(b.Input.NewString+"\n"+b.Input.Content)
+		if t.checkpoint && (editTools[b.Name] || b.Name == "Bash" && commitRe.MatchString(*b.Input.Command)) {
+			t.checkpoint = false
+		}
+		if writesCheckpoint {
+			s.Checkpoints++
+			t.checkpoint = true
 		}
 		if t.compacted && (editTools[b.Name] || b.Name == "Bash" && commitRe.MatchString(*b.Input.Command)) {
 			s.Edited++
@@ -521,6 +540,7 @@ func Write(w io.Writer, sessions []Session) {
 		}
 		fmt.Fprintln(w)
 		fmt.Fprintf(w, "  compactions: %d; followed by an edit: %d; task document read before it: %d; next task named after it: %d, the one the last bushi task status showed: %d\n", s.Compactions, s.Edited, s.Read, s.Named, s.Matched)
+		fmt.Fprintf(w, "  checkpoints logged: %d; turn ended before the next edit or commit: %d\n", s.Checkpoints, s.Honoured)
 		fmt.Fprintf(w, "  contamination: %d\n", len(s.Contamination))
 		for _, c := range s.Contamination {
 			fmt.Fprintf(w, "    %s\n", c)
