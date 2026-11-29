@@ -84,9 +84,11 @@ Commands:
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task, the current slice's committed size
                                 against its budget, and the check result; exits 1 when it has errors
-  task compact [<path>]         Move the current branch's task document Log entries L2 to the
-                                tenth-last into .bushi/tasks/archive/<name>.md, keeping L1 and the
-                                last ten; exits 1 when the document has errors
+  task compact [<name> | <path>]
+                                Move the Log entries L2 to the tenth-last of the current branch's
+                                task document, .bushi/tasks/<name>.md or the given file into
+                                .bushi/tasks/archive/<name>.md, keeping L1 and the last ten; exits 1
+                                when the document has errors
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin a Bushi agent's model, effort or both (agent: writer, explorer
                                 or verifier), replacing its previous override, and apply it like
@@ -343,7 +345,7 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 		return runTaskCompact(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
-		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>], task status [<path>] or task compact [<path>]\n")
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>], task status [<path>] or task compact [<name> | <path>]\n")
 		return 2
 	}
 	var results map[string]taskdoc.Result
@@ -439,6 +441,9 @@ func branchDocument(args []string, stderr io.Writer) (root, branch, path string,
 }
 
 func runTaskCompact(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && !strings.ContainsRune(args[0], filepath.Separator) && !strings.HasSuffix(args[0], ".md") {
+		args = []string{filepath.Join(repoRoot(), taskdoc.Dir, args[0]+".md")}
+	}
 	root, _, path, results, err := branchDocument(args, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task compact: %v\n", err)

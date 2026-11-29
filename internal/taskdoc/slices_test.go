@@ -11,6 +11,9 @@ func TestSliceRows(t *testing.T) {
 	if got := SliceRows(src); !slices.Equal(got, want) {
 		t.Errorf("SliceRows = %+v, want %+v", got, want)
 	}
+	if got, want := SliceTaskOrder(src), []string{"T1", "T2", "T3", "T4"}; !slices.Equal(got, want) {
+		t.Errorf("SliceTaskOrder = %v, want %v", got, want)
+	}
 }
 
 func TestSliceNumber(t *testing.T) {

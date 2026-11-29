@@ -87,11 +87,37 @@ type SliceRow struct {
 
 // SliceRows returns the frontmatter's slices rows that parse as "<number> <name> <tasks> [<start sha>]".
 func SliceRows(src []byte) []SliceRow {
+	var out []SliceRow
+	for _, f := range sliceFields(src) {
+		row := SliceRow{Number: f.n, Name: f.fields[1]}
+		if len(f.fields) == 4 && sha.MatchString(f.fields[3]) {
+			row.Start = f.fields[3]
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// SliceTaskOrder returns the task IDs of the slices rows, in slice order.
+func SliceTaskOrder(src []byte) []string {
+	var out []string
+	for _, f := range sliceFields(src) {
+		out = append(out, strings.Split(f.fields[2], ",")...)
+	}
+	return out
+}
+
+type sliceRow struct {
+	n      int
+	fields []string
+}
+
+func sliceFields(src []byte) []sliceRow {
 	lines := strings.Split(string(src), "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
 		return nil
 	}
-	var out []SliceRow
+	var out []sliceRow
 	inSlices := false
 	for _, l := range lines[1:] {
 		if strings.TrimSpace(l) == "---" {
@@ -100,14 +126,9 @@ func SliceRows(src []byte) []SliceRow {
 		if m := sliceLine.FindStringSubmatch(l); m != nil && inSlices {
 			f := strings.Fields(m[1])
 			n, err := strconv.Atoi(f[0])
-			if err != nil || len(f) < 3 || len(f) > 4 {
-				continue
+			if err == nil && len(f) >= 3 && len(f) <= 4 {
+				out = append(out, sliceRow{n, f})
 			}
-			row := SliceRow{Number: n, Name: f[1]}
-			if len(f) == 4 && sha.MatchString(f[3]) {
-				row.Start = f[3]
-			}
-			out = append(out, row)
 			continue
 		}
 		inSlices = strings.HasPrefix(l, "slices:")
