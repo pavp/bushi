@@ -90,6 +90,7 @@ func recordZone(dir string, cfg *config.Config, input hookInput, u usage, now ti
 
 type transcriptEntry struct {
 	Type        string `json:"type"`
+	Subtype     string `json:"subtype"`
 	IsSidechain bool   `json:"isSidechain"`
 	Message     struct {
 		Model string `json:"model"`
@@ -120,10 +121,11 @@ func lastUsage(path string) (usage, bool, error) {
 	}
 	size := info.Size()
 	var last *transcriptEntry
+	var compacted bool
 	window := int64(tailSize)
 	for {
 		start := max(size-window, 0)
-		if last, err = lastAssistant(f, start, size); err != nil || last != nil || start == 0 || window >= maxTail {
+		if last, compacted, err = lastAssistant(f, start, size); err != nil || last != nil || compacted || start == 0 || window >= maxTail {
 			break
 		}
 		window = min(window*4, maxTail)
@@ -131,6 +133,8 @@ func lastUsage(path string) (usage, bool, error) {
 	switch {
 	case err != nil:
 		return usage{}, false, err
+	case compacted:
+		return usage{}, false, nil
 	case last == nil && size > tailSize:
 		return usage{}, false, fmt.Errorf("no assistant entry in the last %d KiB of %s", min(size, window)>>10, path)
 	case last == nil:
@@ -140,27 +144,38 @@ func lastUsage(path string) (usage, bool, error) {
 	if u == nil || u.Input == nil || u.Creation == nil || u.Read == nil {
 		return usage{}, false, fmt.Errorf("the last assistant entry of %s has no input, cache creation and cache read token counts", path)
 	}
-	return usage{tokens: *u.Input + *u.Creation + *u.Read, model: last.Message.Model}, true, nil
+	tokens := *u.Input + *u.Creation + *u.Read
+	if tokens == 0 {
+		return usage{}, false, nil
+	}
+	return usage{tokens: tokens, model: last.Message.Model}, true, nil
 }
 
-// lastAssistant parses the whole lines of f[start:end]; a line cut by start is skipped.
-func lastAssistant(f *os.File, start, end int64) (*transcriptEntry, error) {
+// lastAssistant parses the whole lines of f[start:end]; a line cut by start is skipped. Claude Code
+// writes <synthetic> entries with zero usage, and readings before a compact boundary are stale, so
+// compacted reports a boundary with no real reading after it.
+func lastAssistant(f *os.File, start, end int64) (last *transcriptEntry, compacted bool, err error) {
 	buf := make([]byte, end-start)
 	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil, false, err
 	}
 	lines := bytes.Split(buf, []byte("\n"))
 	if start > 0 {
 		lines = lines[1:]
 	}
-	var last *transcriptEntry
 	for _, line := range lines {
 		var e transcriptEntry
-		if json.Unmarshal(line, &e) == nil && e.Type == "assistant" && !e.IsSidechain {
-			last = &e
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		switch {
+		case e.Type == "system" && e.Subtype == "compact_boundary":
+			last, compacted = nil, true
+		case e.Type == "assistant" && !e.IsSidechain && e.Message.Model != "<synthetic>":
+			last, compacted = &e, false
 		}
 	}
-	return last, nil
+	return last, compacted, nil
 }
 
 // docLimits are the task-document size limits from the Bushi config, else the defaults.

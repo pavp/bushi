@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -88,5 +89,69 @@ func TestBackstopReportsAnUnreadableTranscript(t *testing.T) {
 	}
 	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": transcript(t, `{"type":"user"}`)}); got != "" || err != nil {
 		t.Errorf("a short transcript without an assistant entry yet: %q, %v", got, err)
+	}
+}
+
+func TestBackstopReplaysARealSessionWithSyntheticEntriesAndACompaction(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	data, err := os.ReadFile(filepath.Join("testdata", "session-8b165e51.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var warnings []int
+	compacted := false
+	for i, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if _, err := f.WriteString(line + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(line, `"subtype":"compact_boundary"`) {
+			compacted = true
+			runSessionStart(t, map[string]any{"session_id": "s1", "source": "compact", "cwd": t.TempDir()})
+		}
+		if strings.HasPrefix(line, `{"type":"assistant"`) && !strings.Contains(line, `"model":"<synthetic>"`) && !strings.Contains(line, `"isSidechain":true`) {
+			compacted = false
+		}
+		u, ok, err := lastUsage(path)
+		if err != nil {
+			t.Fatalf("line %d: %v", i+1, err)
+		}
+		if ok && u.tokens == 0 {
+			t.Fatalf("line %d: a 0 token reading", i+1)
+		}
+		if ok && compacted {
+			t.Fatalf("line %d: read %d tokens from before the compact boundary", i+1, u.tokens)
+		}
+		got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path})
+		if err != nil {
+			t.Fatalf("line %d: %v", i+1, err)
+		}
+		if strings.Contains(got, "Context usage reached") {
+			warnings = append(warnings, i+1)
+		}
+	}
+	if want := []int{867, 1398}; !slices.Equal(warnings, want) {
+		t.Errorf("backstop warnings at lines %v, want one per real crossing at %v", warnings, want)
+	}
+}
+
+func TestBackstopIgnoresAZeroReading(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	over := transcript(t, assistant(2, 2000, 150_000))
+	zero := transcript(t, assistant(2, 2000, 150_000), `{"type":"user"}`, assistant(0, 0, 0))
+	in := func(path string) map[string]any { return map[string]any{"session_id": "s1", "transcript_path": path} }
+	if got, _ := runBatch(t, in(over)); got == "" {
+		t.Fatal("no warning at the crossing")
+	}
+	if got, err := runBatch(t, in(zero)); got != "" || err != nil {
+		t.Errorf("a 0 reading: %q, %v", got, err)
+	}
+	if got, _ := runBatch(t, in(over)); got != "" {
+		t.Errorf("a 0 reading re-armed the backstop: %q", got)
 	}
 }
