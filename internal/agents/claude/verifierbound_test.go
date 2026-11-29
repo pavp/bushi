@@ -1,0 +1,160 @@
+package claude
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// commitFile writes name in repo and commits it with subject.
+func commitFile(t *testing.T, repo, name, body, subject string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", name}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", subject}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+}
+
+func shortHead(t *testing.T, repo string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", repo, "rev-parse", "--short", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func stopReason(t *testing.T, repo string) string {
+	t.Helper()
+	got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: item 2 (auth), item 5 (go.mod)"})
+	if got.Decision != "block" {
+		return ""
+	}
+	return got.Reason
+}
+
+func TestStopBlocksOnceAtThreeHighRiskCommitsSinceTheLastVerifierLaunch(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "go.mod", "module x\n", "feat: add the module")
+	first := shortHead(t, repo)
+	commitFile(t, repo, "internal/auth/token.go", "package auth\n", "feat(auth): add tokens")
+	commitFile(t, repo, "a.go", "package x\n", "feat: add a")
+	if got := stopReason(t, repo); got != "" {
+		t.Fatalf("two high-risk commits blocked: %q", got)
+	}
+	commitFile(t, repo, ".github/workflows/ci.yml", "on: push\n", "ci: add the workflow")
+	third := shortHead(t, repo)
+	got := stopReason(t, repo)
+	if !strings.HasPrefix(got, "bushi dev: ") || !strings.Contains(got, "3 high-risk work-unit commits since the last bushi-verifier launch") ||
+		!strings.Contains(got, first+" feat: add the module (item 5)") || !strings.Contains(got, third+" ci: add the workflow (item 5)") ||
+		!strings.Contains(got, "(item 2)") || strings.Contains(got, "add a (") {
+		t.Errorf("third high-risk commit: reason = %q", got)
+	}
+	if got := stopReason(t, repo); got != "" {
+		t.Errorf("blocked twice for the same commits: %q", got)
+	}
+	commitFile(t, repo, "go.sum", "x\n", "chore: add the sums")
+	if got := stopReason(t, repo); got != "" {
+		t.Errorf("blocked again before a verifier launch: %q", got)
+	}
+}
+
+func TestAVerifierLaunchRestartsTheHighRiskCount(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for i, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "x\n", "feat: high-risk "+string(rune('a'+i)))
+	}
+	if got := launchDecision(t, repo, "bushi-verifier", "verify T2"); got != "" {
+		t.Fatalf("verifier launch denied: %q", got)
+	}
+	commitFile(t, repo, "internal/auth/b.go", "x\n", "feat: high-risk d")
+	commitFile(t, repo, "internal/auth/c.go", "x\n", "feat: high-risk e")
+	if got := stopReason(t, repo); got != "" {
+		t.Fatalf("commits before the verifier launch still counted: %q", got)
+	}
+	commitFile(t, repo, "internal/auth/d.go", "x\n", "feat: high-risk f")
+	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") || strings.Contains(got, "high-risk a") {
+		t.Errorf("third high-risk commit after the launch: reason = %q", got)
+	}
+}
+
+func TestAVerifierLaunchOnAnotherLineDoesNotCount(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/other")
+	commitFile(t, repo, "go.mod", "module x\n", "feat: other line")
+	if got := launchDecision(t, repo, "bushi-verifier", "verify"); got != "" {
+		t.Fatal(got)
+	}
+	if out, err := exec.Command("git", "-C", repo, "switch", "-q", "-c", "feat/x", "main").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "y\n", "feat: "+name)
+	}
+	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") {
+		t.Errorf("a launch on a commit outside HEAD's history reset the count: reason = %q", got)
+	}
+}
+
+func TestATrailerDeclaringAnItemCountsTheCommit(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "a.go", "package x\n", "feat: parse\n\nRisk: item 3 (shared parser)")
+	commitFile(t, repo, "b.go", "package x\n", "feat: lock\n\nRisk: item 4 (lock order)")
+	commitFile(t, repo, "c.go", "package x\n", "feat: plain\n\nRisk: none")
+	if got := stopReason(t, repo); got != "" {
+		t.Fatalf("a Risk: none commit counted: %q", got)
+	}
+	commitFile(t, repo, "d.go", "package x\n", "feat: untested\n\nRisk: item 6 (no test)")
+	got := stopReason(t, repo)
+	if !strings.Contains(got, "3 high-risk work-unit commits") || !strings.Contains(got, "feat: lock (item 4)") || strings.Contains(got, "feat: plain") {
+		t.Errorf("trailer-declared commits: reason = %q", got)
+	}
+}
+
+func TestCommitsMergedInFromAnotherBranchDoNotCount(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	if got := launchDecision(t, repo, "bushi-verifier", "verify"); got != "" {
+		t.Fatal(got)
+	}
+	gitIn(t, repo, "switch", "-q", "main")
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "x\n", "feat: main "+name)
+	}
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	gitIn(t, repo, "merge", "-q", "--no-ff", "-m", "chore: merge main", "main")
+	if got := stopReason(t, repo); got != "" {
+		t.Errorf("commits merged in from main counted: %q", got)
+	}
+}
+
+func TestABlockInOneWorktreeDoesNotSilenceAnother(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "x\n", "feat: a "+name)
+	}
+	if got := stopReason(t, repo); got == "" {
+		t.Fatal("first worktree: no block")
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt, "main")
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/b.go"} {
+		commitFile(t, wt, name, "y\n", "feat: b "+name)
+	}
+	if got := stopReason(t, wt); !strings.Contains(got, "3 high-risk work-unit commits") {
+		t.Errorf("second worktree silenced by the first one's block: %q", got)
+	}
+}
