@@ -56,7 +56,7 @@ func Check(a Adapter, bushiPath string) []check.Finding {
 			remedy = "upgrade bushi"
 		}
 		return append(out,
-			finding("config", check.Fail, fmt.Sprintf("%s: %v", config.Path(dir), err), remedy),
+			finding("config", check.Fail, err.Error(), remedy),
 			finding("artifacts", check.Warn, "not checked: the opt-outs in the Bushi config are unknown", "fix the config first"))
 	}
 	out = append(out, finding("config", check.OK, "Bushi config readable", ""))

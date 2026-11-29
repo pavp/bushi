@@ -117,6 +117,9 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	var o hookOutput
 	if input.Source == "startup" || input.Source == "resume" {
 		o.SystemMessage = sessionWarnings(input.Cwd)
+		if s := configWarning(); s != "" {
+			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+		}
 	}
 	if input.Source == "startup" {
 		if s := skewWarning(); s != "" {

@@ -60,6 +60,7 @@ func TestRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 			stubTerminal(t, false, "")
 			var stdout, stderr bytes.Buffer
 			code := run(tt.args, &stdout, &stderr)
@@ -244,6 +245,35 @@ func TestTaskStatus(t *testing.T) {
 	stdout.Reset()
 	if code := run([]string{"task", "status", filepath.Join(".bushi", "tasks", "x.md")}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "1 error (run bushi task check)") {
 		t.Errorf("invalid document: exit %d, stdout %q", code, stdout.String())
+	}
+}
+
+func TestTaskCommandsReportAnUnreadableConfig(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	configDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	if err := os.MkdirAll(filepath.Join(configDir, "bushi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "bushi", "config.json"), []byte(`{"schema": 1,`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"}, {"switch", "-q", "-c", "feat/x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	t.Chdir(dir)
+	warning := "bushi: config is invalid: "
+	for _, args := range [][]string{{"task", "new", "x"}, {"task", "check"}, {"task", "check", filepath.Join(".bushi", "tasks", "x.md")}, {"task", "status"}} {
+		var stdout, stderr bytes.Buffer
+		code := run(args, &stdout, &stderr)
+		if code != 0 || strings.Count(stderr.String(), warning) != 1 || !strings.Contains(stderr.String(), filepath.Join(configDir, "bushi", "config.json")+": unexpected end of JSON input; using the default limits") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
 	}
 }
 

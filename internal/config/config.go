@@ -81,7 +81,7 @@ func Load(configDir string) (*Config, error) {
 		return nil, fmt.Errorf("%w: %s: %v", ErrInvalid, Path(configDir), err)
 	}
 	if probe.Schema > SchemaVersion {
-		return nil, ErrNewerSchema
+		return nil, fmt.Errorf("%w: %s has schema %d, this bushi reads up to %d", ErrNewerSchema, Path(configDir), probe.Schema, SchemaVersion)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
