@@ -100,7 +100,9 @@ Commands:
                                 Experimental: report, per session of a Claude Code transcript and its
                                 subagent transcripts, each commit's branch, subject, context tokens
                                 and high-risk items, whether the staged diff was inspected and the
-                                size measured before it; exits 1 when the transcript has a field it does not know
+                                size measured before it, stops, hook blocks, verifier launches,
+                                mem_save calls, compactions and instructions from another instance;
+                                exits 1 when the transcript has a field it does not know
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
