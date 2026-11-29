@@ -89,6 +89,48 @@ func TestUpgradeAndDowngradeOfTheM7HooksKeepUserHooks(t *testing.T) {
 	}
 }
 
+// launchGuardlessAdapter renders what RenderVersion 7 did: no PreToolUse Agent entry.
+type launchGuardlessAdapter struct{ Adapter }
+
+func (a launchGuardlessAdapter) RenderVersion() int { return 7 }
+func (a launchGuardlessAdapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
+	all, err := a.Adapter.Render(state, bushiPath)
+	return slices.DeleteFunc(all, func(d plan.Desired) bool { return d.ID == "settings.hooks.PreToolUse.Agent" }), err
+}
+
+func TestUpgradeAndDowngradeOfTheLaunchGuardKeepAUserAgentHook(t *testing.T) {
+	opts := setup(t)
+	dir := opts.Adapter.ConfigDir()
+	seed := []byte(`{"hooks":{"PreToolUse":[{"matcher":"Agent","hooks":[{"type":"command","command":"/u/agent-audit"}]}]}}
+`)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), seed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	older := opts
+	older.Adapter = launchGuardlessAdapter{opts.Adapter}
+	guard := "/opt/bin/bushi hook pre-tool-use-agent"
+	for _, o := range []Options{older, opts, opts} {
+		if err := Install(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := hookCommands(t, dir, "PreToolUse"); !slices.Contains(got, "/u/agent-audit") || !slices.Contains(got, guard) {
+		t.Errorf("after upgrade PreToolUse = %q; want the user hook and %q", got, guard)
+	}
+	if err := Install(older); err != nil {
+		t.Fatal(err)
+	}
+	if got := hookCommands(t, dir, "PreToolUse"); !slices.Contains(got, "/u/agent-audit") || slices.Contains(got, guard) {
+		t.Errorf("after downgrade PreToolUse = %q; want the user hook without the launch guard", got)
+	}
+	if err := Uninstall(older); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(dir, "settings.json")); !bytes.Equal(got, seed) {
+		t.Errorf("uninstall did not restore the seeded settings:\n%s", got)
+	}
+}
+
 func TestAHandEditedStopHookIsKept(t *testing.T) {
 	opts := setup(t)
 	dir := opts.Adapter.ConfigDir()

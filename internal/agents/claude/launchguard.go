@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,8 +16,10 @@ import (
 )
 
 var (
-	taskID          = regexp.MustCompile(`\bT\d+\b`)
-	surfacesHeading = regexp.MustCompile(`(?im)^#+[ \t]+(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `[ \t]*$`)
+	taskID          = regexp.MustCompile(`(?i)\bT\d+\b`)
+	surfacesTitle   = `(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:?`
+	surfacesHeading = regexp.MustCompile(`(?im)^(?:#+[ \t]+(?:\*\*)?` + surfacesTitle + `(?:\*\*)?|\*\*` + surfacesTitle + `\*\*:?)[ \t]*$`)
+	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*)`)
 )
 
 // PreToolUseAgent denies a bushi-writer launch whose prompt does not name the branch's task document, a
@@ -54,11 +55,13 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	}})
 }
 
-// promptProblems names the fix for each element a writer prompt lacks; without a task document the
-// prompt carries the user's request instead of a document and task ID.
+// promptProblems names the fix for each element a writer prompt lacks; without a task document, or for
+// a writer whose edit surfaces are none (one that only runs suites), no document or task ID is needed.
 func promptProblems(prompt, doc string) []string {
+	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
 	var problems []string
-	if doc != "" {
+	heading := surfacesHeading.FindStringIndex(prompt)
+	if doc != "" && !(heading != nil && editsNothing(prompt[heading[1]:])) {
 		if ref := filepath.Join(taskdoc.Dir, filepath.Base(doc)); !strings.Contains(prompt, ref) {
 			problems = append(problems, "name the task document "+ref+" (its absolute path in another worktree) and tell the writer to read it up to ## Log")
 		}
@@ -66,10 +69,18 @@ func promptProblems(prompt, doc string) []string {
 			problems = append(problems, "name the task ID the writer works on, for example T2, with its spec IDs")
 		}
 	}
-	if !surfacesHeading.MatchString(prompt) {
+	if heading == nil {
 		problems = append(problems, "add a ## "+content.Sections.EditSurfaces+" section listing the paths the writer may change")
 	}
 	return problems
+}
+
+// editsNothing reports whether the edit-surfaces section starting at body says none.
+func editsNothing(body string) bool {
+	if next := sectionStart.FindStringIndex(body); next != nil {
+		body = body[:next[0]]
+	}
+	return strings.EqualFold(strings.Trim(body, " \t\n`*."), "none")
 }
 
 func branchDocument(cwd string) string {
@@ -91,8 +102,8 @@ func branchDocument(cwd string) string {
 }
 
 // staleDocument reports whether the last source edit is newer than the task document. The last source
-// edit is the later of the HEAD commit time and the newest modification time among changed, staged and
-// untracked files outside .bushi/; it fails open when git cannot tell.
+// edit is the newest modification time on disk among the files HEAD changed and the modified, staged and
+// untracked files, outside .bushi/; a commit made after the Log update does not count as an edit.
 func staleDocument(doc string) bool {
 	info, err := os.Stat(doc)
 	if err != nil {
@@ -104,15 +115,14 @@ func staleDocument(doc string) bool {
 }
 
 func lastSourceEdit(root string) (time.Time, bool) {
-	ct, err := gitOutput(root, "log", "-1", "--format=%ct")
+	changed, err := gitOutput(root, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
 	if err != nil {
 		return time.Time{}, false
 	}
-	secs, _ := strconv.ParseInt(ct, 10, 64)
-	last := time.Unix(secs, 0)
-	changed, _ := gitOutput(root, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
 	staged, _ := gitOutput(root, "diff", "--cached", "--name-only", "-z")
-	for _, p := range strings.Split(changed+"\x00"+staged, "\x00") {
+	committed, _ := gitOutput(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", "HEAD")
+	var last time.Time
+	for _, p := range strings.Split(changed+"\x00"+staged+"\x00"+committed, "\x00") {
 		if p == "" || strings.HasPrefix(p, ".bushi/") {
 			continue
 		}

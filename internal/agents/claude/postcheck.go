@@ -69,22 +69,23 @@ func commitLanded(cwd string) bool {
 }
 
 // postCheck reports, once per commit, a commit that landed without the commit hook letting it run (an
-// alias, a hook that failed open, an older bushi), with what the checks find on the landed commit.
-func postCheck(cwd string) string {
+// alias, a hook that failed open, an older bushi), with what the checks find on the landed commit;
+// landed reports whether this call is the first to see HEAD as a commit that just landed.
+func postCheck(cwd string) (report string, landed bool) {
 	file, ok := postCheckFile(cwd)
 	if !ok {
-		return ""
+		return "", false
 	}
 	head, err := gitOutput(cwd, "rev-parse", "HEAD")
 	if err != nil {
-		return ""
+		return "", false
 	}
 	st := loadPostCheck(file)
 	if st.Handled == head {
-		return ""
+		return "", false
 	}
 	if !commitLanded(cwd) {
-		return ""
+		return "", false
 	}
 	st.Handled = head
 	parent, _ := gitOutput(cwd, "rev-parse", "HEAD@{1}")
@@ -92,11 +93,11 @@ func postCheck(cwd string) string {
 	st.PreChecked = ""
 	savePostCheck(file, st)
 	if checked {
-		return ""
+		return "", true
 	}
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return ""
+		return "", true
 	}
 	var found []string
 	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")
@@ -118,5 +119,5 @@ func postCheck(cwd string) string {
 		result = "the checks run on it now found: " + strings.Join(found, "; ")
 	}
 	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
-	return stamp("commit %s landed without the commit checks (no pre-check let it run: an alias, a wrapper, or a commit hook that failed); %s.", short, result)
+	return stamp("commit %s landed without the commit checks (no pre-check let it run: an alias, a wrapper, or a commit hook that failed); %s.", short, result), true
 }

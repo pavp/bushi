@@ -108,3 +108,23 @@ func TestClassifyTakesTheWorseOfRatioAndAbsolute(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyIntegerBoundaries(t *testing.T) {
+	for _, tt := range []struct {
+		used, window int
+		want         Zone
+	}{
+		{69_999, 200_000, Normal},
+		{70_000, 200_000, Elevated},
+		{109_999, 200_000, Elevated},
+		{110_000, 200_000, High},
+		{159_999, 200_000, High},
+		{160_000, 200_000, Critical},
+		{773_599, 967_000, High},
+		{773_600, 967_000, Critical},
+	} {
+		if got := Classify(tt.used, tt.window); got != tt.want {
+			t.Errorf("Classify(%d, %d) = %s, want %s", tt.used, tt.window, got, tt.want)
+		}
+	}
+}
