@@ -169,6 +169,19 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent\"}"
   },
   {
+    "ID": "settings.hooks.PostToolUse.Agent",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook post-tool-use-agent",
+    "Hash": "c237bdeea085b6ab43395f0bbc6e572a01e20fba85d44dd10214be8c3813d6b5",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "PostToolUse"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent\"}"
+  },
+  {
     "ID": "settings.hooks.PostToolBatch",
     "Kind": "json-element",
     "File": "/cfg/settings.json",

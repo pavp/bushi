@@ -3,6 +3,7 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -21,6 +22,8 @@ const (
 type verifierState struct {
 	// Verified holds HEAD at each bushi-verifier launch, newest last.
 	Verified []string `json:"verified"`
+	// Started holds HEAD when each bushi-verifier call started, until PostToolUse reports that it ran.
+	Started []startedVerifier `json:"started,omitempty"`
 	// Blocked maps a branch to the boundary Stop last blocked at, so it blocks once per stretch of
 	// unverified commits and a block in one worktree leaves the others alone.
 	Blocked map[string]string `json:"blocked,omitempty"`
@@ -48,18 +51,54 @@ func saveVerifier(file string, st verifierState) {
 	_, _ = atomicfile.Write(file, data, 0o644)
 }
 
-func recordVerifierLaunch(cwd string) {
+type startedVerifier struct {
+	ID   string `json:"id"`
+	Head string `json:"head"`
+}
+
+func recordVerifierStart(cwd, id string) {
 	file, ok := verifierFile(cwd)
 	head, err := gitOutput(cwd, "rev-parse", "HEAD")
-	if !ok || err != nil {
+	if !ok || err != nil || id == "" {
 		return
 	}
 	st := loadVerifier(file)
-	st.Verified = append(st.Verified, head)
-	if len(st.Verified) > verifiedKept {
-		st.Verified = st.Verified[len(st.Verified)-verifiedKept:]
-	}
+	st.Started = lastN(append(st.Started, startedVerifier{id, head}), verifiedKept)
 	saveVerifier(file, st)
+}
+
+// recordVerifierRan moves the call's start to the launches; without one (an older bushi started it) the
+// current HEAD stands in.
+func recordVerifierRan(cwd, id string) {
+	file, ok := verifierFile(cwd)
+	if !ok {
+		return
+	}
+	st := loadVerifier(file)
+	head := ""
+	st.Started = slices.DeleteFunc(st.Started, func(s startedVerifier) bool {
+		if s.ID == id && id != "" {
+			head = s.Head
+			return true
+		}
+		return false
+	})
+	if head == "" {
+		h, err := gitOutput(cwd, "rev-parse", "HEAD")
+		if err != nil {
+			return
+		}
+		head = h
+	}
+	st.Verified = lastN(append(st.Verified, head), verifiedKept)
+	saveVerifier(file, st)
+}
+
+func lastN[T any](s []T, n int) []T {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
 }
 
 type riskCommit struct {
@@ -132,4 +171,17 @@ func verifierReason(root string) string {
 		fmt.Fprintf(&b, "- %s %s (item %s)\n", c.short, c.subject, strings.Join(words, ", "))
 	}
 	return b.String()
+}
+
+// PostToolUseAgent records a bushi-verifier call that ran, with HEAD from when it started, as the newest
+// verifier launch; other agents pass. It never writes output.
+func PostToolUseAgent(in io.Reader, out io.Writer) error {
+	var input hookInput
+	if err := json.NewDecoder(in).Decode(&input); err != nil {
+		return err
+	}
+	if input.ToolInput.SubagentType == "bushi-verifier" {
+		recordVerifierRan(input.Cwd, input.ToolUseID)
+	}
+	return nil
 }
