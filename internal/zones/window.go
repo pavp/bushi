@@ -45,7 +45,7 @@ func (z Zone) AtLeast(other Zone) bool { return z.rank() >= other.rank() }
 
 // Defaults to calibrate with the analyzer: shares of the window and absolute used tokens.
 var (
-	ratioFloors    = map[Zone]float64{Elevated: 0.35, High: 0.55, Critical: 0.80}
+	percentFloors  = map[Zone]int{Elevated: 35, High: 55, Critical: 80}
 	absoluteFloors = map[Zone]int{Elevated: 100_000, High: 150_000}
 )
 
@@ -53,7 +53,7 @@ var (
 func Classify(used, window int) Zone {
 	worst := Normal
 	for _, z := range order[1:] {
-		byRatio := window > 0 && float64(used) >= ratioFloors[z]*float64(window)
+		byRatio := window > 0 && used*100 >= percentFloors[z]*window
 		byAbsolute := absoluteFloors[z] > 0 && used >= absoluteFloors[z]
 		if byRatio || byAbsolute {
 			worst = z
@@ -76,9 +76,9 @@ type Sources struct {
 	FallbackTokens int
 }
 
-// ResolveWindow follows Claude Code's order: the variable, then the model's modelSettings entry in
-// any settings file, then the top-level autoCompactWindow in any file, then Bushi's fallback.
-// Files are searched highest precedence first; "auto" there stops the search at the fallback.
+// ResolveWindow follows Claude Code's scope-first order: the variable, then the settings files highest
+// precedence first, each giving the model's modelSettings entry, else its top-level autoCompactWindow;
+// the first file that sets either wins, and "auto" there stops the search at Bushi's fallback.
 func ResolveWindow(s Sources) Window {
 	if s.Getenv != nil {
 		if n, ok := parseTokens(s.Getenv(EnvWindow)); ok {
@@ -86,17 +86,14 @@ func ResolveWindow(s Sources) Window {
 		}
 	}
 	fallback := Window{Tokens: s.FallbackTokens, Source: "bushi thresholds.autoCompactWindowTokensK"}
-	files := readSettings(s.SettingsFiles)
-	if s.Model != "" {
-		for _, f := range files {
-			if name, raw, ok := modelEntry(f.ModelSettings, s.Model); ok {
+	for _, f := range readSettings(s.SettingsFiles) {
+		if s.Model != "" {
+			if name, raw, ok := modelEntry(f.modelEntries(), s.Model); ok {
 				if w, ok := windowFrom(raw, "modelSettings."+name+".autoCompactWindow in "+f.path, fallback); ok {
 					return w
 				}
 			}
 		}
-	}
-	for _, f := range files {
 		if w, ok := windowFrom(f.AutoCompactWindow, "autoCompactWindow in "+f.path, fallback); ok {
 			return w
 		}
@@ -106,8 +103,24 @@ func ResolveWindow(s Sources) Window {
 
 type settingsDoc struct {
 	path              string
-	AutoCompactWindow json.RawMessage          `json:"autoCompactWindow"`
-	ModelSettings     map[string]modelSettings `json:"modelSettings"`
+	AutoCompactWindow json.RawMessage `json:"autoCompactWindow"`
+	ModelSettings     json.RawMessage `json:"modelSettings"`
+}
+
+// modelEntries decodes each modelSettings entry on its own, so a malformed entry drops only itself.
+func (f settingsDoc) modelEntries() map[string]modelSettings {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(f.ModelSettings, &raw) != nil {
+		return nil
+	}
+	out := make(map[string]modelSettings, len(raw))
+	for name, entry := range raw {
+		var m modelSettings
+		if json.Unmarshal(entry, &m) == nil {
+			out[name] = m
+		}
+	}
+	return out
 }
 
 type modelSettings struct {

@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"github.com/pavp/bushi/internal/sessionstate"
+	"github.com/pavp/bushi/internal/zones"
 )
 
 const promptKind = "prompts"
 
-// UserPromptSubmit counts the main thread's prompts per session, with the time of the last one, so
-// later hooks can deliver a message at the next prompt. It prints nothing.
-func UserPromptSubmit(in io.Reader, _ io.Writer) error {
+// UserPromptSubmit counts the main thread's prompts per session, with the time of the last one, and
+// delivers a pending zone change; otherwise it prints nothing.
+func UserPromptSubmit(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
@@ -28,7 +29,14 @@ func UserPromptSubmit(in io.Reader, _ io.Writer) error {
 	// Unreadable state restarts the count; returning its error would stall the counter until pruning.
 	count, _, _ := Prompts(dir, input.SessionID)
 	now := time.Now()
-	return sessionstate.Put(dir, promptKind, input.SessionID, fmt.Sprintf("%d %d", count+1, now.Unix()), now)
+	if err := sessionstate.Put(dir, promptKind, input.SessionID, fmt.Sprintf("%d %d", count+1, now.Unix()), now); err != nil {
+		return err
+	}
+	s := zoneMessage(zones.TakePending(dir, input.SessionID))
+	if s == "" {
+		return nil
+	}
+	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: s, HookSpecificOutput: &hookSpecific{HookEventName: "UserPromptSubmit", AdditionalContext: s}})
 }
 
 // Prompts returns how many prompts the session's main thread has submitted and when the last one was.

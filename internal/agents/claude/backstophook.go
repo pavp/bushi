@@ -2,12 +2,14 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pavp/bushi/internal/backstop"
@@ -24,8 +26,8 @@ const (
 	maxTail  = 16 << 20
 )
 
-// PostToolBatch records the main thread's context zone and warns once when its usage crosses the
-// backstop threshold.
+// PostToolBatch records the main thread's context zone, delivers a change to critical at once, and
+// warns once when its usage crosses the backstop threshold.
 // A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the backstop.
 func PostToolBatch(in io.Reader, out io.Writer) error {
@@ -48,26 +50,42 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	cfg := hookConfig(dir)
 	now := time.Now()
 	// A zone failure goes to the hook log itself: returning it would drop the backstop warning.
-	if err := recordZone(dir, cfg, input, usage, now); err != nil {
+	zone, err := recordZone(dir, cfg, input, usage, now)
+	if err != nil {
 		_ = hooklog.Append(dir, now, "post-tool-batch", "zones: "+err.Error())
 	}
 	threshold := cfg.Resolve(nil).ContextBackstopTokensK
 	warn, err := backstop.Observe(dir, input.SessionID, tokens, threshold, now)
-	if err != nil || !warn {
+	if err != nil {
 		return err
 	}
-	msg := stamp("Context usage reached about %dK tokens, past the context backstop of %dK.", tokens/1000, threshold)
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: msg}})
+	var o hookOutput
+	var msgs []string
+	if zone == zones.Critical {
+		if o.SystemMessage = zoneMessage(zones.TakePending(dir, input.SessionID)); o.SystemMessage != "" {
+			msgs = append(msgs, o.SystemMessage)
+		}
+	}
+	if warn {
+		msgs = append(msgs, stamp("Context usage reached about %dK tokens, past the context backstop of %dK.", tokens/1000, threshold))
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	o.HookSpecificOutput = &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: strings.Join(msgs, "\n")}
+	return json.NewEncoder(out).Encode(o)
 }
 
-func recordZone(dir string, cfg *config.Config, input hookInput, u usage, now time.Time) error {
+func recordZone(dir string, cfg *config.Config, input hookInput, u usage, now time.Time) (zones.Zone, error) {
 	files := []string{filepath.Join(dir, "settings.json")}
-	if input.Cwd != "" {
-		files = append([]string{filepath.Join(input.Cwd, ".claude", "settings.local.json"), filepath.Join(input.Cwd, ".claude", "settings.json")}, files...)
+	project := cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), input.Cwd)
+	if project != "" {
+		files = append([]string{filepath.Join(project, ".claude", "settings.local.json"), filepath.Join(project, ".claude", "settings.json")}, files...)
 	}
 	window := zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: u.model, FallbackTokens: cfg.AutoCompactWindowTokens()})
-	_, err := zones.Record(dir, zones.Observation{Time: now, Session: input.SessionID, Used: u.tokens, Window: window, Zone: zones.Classify(u.tokens, window.Tokens)})
-	return err
+	zone := zones.Classify(u.tokens, window.Tokens)
+	_, err := zones.Record(dir, zones.Observation{Time: now, Session: input.SessionID, Used: u.tokens, Window: window, Zone: zone})
+	return zone, err
 }
 
 type transcriptEntry struct {

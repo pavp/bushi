@@ -38,6 +38,7 @@ func zoneLog(t *testing.T, dir string) []zones.Observation {
 func TestPostToolBatchRecordsZoneChangesAndKeepsTheBackstopWarning(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
 	t.Setenv(zones.EnvWindow, "")
 	in := func(tokens int, agent string) map[string]any {
 		return map[string]any{"session_id": "s1", "transcript_path": transcript(t, assistantOn("claude-opus-5-5", tokens)), "agent_type": agent}
@@ -92,16 +93,22 @@ func TestPostToolBatchReadsTheWindowWithoutWritingIt(t *testing.T) {
 		log := zoneLog(t, dir)
 		return log[len(log)-1]
 	}
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
 	t.Setenv(zones.EnvWindow, "300k")
 	if o := batch(project, "claude-opus-5-5"); o.Window.Tokens != 300_000 || o.Zone != zones.Elevated {
 		t.Errorf("env: %+v", o)
 	}
 	t.Setenv(zones.EnvWindow, "")
-	if o := batch(project, "claude-opus-5-5"); o.Window.Tokens != 200_000 || o.Zone != zones.High {
-		t.Errorf("user modelSettings over a project top-level key: %+v", o)
+	if o := batch(project, "claude-opus-5-5"); o.Window.Tokens != 400_000 || o.Zone != zones.Elevated || !strings.Contains(o.Window.Source, local) {
+		t.Errorf("project local top-level key over a user modelSettings entry: %+v", o)
 	}
-	if o := batch(project, "claude-fable-5-1"); o.Window.Tokens != 400_000 || !strings.Contains(o.Window.Source, local) {
-		t.Errorf("project local top-level key over the user one: %+v", o)
+	elsewhere := t.TempDir()
+	if o := batch(elsewhere, "claude-opus-5-5"); o.Window.Tokens != 200_000 || o.Zone != zones.High {
+		t.Errorf("user modelSettings entry where the project sets nothing: %+v", o)
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", project)
+	if o := batch(elsewhere, "claude-opus-5-5"); o.Window.Tokens != 400_000 || !strings.Contains(o.Window.Source, local) {
+		t.Errorf("project settings from CLAUDE_PROJECT_DIR over the hook cwd: %+v", o)
 	}
 	if data, _ := os.ReadFile(user); string(data) != userBody {
 		t.Errorf("user settings changed to %s", data)

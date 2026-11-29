@@ -25,9 +25,19 @@ type Observation struct {
 	Changed bool      `json:"changed"`
 }
 
+// Reading is a recorded zone with the usage and window that put the session there.
+type Reading struct {
+	Zone   Zone
+	Used   int
+	Window int
+}
+
 type state struct {
-	Zone  Zone      `json:"zone"`
-	Since time.Time `json:"since"`
+	Zone    Zone      `json:"zone"`
+	Since   time.Time `json:"since"`
+	Used    int       `json:"used"`
+	Window  int       `json:"window"`
+	Pending bool      `json:"pending"`
 }
 
 const (
@@ -77,11 +87,38 @@ func Record(configDir string, o Observation) (bool, error) {
 	}
 	o.Changed = !ok || st.Zone != o.Zone
 	if o.Changed {
-		if err := save(path, state{Zone: o.Zone, Since: o.Time}); err != nil {
+		// A session's first reading in the normal zone is no news to deliver.
+		pending := ok || o.Zone != Normal
+		if err := save(path, state{Zone: o.Zone, Since: o.Time, Used: o.Used, Window: o.Window.Tokens, Pending: pending}); err != nil {
 			return false, err
 		}
 	}
 	return o.Changed, appendLog(LogPath(configDir), o)
+}
+
+// TakePending returns the session's undelivered zone change and marks it delivered.
+func TakePending(configDir, session string) (Reading, bool) { return take(configDir, session, false) }
+
+// TakeCurrent returns the session's last recorded zone, delivered or not, and marks it delivered.
+func TakeCurrent(configDir, session string) (Reading, bool) { return take(configDir, session, true) }
+
+func take(configDir, session string, delivered bool) (Reading, bool) {
+	path, err := statePath(configDir, session)
+	if err != nil {
+		return Reading{}, false
+	}
+	st, ok := readState(path)
+	if !ok || !st.Pending && !delivered {
+		return Reading{}, false
+	}
+	// A change that cannot be marked delivered stays unsaid, so it is not repeated at every boundary.
+	if st.Pending {
+		st.Pending = false
+		if save(path, st) != nil {
+			return Reading{}, false
+		}
+	}
+	return Reading{Zone: st.Zone, Used: st.Used, Window: st.Window}, true
 }
 
 func prune(dir string, now time.Time) {

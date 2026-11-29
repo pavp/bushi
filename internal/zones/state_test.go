@@ -42,6 +42,42 @@ func TestRecordStoresAChangeOnceAndLogsEveryObservation(t *testing.T) {
 	}
 }
 
+func TestTakeDeliversEachZoneChangeOnce(t *testing.T) {
+	dir := t.TempDir()
+	rec := func(used int, z Zone) {
+		t.Helper()
+		if _, err := Record(dir, Observation{Time: time.Now(), Session: "s1", Used: used, Window: Window{Tokens: 1_000_000}, Zone: z}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(50_000, Normal)
+	if r, ok := TakePending(dir, "s1"); ok {
+		t.Errorf("a session's first normal zone is news: %+v", r)
+	}
+	rec(110_000, Elevated)
+	rec(120_000, Elevated)
+	want := Reading{Zone: Elevated, Used: 110_000, Window: 1_000_000}
+	if r, ok := TakePending(dir, "s1"); !ok || r != want {
+		t.Errorf("TakePending = %+v, %v; want %+v", r, ok, want)
+	}
+	if r, ok := TakePending(dir, "s1"); ok {
+		t.Errorf("delivered twice: %+v", r)
+	}
+	if r, ok := TakeCurrent(dir, "s1"); !ok || r != want {
+		t.Errorf("TakeCurrent = %+v, %v; want %+v", r, ok, want)
+	}
+	rec(60_000, Normal)
+	if r, ok := TakeCurrent(dir, "s1"); !ok || r.Zone != Normal {
+		t.Errorf("TakeCurrent = %+v, %v; want normal", r, ok)
+	}
+	if r, ok := TakePending(dir, "s1"); ok {
+		t.Errorf("TakeCurrent left the change pending: %+v", r)
+	}
+	if _, ok := TakeCurrent(dir, "none"); ok {
+		t.Error("an unknown session has a zone")
+	}
+}
+
 func TestZoneLogRotatesPast4MiB(t *testing.T) {
 	dir := t.TempDir()
 	o := Observation{Time: time.Now(), Session: "s1", Window: Window{Tokens: 1_000_000}, Zone: Normal}
