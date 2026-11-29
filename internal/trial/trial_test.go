@@ -255,6 +255,22 @@ func TestCompactions(t *testing.T) {
 	}
 }
 
+func TestCheckpoints(t *testing.T) {
+	entry := "- L5 2026-11-29 checkpoint [T1]: stop after T1"
+	s := session(t, transcript(t,
+		tool(t, false, "", "w1", "Edit", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "new_string": "- L4 2026-11-29 note: a\n" + entry}),
+		stop(t),
+		tool(t, false, "", "w2", "Write", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "content": "## Log\n\n" + entry + "\n"}),
+		tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/a.go"}),
+		stop(t),
+		tool(t, false, "", "w3", "Edit", map[string]any{"file_path": "/repo/notes.md", "new_string": entry}),
+		stop(t),
+	))
+	if s.Checkpoints != 2 || s.Honoured != 1 {
+		t.Errorf("checkpoints %d, honoured %d; want 2, 1 (one followed by an edit, notes.md is not a task document)", s.Checkpoints, s.Honoured)
+	}
+}
+
 func TestContamination(t *testing.T) {
 	path := transcript(t,
 		rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "instructions", "files": []map[string]any{{"path": "/home/u/AGENTS.md"}, {"path": "/repo/CLAUDE.md"}}}}),
@@ -279,7 +295,7 @@ func TestWrite(t *testing.T) {
 	Write(&out, []Session{
 		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}}, {Branch: "feat/x", Subagent: true}},
 			Stops: 3, Open: 1, Unknown: 1, Blocks: []Block{{"PreToolUse", "Bash: git status"}}, Verifiers: 1, Memory: map[string]int{"decision": 2, "bugfix": 1},
-			Compactions: 2, Edited: 1, Read: 1, Named: 2, Matched: 1, Contamination: []string{"prompt names .claude"}},
+			Compactions: 2, Edited: 1, Read: 1, Named: 2, Matched: 1, Checkpoints: 2, Honoured: 1, Contamination: []string{"prompt names .claude"}},
 		{ID: "b", Memory: map[string]int{}},
 	})
 	want := `session a: 2 commits
@@ -292,6 +308,7 @@ func TestWrite(t *testing.T) {
     PreToolUse, then Bash: git status
   mem_save calls: 3 (bugfix 1, decision 2)
   compactions: 2; followed by an edit: 1; task document read before it: 1; next task named after it: 2, the one the last bushi task status showed: 1
+  checkpoints logged: 2; turn ended before the next edit or commit: 1
   contamination: 1
     prompt names .claude
   1. feat/x: feat: a (tokens 12K; staged diff yes; size no; risk items 2,5)
@@ -303,6 +320,7 @@ session b: 0 commits
   hook blocks: 0
   mem_save calls: 0
   compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0
+  checkpoints logged: 0; turn ended before the next edit or commit: 0
   contamination: 0
 `
 	if out.String() != want {

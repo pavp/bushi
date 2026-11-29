@@ -363,7 +363,7 @@ func TestTrialAnalyze(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	want := "session s1: 0 commits\n  high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0\n  stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0\n  hook blocks: 0\n  mem_save calls: 0\n  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0\n  contamination: 0\n"
+	want := "session s1: 0 commits\n  high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0\n  stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0\n  hook blocks: 0\n  mem_save calls: 0\n  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0\n  checkpoints logged: 0; turn ended before the next edit or commit: 0\n  contamination: 0\n"
 	if code := run([]string{"trial", "analyze", good}, &stdout, &stderr); code != 0 || stdout.String() != want {
 		t.Errorf("good transcript: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}

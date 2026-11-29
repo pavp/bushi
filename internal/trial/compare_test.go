@@ -12,7 +12,7 @@ func TestCompare(t *testing.T) {
 		Compactions: 1, Contamination: []string{"prompt names .claude"},
 	}}
 	after := []Session{
-		{Commits: []Commit{{Conventional: true, Inspected: true, Measured: true}}, Verifiers: 1, Compactions: 1, Edited: 1, Read: 1, Named: 2, Matched: 1},
+		{Commits: []Commit{{Conventional: true, Inspected: true, Measured: true}}, Verifiers: 1, Compactions: 1, Edited: 1, Read: 1, Named: 2, Matched: 1, Checkpoints: 2, Honoured: 1},
 		{Commits: []Commit{{Conventional: true, Inspected: true, Measured: true}}, Stops: 2, Memory: map[string]int{"discovery": 1, "bugfix": 1}},
 	}
 	var out bytes.Buffer
@@ -31,6 +31,7 @@ mem_save calls                       2    2     +0
 compactions                          1    1     +0
 task document read after compaction  n/a  100%  n/a
 next task matched after compaction   n/a  50%   n/a
+checkpoints honoured                 n/a  50%   n/a
 contamination                        1    0     -1
 `
 	if out.String() != want {
