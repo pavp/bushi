@@ -94,19 +94,45 @@ func TestPostToolUseBashDeliversAPendingZoneAfterACommit(t *testing.T) {
 	if o := runHook(t, PostToolUseBash, in("git status", "")); o != (hookOutput{}) {
 		t.Errorf("no commit landed: %+v", o)
 	}
+	commit := func(name string) string {
+		stage(t, repo, name, "a\n")
+		cmd := `git commit -m "feat: ` + name + `"`
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Fatalf("pre-check denied: %q", got)
+		}
+		gitIn(t, repo, "commit", "-q", "-m", "feat: "+name)
+		return cmd
+	}
+	if o := runHook(t, PostToolUseBash, in(commit("a.txt"), "bushi-writer")); o != (hookOutput{}) {
+		t.Errorf("subagent: %+v", o)
+	}
+	cmd := commit("b.txt")
+	assertZoneDelivered(t, runHook(t, PostToolUseBash, in(cmd, "")), "PostToolUse", highMessage)
+	if o := runHook(t, PostToolUseBash, in(cmd, "")); o != (hookOutput{}) {
+		t.Errorf("delivered twice: %+v", o)
+	}
+}
+
+func TestPostToolUseBashDeliversAZoneOnlyOnTheCallWhereTheCommitLanded(t *testing.T) {
+	dir := withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	in := func(cmd string) map[string]any {
+		return map[string]any{"cwd": repo, "session_id": "s1", "tool_input": map[string]any{"command": cmd}}
+	}
 	stage(t, repo, "a.txt", "a\n")
 	cmd := `git commit -m "feat: a"`
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
 	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
-	if o := runHook(t, PostToolUseBash, in(cmd, "bushi-writer")); o != (hookOutput{}) {
-		t.Errorf("subagent: %+v", o)
+	if o := runHook(t, PostToolUseBash, in(cmd)); o != (hookOutput{}) {
+		t.Errorf("nothing pending: %+v", o)
 	}
-	assertZoneDelivered(t, runHook(t, PostToolUseBash, in(cmd, "")), "PostToolUse", highMessage)
-	if o := runHook(t, PostToolUseBash, in(cmd, "")); o != (hookOutput{}) {
-		t.Errorf("delivered twice: %+v", o)
+	pendHigh(t, dir)
+	if o := runHook(t, PostToolUseBash, in("git status")); o != (hookOutput{}) {
+		t.Errorf("delivered mid-unit, on a later git call: %+v", o)
 	}
+	assertZoneDelivered(t, runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1"}), "UserPromptSubmit", highMessage)
 }
 
 func TestSessionStartCompactReemitsTheCurrentZone(t *testing.T) {

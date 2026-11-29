@@ -154,4 +154,64 @@ func TestPreToolUseAgentChecksTheDocumentFreshnessFromZoneHigh(t *testing.T) {
 			t.Errorf("denied without a task document: %q", got)
 		}
 	})
+	t.Run("high after editing source, updating the Log and committing", func(t *testing.T) {
+		repo, doc, _ := launchRepo(t, zones.High)
+		src := filepath.Join(repo, "a.go")
+		if err := os.WriteFile(src, []byte("package a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		touch(t, src, time.Now().Add(-2*time.Minute))
+		touch(t, doc, time.Now().Add(-time.Minute))
+		gitIn(t, repo, "add", "a.go")
+		gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+		if got := launchDecision(t, repo, "bushi-writer", completePrompt); got != "" {
+			t.Errorf("denied although the Log is newer than the committed edit: %q", got)
+		}
+		touch(t, src, time.Now())
+		if got := launchDecision(t, repo, "bushi-writer", completePrompt); !strings.Contains(got, "update the task document's ## Log") {
+			t.Errorf("a committed file edited after the Log was not denied: %q", got)
+		}
+	})
+}
+
+func TestPreToolUseAgentLetsASuiteOnlyWriterRunWithoutATask(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	for _, prompt := range []string{
+		"Run the suites.\n\n## Edit surfaces\nnone\n\n## Verification\ngo test ./...\n",
+		"## Edit surfaces\n`none`\n",
+	} {
+		if got := launchDecision(t, repo, "bushi-writer", prompt); got != "" {
+			t.Errorf("suite-only writer denied: %q\n%s", got, prompt)
+		}
+	}
+	got := launchDecision(t, repo, "bushi-writer", "Run the suites.\n\n## Edit surfaces\ninternal/a.go\n")
+	if !strings.Contains(got, "name the task document") || !strings.Contains(got, "name the task ID") {
+		t.Errorf("a writer with edit surfaces and no task was not denied: %q", got)
+	}
+}
+
+func TestPreToolUseAgentAcceptsHeadingAndTaskIDVariants(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	for name, prompt := range map[string]string{
+		"trailing colon":     strings.Replace(completePrompt, "## Edit surfaces", "## Edit surfaces:", 1),
+		"bold line":          strings.Replace(completePrompt, "## Edit surfaces", "**Edit surfaces**", 1),
+		"bold allowed line":  strings.Replace(completePrompt, "## Edit surfaces", "**Allowed edit surfaces**", 1),
+		"CRLF line endings":  strings.ReplaceAll(completePrompt, "\n", "\r\n"),
+		"lowercase task ID":  strings.Replace(completePrompt, "T2", "t2", 1),
+		"plain colon line":   strings.Replace(completePrompt, "## Edit surfaces", "Edit surfaces:", 1),
+		"plain allowed line": strings.Replace(completePrompt, "## Edit surfaces", "Allowed edit surfaces:", 1),
+	} {
+		if got := launchDecision(t, repo, "bushi-writer", prompt); got != "" {
+			t.Errorf("%s denied: %q", name, got)
+		}
+	}
+}
+
+func TestPreToolUseAgentFailsOpenOnUnreadableInput(t *testing.T) {
+	for _, in := range []string{"", "not json", "[]", `{"tool_input": []}`, `{"tool_input": {"subagent_type": "bushi-writer", "prompt": 5}}`} {
+		var out bytes.Buffer
+		if err := PreToolUseAgent(strings.NewReader(in), &out); err == nil || out.Len() != 0 {
+			t.Errorf("input %q: err = %v, output %q; want an error and no output", in, err, out.String())
+		}
+	}
 }
