@@ -256,3 +256,25 @@ func TestAnUnknownKeyNamesUpgradeAsACause(t *testing.T) {
 		t.Errorf("err = %v, want the key and \"upgrade bushi\"", err)
 	}
 }
+
+func TestTheSchemaAKeyArrivedWithIsItsBoundary(t *testing.T) {
+	cases := map[string]struct{ body, msg string }{
+		"taskDocTokensK at schema 1": {`{"schema": 1, "thresholds": {"taskDocTokensK": 30}}`, "thresholds.taskDocTokensK needs schema 2 or later, but the file declares schema 1"},
+		"taskNotesLines at schema 1": {`{"schema": 1, "thresholds": {"taskNotesLines": 40}}`, "thresholds.taskNotesLines needs schema 2 or later, but the file declares schema 1"},
+		"agents at schema 3":         {`{"schema": 3, "agents": {"bushi-writer": {"model": "opus"}}}`, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, tc.body))
+			if tc.msg == "" {
+				if err != nil {
+					t.Errorf("Load(%s) = %v", tc.body, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.msg) {
+				t.Errorf("err = %v, want ErrInvalid mentioning %q", err, tc.msg)
+			}
+		})
+	}
+}
