@@ -1,12 +1,12 @@
 ---
 name: bushi-work-unit-commits
-description: "Shapes each commit as one work unit and checks the slice budget. Use before each work-unit commit."
+description: "Standing rules for work-unit commits and the slice budget. Load when tracked work starts."
 license: Apache-2.0
 ---
 
 ## Activation Contract
 
-Load this skill before each work-unit commit of a large Bushi task, to decide what the commit holds and whether the current slice still fits the budget. Splitting work that already overran the budget → `bushi-slice-diff`.
+Load this skill once when tracked work starts, for a large Bushi task; its rules stand for every work-unit commit until the task ends. Bushi's commit hook enforces the mechanical ones on each `git commit`. Splitting work that already overran the budget → `bushi-slice-diff`.
 
 ## Hard Rules
 
@@ -15,8 +15,9 @@ Load this skill before each work-unit commit of a large Bushi task, to decide wh
 - Tests and docs travel in the same commit as the behavior they verify or explain.
 - A unit whose Risk line names a high-risk item gets its own commit, so its verification can take it alone.
 - Write a Conventional Commit message, `type(scope): outcome`, that states the outcome rather than the file list; follow the types and scopes `git log --oneline -5` shows.
-- Before committing, stage the unit and measure the current slice with `git diff --numstat -M --cached <slice start>`, where the slice start is the current slice's start sha in the task document's `slices`, or `base-commit` while there is one slice. Sum additions and deletions, skipping binary rows (`-\t-`), lockfiles, snapshots, generated files and `.bushi/`. Skip the measurement under `budget: exception`.
-- Over the task's `budget` (default **{{.Thresholds.SliceBudget}}** changed lines), once per slice: if the unit cannot be split, write `budget: exception` with the reason in the task's Log and commit; otherwise stop before committing and hand the accumulated work to `bushi-slice-diff`.
+- Stage the unit with its own Bash command, then run `git commit` alone: the commit hook reads the index before the command runs, so it denies staging and committing in one command.
+- The commit hook measures the current slice on what the commit would hold and denies it over the task's `budget` (default **{{.Thresholds.SliceBudget}}** changed lines); it also denies added conflict markers, a subject that is not a Conventional Commit and the default branch while the task owns work, and asks about staged secrets. Fix what its reason names, then commit again. To size the slice before that, `git diff --numstat -M --cached <slice start>` from the slice's start sha in `slices` (or `base-commit`), skipping binaries, lockfiles, snapshots, generated files and `.bushi/`.
+- When the hook denies a slice over budget: if the unit cannot be split, write `budget: exception` with the reason in the task's Log and commit; otherwise hand the accumulated work to `bushi-slice-diff`.
 - Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits. The budget is a ceiling, never an exact-count gate.
 - After committing, check the task off in the task document only with the commit's hash.
 
