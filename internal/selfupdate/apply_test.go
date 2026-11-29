@@ -165,6 +165,10 @@ func TestApplyUpdatesAStaleTapThenUpgrades(t *testing.T) {
 	if o.Code != ExitOK || !o.Replaced || o.To != "1.4.0" || !ranBrew(f, "update") || !ranBrew(f, "upgrade "+Formula) {
 		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
 	}
+	// The head line said the formula lags; the refresh that changed that must say so before the upgrade.
+	if !strings.Contains(out.String(), "brew update refreshed the formula; brew now offers 1.4.0\n") {
+		t.Errorf("output does not report the refresh:\n%s", out.String())
+	}
 }
 
 func TestApplyKeepsTheStaleMessageWhenTheTapStaysBehind(t *testing.T) {
