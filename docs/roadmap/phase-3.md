@@ -17,6 +17,8 @@ Confirmed by the user on 2026-11-27. Forecast: 10,150-17,715 changed lines; slic
 | M9 | Model override (re-forecast 2026-11-28: 490-860) | 355-615 |
 | M10 | Upgrade and `install.sh` (re-forecast 2026-11-28: 1,730-2,960; built in 15 slices, 2,827 changed lines with the roadmap update) | 1,400-2,280 |
 | M11 | TUI (re-forecast 2026-11-28: 1,410-2,450; built in 10 slices, 1,794 changed lines without `go.sum`) | 600-1,100 |
+| M12 | Hardening after v0.2.0: brew upgrade and exit codes, context backstop read-back, config error reporting, test isolation, per-slice size measurement, engram brew refresh gate, doctor attribution and Context7 project key, uninstall Engram steps and leftovers, failed-install lock, home memory files in a separate config directory, docs (built in 12 slices, about 1,600 changed lines) | 635-1,310 |
+| M13 | User checkpoints: a stop reason for a checkpoint the user asked for; the checkpoint recorded in the task document and carried into a fresh session by `SessionStart`; in a chain, the turn ends after a slice whose Risk line names item 1 or 2 (decided 2026-11-29) | forecast when it starts |
 
 ## Delivery
 
@@ -60,23 +62,23 @@ Found 2026-11-28 while measuring unprompted saves on Opus (feature decisions, En
 
 Found while verifying M8 (2026-11-28); none blocks M8 unless marked.
 
-- The PostToolBatch context backstop logged "no assistant entry in the last 256 KiB" in 2 of 160 short `claude -p` runs (first tool batch, transcript not yet holding an assistant entry), which doctor then reports as hook errors for 7 days; treat a transcript with no assistant entry yet as silent, not as an error.
+- The PostToolBatch context backstop logged "no assistant entry in the last 256 KiB" in 2 of 160 short `claude -p` runs (first tool batch, transcript not yet holding an assistant entry), which doctor then reports as hook errors for 7 days; treat a transcript with no assistant entry yet as silent, not as an error. Fixed: a short transcript with no assistant entry yet stays silent; M12 reads further back when the last entry exceeds the tail and logs a real failure to `hook.log`.
 - Unprompted saves were never observed in one-shot Haiku runs with any memory text (M8 evidence, fd Engram); measure them in a long multi-turn session, where Engram's reminder hook fires, before relying on them. Measured on Opus 2026-11-28: the M8 task-close bullet suppressed them; see the proactive-saving follow-ups.
 - Installs made before M8 are missing from the global record until `bushi install` runs again in them, so an uninstall elsewhere can report that no install remains and `--remove-engram` can treat itself as the last install.
-- The `--remove-engram` plan line comes before the brew-path and hash checks, so a run can end in "kept" after a plan that said remove; the real-run restore line does not re-read the mode either.
-- After a failed `claude plugin uninstall`, uninstall still removes `enabledPlugins.engram@engram` and restores the mode, leaving the plugin registered but disabled.
-- A missing `protocol-mode.json` at the last uninstall drops the record's previous mode without a message.
-- A `.claude.json` that `engram setup` created stays behind as `{}`, and `plugins/installed_plugins.json` with no plugins.
-- Uninstall dry runs take no lock (as before M8), while fd Uninstall says they take it.
+- The `--remove-engram` plan line comes before the brew-path and hash checks, so a run can end in "kept" after a plan that said remove; the real-run restore line does not re-read the mode either. Fixed: M12 (the plan runs the removal's checks and reads the mode file).
+- After a failed `claude plugin uninstall`, uninstall still removes `enabledPlugins.engram@engram` and restores the mode, leaving the plugin registered but disabled. Fixed: M12 (both stay while the plugin does; `extraKnownMarketplaces.engram` is still removed, since `known_marketplaces.json` resolves the marketplace).
+- A missing `protocol-mode.json` at the last uninstall drops the record's previous mode without a message. Fixed: M12 (warning with the `engram setup` command).
+- A `.claude.json` that `engram setup` created stays behind as `{}`, and `plugins/installed_plugins.json` with no plugins. Fixed: M12 (recorded in the manifest when setup creates them, deleted once they hold no data).
+- Uninstall dry runs take no lock (as before M8), while fd Uninstall says they take it. Fixed: M12 (fd Uninstall corrected).
 
 ## Follow-ups found in M2
 
 Found while verifying M2 (2026-11-27); none blocks M2.
 
 - Hook identity includes the absolute binary path (M7, M10). An upgrade that moves the binary (new install prefix, versioned path) leaves Bushi's old `SessionStart` hook in `settings.json`; the existing-configuration warning reports it as a foreign hook, and uninstall never removes it. Fix with the stable invocation path, or recognize any `<path>/bushi hook <event>` command as Bushi's. Fixed: M7 recognizes any path; M10 stores the stable invocation path and a reinstall from a new path replaces the recorded hook instead of adding a second one.
-- Uninstall deletes the user's `bushi/config.json` with the `bushi/` directory (Uninstall). Documented behavior, but it loses the user's thresholds and opt-outs; decide whether uninstall keeps it or reports it.
-- A failed install leaves an empty `bushi/lock` when `bushi/` already existed (for example a config file was there).
-- The newer-schema config error does not name the file or the schema numbers.
+- Uninstall deletes the user's `bushi/config.json` with the `bushi/` directory (Uninstall). Documented behavior, but it loses the user's thresholds and opt-outs; decide whether uninstall keeps it or reports it. Decided 2026-11-29: uninstall keeps deleting the directory, and since M12 its plan names it with what it holds.
+- A failed install leaves an empty `bushi/lock` when `bushi/` already existed (for example a config file was there). Fixed: M12.
+- The newer-schema config error does not name the file or the schema numbers. Fixed: M12.
 - A write by another program landing between Bushi's re-read of a shared JSON file and its rename is lost; the re-read, compare and retry only covers changes before the compare.
 
 ## Follow-ups found in M3
@@ -92,7 +94,7 @@ Found while verifying M2 (2026-11-27); none blocks M2.
 
 Found while verifying M5 (2026-11-28); none blocks M5.
 
-- The local-scope Context7 check looks up `.claude.json` `projects` by doctor's working directory; a verification run outside a git repository did not report a local entry, so check how Claude Code keys `projects` (working directory, git root, symlinked paths) and look up the same key.
+- The local-scope Context7 check looks up `.claude.json` `projects` by doctor's working directory; a verification run outside a git repository did not report a local entry, so check how Claude Code keys `projects` (working directory, git root, symlinked paths) and look up the same key. Fixed: M12 (main repository root with symlinks resolved, probed with Claude Code 2.1.332; the submodule key is assumed, see the M12 follow-ups).
 - With `CLAUDE_CONFIG_DIR` pointing at a regular file, the context7 and foreign-hooks lines drop out of the report (the manifest line still fails).
 - `doctor.Run` never returns an error today, so exit 2 is reachable only through bad usage.
 - Allow rules in the legacy `Bash(cmd:*)` form are not reported as shadowed (outside the narrow definition chosen in M5).
@@ -110,6 +112,24 @@ Found while verifying M6 (2026-11-28).
 - Earlier task documents in this repository predate the grammar (no `## Scope` or `## Notes`) and fail `bushi task check`.
 - Hook errors are silent: no Bushi log yet (M7).
 
+## Follow-ups found in M12
+
+Found while building and reviewing M12 (2026-11-29), including a trial of Bushi in a separate config directory.
+
+- Context backstop: calibrate `contextBackstopTokensK` against the model's window (the hook does not receive the window size; a 1M window makes the 150K default fire at 15%), and decide whether the backstop instruction hands off to `bushi-writer` (taskdoc template) or asks for a new session.
+- `bushi task status` "next:" follows the order of `## Tasks`, not the `slices` rows; derive it from the slice order.
+- The Context7 local-scope check assumes Claude Code keys a submodule by `git rev-parse --show-toplevel`; probe it (worst case: doctor misses the warning there).
+- Proactive Engram saving: the trial saved technical discoveries with a type and topic key, but never user decisions or preferences, nor root causes found in passing, although the memory rules name them; topic keys mixed prefixes. Decide whether the rule needs wording or whether the task document Log is enough for task-scoped decisions.
+- The task-document size warning says "run bushi task compact <name>", but the command takes a path (`bushi task compact <name>` exits 2 with "no such file or directory").
+- The size hook measured a slice whose row had no start sha yet from the previous slice's start (464 lines instead of 342), instead of inferring the start from the previous slice branch; reproduce and fix the inference.
+- Default permission mode: install could set `permissions.defaultMode` to `bypassPermissions` (with `skipDangerousModePermissionPrompt`) by default, since a separate config directory does not inherit the default instance's setting; this reverses "Bushi never sets permissions.defaultMode" and needs an opt-out, the doctor finding and a security note (ask guards still prompt in every mode).
+- Engram's `SessionStart` "Recent User Prompts" shows one instance the other instance's prompts (shared Engram database by design). Low priority: filter them only if an instance acts on a prompt meant for the other.
+- Per-commit steps: `bushi-work-unit-commits` ran for 4 of 10 work-unit commits and the secret review shows on 2 of 10; decide whether a hook should carry them.
+- A probe that fetched (`claude plugin marketplace add owner/repo`) cloned over SSH with the user's agent, against the remote-work rule; add guidance for probes that fetch (HTTPS or `GIT_SSH_COMMAND=false` up front).
+- The verifier for high-risk deliveries may wait for the feature's end without a bound (six high-risk tasks over eight chained slices); bound it, for example before publishing a chain or every few high-risk slices.
+- The base-versus-change differential was skipped without a stated exception in four tasks, and one slice edited code before observing RED; "sibling command" is unclear for doctor and uninstall changes.
+- The trial instance lacked skillkit's `verify-before-pr` and `pr-description`, needed when the chain's pull requests are prepared.
+
 ## Follow-ups found in M7
 
 Found while building and verifying M7 (2026-11-28).
@@ -117,7 +137,7 @@ Found while building and verifying M7 (2026-11-28).
 - Explorer mapping (user decision 2026-11-28, moved out of M7): build the harder fixture (40+ files, no single grep finds the cause) and its baseline first; build the `PostToolBatch` lookup counter only if the baseline shows a measured cost. The heuristics stay heuristics (fd Thresholds) until then.
 - Size hook does not prevent an oversized commit: on a splittable case (two independent packages, 66 lines against a budget of 40), 0/12 runs split; every run committed first, got the report, and asked the user whether to split or record an exception. A `PreToolUse` check on `git commit` measuring the staged diff is one option.
 - `bushi task compact`: a rerun after a failed document write duplicates the archived entries; the validator does not check that the archived range matches the gap.
-- A malformed Bushi config makes `bushi task check`, `task status` and the hooks fall back to the default limits silently (`doctor` and `install` report it).
+- A malformed Bushi config makes `bushi task check`, `task status` and the hooks fall back to the default limits silently (`doctor` and `install` report it). Fixed: M12.
 - A hand-written schema-1 config with the M7 keys gets "unknown field" instead of "upgrade bushi" from an older binary.
 - A Stop block makes the short Risk reply the last `claude -p` result instead of the closing report.
 - The Stop fingerprint (`git diff --binary <base>` plus every untracked file's hash, at each Stop and SessionStart) took 0.9 s on 3,000 changed and 2,000 untracked files (about 20 MB); it grows with the diff and fails open past the 5 s timeout. Measure it on a real large repository before installing Bushi in a daily config directory; a cheaper fingerprint (numstat plus untracked sizes and mtimes) is the likely fix.
