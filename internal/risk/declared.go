@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -59,13 +61,15 @@ func Missing(raised []Finding, declared []int) []int {
 	return out
 }
 
-// Fingerprint identifies the work in progress: HEAD, the diff against base and the untracked files'
-// contents, so a Stop that follows no change can stay silent.
+// Fingerprint identifies the work in progress so a Stop that follows no change can stay silent: HEAD,
+// the changed paths and modes against base, and the size and modification time of every changed and
+// untracked path. It reads no file contents, so its cost follows the number of paths, not their size.
+// --raw rather than --numstat: numstat diffs every changed file and costs as much as the full diff.
 func Fingerprint(repo, base string) (string, error) {
 	h := sha256.New()
 	for _, args := range [][]string{
 		{"rev-parse", "HEAD"},
-		{"diff", "--binary", base},
+		{"diff", "--raw", "--no-renames", "-z", base},
 		{"ls-files", "--others", "--exclude-standard", "-z"},
 	} {
 		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
@@ -73,14 +77,16 @@ func Fingerprint(repo, base string) (string, error) {
 			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 		}
 		h.Write(out)
-		if args[0] == "ls-files" && len(out) > 0 {
-			cmd := exec.Command("git", "-C", repo, "hash-object", "--stdin-paths")
-			cmd.Stdin = strings.NewReader(strings.ReplaceAll(strings.TrimSuffix(string(out), "\x00"), "\x00", "\n"))
-			hashes, err := cmd.Output()
-			if err != nil {
-				return "", fmt.Errorf("git hash-object: %w", err)
+		for _, path := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+			// --raw -z without renames alternates ":<modes> <ids> <status>" and the path.
+			if args[0] == "rev-parse" || path == "" || strings.HasPrefix(path, ":") {
+				continue
 			}
-			h.Write(hashes)
+			if fi, err := os.Lstat(filepath.Join(repo, path)); err == nil {
+				fmt.Fprintf(h, "%s\x00%d\x00%d\x00", path, fi.Size(), fi.ModTime().UnixNano())
+			} else {
+				fmt.Fprintf(h, "%s\x00missing\x00", path)
+			}
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
