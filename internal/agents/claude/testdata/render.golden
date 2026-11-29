@@ -109,7 +109,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook session-start",
     "Hash": "408dd1d71bf5f1d7fecf2c1a3073b23531aa056dcc8da7704986e05a866a66bb",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "SessionStart"
@@ -122,7 +122,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook post-tool-use",
     "Hash": "c33ee6247362a230b3f71cad5069f1c2c733d6b3d17012d9a1fda41812b8f4ab",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PostToolUse"
@@ -135,7 +135,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook post-tool-use-bash",
     "Hash": "3df1b7732e043bce8ccc0000dfba3b39d614abf89268b164aa78c80c877bdbeb",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PostToolUse"
@@ -148,7 +148,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook pre-tool-use-bash",
     "Hash": "dc02fdc7e837b6db084bb5e8e8de9cd8150e45d05ff0e52158110bad5c1a508d",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PreToolUse"
@@ -161,7 +161,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook pre-tool-use-agent",
     "Hash": "cf4bf7d15a36feb46151347fc968b3f17b1ad965f25435b37830157232767487",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PreToolUse"
@@ -174,7 +174,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook post-tool-use-agent",
     "Hash": "c237bdeea085b6ab43395f0bbc6e572a01e20fba85d44dd10214be8c3813d6b5",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PostToolUse"
@@ -187,7 +187,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook post-tool-batch",
     "Hash": "619513538584945c44857c1b4c4d7254863a8f0b1b6300044d87041722c8af88",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PostToolBatch"
@@ -200,7 +200,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook stop",
     "Hash": "ff81ca14bee9524d217ec9cad263bce2012d7adcd0fd3ee9b30c42e9d58f8aec",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "Stop"
@@ -213,7 +213,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook user-prompt-submit",
     "Hash": "dd4f2c0928d463b8deda2da0507bea97660d78b8751089051ee8546902dd45cf",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "UserPromptSubmit"
@@ -226,7 +226,7 @@
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook pre-compact",
     "Hash": "fa31a3610658f4428aacbac7f7bd93152735b07d54fd0d912347fc8ad443b9a1",
-    "OnForeign": "",
+    "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PreCompact"

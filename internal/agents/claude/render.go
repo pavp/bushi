@@ -197,6 +197,10 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
+	for _, h := range []*plan.Desired{&hook, &post, &bash, &commit, &launch, &ran, &batch, &stop, &prompt, &compact} {
+		h.OnForeign = plan.OverwriteIf
+		h.Overwritable = onlyBushiHooks
+	}
 	out = append(out, style, attribution, hook, post, bash, commit, launch, ran, batch, stop, prompt, compact)
 	var deny []string
 	for _, c := range state.Deny.Commands {
@@ -241,6 +245,25 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		out = append(out, ask)
 	}
 	return out, nil
+}
+
+// onlyBushiHooks lets install take over a hand-written entry that runs nothing but Bushi hook
+// commands; an entry that also runs a command of the user's stays theirs.
+func onlyBushiHooks(foreign []byte) bool {
+	var entry struct {
+		Hooks []struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(foreign, &entry) != nil || len(entry.Hooks) == 0 {
+		return false
+	}
+	for _, h := range entry.Hooks {
+		if !content.IsBushiHookCommand(h.Command) {
+			return false
+		}
+	}
+	return true
 }
 
 func askRule(g content.Guard) string { return "Bash(" + g.Command + " *)" }
