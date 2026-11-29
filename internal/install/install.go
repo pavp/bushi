@@ -31,6 +31,8 @@ type Adapter interface {
 	EngramPluginUninstall() []string
 	EngramSetupKeys() []manifest.Entry
 	EngramPluginSetting() string
+	// EngramSetupFiles are the files engram setup may create besides the setup keys' own documents.
+	EngramSetupFiles() []string
 	EngramAllowRules() (file string, path []string, prefixes []string)
 	EngramMCP() (entry manifest.Entry, remove []string)
 	EngramPluginShipsMCP() bool

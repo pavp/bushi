@@ -50,6 +50,10 @@ func planRemoveEngram(opts Options, m *manifest.Manifest, record *globalrecord.R
 		return
 	}
 	b := record.Engram.Binary
+	if err := checkBinary(opts, *b); err != nil {
+		fmt.Fprintf(opts.Out, "engram stays: %v; to remove it: %s\n", err, manualRemove(*b))
+		return
+	}
 	target := b.Path
 	if b.Method == globalrecord.MethodBrew {
 		target = "brew formula " + b.Formula
@@ -104,17 +108,37 @@ func removeEngramBinary(opts Options, record *globalrecord.Record, pluginOK, mod
 	fmt.Fprintf(opts.Out, "Engram memory data stays in %s; a running engram serve is left alive.\n", dataDir)
 }
 
-// brewUninstall runs only while engram on PATH still resolves into the formula's cellar, so a binary
-// the user replaced since is never removed; the tap stays and --zap is never used.
-func brewUninstall(opts Options, b globalrecord.EngramBinary) error {
-	ctx := context.Background()
-	brew, err := opts.Engram.LookPath("brew")
-	if err != nil {
-		return fmt.Errorf("brew is not on PATH")
+// checkBinary runs the checks removal runs again later, so the plan never promises a removal they refuse.
+func checkBinary(opts Options, b globalrecord.EngramBinary) error {
+	var err error
+	if b.Method == globalrecord.MethodBrew {
+		_, err = brewOwns(opts, b)
+	} else {
+		_, err = ownedDownload(b)
 	}
-	res, err := opts.Engram.Run(ctx, []string{brew, "--cellar", b.Formula}, modeTimeout)
+	return err
+}
+
+// brewUninstall runs only while brewOwns holds; the tap stays and --zap is never used.
+func brewUninstall(opts Options, b globalrecord.EngramBinary) error {
+	brew, err := brewOwns(opts, b)
 	if err != nil {
 		return err
+	}
+	_, err = opts.Engram.Run(context.Background(), []string{brew, "uninstall", b.Formula}, brewUninstallTimeout)
+	return err
+}
+
+// brewOwns returns brew's path while engram on PATH still resolves into the formula's cellar, so a
+// binary the user replaced since is never removed.
+func brewOwns(opts Options, b globalrecord.EngramBinary) (string, error) {
+	brew, err := opts.Engram.LookPath("brew")
+	if err != nil {
+		return "", fmt.Errorf("brew is not on PATH")
+	}
+	res, err := opts.Engram.Run(context.Background(), []string{brew, "--cellar", b.Formula}, modeTimeout)
+	if err != nil {
+		return "", err
 	}
 	cellar := strings.TrimSpace(string(res.Stdout))
 	if real, err := filepath.EvalSymlinks(cellar); err == nil {
@@ -122,28 +146,36 @@ func brewUninstall(opts Options, b globalrecord.EngramBinary) error {
 	}
 	onPath, err := opts.Engram.LookPath("engram")
 	if err != nil {
-		return fmt.Errorf("engram is no longer on PATH")
+		return "", fmt.Errorf("engram is no longer on PATH")
 	}
 	resolved, err := filepath.EvalSymlinks(onPath)
 	if err != nil || cellar == "" || !strings.HasPrefix(resolved, cellar+string(filepath.Separator)) {
-		return fmt.Errorf("engram on PATH (%s) no longer comes from brew formula %s", onPath, b.Formula)
+		return "", fmt.Errorf("engram on PATH (%s) no longer comes from brew formula %s", onPath, b.Formula)
 	}
-	_, err = opts.Engram.Run(ctx, []string{brew, "uninstall", b.Formula}, brewUninstallTimeout)
-	return err
+	return brew, nil
 }
 
 func deleteDownload(b globalrecord.EngramBinary) error {
-	resolved, err := filepath.EvalSymlinks(b.Path)
-	if err != nil {
-		return fmt.Errorf("%s is gone", b.Path)
-	}
-	data, err := os.ReadFile(resolved)
+	resolved, err := ownedDownload(b)
 	if err != nil {
 		return err
 	}
+	return os.Remove(resolved)
+}
+
+// ownedDownload returns the symlink-resolved file while its hash still matches the one recorded.
+func ownedDownload(b globalrecord.EngramBinary) (string, error) {
+	resolved, err := filepath.EvalSymlinks(b.Path)
+	if err != nil {
+		return "", fmt.Errorf("%s is gone", b.Path)
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != b.Hash {
-		return fmt.Errorf("%s changed since Bushi installed it", b.Path)
+		return "", fmt.Errorf("%s changed since Bushi installed it", b.Path)
 	}
-	return os.Remove(resolved)
+	return resolved, nil
 }
