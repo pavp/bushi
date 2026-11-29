@@ -299,7 +299,7 @@ func TestRemoteRuleStaysInThePromptWithoutTheSuppressedPromptClaim(t *testing.T)
 		t.Error("output style lost the remote-operation rule")
 	}
 	if strings.Contains(strings.ToLower(style), "suppress") {
-		t.Error("output style claims that some mode suppresses prompts; Bushi's ask rules prompt in every mode")
+		t.Error("output style claims that some mode suppresses prompts; explicit ask rules prompt in every mode")
 	}
 }
 
