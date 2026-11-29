@@ -41,6 +41,9 @@ func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
 			fmt.Fprintf(w, "%v\n", err)
 		} else {
 			r.BrewTarget = &fresh
+			if prev.Less(fresh) {
+				fmt.Fprintf(w, "brew update refreshed the formula; brew now offers %s\n", fresh)
+			}
 		}
 		if !prev.Less(*r.BrewTarget) {
 			fmt.Fprintf(w, "brew offers %s, not newer than bushi %s; nothing to upgrade with brew yet\n", r.BrewTarget, d.Version)

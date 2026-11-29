@@ -165,6 +165,10 @@ func TestApplyUpdatesAStaleTapThenUpgrades(t *testing.T) {
 	if o.Code != ExitOK || !o.Replaced || o.To != "1.4.0" || !ranBrew(f, "update") || !ranBrew(f, "upgrade "+Formula) {
 		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
 	}
+	// The head line said the formula lags; the refresh that changed that must say so before the upgrade.
+	if !strings.Contains(out.String(), "brew update refreshed the formula; brew now offers 1.4.0\n") {
+		t.Errorf("output does not report the refresh:\n%s", out.String())
+	}
 }
 
 func TestApplyKeepsTheStaleMessageWhenTheTapStaysBehind(t *testing.T) {
@@ -191,5 +195,15 @@ func TestApplyDoesNotUpdateTheTapWhenBrewOffersTheRelease(t *testing.T) {
 	Apply(context.Background(), d, &bytes.Buffer{})
 	if ranBrew(f, "update") {
 		t.Errorf("ran brew update although the tap was current; calls %v", f.calls)
+	}
+}
+
+func TestApplyDoesNotUpdateTheTapWhenBushiIsTheLatest(t *testing.T) {
+	d, f := brewDeps(t, "bushi 1.4.0\n", nil)
+	d.Version, d.Resolved = "1.4.0", "/opt/homebrew/Cellar/bushi/1.4.0/bin/bushi"
+	var out bytes.Buffer
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitOK || o.Replaced || ranBrew(f, "update") || ranBrew(f, "upgrade "+Formula) {
+		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
 	}
 }

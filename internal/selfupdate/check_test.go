@@ -120,12 +120,18 @@ func TestCheckPrintsTheUnknownReasonOnce(t *testing.T) {
 }
 
 func TestCheckAndDryRunExitManualOnAnInstallBushiCannotReplace(t *testing.T) {
-	r, err := Check(context.Background(), checkDeps(t, "dev", "/home/u/go/bin/bushi", http.StatusFound, ""))
-	if code := WriteCheck(&bytes.Buffer{}, r, err); code != ExitManual {
-		t.Errorf("--check exit %d, want %d", code, ExitManual)
-	}
-	if code := WriteDryRun(&bytes.Buffer{}, r, err, nil); code != ExitManual {
-		t.Errorf("--dry-run exit %d, want %d", code, ExitManual)
+	for _, version := range []string{"dev", "0.1.0-dirty", ""} {
+		d := checkDeps(t, version, "/home/u/go/bin/bushi", http.StatusFound, "")
+		r, err := Check(context.Background(), d)
+		if code := WriteCheck(&bytes.Buffer{}, r, err); code != ExitManual {
+			t.Errorf("%q --check exit %d, want %d", version, code, ExitManual)
+		}
+		if code := WriteDryRun(&bytes.Buffer{}, r, err, nil); code != ExitManual {
+			t.Errorf("%q --dry-run exit %d, want %d", version, code, ExitManual)
+		}
+		if o := Apply(context.Background(), d, &bytes.Buffer{}); o.Code != ExitManual {
+			t.Errorf("%q upgrade exit %d, want %d", version, o.Code, ExitManual)
+		}
 	}
 }
 
