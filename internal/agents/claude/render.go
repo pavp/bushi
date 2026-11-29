@@ -15,7 +15,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 9
+	RenderVersion = 10
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -77,7 +77,10 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	commitCommand := bushiPath + " hook pre-tool-use-bash"
 	commitEntry, err := json.Marshal(map[string]any{
 		"matcher": "Bash",
-		"hooks":   []map[string]any{{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(git *)"}},
+		"hooks": []map[string]any{
+			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(git *)"},
+			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(gh pr create*)"},
+		},
 	})
 	if err != nil {
 		return nil, err

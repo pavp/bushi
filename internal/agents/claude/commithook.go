@@ -34,7 +34,8 @@ type commitCall struct {
 	stagedIn []string
 }
 
-// PreToolUseBash denies a git commit that follows a staging command in the same Bash command, whose staged diff adds conflict markers or takes the slice over budget, whose -m subject is not a
+// PreToolUseBash denies git push and gh pr create while high-risk commits wait for a verifier, and a git
+// commit that follows a staging command in the same Bash command, whose staged diff adds conflict markers or takes the slice over budget, whose -m subject is not a
 // Conventional Commit, or that lands on the default branch while a task document owns open work. It runs
 // in every agent, subagents included, since a subagent's commit lands on the same branch. Staged secrets ask instead.
 func PreToolUseBash(in io.Reader, out io.Writer) error {
@@ -47,6 +48,11 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	for _, c := range calls {
 		p, s := commitProblems(c)
 		problems, secrets = append(problems, p...), append(secrets, s...)
+	}
+	for _, dir := range publishDirs(input.ToolInput.Command, input.Cwd) {
+		if p := unverifiedProblem(dir); p != "" && !slices.Contains(problems, p) {
+			problems = append(problems, p)
+		}
 	}
 	var decision, reason string
 	defer func() {
@@ -61,7 +67,11 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		if len(secrets) > 0 {
 			problems = append(problems, "the commit may hold secrets: "+strings.Join(secrets, ", ")+"; take them out of the commit unless the user confirms they are not secrets")
 		}
-		decision, reason = "deny", stamp("this commit was not run; fix each problem, then commit again:\n- %s", strings.Join(problems, "\n- "))
+		what, again := "this commit", "commit"
+		if len(calls) == 0 {
+			what, again = "this command", "run it"
+		}
+		decision, reason = "deny", stamp("%s was not run; fix each problem, then %s again:\n- %s", what, again, strings.Join(problems, "\n- "))
 	case len(secrets) > 0:
 		decision, reason = "ask", stamp("this commit may hold secrets (%s); commit only if they are not secrets", strings.Join(secrets, ", "))
 	default:
@@ -310,29 +320,63 @@ func defaultBranchProblem(root string) string {
 func commitCalls(command, cwd string) []commitCall {
 	var calls []commitCall
 	var staged []string
+	for _, sc := range shellCommands(command, cwd) {
+		if sc.words[0] != "git" {
+			continue
+		}
+		if c, ok := parseCommit(sc.words[1:], sc.dir); ok {
+			c.stagedIn = slices.Clone(staged)
+			calls = append(calls, c)
+		} else if sub, args, d := gitSubcommand(sc.words[1:], sc.dir); changesIndex(sub, args) {
+			staged = append(staged, d)
+		}
+	}
+	return calls
+}
+
+type shellCommand struct {
+	words []string
+	dir   string
+}
+
+// shellCommands reads each simple command of a Bash command, without its leading variable assignments,
+// with the directory earlier cd commands leave it in; cd itself is not returned.
+func shellCommands(command, cwd string) []shellCommand {
+	var out []shellCommand
 	dir := cwd
 	for _, words := range shellSegments(command) {
 		for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
 			words = words[1:]
 		}
-		if len(words) == 0 {
-			continue
-		}
-		switch words[0] {
-		case "cd":
+		switch {
+		case len(words) == 0:
+		case words[0] == "cd":
 			if len(words) > 1 {
 				dir = joinDir(dir, words[1])
 			}
+		default:
+			out = append(out, shellCommand{words, dir})
+		}
+	}
+	return out
+}
+
+// publishDirs returns the directory of each git push and gh pr create in a Bash command.
+func publishDirs(command, cwd string) []string {
+	var dirs []string
+	for _, sc := range shellCommands(command, cwd) {
+		switch w := sc.words; w[0] {
 		case "git":
-			if c, ok := parseCommit(words[1:], dir); ok {
-				c.stagedIn = slices.Clone(staged)
-				calls = append(calls, c)
-			} else if sub, args, d := gitSubcommand(words[1:], dir); changesIndex(sub, args) {
-				staged = append(staged, d)
+			if sub, _, d := gitSubcommand(w[1:], sc.dir); sub == "push" {
+				dirs = append(dirs, d)
+			}
+		case "gh":
+			if len(w) > 2 && w[1] == "pr" && w[2] == "create" {
+				dirs = append(dirs, sc.dir)
 			}
 		}
 	}
-	return calls
+	return dirs
 }
 
 func joinDir(dir, path string) string {
