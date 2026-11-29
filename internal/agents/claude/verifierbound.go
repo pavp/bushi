@@ -22,7 +22,8 @@ const (
 
 type verifierState struct {
 	// Verified holds HEAD at the start of each bushi-verifier whose report ended in a passing verdict, newest last.
-	Verified []string `json:"verified"`
+	// The key is not "verified": M13 wrote that one at every launch, whatever the verdict, so it must not carry over.
+	Verified []string `json:"passed"`
 	// Started holds HEAD when each bushi-verifier started, by agent ID, until SubagentStop reads its verdict.
 	Started []startedVerifier `json:"started,omitempty"`
 	// Blocked maps a branch to the boundary Stop last blocked at, so it blocks once per stretch of
@@ -68,7 +69,7 @@ func recordVerifierStart(cwd, id string) {
 	saveVerifier(file, st)
 }
 
-var verdictLine = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked)\\b")
+var verdictLine = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked)[ \t*_`.]*\r?$")
 
 // passed reports whether the last verdict line of a bushi-verifier report is a pass.
 func passed(report string) bool {
