@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,13 +19,13 @@ func model(t *testing.T, sidechain bool, tokens int, cmds ...string) string {
 	for i, c := range cmds {
 		content = append(content, map[string]any{"type": "tool_use", "id": id(sidechain, tokens, i), "name": "Bash", "input": map[string]any{"command": c}})
 	}
-	return line(t, map[string]any{"type": "assistant", "sessionId": "s1", "isSidechain": sidechain, "gitBranch": "feat/x", "madeBy": "model",
+	return line(t, map[string]any{"type": "assistant", "sessionId": "s1", "cwd": "/repo", "isSidechain": sidechain, "gitBranch": "feat/x", "madeBy": "model",
 		"message": map[string]any{"model": "m", "usage": map[string]any{"input_tokens": 1, "cache_creation_input_tokens": tokens - 1001, "cache_read_input_tokens": 1000}, "content": content}})
 }
 
 func result(t *testing.T, sidechain bool, tokens, i int, isError bool) string {
 	t.Helper()
-	return line(t, map[string]any{"type": "user", "sessionId": "s1", "isSidechain": sidechain,
+	return line(t, map[string]any{"type": "user", "sessionId": "s1", "cwd": "/repo", "isSidechain": sidechain,
 		"message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": id(sidechain, tokens, i), "is_error": isError}}}})
 }
 
@@ -107,7 +108,7 @@ func TestCommitMetrics(t *testing.T) {
 			return []string{model(t, false, 5000, "git diff --cached"), model(t, true, 2000, "git commit -m 'test: b'"), result(t, true, 2000, 0, false)}
 		}, []Commit{{Branch: "feat/x", Subject: "test: b", Conventional: true, Subagent: true, Tokens: 2000}}},
 		{"synthetic entries take the last model tokens", func(t *testing.T) []string {
-			synthetic := line(t, map[string]any{"type": "assistant", "sessionId": "s1", "gitBranch": "feat/x", "madeBy": "other",
+			synthetic := line(t, map[string]any{"type": "assistant", "sessionId": "s1", "cwd": "/repo", "gitBranch": "feat/x", "madeBy": "other",
 				"message": map[string]any{"model": "<synthetic>", "usage": map[string]any{"input_tokens": 0}, "content": []map[string]any{{"type": "tool_use", "id": "r1", "name": "Bash", "input": map[string]any{"command": "git commit -m 'chore: c'"}}}}})
 			ok := line(t, map[string]any{"type": "user", "sessionId": "s1", "message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": "r1"}}}})
 			return []string{model(t, false, 7000), synthetic, ok}
@@ -225,8 +226,8 @@ func TestSessionMetrics(t *testing.T) {
 		toolResult(t, false, "b1", "tasks: 3 of 3 done", nil),
 		stop(t),
 	))
-	if len(s.Commits) != 1 || fmt.Sprint(s.Commits[0].Risk) != "[5]" {
-		t.Errorf("commit risk: %+v, want items [5] from go.mod and the workflow", s.Commits)
+	if len(s.Commits) != 1 || s.Commits[0].Risk != nil || s.Commits[0].InGit {
+		t.Errorf("commit risk: %+v, want none: edited paths raise no item and /repo has no git history", s.Commits)
 	}
 	if s.Verifiers != 1 {
 		t.Errorf("verifiers %d, want 1 (bushi-writer launches do not count)", s.Verifiers)
@@ -321,7 +322,7 @@ func TestContamination(t *testing.T) {
 func TestWrite(t *testing.T) {
 	var out bytes.Buffer
 	Write(&out, []Session{
-		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}}, {Branch: "feat/x", Subagent: true}},
+		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}, InGit: true}, {Branch: "feat/x", Subagent: true}},
 			Stops: 3, Open: 1, Unknown: 1, Blocks: []Block{{"PreToolUse", "Bash: git status"}}, Verifiers: 1, Memory: map[string]int{"decision": 2, "bugfix": 1},
 			Compactions: 2, Edited: 1, Read: 1, Named: 2, Matched: 1, Checkpoints: 2, Honoured: 1, Contamination: []string{"prompt names .claude"}},
 		{ID: "b", Memory: map[string]int{}},
@@ -330,7 +331,7 @@ func TestWrite(t *testing.T) {
   conventional subject: 1 of 2
   staged diff inspected before: 1 of 2
   size measured before: 0 of 2
-  high-risk commits (paths edited with Edit or Write): 1; bushi-verifier launches: 1
+  high-risk commits (Risk trailer in git): 1; not found in git: 1; bushi-verifier launches: 1
   stops: 3; open tasks in the last bushi task status output: 1; no status output yet: 1
   hook blocks: 1; of them commits denied for staging in the same command: 0
     PreToolUse, then Bash: git status
@@ -340,10 +341,10 @@ func TestWrite(t *testing.T) {
   contamination: 1
     prompt names .claude
   1. feat/x: feat: a (tokens 12K; staged diff yes; size no; risk items 2,5)
-  2. feat/x: (no -m subject) (tokens 0K; staged diff no; size no; subagent)
+  2. feat/x: (no -m subject) (tokens 0K; staged diff no; size no; subagent; not found in git)
 
 session b: 0 commits
-  high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0
+  high-risk commits (Risk trailer in git): 0; not found in git: 0; bushi-verifier launches: 0
   stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0
   hook blocks: 0; of them commits denied for staging in the same command: 0
   mem_save calls: 0
@@ -392,5 +393,80 @@ func TestCompactionsCompareTheNextTaskWithTheDocument(t *testing.T) {
 	))
 	if s.Named != 2 || s.Matched != 1 {
 		t.Errorf("next task named %d, matched %d; want 2, 1", s.Named, s.Matched)
+	}
+}
+
+func gitCommit(t *testing.T, dir, date, msg string) {
+	t.Helper()
+	cmd := exec.Command("git", "-C", dir, "-c", "user.email=t@e", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", msg)
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE="+date, "GIT_AUTHOR_DATE="+date)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+}
+
+func onBranch(t *testing.T, sidechain bool, at, id, branch, command string) []string {
+	t.Helper()
+	use := tool(t, sidechain, at, id, "Bash", map[string]any{"command": command})
+	use = strings.Replace(use, `"gitBranch":"feat/x"`, `"gitBranch":"`+branch+`"`, 1)
+	return []string{use, toolResult(t, sidechain, id, "", nil)}
+}
+
+func TestCommitsCountOnlyInTheSessionRepositoryAndTaskBranch(t *testing.T) {
+	doc := tool(t, false, "", "d1", "Write", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "content": "---\ntask: x\nbranch: feat/x\n---\n"})
+	lines := []string{doc}
+	for _, c := range [][]string{
+		onBranch(t, false, "t01", "c1", "feat/x", "git commit -q -m 'feat: a'"),
+		onBranch(t, false, "t02", "c2", "feat/x", "git commit -q --amend --no-edit"),
+		onBranch(t, false, "t03", "c3", "feat/x", "mkdir -p /tmp/s/base && cd '/tmp/s/base' && git init -q && git commit -q -m 'base'"),
+		onBranch(t, false, "t04", "c4", "feat/x", "git -C /tmp/other commit -q -m 'chore: other'"),
+		onBranch(t, true, "t05", "c5", "feat/x", "mkdir -p '/tmp/vbp/repo' && cd '/tmp/vbp/repo' && git init -q -b main && git -c user.email=t@t commit -q --allow-empty -m \"chore: init\""),
+		onBranch(t, false, "t06", "c6", "feat/x-2-parser", "git commit -q -m 'feat: b'"),
+		onBranch(t, false, "t07", "c7", "main", "git commit -q -m 'feat: on main'"),
+		onBranch(t, false, "t08", "c8", "feat/xy", "git commit -q -m 'feat: other feature'"),
+		onBranch(t, false, "t09", "c9", "feat/x", "cd '/repo' && git commit -q -m 'feat: c'"),
+		onBranch(t, true, "t10", "c10", "feat/x", "cd /repo/internal && git commit -q -m 'test: d'"),
+		{tool(t, true, "", "d2", "Write", map[string]any{"file_path": "/tmp/vbp/repo/.bushi/tasks/demo.md", "content": "---\ntask: demo\nbranch: feat/demo\n---\n"})},
+	} {
+		lines = append(lines, c...)
+	}
+	var got []string
+	for _, c := range session(t, transcript(t, lines...)).Commits {
+		got = append(got, c.Subject)
+	}
+	if want := []string{"feat: a", "feat: b", "feat: c", "test: d"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("commits %q, want %q: scratch repositories, amends and other branches do not count", got, want)
+	}
+}
+
+func TestRiskComesFromTheTrailerGitRecorded(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "-b", "feat/x", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	gitCommit(t, repo, "2026-01-01T09:00:00Z", "feat: a\n\nRisk: none")
+	gitCommit(t, repo, "2026-01-01T10:00:00Z", "feat: a\n\nRisk: item 2 (auth: changes the token check), item 5")
+	gitCommit(t, repo, "2026-01-01T11:00:00Z", "build: bump\n\nRisk: none")
+	at := func(line string) string { return strings.ReplaceAll(line, `"/repo`, `"`+repo) }
+	lines := []string{
+		at(tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/go.mod"})),
+	}
+	for _, c := range [][]string{
+		onBranch(t, false, "2026-01-01T10:00:04Z", "c1", "feat/x", "git commit -q -m 'feat: a' -m 'Risk: item 2 (auth: changes the token check), item 5'"),
+		onBranch(t, true, "2026-01-01T11:00:02Z", "c2", "feat/x", "git commit -q -m 'build: bump' -m 'Risk: none'"),
+		onBranch(t, false, "2026-01-01T12:00:00Z", "c3", "feat/x", "git commit -q -m 'feat: gone' -m 'Risk: item 1'"),
+	} {
+		lines = append(lines, at(c[0]), at(c[1]))
+	}
+	var got []string
+	for _, c := range session(t, transcript(t, lines...)).Commits {
+		got = append(got, fmt.Sprintf("%s %v %v", c.Subject, c.Risk, c.InGit))
+	}
+	want := []string{"feat: a [2 5] true", "build: bump [] true", "feat: gone [] false"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("commits %q, want %q: the trailer of the nearest git commit with the subject, not the edited paths", got, want)
 	}
 }
