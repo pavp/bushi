@@ -20,12 +20,17 @@ func planRetire(opts Options, memory bool, m *manifest.Manifest, record *globalr
 }
 
 // retireEngram undoes what Bushi's setup did in this config directory when the user opts out of Engram,
-// with the same steps uninstall uses; the binary is never removed here.
+// with the same steps uninstall uses; the binary is never removed here. The manifest keeps the Engram
+// state until the plugin uninstall succeeds, so the next run retries it; its setup version goes, since
+// the setup keys are gone and opting back in must run engram setup again.
 func retireEngram(opts Options, memory bool, m *manifest.Manifest, record *globalrecord.Record) {
 	if !retiringEngram(opts, memory, m) {
 		return
 	}
 	fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", "retire", "engram", "opted out; the engram binary stays")
-	releaseEngram(opts, m, record)
-	m.Engram = nil
+	if pluginOK, _ := releaseEngram(opts, m, record); pluginOK {
+		m.Engram = nil
+	} else {
+		m.Engram.SetupVersion = ""
+	}
 }

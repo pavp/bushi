@@ -71,7 +71,8 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 	}
 	if cur, ok := selfupdate.ParseVersion(u.From); ok && !cur.Less(target) {
 		// brew update touches every tap, so it runs only when GitHub shows a release brew's formula lacks.
-		if !newerRelease(ctx, d, target) {
+		latest, newer := newerRelease(ctx, d, target)
+		if !newer {
 			u.Current = true
 			return u
 		}
@@ -80,6 +81,7 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 			return u
 		}
 		if !cur.Less(target) {
+			u.Notes = append(u.Notes, fmt.Sprintf("GitHub has engram %s, but brew still offers %s after brew update: the tap lags the release, so engram stays at %s", latest, target, u.From))
 			u.Current = true
 			return u
 		}
@@ -101,16 +103,16 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 // releaseCheckTimeout bounds newerRelease's GitHub lookup; a hanging network must not stall bushi upgrade.
 var releaseCheckTimeout = 10 * time.Second
 
-// newerRelease reports whether engram's latest GitHub release is above v; no answer counts as no.
-func newerRelease(ctx context.Context, d Deps, v selfupdate.Version) bool {
+// newerRelease returns engram's latest GitHub release when it is above v; no answer counts as no.
+func newerRelease(ctx context.Context, d Deps, v selfupdate.Version) (selfupdate.Version, bool) {
 	ctx, cancel := context.WithTimeout(ctx, releaseCheckTimeout)
 	defer cancel()
 	rel, err := latestRelease(ctx, d)
 	if err != nil {
-		return false
+		return selfupdate.Version{}, false
 	}
 	latest, ok := selfupdate.ParseVersion(rel.Tag)
-	return ok && v.Less(latest)
+	return latest, ok && v.Less(latest)
 }
 
 // shadowed lists the other engram executables on PATH, which never run while first comes before them.
