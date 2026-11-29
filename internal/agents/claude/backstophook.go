@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,8 +78,9 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 
 func recordZone(dir string, cfg *config.Config, input hookInput, u usage, now time.Time) (zones.Zone, error) {
 	files := []string{filepath.Join(dir, "settings.json")}
-	if input.Cwd != "" {
-		files = append([]string{filepath.Join(input.Cwd, ".claude", "settings.local.json"), filepath.Join(input.Cwd, ".claude", "settings.json")}, files...)
+	project := cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), input.Cwd)
+	if project != "" {
+		files = append([]string{filepath.Join(project, ".claude", "settings.local.json"), filepath.Join(project, ".claude", "settings.json")}, files...)
 	}
 	window := zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: u.model, FallbackTokens: cfg.AutoCompactWindowTokens()})
 	zone := zones.Classify(u.tokens, window.Tokens)
