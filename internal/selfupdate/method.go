@@ -83,6 +83,20 @@ func BrewUpgrade(ctx context.Context, run execrun.Runner, brew string) error {
 	return err
 }
 
+func BrewUpdate(ctx context.Context, run execrun.Runner, brew string) error {
+	_, err := run(ctx, []string{brew, "update"}, brewTimeout)
+	return err
+}
+
+// BrewRefresh updates brew's taps and re-reads formula's version; brew only fetches a tap on its own
+// schedule, so a release can sit in the tap's remote while brew still offers the old one.
+func BrewRefresh(ctx context.Context, run execrun.Runner, brew, formula string) (Version, error) {
+	if err := BrewUpdate(ctx, run, brew); err != nil {
+		return Version{}, fmt.Errorf("brew update failed: %w", err)
+	}
+	return BrewTarget(ctx, run, brew, formula)
+}
+
 // BrewTarget is the version brew would install for formula, which can lag the latest release.
 func BrewTarget(ctx context.Context, run execrun.Runner, brew, formula string) (Version, error) {
 	res, err := run(ctx, []string{brew, "info", "--json=v2", formula}, brewTimeout)

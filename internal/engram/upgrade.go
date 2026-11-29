@@ -69,8 +69,14 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 		return u
 	}
 	if cur, ok := selfupdate.ParseVersion(u.From); ok && !cur.Less(target) {
-		u.Current = true
-		return u
+		if target, err = selfupdate.BrewRefresh(ctx, d.Run, brew, Formula); err != nil {
+			u.Notes = append(u.Notes, fmt.Sprintf("%v; engram left at %s", err, u.From))
+			return u
+		}
+		if !cur.Less(target) {
+			u.Current = true
+			return u
+		}
 	}
 	if _, err := d.Run(ctx, []string{brew, "upgrade", Formula}, brewTimeout); err != nil {
 		u.Notes = append(u.Notes, fmt.Sprintf("brew upgrade %s failed (%v); engram left at %s", Formula, err, u.From))

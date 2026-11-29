@@ -2,6 +2,7 @@ package engram
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,8 +29,11 @@ func brewEngram(t *testing.T) (link, prefix string) {
 // brewWorld answers engram version, brew info and brew upgrade; upgrade moves engram to after.
 type brewWorld struct {
 	version, target, after string
-	upgraded               bool
-	calls                  []string
+	// fresh is the target once brew update has run; empty keeps target.
+	fresh      string
+	updateFail bool
+	upgraded   bool
+	calls      []string
 }
 
 func (w *brewWorld) run(_ context.Context, argv []string, _ time.Duration) (execrun.Result, error) {
@@ -39,6 +43,13 @@ func (w *brewWorld) run(_ context.Context, argv []string, _ time.Duration) (exec
 		return execrun.Result{Stdout: []byte("engram " + w.version + "\n")}, nil
 	case len(argv) > 2 && argv[1] == "info":
 		return execrun.Result{Stdout: []byte(`{"formulae":[{"versions":{"stable":"` + w.target + `"}}]}`)}, nil
+	case len(argv) == 2 && argv[1] == "update":
+		if w.updateFail {
+			return execrun.Result{}, errors.New("brew update: exit 1")
+		}
+		if w.fresh != "" {
+			w.target = w.fresh
+		}
 	case len(argv) > 2 && argv[1] == "upgrade":
 		w.upgraded, w.version = true, w.after
 	}
@@ -108,6 +119,32 @@ func TestUpgradeDoesNothingWithoutEngram(t *testing.T) {
 	w := &brewWorld{}
 	d := Deps{Run: w.run, LookPath: func(string) (string, error) { return "", os.ErrNotExist }}
 	if u := Upgrade(context.Background(), d, ""); u.From != "" || len(u.Notes) != 0 || len(w.calls) != 0 {
+		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
+	}
+}
+
+func TestUpgradeUpdatesAStaleTapBeforeJudgingEngramCurrent(t *testing.T) {
+	link, _ := brewEngram(t)
+	w := &brewWorld{version: "1.2.0", target: "1.2.0", fresh: "1.3.0", after: "1.3.0"}
+	u := Upgrade(context.Background(), upgradeDeps(link, w), "")
+	if !w.upgraded || u.To != "1.3.0" || !u.Current || len(u.Notes) != 0 {
+		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
+	}
+}
+
+func TestUpgradeKeepsEngramCurrentWhenTheTapHasNothingNewer(t *testing.T) {
+	link, _ := brewEngram(t)
+	w := &brewWorld{version: "1.2.0", target: "1.2.0"}
+	if u := Upgrade(context.Background(), upgradeDeps(link, w), ""); w.upgraded || !u.Current || len(u.Notes) != 0 {
+		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
+	}
+}
+
+func TestUpgradeWarnsWhenTheTapUpdateFails(t *testing.T) {
+	link, _ := brewEngram(t)
+	w := &brewWorld{version: "1.2.0", target: "1.2.0", updateFail: true}
+	u := Upgrade(context.Background(), upgradeDeps(link, w), "")
+	if w.upgraded || len(u.Notes) != 1 || !strings.Contains(u.Notes[0], "brew update failed") {
 		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
 	}
 }
