@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -15,8 +14,12 @@ import (
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
-// tailSize bounds the transcript read; the last assistant entry sits near the end.
-const tailSize = 256 << 10
+// tailSize is the first transcript read; the last assistant entry usually sits near the end, but a
+// tool result can be one line of several MiB, so the read grows up to maxTail before giving up.
+const (
+	tailSize = 256 << 10
+	maxTail  = 16 << 20
+)
 
 // PostToolBatch warns once when the main thread's context usage crosses the backstop threshold.
 // A transcript it cannot read returns an error, which the hook log records, so a format change
@@ -74,23 +77,21 @@ func lastUsage(path string) (int, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	start := max(info.Size()-tailSize, 0)
-	buf := make([]byte, info.Size()-start)
-	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
-		return 0, false, err
-	}
+	size := info.Size()
 	var last *transcriptEntry
-	sc := bufio.NewScanner(bytes.NewReader(buf))
-	sc.Buffer(make([]byte, 0, 64<<10), tailSize)
-	for sc.Scan() {
-		var e transcriptEntry
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Type == "assistant" && !e.IsSidechain {
-			last = &e
+	window := int64(tailSize)
+	for {
+		start := max(size-window, 0)
+		if last, err = lastAssistant(f, start, size); err != nil || last != nil || start == 0 || window >= maxTail {
+			break
 		}
+		window = min(window*4, maxTail)
 	}
 	switch {
-	case last == nil && start > 0:
-		return 0, false, fmt.Errorf("no assistant entry in the last %d KiB of %s", tailSize>>10, path)
+	case err != nil:
+		return 0, false, err
+	case last == nil && size > tailSize:
+		return 0, false, fmt.Errorf("no assistant entry in the last %d KiB of %s", min(size, window)>>10, path)
 	case last == nil:
 		return 0, false, nil
 	}
@@ -99,6 +100,26 @@ func lastUsage(path string) (int, bool, error) {
 		return 0, false, fmt.Errorf("the last assistant entry of %s has no input, cache creation and cache read token counts", path)
 	}
 	return *u.Input + *u.Creation + *u.Read, true, nil
+}
+
+// lastAssistant parses the whole lines of f[start:end]; a line cut by start is skipped.
+func lastAssistant(f *os.File, start, end int64) (*transcriptEntry, error) {
+	buf := make([]byte, end-start)
+	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	lines := bytes.Split(buf, []byte("\n"))
+	if start > 0 {
+		lines = lines[1:]
+	}
+	var last *transcriptEntry
+	for _, line := range lines {
+		var e transcriptEntry
+		if json.Unmarshal(line, &e) == nil && e.Type == "assistant" && !e.IsSidechain {
+			last = &e
+		}
+	}
+	return last, nil
 }
 
 // docLimits are the task-document size limits from the Bushi config, else the defaults.
