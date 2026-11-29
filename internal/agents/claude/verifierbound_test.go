@@ -204,3 +204,18 @@ func TestTheBoundaryIsHEADWhenTheVerifierStarted(t *testing.T) {
 		t.Errorf("commits made while the verifier ran were counted as verified: %q", got)
 	}
 }
+
+func TestStopBlocksOnceOnADetachedHEAD(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "x\n", "feat: "+name)
+	}
+	gitIn(t, repo, "switch", "-q", "--detach")
+	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") {
+		t.Errorf("detached HEAD: %q", got)
+	}
+	if got := stopReason(t, repo); got != "" {
+		t.Errorf("detached HEAD blocked twice: %q", got)
+	}
+}

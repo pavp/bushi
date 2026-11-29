@@ -33,15 +33,16 @@ func PreCompact(in io.Reader, out io.Writer) error {
 		if !ok {
 			continue
 		}
-		current := "none open"
+		current, next := "none open", "read the task document's last Log entries for what remains"
 		if t, ok := taskdoc.NextTask(src); ok {
 			current = t.ID + " " + t.Name + " (the next undone task in slice order)"
+			next = "read the task document up to ## Log and its last Log entries, then continue that task"
 		}
 		checkpoint := "there is no open checkpoint"
 		if id, text, open := taskdoc.OpenCheckpoint(src); open {
 			checkpoint = fmt.Sprintf("the open checkpoint %s: %s (the user asked to stop there: wait for the user's next message before continuing)", id, text)
 		}
-		_, err := fmt.Fprintf(out, "Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: read the task document up to ## Log and its last Log entries, then continue that task; %s.\n", path, current, checkpoint)
+		_, err := fmt.Fprintf(out, "Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)
 		return err
 	}
 	return nil
