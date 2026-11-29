@@ -1,0 +1,190 @@
+// Package zones classifies a session's context usage into zones and keeps the last zone per session.
+package zones
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// EnvWindow is Claude Code's variable for the auto-compact window; it wins over every setting.
+const EnvWindow = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+// Claude Code clamps the auto-compact window to these bounds (model-config docs, 2026-11-29).
+const (
+	minWindow = 100_000
+	maxWindow = 1_000_000
+)
+
+type Zone string
+
+const (
+	Normal   Zone = "normal"
+	Elevated Zone = "elevated"
+	High     Zone = "high"
+	Critical Zone = "critical"
+)
+
+var order = []Zone{Normal, Elevated, High, Critical}
+
+func (z Zone) rank() int {
+	for i, o := range order {
+		if o == z {
+			return i
+		}
+	}
+	return 0
+}
+
+// AtLeast reports whether z is as bad as other or worse.
+func (z Zone) AtLeast(other Zone) bool { return z.rank() >= other.rank() }
+
+// Defaults to calibrate with the analyzer: shares of the window and absolute used tokens.
+var (
+	ratioFloors    = map[Zone]float64{Elevated: 0.35, High: 0.55, Critical: 0.80}
+	absoluteFloors = map[Zone]int{Elevated: 100_000, High: 150_000}
+)
+
+// Classify returns the worse of the zone by used/window and the zone by absolute used tokens.
+func Classify(used, window int) Zone {
+	worst := Normal
+	for _, z := range order[1:] {
+		byRatio := window > 0 && float64(used) >= ratioFloors[z]*float64(window)
+		byAbsolute := absoluteFloors[z] > 0 && used >= absoluteFloors[z]
+		if byRatio || byAbsolute {
+			worst = z
+		}
+	}
+	return worst
+}
+
+type Window struct {
+	Tokens int    `json:"tokens"`
+	Source string `json:"source"`
+}
+
+// Sources are where the effective auto-compact window can come from; Bushi only reads them.
+type Sources struct {
+	Getenv func(string) string
+	// SettingsFiles are Claude Code settings files, highest precedence first.
+	SettingsFiles  []string
+	Model          string
+	FallbackTokens int
+}
+
+// ResolveWindow follows Claude Code's order: the variable, then the model's modelSettings entry in
+// any settings file, then the top-level autoCompactWindow in any file, then Bushi's fallback.
+// Files are searched highest precedence first; "auto" there stops the search at the fallback.
+func ResolveWindow(s Sources) Window {
+	if s.Getenv != nil {
+		if n, ok := parseTokens(s.Getenv(EnvWindow)); ok {
+			return Window{Tokens: n, Source: "env " + EnvWindow}
+		}
+	}
+	fallback := Window{Tokens: s.FallbackTokens, Source: "bushi thresholds.autoCompactWindowTokensK"}
+	files := readSettings(s.SettingsFiles)
+	if s.Model != "" {
+		for _, f := range files {
+			if name, raw, ok := modelEntry(f.ModelSettings, s.Model); ok {
+				if w, ok := windowFrom(raw, "modelSettings."+name+".autoCompactWindow in "+f.path, fallback); ok {
+					return w
+				}
+			}
+		}
+	}
+	for _, f := range files {
+		if w, ok := windowFrom(f.AutoCompactWindow, "autoCompactWindow in "+f.path, fallback); ok {
+			return w
+		}
+	}
+	return fallback
+}
+
+type settingsDoc struct {
+	path              string
+	AutoCompactWindow json.RawMessage          `json:"autoCompactWindow"`
+	ModelSettings     map[string]modelSettings `json:"modelSettings"`
+}
+
+type modelSettings struct {
+	AutoCompactWindow json.RawMessage `json:"autoCompactWindow"`
+}
+
+// readSettings skips files that are missing or unreadable as JSON.
+func readSettings(paths []string) []settingsDoc {
+	var out []settingsDoc
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		f := settingsDoc{path: path}
+		if json.Unmarshal(data, &f) == nil {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// modelEntry returns the entry setting a window for model: the exact key, else the first canonical
+// match in sorted key order, so the choice never depends on map iteration.
+func modelEntry(entries map[string]modelSettings, model string) (string, json.RawMessage, bool) {
+	if e, ok := entries[model]; ok && len(e.AutoCompactWindow) > 0 {
+		return model, e.AutoCompactWindow, true
+	}
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		if raw := entries[name].AutoCompactWindow; len(raw) > 0 && canonical(name) == canonical(model) {
+			return name, raw, true
+		}
+	}
+	return "", nil, false
+}
+
+// windowFrom reads a set value: a number is the window; "auto" means the window tuned for the model,
+// which Bushi cannot know, so it decides the fallback; anything else is skipped.
+func windowFrom(raw json.RawMessage, source string, fallback Window) (Window, bool) {
+	if len(raw) == 0 {
+		return Window{}, false
+	}
+	var word string
+	if json.Unmarshal(raw, &word) == nil && word == "auto" {
+		return fallback, true
+	}
+	var n float64
+	if json.Unmarshal(raw, &n) != nil || n <= 0 {
+		return Window{}, false
+	}
+	return Window{Tokens: clamp(int(n)), Source: source}, true
+}
+
+var dateSuffix = regexp.MustCompile(`-\d{8}$`)
+
+// canonical maps the [1m] and dated forms of a model ID to the name Claude Code saves entries under.
+func canonical(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	m = strings.TrimSuffix(m, "[1m]")
+	return dateSuffix.ReplaceAllString(m, "")
+}
+
+// parseTokens reads the variable as Claude Code does: a token count with an optional k or M suffix.
+func parseTokens(v string) (int, bool) {
+	v = strings.TrimSpace(v)
+	mult := 1.0
+	switch {
+	case strings.HasSuffix(v, "k"), strings.HasSuffix(v, "K"):
+		mult, v = 1_000, v[:len(v)-1]
+	case strings.HasSuffix(v, "m"), strings.HasSuffix(v, "M"):
+		mult, v = 1_000_000, v[:len(v)-1]
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return clamp(int(n * mult)), true
+}
+
+func clamp(n int) int { return min(max(n, minWindow), maxWindow) }

@@ -17,7 +17,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -44,7 +44,12 @@ type Thresholds struct {
 	TaskDocTokensK         *int `json:"taskDocTokensK,omitempty"`
 	TaskLogEntries         *int `json:"taskLogEntries,omitempty"`
 	TaskNotesLines         *int `json:"taskNotesLines,omitempty"`
+	// AutoCompactWindowTokensK is the window the zones assume when Claude Code's settings name none.
+	AutoCompactWindowTokensK *int `json:"autoCompactWindowTokensK,omitempty"`
 }
+
+// DefaultAutoCompactWindowK is where Claude Code compacts a native 1M window by default (model-config docs).
+const DefaultAutoCompactWindowK = 967
 
 // AgentOverride pins an agent's model, effort or both; an empty field inherits.
 type AgentOverride struct {
@@ -103,6 +108,12 @@ func (c *Config) validate() error {
 		if f.value != nil && *f.value < 1 {
 			return fmt.Errorf("thresholds.%s must be at least 1, got %d", f.name, *f.value)
 		}
+	}
+	if w := c.Thresholds.AutoCompactWindowTokensK; w != nil && *w < 100 {
+		return fmt.Errorf("thresholds.autoCompactWindowTokensK must be at least 100 (Claude Code's minimum window), got %d", *w)
+	}
+	if w := c.Thresholds.AutoCompactWindowTokensK; w != nil && *w > 1000 {
+		return fmt.Errorf("thresholds.autoCompactWindowTokensK must be at most 1000 (Claude Code's maximum window), got %d", *w)
 	}
 	for _, o := range c.OptOuts {
 		if !slices.Contains(knownOptOuts, o) {
@@ -177,8 +188,9 @@ type field struct {
 	base  *int
 }
 
+// fields adds the keys that only hooks read to the rendered ones Resolve layers.
 func (t *Thresholds) fields() []field {
-	return t.against(&content.Thresholds{})
+	return append(t.against(&content.Thresholds{}), field{"autoCompactWindowTokensK", t.AutoCompactWindowTokensK, new(int)})
 }
 
 func (t *Thresholds) against(b *content.Thresholds) []field {
@@ -211,6 +223,14 @@ func (c *Config) Resolve(frontmatter *Thresholds) content.Thresholds {
 		}
 	}
 	return out
+}
+
+// AutoCompactWindowTokens is the configured window fallback, else DefaultAutoCompactWindowK.
+func (c *Config) AutoCompactWindowTokens() int {
+	if w := c.Thresholds.AutoCompactWindowTokensK; w != nil {
+		return *w * 1000
+	}
+	return DefaultAutoCompactWindowK * 1000
 }
 
 func (c *Config) OptedOut(name string) bool { return slices.Contains(c.OptOuts, name) }
