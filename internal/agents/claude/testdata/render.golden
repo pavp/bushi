@@ -182,6 +182,19 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook user-prompt-submit\",\"timeout\":5,\"type\":\"command\"}]}"
   },
   {
+    "ID": "settings.hooks.PreCompact",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook pre-compact",
+    "Hash": "fa31a3610658f4428aacbac7f7bd93152735b07d54fd0d912347fc8ad443b9a1",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "PreCompact"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-compact\",\"timeout\":5,\"type\":\"command\"}]}"
+  },
+  {
     "ID": "settings.permissions.deny.Bash(rm -rf /)",
     "Kind": "json-element",
     "File": "/cfg/settings.json",
