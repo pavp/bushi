@@ -161,14 +161,36 @@ func verifierReason(root string) string {
 	}
 	st.Blocked[branch] = boundary
 	saveVerifier(file, st)
+	return stamp("%d high-risk work-unit commits since the last bushi-verifier launch; launch a bushi-verifier on them before finishing:\n%s", len(commits), listCommits(commits, "- "))
+}
+
+// unverifiedProblem names the fix for publishing while high-risk commits since the last verifier launch
+// wait for one.
+func unverifiedProblem(dir string) string {
+	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
+	file, ok := verifierFile(dir)
+	if err != nil || !ok {
+		return ""
+	}
+	_, commits := unverified(root, loadVerifier(file))
+	if len(commits) == 0 {
+		return ""
+	}
+	plural := ""
+	if len(commits) > 1 {
+		plural = "s"
+	}
+	return fmt.Sprintf("%d high-risk work-unit commit%s since the last bushi-verifier launch, unverified: launch a bushi-verifier on them, then publish again (a rebase or amend since the launch rewrites the commits it covered, so they count again):\n%s", len(commits), plural, strings.TrimSuffix(listCommits(commits, "  - "), "\n"))
+}
+
+func listCommits(commits []riskCommit, prefix string) string {
 	var b strings.Builder
-	b.WriteString(stamp("%d high-risk work-unit commits since the last bushi-verifier launch; launch a bushi-verifier on them before finishing:\n", len(commits)))
 	for _, c := range commits {
 		words := make([]string, len(c.items))
 		for i, item := range c.items {
 			words[i] = fmt.Sprint(item)
 		}
-		fmt.Fprintf(&b, "- %s %s (item %s)\n", c.short, c.subject, strings.Join(words, ", "))
+		fmt.Fprintf(&b, "%s%s %s (item %s)\n", prefix, c.short, c.subject, strings.Join(words, ", "))
 	}
 	return b.String()
 }

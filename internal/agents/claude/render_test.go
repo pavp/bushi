@@ -228,7 +228,8 @@ func TestRenderSeedsTheBaseDenyRulesOnlyWithoutADenyList(t *testing.T) {
 	}
 }
 
-// The commit checks (S5) and the launch guard (S9) are the only PreToolUse hooks; guards stay ask rules.
+// The commit and publish checks (S5, S10) and the launch guard (S9) are the only PreToolUse hooks; guards
+// stay ask rules.
 func TestRenderNeverSetsThePermissionModeOrAPreToolUseHookBesidesTheCommitChecksAndTheLaunchGuard(t *testing.T) {
 	got, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	var pre []string
@@ -241,7 +242,7 @@ func TestRenderNeverSetsThePermissionModeOrAPreToolUseHookBesidesTheCommitChecks
 		}
 	}
 	want := []string{
-		`settings.hooks.PreToolUse.Bash {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(git *)","timeout":5,"type":"command"}],"matcher":"Bash"}`,
+		`settings.hooks.PreToolUse.Bash {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(git *)","timeout":5,"type":"command"},{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(gh pr create*)","timeout":5,"type":"command"}],"matcher":"Bash"}`,
 		`settings.hooks.PreToolUse.Agent {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-agent","timeout":5,"type":"command"}],"matcher":"Agent"}`,
 	}
 	if !slices.Equal(pre, want) {

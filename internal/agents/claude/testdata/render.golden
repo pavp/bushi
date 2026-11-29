@@ -147,13 +147,13 @@
     "Kind": "json-element",
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook pre-tool-use-bash",
-    "Hash": "331220a6179c6cb59be9baf62ba52979155f6356c850441c82ee7d863c89bc6b",
+    "Hash": "6bb71fd024d34fb29dedc5389966ada5149ec259d7c4cfe7006706b9e551f6a2",
     "OnForeign": "",
     "JSONPath": [
       "hooks",
       "PreToolUse"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(gh pr create*)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
   },
   {
     "ID": "settings.hooks.PreToolUse.Agent",
