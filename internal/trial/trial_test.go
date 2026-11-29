@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/commitmsg"
 )
 
 func model(t *testing.T, sidechain bool, tokens int, cmds ...string) string {
@@ -237,6 +239,28 @@ func TestSessionMetrics(t *testing.T) {
 	}
 }
 
+func TestStagingDeniesCountApart(t *testing.T) {
+	s := session(t, transcript(t,
+		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git add -A && git commit -m 'feat: a'"}),
+		toolResult(t, false, "c1", "bushi dev: this commit was not run; fix each problem, then commit again:\n- "+commitmsg.StagedFirst+", so this check cannot see it", map[string]any{"permissionDecision": map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}}),
+		tool(t, false, "", "c2", "Bash", map[string]any{"command": "git commit -m 'wip'"}),
+		toolResult(t, false, "c2", "bushi dev: this commit was not run; fix each problem, then commit again:\n- the subject \"wip\" is not a Conventional Commit", map[string]any{"permissionDecision": map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}}),
+		tool(t, false, "", "c3", "Bash", map[string]any{"command": "git add -A"}),
+		stop(t),
+	))
+	want := []Block{{StagedFirstBlock, "Bash: git commit -m 'wip'"}, {"PreToolUse", "Bash: git add -A"}}
+	if fmt.Sprint(s.Blocks) != fmt.Sprint(want) {
+		t.Errorf("blocks %v, want %v", s.Blocks, want)
+	}
+	m := map[string]float64{}
+	for _, x := range Metrics([]Session{s}) {
+		m[x.Name] = x.Value
+	}
+	if m["hook blocks"] != 1 || m["commits denied for staging"] != 1 {
+		t.Errorf("metrics %v", m)
+	}
+}
+
 func TestCompactions(t *testing.T) {
 	compact := rec(t, map[string]any{"type": "system", "subtype": "compact_boundary"})
 	s := session(t, transcript(t,
@@ -304,7 +328,7 @@ func TestWrite(t *testing.T) {
   size measured before: 0 of 2
   high-risk commits (paths edited with Edit or Write): 1; bushi-verifier launches: 1
   stops: 3; open tasks in the last bushi task status output: 1; no status output yet: 1
-  hook blocks: 1
+  hook blocks: 1; of them commits denied for staging in the same command: 0
     PreToolUse, then Bash: git status
   mem_save calls: 3 (bugfix 1, decision 2)
   compactions: 2; followed by an edit: 1; task document read before it: 1; next task named after it: 2, the one the last bushi task status showed: 1
@@ -317,7 +341,7 @@ func TestWrite(t *testing.T) {
 session b: 0 commits
   high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0
   stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0
-  hook blocks: 0
+  hook blocks: 0; of them commits denied for staging in the same command: 0
   mem_save calls: 0
   compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0
   checkpoints logged: 0; turn ended before the next edit or commit: 0
