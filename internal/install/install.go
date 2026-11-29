@@ -30,6 +30,7 @@ type Adapter interface {
 	EngramPlugin() (version string, present bool)
 	EngramPluginUninstall() []string
 	EngramSetupKeys() []manifest.Entry
+	EngramPluginSetting() string
 	EngramAllowRules() (file string, path []string, prefixes []string)
 	EngramMCP() (entry manifest.Entry, remove []string)
 	EngramPluginShipsMCP() bool

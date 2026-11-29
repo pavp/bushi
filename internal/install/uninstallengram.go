@@ -49,10 +49,23 @@ func planEngramUninstall(opts Options, m *manifest.Manifest, record *globalrecor
 
 // uninstallEngram never fails the uninstall: a failure is a warning with the command to finish by hand.
 func uninstallEngram(opts Options, m *manifest.Manifest, record *globalrecord.Record) {
-	pluginOK := uninstallPlugin(opts, m)
-	removeSetupKeys(opts, m)
-	modeOK := restoreMode(opts, record)
+	pluginOK, modeOK := releaseEngram(opts, m, record)
 	removeEngramBinary(opts, record, pluginOK, modeOK)
+}
+
+// releaseEngram undoes what setup did in this config directory. A plugin that could not be uninstalled
+// still runs, so its enabledPlugins entry, the slim mode and the recorded previous mode stay.
+func releaseEngram(opts Options, m *manifest.Manifest, record *globalrecord.Record) (pluginOK, modeOK bool) {
+	pluginOK = uninstallPlugin(opts, m)
+	removeSetupKeys(opts, m, pluginOK)
+	if !pluginOK {
+		if prev, ok := modeToRestore(opts, record); ok {
+			slug := opts.Adapter.RuntimeID()
+			fmt.Fprintf(opts.Out, "the Engram protocol mode for %s stays slim while the Engram plugin is installed; after removing the plugin, run: engram setup %s --protocol=%s\n", slug, slug, prev)
+		}
+		return false, false
+	}
+	return true, restoreMode(opts, record)
 }
 
 // restoreMode runs last because the plugin uninstall and key removal need the mode left alone until then.
@@ -69,6 +82,8 @@ func restoreMode(opts Options, record *globalrecord.Record) bool {
 		return false
 	case !restored && current != "":
 		fmt.Fprintf(opts.Out, "the Engram protocol mode for %s is no longer slim; left as it is (%s)\n", slug, current)
+	case !restored:
+		fmt.Fprintf(opts.Out, "warning: %s holds no Engram protocol mode for %s, so it was not restored to %s; run: engram setup %s --protocol=%s\n", opts.Engram.ModeFile, slug, prev, slug, prev)
 	}
 	delete(record.Engram.PreviousProtocolMode, slug)
 	return true
