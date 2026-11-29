@@ -75,6 +75,16 @@ func TestBrewUpgradeRunsTheFormula(t *testing.T) {
 	}
 }
 
+func TestBrewUpdateRunsTheTapRefresh(t *testing.T) {
+	f := &fakeRun{}
+	if err := BrewUpdate(context.Background(), f.run, "/opt/homebrew/bin/brew"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 1 || strings.Join(f.calls[0], " ") != "/opt/homebrew/bin/brew update" {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
 func TestBrewTargetReadsTheStableVersion(t *testing.T) {
 	f := &fakeRun{out: map[string]string{"info --json=v2 " + Formula: `{"formulae":[{"versions":{"stable":"1.3.0"}}]}`}}
 	v, err := BrewTarget(context.Background(), f.run, "brew", Formula)
