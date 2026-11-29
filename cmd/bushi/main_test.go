@@ -358,7 +358,8 @@ func TestTrialAnalyze(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"trial", "analyze", good}, &stdout, &stderr); code != 0 || stdout.String() != "session s1: no commits\n" {
+	want := "session s1: 0 commits\n  high-risk commits (paths edited with Edit or Write): 0\n"
+	if code := run([]string{"trial", "analyze", good}, &stdout, &stderr); code != 0 || stdout.String() != want {
 		t.Errorf("good transcript: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
