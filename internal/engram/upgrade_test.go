@@ -192,3 +192,25 @@ func TestUpgradeWarnsWhenTheTapUpdateFails(t *testing.T) {
 		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
 	}
 }
+
+func TestUpgradeTreatsASlowGitHubAnswerAsNoSignal(t *testing.T) {
+	old := releaseCheckTimeout
+	releaseCheckTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { releaseCheckTimeout = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(time.Second):
+			fmt.Fprint(rw, `{"tag_name":"v1.3.0","assets":[]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	link, _ := brewEngram(t)
+	w := &brewWorld{version: "1.2.0", target: "1.2.0", fresh: "1.3.0", after: "1.3.0"}
+	d := upgradeDeps(t, link, w)
+	d.HTTP, d.ReleaseURL = srv.Client(), srv.URL
+	u := Upgrade(context.Background(), d, "")
+	if ranUpdate(w) || w.upgraded || !u.Current || u.To != "1.2.0" || len(u.Notes) != 0 {
+		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
+	}
+}

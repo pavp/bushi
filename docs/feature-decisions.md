@@ -191,6 +191,7 @@ Status: decided.
 - Existing entries:
   - any existing user-scope `context7` entry, whatever its shape: foreign, not touched; `bushi doctor` reports it (no migration from another product's entry shape);
   - project or local scope entry: not touched (it takes precedence anyway);
+    `bushi doctor` finds a local scope entry under the `.claude.json` `projects` key Claude Code writes (observed on 2.1.332, undocumented): the main repository root with symlinks resolved, also from a subdirectory or a worktree, and the working directory outside git.
   - Context7 plugin: not touched.
 - Bushi's entry is hashed in the manifest; uninstall removes it only when unmodified, otherwise reports it.
 - An API key is the user's choice and is documented; Bushi never stores one. Opt-out flag: `--no-context7`.
@@ -289,7 +290,7 @@ Status: decided.
 - `install.sh`: fetched from a tag, not `main`; verifies sha256 from `checksums.txt`; accepts a version, which is also the rollback route (uninstall with the new binary, then install the old version, since an older binary refuses a newer manifest). Built in M10: installs to `~/.local/bin` unless `BUSHI_INSTALL_DIR` is set (never sudo), the version comes from the first argument or `BUSHI_VERSION`, and `BUSHI_RELEASE_BASE` replaces the GitHub repository URL (tests, mirrors).
 - Engram (user decision: always upgraded, whoever installed it; `bushi install` still only reuses it):
   - Runs in the new binary after the exec, under the global lock, before convergence.
-  - brew-owned: `brew upgrade engram`; "latest" is brew's target (`brew outdated`), pins respected, verified as at or above that target. When engram is already at that target, `brew update` runs only if engram's latest GitHub release is newer than brew's formula (a stale local tap); with no answer from GitHub, engram counts as current and brew is left alone. No `brew tap`/`brew trust` calls.
+  - brew-owned: `brew upgrade engram`; "latest" is brew's target (`brew outdated`), pins respected, verified as at or above that target. When engram is already at that target, `brew update` runs only if engram's latest GitHub release is newer than brew's formula (a stale local tap); with no answer from GitHub within 10 seconds, engram counts as current and brew is left alone. No `brew tap`/`brew trust` calls.
   - Release binary: only a regular, user-owned file whose `engram version` is a clean `X.Y.Z` below the latest `^vX.Y.Z$` tag with a platform asset. Checksum verified (integrity only, same origin). Staged beside it; the old file is kept until the new `engram version` equals the target, restored on failure.
   - Anything else (dev build, shim, go install, root-owned): print the command. Several `engram` on PATH: upgrade the first, warn about shadowed ones, print the resolved path.
   - Upgrading never creates ownership: the global record's method, path and hash change only for a binary Bushi installed, the hash written after the rename (a crash in between makes `--remove-engram` refuse, the safe failure).
