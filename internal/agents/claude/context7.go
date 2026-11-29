@@ -48,8 +48,8 @@ func (a Adapter) context7Findings(layers []settingsFile) []check.Finding {
 	}
 	var out []check.Finding
 	if a.Cwd != "" {
-		if hasServer(readJSON(a.Root.ClaudeJSON), docs.Name, "projects", a.Cwd, "mcpServers") {
-			out = append(out, finding(check.Warn, fmt.Sprintf("a local scope %s entry for %s in %s takes precedence over Bushi's", docs.Name, a.Cwd, a.Root.ClaudeJSON),
+		if key := claudeProjectKey(a.Cwd); hasServer(readJSON(a.Root.ClaudeJSON), docs.Name, "projects", key, "mcpServers") {
+			out = append(out, finding(check.Warn, fmt.Sprintf("a local scope %s entry for %s in %s takes precedence over Bushi's", docs.Name, key, a.Root.ClaudeJSON),
 				"remove it with claude mcp remove --scope local "+docs.Name+" to use Bushi's"))
 		}
 		if mcp := filepath.Join(a.Cwd, ".mcp.json"); hasServer(readJSON(mcp), docs.Name, "mcpServers") {
@@ -76,6 +76,30 @@ func (a Adapter) context7Findings(layers []settingsFile) []check.Finding {
 		}
 	}
 	return out
+}
+
+// claudeProjectKey is the .claude.json projects key Claude Code 2.1.332 uses for dir (observed, not
+// documented): the main repository root with symlinks resolved, also from a subdirectory or a worktree,
+// and dir itself outside git.
+func claudeProjectKey(dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	common, err := gitOutput(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return dir
+	}
+	root := filepath.Dir(common)
+	if filepath.Base(common) != ".git" {
+		// A submodule's common directory sits inside the superproject's .git/modules.
+		if root, err = gitOutput(dir, "rev-parse", "--show-toplevel"); err != nil {
+			return dir
+		}
+	}
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	return root
 }
 
 func readJSON(path string) map[string]any {

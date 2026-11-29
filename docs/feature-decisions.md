@@ -191,6 +191,7 @@ Status: decided.
 - Existing entries:
   - any existing user-scope `context7` entry, whatever its shape: foreign, not touched; `bushi doctor` reports it (no migration from another product's entry shape);
   - project or local scope entry: not touched (it takes precedence anyway);
+    `bushi doctor` finds a local scope entry under the `.claude.json` `projects` key Claude Code writes (observed on 2.1.332, undocumented): the main repository root with symlinks resolved, also from a subdirectory or a worktree, and the working directory outside git.
   - Context7 plugin: not touched.
 - Bushi's entry is hashed in the manifest; uninstall removes it only when unmodified, otherwise reports it.
 - An API key is the user's choice and is documented; Bushi never stores one. Opt-out flag: `--no-context7`.
