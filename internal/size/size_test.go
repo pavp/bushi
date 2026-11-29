@@ -110,10 +110,38 @@ func TestStart(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Start(doc("400", tt.rows...), tt.branch); got != tt.want {
+			if got := Start(t.TempDir(), doc("400", tt.rows...), tt.branch); got != tt.want {
 				t.Errorf("Start = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestStartInfersAnUnstartedSliceFromThePreviousSliceBranch(t *testing.T) {
+	dir, git := repo(t)
+	git("switch", "-q", "-c", "feat/x")
+	git("switch", "-q", "-c", "feat/x-1-a")
+	writeFile(t, dir, "a.txt", lines(300))
+	git("add", "-A")
+	git("commit", "-q", "-m", "slice 1")
+	first := git("rev-parse", "--short", "feat/x")
+	end1 := git("rev-parse", "--short", "HEAD")
+	git("switch", "-q", "-c", "feat/x-2-b")
+	writeFile(t, dir, "b.txt", lines(3))
+	git("add", "-A")
+	git("commit", "-q", "-m", "slice 2")
+	d := doc("400", "1 a T1 "+first, "2 b T2")
+
+	start := Start(dir, d, "feat/x-2-b")
+	if start != end1 {
+		t.Fatalf("Start = %q, want the tip of feat/x-1-a %q", start, end1)
+	}
+	if n, err := Measure(dir, start); err != nil || n != 3 {
+		t.Errorf("Measure = %d, %v; want 3 (slice 2 alone)", n, err)
+	}
+	git("switch", "-q", "feat/x-1-a")
+	if got := Start(dir, doc("400", "1 a T1", "2 b T2"), "feat/x-1-a"); got != first {
+		t.Errorf("Start of an unstarted slice 1 = %q, want the feature branch %q", got, first)
 	}
 }
 
