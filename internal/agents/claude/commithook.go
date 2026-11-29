@@ -366,26 +366,94 @@ type shellCommand struct {
 	dir   string
 }
 
-// shellCommands reads each simple command of a Bash command, without its leading variable assignments,
-// with the directory earlier cd commands leave it in; cd itself is not returned.
+// shellCommands reads each simple command of a Bash command, without its leading variable assignments
+// and env or command wrappers, with the directory earlier cd commands leave it in; cd itself is not
+// returned, and the script of sh -c, bash -c or zsh -c is read as its own commands.
 func shellCommands(command, cwd string) []shellCommand {
 	var out []shellCommand
 	dir := cwd
 	for _, words := range shellSegments(command) {
-		for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
-			words = words[1:]
-		}
+		words, at := unwrapCommand(words, dir)
 		switch {
 		case len(words) == 0:
 		case words[0] == "cd":
 			if len(words) > 1 {
 				dir = joinDir(dir, words[1])
 			}
+		case shells[filepath.Base(words[0])]:
+			if script, ok := shellScript(words[1:]); ok {
+				out = append(out, shellCommands(script, at)...)
+			}
 		default:
-			out = append(out, shellCommand{words, dir})
+			out = append(out, shellCommand{words, at})
 		}
 	}
 	return out
+}
+
+var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
+
+// unwrapCommand drops leading variable assignments and env and command wrappers, returning the command
+// they run and the directory env -C runs it in; command -v and -V only look a name up, so they run nothing.
+func unwrapCommand(words []string, dir string) ([]string, string) {
+	for len(words) > 0 {
+		switch w := words[0]; {
+		case strings.Contains(w, "=") && !strings.HasPrefix(w, "-"):
+			words = words[1:]
+		case filepath.Base(w) == "env":
+			words = words[1:]
+			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+				opt := words[0]
+				if !strings.HasPrefix(opt, "--") && len(opt) > 2 {
+					opt = "-" + opt[len(opt)-1:]
+				}
+				switch opt {
+				case "-u", "--unset", "-C", "--chdir":
+					if len(words) > 1 && (opt == "-C" || opt == "--chdir") {
+						dir = joinDir(dir, words[1])
+					}
+					words = words[min(2, len(words)):]
+				default:
+					if v, ok := strings.CutPrefix(opt, "--chdir="); ok {
+						dir = joinDir(dir, v)
+					}
+					words = words[1:]
+				}
+			}
+		case filepath.Base(w) == "command":
+			words = words[1:]
+			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+				if strings.ContainsAny(words[0], "vV") {
+					return nil, dir
+				}
+				words = words[1:]
+			}
+		default:
+			return words, dir
+		}
+	}
+	return words, dir
+}
+
+// shellScript returns the script a shell runs with -c, alone or in a cluster such as -lc.
+func shellScript(args []string) (string, bool) {
+	script := false
+	i := 0
+	for ; i < len(args) && (strings.HasPrefix(args[i], "-") || strings.HasPrefix(args[i], "+")) && args[i] != "--"; i++ {
+		switch a := args[i]; {
+		case a == "-o" || a == "+o" || a == "-O" || a == "+O":
+			i++
+		case !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.Contains(a, "c"):
+			script = true
+		}
+	}
+	if i < len(args) && args[i] == "--" {
+		i++
+	}
+	if !script || i >= len(args) {
+		return "", false
+	}
+	return args[i], true
 }
 
 // publishDirs returns the directory of each git push and gh pr create in a Bash command.

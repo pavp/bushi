@@ -354,3 +354,25 @@ func TestPreToolUseBashListsEveryFailedCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitCallsSeeThroughWrappers(t *testing.T) {
+	for _, cmd := range []string{"env git commit -m 'fix: a'", "command git commit -m 'fix: a'", "bash -c \"git commit -m 'fix: a'\"", "FOO=1 env BAR=2 sh -c 'cd sub && git commit -m x'"} {
+		if got := commitCalls(cmd, "/r"); len(got) != 1 {
+			t.Errorf("%s: %d commit calls", cmd, len(got))
+		}
+	}
+	if got := commitCalls("sh -c 'cd sub && git commit -m x'", "/r"); len(got) == 1 && got[0].dir != "/r/sub" {
+		t.Errorf("dir = %s, want /r/sub", got[0].dir)
+	}
+}
+
+func TestPublishDirsWrapperEdges(t *testing.T) {
+	for _, cmd := range []string{"/usr/bin/env git push", "env -iu HOME git push"} {
+		if got := publishDirs(cmd, "/r"); len(got) != 1 {
+			t.Errorf("%s: publishDirs = %v, want one", cmd, got)
+		}
+	}
+	if got := publishDirs("command -pv git push", "/r"); len(got) != 0 {
+		t.Errorf("command -pv runs nothing, got %v", got)
+	}
+}

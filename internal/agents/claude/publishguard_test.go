@@ -26,6 +26,13 @@ func TestPreToolUseBashDeniesPublishingWhileHighRiskCommitsAreUnverified(t *test
 		"git status && gh pr create --fill",
 		"gh -R o/r pr create --fill",
 		"gh --repo=o/r pr create",
+		"env git push",
+		"env -u HOME GH_TOKEN=x gh pr create --fill",
+		"env -C " + sub + " git push",
+		"command git push",
+		"bash -c 'git push origin HEAD'",
+		"/bin/sh -lc \"cd " + sub + " && git push\"",
+		"zsh -ec 'gh pr create --fill'",
 	} {
 		got := runPreToolUseBash(t, repo, cmd, "")
 		for _, want := range []string{"1 high-risk work-unit commit", short + " feat(auth): add tokens (item 2)", "bushi-verifier", "rebase"} {
@@ -34,7 +41,7 @@ func TestPreToolUseBashDeniesPublishingWhileHighRiskCommitsAreUnverified(t *test
 			}
 		}
 	}
-	for _, cmd := range []string{"git status", "gh pr view", "git log --grep push", "echo git push"} {
+	for _, cmd := range []string{"git status", "gh pr view", "git log --grep push", "echo git push", "command -v git", "bash script.sh push", "env"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s denied: %q", cmd, got)
 		}

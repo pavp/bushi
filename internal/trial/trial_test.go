@@ -86,6 +86,10 @@ func TestCommitMetrics(t *testing.T) {
 		{"inspected and measured in earlier calls", func(t *testing.T) []string {
 			return []string{model(t, false, 5000, "git diff --cached", "git diff --numstat main"), model(t, false, 9000, "git commit -m 'feat(x): add y'"), result(t, false, 9000, 0, false)}
 		}, []Commit{{Branch: "feat/x", Subject: "feat(x): add y", Conventional: true, Inspected: true, Measured: true, Tokens: 9000}}},
+		{"measured with diff --stat and --shortstat", func(t *testing.T) []string {
+			return []string{model(t, false, 5000, "git diff --stat main"), model(t, false, 6000, "git commit -m 'feat: a'"), result(t, false, 6000, 0, false),
+				model(t, false, 7000, "git diff --shortstat HEAD~1 && git commit -m 'feat: b'"), result(t, false, 7000, 0, false)}
+		}, []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Measured: true, Tokens: 6000}, {Branch: "feat/x", Subject: "feat: b", Conventional: true, Measured: true, Tokens: 7000}}},
 		{"chained in one command with options before commit", func(t *testing.T) []string {
 			return []string{model(t, false, 5000, "git add -A && bushi task status && git -c core.x=1 --no-pager diff --staged | head; git -C . commit -q -m \"fix: z\""), result(t, false, 5000, 0, false)}
 		}, []Commit{{Branch: "feat/x", Subject: "fix: z", Conventional: true, Inspected: true, Measured: true, Tokens: 5000}}},
