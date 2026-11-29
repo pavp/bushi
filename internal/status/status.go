@@ -40,7 +40,7 @@ func Write(w io.Writer, in Input) {
 }
 
 func writeSlice(w io.Writer, in Input) {
-	row, ok := size.Current(in.Src, in.Branch)
+	row, ok := size.Current(in.Repo, in.Src, in.Branch)
 	if !ok {
 		fmt.Fprintln(w, "slice: none started")
 		return
