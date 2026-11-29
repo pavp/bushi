@@ -358,7 +358,7 @@ func TestTrialAnalyze(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	want := "session s1: 0 commits\n  high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0\n  stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0\n  hook blocks: 0\n  mem_save calls: 0\n  compactions: 0; followed by an edit: 0; task document read before it: 0\n  contamination: 0\n"
+	want := "session s1: 0 commits\n  high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0\n  stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0\n  hook blocks: 0\n  mem_save calls: 0\n  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0\n  contamination: 0\n"
 	if code := run([]string{"trial", "analyze", good}, &stdout, &stderr); code != 0 || stdout.String() != want {
 		t.Errorf("good transcript: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
@@ -366,8 +366,16 @@ func TestTrialAnalyze(t *testing.T) {
 	if code := run([]string{"trial", "analyze", bad}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "message.usage") {
 		t.Errorf("unknown field: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
+	stdout.Reset()
+	if code := run([]string{"trial", "compare", good, good}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "commits                              0    0    +0\n") {
+		t.Errorf("compare: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
 	stderr.Reset()
-	if code := run([]string{"trial"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial analyze <transcript.jsonl>") {
+	if code := run([]string{"trial", "compare", good, bad}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "bad.jsonl") {
+		t.Errorf("compare with an unknown field: exit %d, stderr %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"trial"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial compare <a.jsonl> <b.jsonl>") {
 		t.Errorf("no subcommand: exit %d, stderr %q", code, stderr.String())
 	}
 }

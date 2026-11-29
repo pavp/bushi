@@ -103,6 +103,10 @@ Commands:
                                 size measured before it, stops, hook blocks, verifier launches,
                                 mem_save calls, compactions and instructions from another instance;
                                 exits 1 when the transcript has a field it does not know
+  trial compare <a.jsonl> <b.jsonl>
+                                Experimental: print each analyze number summed over a transcript's
+                                sessions, for a and b, and the change from a to b (shares of
+                                commits in percentage points)
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -302,20 +306,28 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 }
 
 func runTrial(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 2 || args[0] != "analyze" {
-		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>")
+	if !(len(args) == 2 && args[0] == "analyze" || len(args) == 3 && args[0] == "compare") {
+		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl> or trial compare <a.jsonl> <b.jsonl>")
 		return 2
 	}
-	if _, err := os.Stat(args[1]); err != nil {
-		fmt.Fprintf(stderr, "bushi trial analyze: %v\n", err)
-		return 2
+	var all [][]trial.Session
+	for _, path := range args[1:] {
+		if _, err := os.Stat(path); err != nil {
+			fmt.Fprintf(stderr, "bushi trial %s: %v\n", args[0], err)
+			return 2
+		}
+		sessions, err := trial.Analyze(path)
+		if err != nil {
+			fmt.Fprintf(stderr, "bushi trial %s: %s: %v\n", args[0], path, err)
+			return 1
+		}
+		all = append(all, sessions)
 	}
-	sessions, err := trial.Analyze(args[1])
-	if err != nil {
-		fmt.Fprintf(stderr, "bushi trial analyze: %s: %v\n", args[1], err)
-		return 1
+	if args[0] == "analyze" {
+		trial.Write(stdout, all[0])
+	} else {
+		trial.Compare(stdout, trial.Metrics(all[0]), trial.Metrics(all[1]))
 	}
-	trial.Write(stdout, sessions)
 	return 0
 }
 

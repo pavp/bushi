@@ -279,7 +279,7 @@ func TestWrite(t *testing.T) {
 	Write(&out, []Session{
 		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}}, {Branch: "feat/x", Subagent: true}},
 			Stops: 3, Open: 1, Unknown: 1, Blocks: []Block{{"PreToolUse", "Bash: git status"}}, Verifiers: 1, Memory: map[string]int{"decision": 2, "bugfix": 1},
-			Compactions: 2, Edited: 1, Read: 1, Contamination: []string{"prompt names .claude"}},
+			Compactions: 2, Edited: 1, Read: 1, Named: 2, Matched: 1, Contamination: []string{"prompt names .claude"}},
 		{ID: "b", Memory: map[string]int{}},
 	})
 	want := `session a: 2 commits
@@ -291,7 +291,7 @@ func TestWrite(t *testing.T) {
   hook blocks: 1
     PreToolUse, then Bash: git status
   mem_save calls: 3 (bugfix 1, decision 2)
-  compactions: 2; followed by an edit: 1; task document read before it: 1
+  compactions: 2; followed by an edit: 1; task document read before it: 1; next task named after it: 2, the one the last bushi task status showed: 1
   contamination: 1
     prompt names .claude
   1. feat/x: feat: a (tokens 12K; staged diff yes; size no; risk items 2,5)
@@ -302,7 +302,7 @@ session b: 0 commits
   stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0
   hook blocks: 0
   mem_save calls: 0
-  compactions: 0; followed by an edit: 0; task document read before it: 0
+  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0
   contamination: 0
 `
 	if out.String() != want {
@@ -325,5 +325,26 @@ func TestHookBlockingErrorAttachmentsCountWithTheirNextAction(t *testing.T) {
 	want := []Block{{"Stop", "Bash: git status"}, {"PostToolUse:Edit", "nothing"}}
 	if fmt.Sprint(s.Blocks) != fmt.Sprint(want) {
 		t.Errorf("blocks %v, want %v", s.Blocks, want)
+	}
+}
+
+func say(t *testing.T, text string) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "assistant", "madeBy": "other", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}})
+}
+
+func TestCompactionsCompareTheNextTaskWithTheDocument(t *testing.T) {
+	compact := rec(t, map[string]any{"type": "system", "subtype": "compact_boundary"})
+	s := session(t, transcript(t,
+		tool(t, false, "", "b1", "Bash", map[string]any{"command": "bushi task status"}),
+		toolResult(t, false, "b1", "tasks: 1 of 3 done\nnext: T2 parser", nil),
+		compact,
+		say(t, "Continuing with T2 from the task document."),
+		compact,
+		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git commit -m 'feat: T5 extra'"}),
+		compact,
+	))
+	if s.Named != 2 || s.Matched != 1 {
+		t.Errorf("next task named %d, matched %d; want 2, 1", s.Named, s.Matched)
 	}
 }
