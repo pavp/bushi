@@ -15,7 +15,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 4
+	RenderVersion = 5
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -81,6 +81,13 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
+	promptCommand := bushiPath + " hook user-prompt-submit"
+	promptEntry, err := json.Marshal(map[string]any{
+		"hooks": []map[string]any{{"type": "command", "command": promptCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
 	stopCommand := bushiPath + " hook stop"
 	stopEntry, err := json.Marshal(map[string]any{
 		"hooks": []map[string]any{{"type": "command", "command": stopCommand, "timeout": 5}},
@@ -131,7 +138,11 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, style, attribution, hook, post, bash, batch, stop)
+	prompt, err := jsonEntry("settings.hooks.UserPromptSubmit", manifest.KindJSONElement, settings, []string{"hooks", "UserPromptSubmit"}, promptCommand, promptEntry)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, style, attribution, hook, post, bash, batch, stop, prompt)
 	var deny []string
 	for _, c := range state.Deny.Commands {
 		deny = append(deny, "Bash("+c+")")

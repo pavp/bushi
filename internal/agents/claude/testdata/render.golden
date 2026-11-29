@@ -169,6 +169,19 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook stop\",\"timeout\":5,\"type\":\"command\"}]}"
   },
   {
+    "ID": "settings.hooks.UserPromptSubmit",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook user-prompt-submit",
+    "Hash": "dd4f2c0928d463b8deda2da0507bea97660d78b8751089051ee8546902dd45cf",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "UserPromptSubmit"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook user-prompt-submit\",\"timeout\":5,\"type\":\"command\"}]}"
+  },
+  {
     "ID": "settings.permissions.deny.Bash(rm -rf /)",
     "Kind": "json-element",
     "File": "/cfg/settings.json",
