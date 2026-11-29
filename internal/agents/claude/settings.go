@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -126,51 +125,15 @@ func hooksEnabledFinding(layers []settingsFile) check.Finding {
 	return f
 }
 
-// shadowedAllowFindings reports allow rules a Bushi ask rule always overrides, since rules evaluate deny, then
-// ask, then allow: an allow equal to an ask rule, or a literal Bash command an ask rule covers.
-func shadowedAllowFindings(layers []settingsFile) []check.Finding {
-	consumers := []check.Consumer{check.Doctor}
-	var out []check.Finding
-	for _, l := range layers {
-		perms, _ := l.doc["permissions"].(map[string]any)
-		allows, _ := perms["allow"].([]any)
-		for _, v := range allows {
-			allow, _ := v.(string)
-			for _, g := range content.Guards() {
-				if ask := askRule(g); allow == ask || coveredLiteral(ask, allow) {
-					out = append(out, check.Finding{ID: "permissions-allow", Level: check.Warn, Consumers: consumers,
-						Message: fmt.Sprintf("allow rule %s in %s never applies: Bushi's ask rule %s prompts first", allow, l.path, ask),
-						Remedy:  "remove it from " + l.path + "; Bushi's guard keeps asking"})
-					break
-				}
-			}
-		}
-	}
-	if len(out) == 0 {
-		out = append(out, check.Finding{ID: "permissions-allow", Level: check.OK, Consumers: consumers, Message: "no allow rule is shadowed by a Bushi ask rule"})
-	}
-	return out
-}
-
-// coveredLiteral reports whether allow is a wildcard-free Bash rule whose command the ask rule's pattern matches.
-func coveredLiteral(ask, allow string) bool {
-	if !strings.HasPrefix(allow, "Bash(") || !strings.HasSuffix(allow, ")") || strings.Contains(allow, "*") {
-		return false
-	}
-	pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(strings.TrimSuffix(strings.TrimPrefix(ask, "Bash("), ")")), `\*`, ".*") + "$"
-	ok, _ := regexp.MatchString(pattern, strings.TrimSuffix(strings.TrimPrefix(allow, "Bash("), ")"))
-	return ok
-}
-
 func permissionModeFinding(layers []settingsFile) check.Finding {
 	f := check.Finding{ID: "permissions-mode", Level: check.OK, Consumers: []check.Consumer{check.Doctor}}
-	const headless = "in claude -p sessions an ask rule denies the command instead of prompting"
+	const headless = "in claude -p sessions a prompt denies the command instead of asking"
 	mode, from := effective(layers, "permissions", "defaultMode")
 	switch {
 	case mode == "dontAsk":
 		f.Level = check.Warn
-		f.Message = fmt.Sprintf("permissions.defaultMode is dontAsk in %s (%s), so Bushi's ask rules deny guarded commands instead of prompting; %s too", from.scope, from.path, headless)
-		f.Remedy = "pick another defaultMode if you want the guards to prompt"
+		f.Message = fmt.Sprintf("permissions.defaultMode is dontAsk in %s (%s), so a commit Bushi's commit check would ask about (staged secrets) is denied instead; %s too", from.scope, from.path, headless)
+		f.Remedy = "pick another defaultMode if you want that commit check to prompt"
 	case from != nil:
 		f.Message = fmt.Sprintf("permissions.defaultMode is %v; %s", mode, headless)
 	default:

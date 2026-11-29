@@ -232,18 +232,6 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		}
 		out = append(out, entry)
 	}
-	for _, g := range state.Guards {
-		rule := askRule(g)
-		value, err := json.Marshal(rule)
-		if err != nil {
-			return nil, err
-		}
-		ask, err := jsonEntry("settings.permissions.ask."+rule, manifest.KindJSONElement, settings, []string{"permissions", "ask"}, rule, value)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ask)
-	}
 	return out, nil
 }
 
@@ -280,8 +268,6 @@ func (a Adapter) PermissionMode(mode string) (plan.Desired, error) {
 	d.OnForeign = plan.OverwritePrevious
 	return d, err
 }
-
-func askRule(g content.Guard) string { return "Bash(" + g.Command + " *)" }
 
 func noDenyList(doc []byte) bool {
 	_, ok, err := jsonedit.Get(doc, []string{"permissions", "deny"})

@@ -168,26 +168,6 @@ func TestABushiHookFromAnotherPathIsNotForeign(t *testing.T) {
 	}
 }
 
-func TestAllowsShadowedByBushiAsks(t *testing.T) {
-	f := newSettingsFixture(t)
-	f.write(t, filepath.Join(f.config, "settings.json"), `{"permissions": {"allow": ["Bash(git push *)", "Bash(go test ./...)", "Bash(*)"]}}`)
-	f.write(t, filepath.Join(f.project, ".claude", "settings.local.json"), `{"permissions": {"allow": ["Bash(git push origin main)", "Bash(git push:*)"]}}`)
-	got := only(f.adapter(f.project).RuntimeChecks("/opt/bin/bushi"), "permissions-allow")
-	if len(got) != 2 {
-		t.Fatalf("permissions-allow = %+v, want the equal rule and the covered literal", got)
-	}
-	for i, want := range []string{"Bash(git push origin main)", "Bash(git push *)"} {
-		if got[i].Level != check.Warn || !strings.Contains(got[i].Message, want) || !strings.Contains(got[i].Message, "Bash(git push *)") || got[i].Remedy == "" {
-			t.Errorf("finding %d = %+v, want a warn about %s", i, got[i], want)
-		}
-	}
-	clean := newSettingsFixture(t)
-	clean.write(t, filepath.Join(clean.config, "settings.json"), `{"permissions": {"allow": ["Bash(go test ./...)"]}}`)
-	if got := only(clean.adapter(clean.project).RuntimeChecks("/opt/bin/bushi"), "permissions-allow"); len(got) != 1 || got[0].Level != check.OK {
-		t.Errorf("no shadowed allow = %+v, want ok", got)
-	}
-}
-
 func TestDontAskModeIsReported(t *testing.T) {
 	for _, tt := range []struct {
 		settings string

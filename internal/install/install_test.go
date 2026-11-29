@@ -58,9 +58,6 @@ var wantIDs = []string{
 }
 
 func init() {
-	for _, g := range content.Guards() {
-		wantIDs = append(wantIDs, "settings.permissions.ask.Bash("+g.Command+" *)")
-	}
 	deny := content.BaseDeny()
 	for _, c := range deny.Commands {
 		wantIDs = append(wantIDs, "settings.permissions.deny.Bash("+c+")")

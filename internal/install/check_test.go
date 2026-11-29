@@ -121,14 +121,6 @@ func TestCheckReportsArtifactStates(t *testing.T) {
 	wantOne(t, got, "artifacts", check.Warn, "changed by hand")
 }
 
-func TestCheckFailsOnARemovedAskRule(t *testing.T) {
-	opts := installed(t)
-	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
-	data, _ := os.ReadFile(settings)
-	os.WriteFile(settings, []byte(strings.Replace(string(data), `"Bash(git push *)",`, "", 1)), 0o644)
-	wantOne(t, Check(opts.Adapter, opts.BushiPath), "artifacts", check.Fail, "settings.permissions.ask.Bash(git push *)")
-}
-
 func TestCheckReportsMalformedFilesAsFails(t *testing.T) {
 	opts := installed(t)
 	dir := opts.Adapter.ConfigDir()
