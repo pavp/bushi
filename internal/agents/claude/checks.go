@@ -72,6 +72,7 @@ func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 		out = append(out, a.context7Findings(layers)...)
 		out = append(out, a.agentShadowingFindings()...)
 		out = append(out, overrideFindings(a.Root.Dir, layers)...)
+		out = append(out, a.ancestorMemoryFinding(layers))
 	}
 	out = append(out, existingConfigFindings(a.Root.Dir)...)
 	return append(out, samePurposeSkillFindings(a.Root.Dir)...)
