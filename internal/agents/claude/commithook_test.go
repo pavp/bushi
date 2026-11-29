@@ -69,19 +69,19 @@ func TestPreToolUseBashDeniesASliceOverBudgetOnTheStagedDiff(t *testing.T) {
 		t.Fatalf("git commit: %v %s", err, out)
 	}
 	stage(t, repo, "b.txt", "1\n2\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b" -m "Risk: none"`, ""); got != "" {
 		t.Errorf("5 lines against a budget of 5: %q", got)
 	}
 	stage(t, repo, "b.txt", "1\n2\n3\n")
 	stage(t, repo, "go.sum", "x\ny\nz\n")
-	got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, "bushi-writer")
+	got := runPreToolUseBash(t, repo, `git commit -m "feat: b" -m "Risk: none"`, "bushi-writer")
 	for _, want := range []string{"6 changed lines", "budget of 5", path, "bushi-slice-diff", "budget: exception"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason lacks %q: %q", want, got)
 		}
 	}
 	sizedDoc(t, repo, "exception")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b" -m "Risk: item 5 (go.sum)"`, ""); got != "" {
 		t.Errorf("under budget: exception: %q", got)
 	}
 }
@@ -92,7 +92,7 @@ func TestPreToolUseBashAsksAboutStagedSecrets(t *testing.T) {
 	stage(t, repo, "conf.go", "package conf\n\nconst id = \""+key+"\"\n")
 	stage(t, repo, ".env", "TOKEN=x\n")
 	stage(t, repo, ".env.example", "TOKEN=\n")
-	decision, reason := preToolUseBashDecision(t, repo, `git commit -m "feat: conf"`, "")
+	decision, reason := preToolUseBashDecision(t, repo, `git commit -m "feat: conf" -m "Risk: none"`, "")
 	if decision != "ask" {
 		t.Fatalf("decision %q: %s", decision, reason)
 	}
@@ -132,7 +132,7 @@ func TestPreToolUseBashDeniesStagedConflictMarkersInEveryAgent(t *testing.T) {
 	stage(t, repo, "ok.md", "Title\n=======\n")
 	stage(t, repo, "a.txt", "keep\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> other\n")
 	for _, agent := range []string{"", "bushi-writer"} {
-		got := runPreToolUseBash(t, repo, `git commit -m "feat: add a"`, agent)
+		got := runPreToolUseBash(t, repo, `git commit -m "feat: add a" -m "Risk: none"`, agent)
 		for _, want := range []string{"conflict marker", "a.txt:2", "a.txt:6"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("agent %q: reason lacks %q: %q", agent, want, got)
@@ -153,10 +153,10 @@ func TestPreToolUseBashChecksTheTrackedChangesOfACommitAll(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte(">>>>>>> theirs\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -m "fix: a"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `git commit -m "fix: a" -m "Risk: none"`, ""); got != "" {
 		t.Errorf("unstaged change checked without -a: %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -am "fix: a"`, ""); !strings.Contains(got, "a.txt:1") {
+	if got := runPreToolUseBash(t, repo, `git commit -am "fix: a" -m "Risk: none"`, ""); !strings.Contains(got, "a.txt:1") {
 		t.Errorf("-a: %q", got)
 	}
 }
@@ -164,11 +164,11 @@ func TestPreToolUseBashChecksTheTrackedChangesOfACommitAll(t *testing.T) {
 func TestPreToolUseBashDeniesANonConventionalSubject(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
-	heredoc := "git commit -m \"$(cat <<'EOF'\n%s\n\nBody line.\nEOF\n)\""
+	heredoc := "git commit -m \"$(cat <<'EOF'\n%s\n\nBody line.\n\nRisk: none\nEOF\n)\""
 	for _, cmd := range []string{
 		`git commit -m "Update stuff"`,
 		`git -c user.name=x commit -am 'Update stuff'`,
-		`git add . && git commit --message="Update stuff" -m "feat: body is not the subject"`,
+		`git add . && git commit --message="Update stuff" -m "feat: body is not the subject" -m "Risk: none"`,
 		`cd ` + repo + ` && git commit -m"Update stuff"`,
 		`git -C ` + repo + ` commit --message "Update stuff"`,
 		strings.Replace(heredoc, "%s", "Update stuff", 1),
@@ -182,8 +182,8 @@ func TestPreToolUseBashDeniesANonConventionalSubject(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{
-		`git commit -m "feat(hooks): add a"`,
-		`git commit -m 'fix!: drop it' -m "Update stuff"`,
+		`git commit -m "feat(hooks): add a" -m "Risk: none"`,
+		`git commit -m 'fix!: drop it' -m "Update stuff" -m "Risk: none"`,
 		strings.Replace(heredoc, "%s", "refactor(core): tidy", 1),
 		`git commit -F msg.txt`,
 		`git commit --amend --no-edit`,
@@ -202,20 +202,20 @@ func TestPreToolUseBashDeniesTheDefaultBranchWhileADocumentOwnsOpenWork(t *testi
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
 	path := putDoc(t, repo, "demo", hookDoc)
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
 		t.Errorf("on the document's branch: %q", got)
 	}
 	if out, err := exec.Command("git", "-C", repo, "switch", "-q", "main").CombinedOutput(); err != nil {
 		t.Fatalf("git switch: %v %s", err, out)
 	}
-	got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, "")
+	got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
 	for _, want := range []string{"default branch main", path, "git switch feat/demo"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason lacks %q: %q", want, got)
 		}
 	}
 	putDoc(t, repo, "demo", strings.Replace(hookDoc, "- [ ] T1", "- [x] T1", 1))
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
 		t.Errorf("a document with no open task: %q", got)
 	}
 }
@@ -227,10 +227,10 @@ func TestPreToolUseBashDeniesStagingBeforeACommitInOneCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cmd := range []string{
-		`git add -A && git commit -m "feat: a"`,
-		`git -C ` + repo + ` add a.txt; git commit -m "feat: a"`,
-		`git stash pop && git commit -m "feat: a"`,
-		`git restore --staged a.txt && git commit -m "feat: a"`,
+		`git add -A && git commit -m "feat: a" -m "Risk: none"`,
+		`git -C ` + repo + ` add a.txt; git commit -m "feat: a" -m "Risk: none"`,
+		`git stash pop && git commit -m "feat: a" -m "Risk: none"`,
+		`git restore --staged a.txt && git commit -m "feat: a" -m "Risk: none"`,
 	} {
 		got := runPreToolUseBash(t, repo, cmd, "")
 		if !strings.Contains(got, "run the git add (or other staging command) as its own Bash command") {
@@ -241,10 +241,10 @@ func TestPreToolUseBashDeniesStagingBeforeACommitInOneCommand(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{
-		`git commit -m "feat: a" && git add -A`,
-		`git status && git diff --cached && git commit -m "feat: a"`,
-		`git -C ` + other + ` add . && git commit -m "feat: a"`,
-		`git restore a.txt && git commit -m "feat: a"`,
+		`git commit -m "feat: a" -m "Risk: none" && git add -A`,
+		`git status && git diff --cached && git commit -m "feat: a" -m "Risk: none"`,
+		`git -C ` + other + ` add . && git commit -m "feat: a" -m "Risk: none"`,
+		`git restore a.txt && git commit -m "feat: a" -m "Risk: none"`,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s: denied: %q", cmd, got)
@@ -256,11 +256,11 @@ func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) 
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "++ not a header\n<<<<<<< HEAD\n")
 	for _, cmd := range []string{
-		`git commit -m "feat: a" 2>&1`,
-		`git commit -m "feat: a" 2>&1 | tail -3`,
-		`git commit -m "feat: a" > /dev/null`,
-		`git commit -m "feat: a" >/dev/null 2>&1`,
-		`git commit -m "feat: a" &>/dev/null`,
+		`git commit -m "feat: a" -m "Risk: none" 2>&1`,
+		`git commit -m "feat: a" -m "Risk: none" 2>&1 | tail -3`,
+		`git commit -m "feat: a" -m "Risk: none" > /dev/null`,
+		`git commit -m "feat: a" -m "Risk: none" >/dev/null 2>&1`,
+		`git commit -m "feat: a" -m "Risk: none" &>/dev/null`,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "a.txt:2") {
 			t.Errorf("%s: marker missed: %q", cmd, got)
@@ -272,7 +272,7 @@ func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) 
 		`MSG="feat: a"; git commit -m "$MSG"`,
 		`git commit -m "${MSG}"`,
 		"gh pr create --body-file - <<'EOF'\ngit commit -m \"wip\"\nEOF",
-		"cat <<-EOF > notes.txt\n\tgit commit -m wip\n\tEOF\ngit commit -m \"feat: a\"",
+		"cat <<-EOF > notes.txt\n\tgit commit -m wip\n\tEOF\ngit commit -m \"feat: a\" -m \"Risk: none\"",
 	} {
 		if got := runPreToolUseBash(t, clean, cmd, ""); got != "" {
 			t.Errorf("%s: denied: %q", cmd, got)
@@ -281,7 +281,7 @@ func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) 
 	if got := runPreToolUseBash(t, clean, "cat <<EOF > x\nbody\nEOF\ngit commit -m wip", ""); !strings.Contains(got, "Conventional Commit") {
 		t.Errorf("a commit after a heredoc: %q", got)
 	}
-	if got := runPreToolUseBash(t, clean, `git stash && git commit -m "feat: a"`, ""); !strings.Contains(got, "changes the index") {
+	if got := runPreToolUseBash(t, clean, `git stash && git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "changes the index") {
 		t.Errorf("git stash before a commit: %q", got)
 	}
 }
@@ -298,14 +298,14 @@ func TestPreToolUseBashMeasuresOnlyThePathspecOfACommit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "b.txt"), []byte(strings.Repeat("x\n", 20)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -- a.txt`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none" -- a.txt`, ""); got != "" {
 		t.Errorf("unstaged b.txt counted: %q", got)
 	}
 	stage(t, repo, "b.txt", strings.Repeat("x\n", 20))
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" a.txt`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none" a.txt`, ""); got != "" {
 		t.Errorf("staged b.txt counted for a pathspec commit: %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, ""); !strings.Contains(got, "over its budget") {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "over its budget") {
 		t.Errorf("the staged b.txt: %q", got)
 	}
 }
@@ -314,7 +314,7 @@ func TestPreToolUseBashSecretFormatsAndFirstCommits(t *testing.T) {
 	repo := t.TempDir()
 	gitIn(t, repo, "init", "-q", "-b", "main")
 	stage(t, repo, "k.txt", "gh"+"p_"+strings.Repeat("A", 36)+"\n")
-	if d, r := preToolUseBashDecision(t, repo, `git commit -am "feat: init"`, ""); d != "ask" {
+	if d, r := preToolUseBashDecision(t, repo, `git commit -am "feat: init" -m "Risk: none"`, ""); d != "ask" {
 		t.Errorf("first commit -a: decision %q: %s", d, r)
 	}
 	repo = repoOnBranch(t, "feat/demo")
@@ -324,18 +324,18 @@ func TestPreToolUseBashSecretFormatsAndFirstCommits(t *testing.T) {
 		"GitLab token":   "glpat-" + strings.Repeat("x", 20),
 	} {
 		stage(t, repo, "s.txt", line+"\n")
-		if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "ask" || !strings.Contains(r, name) {
+		if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s" -m "Risk: none"`, ""); d != "ask" || !strings.Contains(r, name) {
 			t.Errorf("%s: decision %q: %s", name, d, r)
 		}
 	}
 	stage(t, repo, "s.txt", "AKIA"+"IOSFODNN7EXAMPLE\n")
-	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "" {
+	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s" -m "Risk: none"`, ""); d != "" {
 		t.Errorf("the AWS documentation key: %q %s", d, r)
 	}
 	stage(t, repo, "env.txt", "A=1\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: env")
 	gitIn(t, repo, "mv", "env.txt", ".env")
-	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "ask" || !strings.Contains(r, ".env") {
+	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s" -m "Risk: none"`, ""); d != "ask" || !strings.Contains(r, ".env") {
 		t.Errorf("a file renamed to .env: %q %s", d, r)
 	}
 }

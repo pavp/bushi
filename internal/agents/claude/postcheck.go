@@ -24,6 +24,9 @@ type postCheckState struct {
 	// PreChecked is HEAD when the commit hook last let a commit run.
 	PreChecked string    `json:"pre_checked"`
 	At         time.Time `json:"at"`
+	// Unread is true when the pre-check could not read the message (-F, an editor), so its Risk trailer
+	// is checked once the commit lands.
+	Unread bool `json:"unread,omitempty"`
 	// Handled is the last commit the post-check looked at, so each is reported once.
 	Handled string `json:"handled"`
 }
@@ -49,14 +52,14 @@ func savePostCheck(file string, st postCheckState) {
 	_, _ = atomicfile.Write(file, data, 0o644)
 }
 
-func recordPreCheck(dir string) {
+func recordPreCheck(dir string, unread bool) {
 	file, ok := postCheckFile(dir)
 	if !ok {
 		return
 	}
 	head, _ := gitOutput(dir, "rev-parse", "HEAD")
 	st := loadPostCheck(file)
-	st.PreChecked, st.At = head, time.Now()
+	st.PreChecked, st.At, st.Unread = head, time.Now(), unread
 	savePostCheck(file, st)
 }
 
@@ -90,16 +93,29 @@ func postCheck(cwd string) (report string, landed bool) {
 	st.Handled = head
 	parent, _ := gitOutput(cwd, "rev-parse", "HEAD@{1}")
 	checked := st.PreChecked != "" && st.PreChecked == parent && time.Since(st.At) < preCheckWindow
-	st.PreChecked = ""
+	unread := st.Unread
+	st.PreChecked, st.Unread = "", false
 	savePostCheck(file, st)
-	if checked {
+	if checked && !unread {
 		return "", true
 	}
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", true
 	}
+	message, _ := gitOutput(root, "log", "-1", "--format=%B")
+	trailer := trailerProblem(message, committedFiles(root, commitCall{}))
+	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
+	if checked {
+		if trailer == "" {
+			return "", true
+		}
+		return stamp("commit %s: %s; fix it with git commit --amend.", short, trailer), true
+	}
 	var found []string
+	if trailer != "" {
+		found = append(found, trailer)
+	}
 	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")
 	added := parseAdded(diff)
 	if markers := conflictMarkers(added); len(markers) > 0 {
@@ -118,6 +134,5 @@ func postCheck(cwd string) (report string, landed bool) {
 	if len(found) > 0 {
 		result = "the checks run on it now found: " + strings.Join(found, "; ")
 	}
-	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
 	return stamp("commit %s landed without the commit checks (no pre-check let it run: an alias, a wrapper, or a commit hook that failed); %s.", short, result), true
 }

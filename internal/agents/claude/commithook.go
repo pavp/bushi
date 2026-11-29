@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/pavp/bushi/internal/commitmsg"
+	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -26,6 +27,8 @@ type commitCall struct {
 	// command substitution the hook cannot evaluate.
 	subject string
 	known   bool
+	// message is every -m paragraph, joined as git joins them; it is read only when known.
+	message string
 	// stagedIn holds the directories of git commands earlier in the same Bash command that change the
 	// index; the hook runs before them, so the index it would read is stale.
 	stagedIn []string
@@ -49,7 +52,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	defer func() {
 		if decision != "deny" {
 			for _, c := range calls {
-				recordPreCheck(c.dir)
+				recordPreCheck(c.dir, !c.known)
 			}
 		}
 	}()
@@ -77,7 +80,8 @@ func commitProblems(c commitCall) ([]string, []string) {
 	}
 	var problems []string
 	var secrets []string
-	if stagesFirst(root, c) {
+	blind := stagesFirst(root, c)
+	if blind {
 		problems = append(problems, commitmsg.StagedFirst+", so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run git commit alone")
 	} else {
 		added := addedLines(root, c)
@@ -91,6 +95,15 @@ func commitProblems(c commitCall) ([]string, []string) {
 	}
 	if c.known && !commitmsg.Conventional(c.subject) {
 		problems = append(problems, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject))
+	}
+	if c.known {
+		var files []string
+		if !blind {
+			files = committedFiles(root, c)
+		}
+		if p := trailerProblem(c.message, files); p != "" {
+			problems = append(problems, p)
+		}
 	}
 	if p := defaultBranchProblem(root); p != "" {
 		problems = append(problems, p)
@@ -371,7 +384,9 @@ func parseCommit(args []string, dir string) (commitCall, bool) {
 	}
 	c := commitCall{dir: dir}
 	message, other := "", false
+	var paragraphs []string
 	setMessage := func(m string) {
+		paragraphs = append(paragraphs, m)
 		if message == "" {
 			message, c.known = m, true
 		}
@@ -433,6 +448,10 @@ func parseCommit(args []string, dir string) (commitCall, bool) {
 		c.known = false
 	}
 	c.subject, c.known = subjectOf(message, c.known)
+	if c.known && strings.ContainsAny(strings.Join(paragraphs[1:], ""), "$`") {
+		c.known = false
+	}
+	c.message = strings.Join(paragraphs, "\n\n")
 	return c, true
 }
 
@@ -577,4 +596,29 @@ func shellSegments(command string) [][]string {
 	}
 	endSegment()
 	return segments
+}
+
+// trailerProblem names the fix for a message without a Risk trailer, or whose trailer omits an item
+// risk.Classify raises on the committed files.
+func trailerProblem(message string, files []string) string {
+	declared, found := risk.Trailer(message)
+	if !found {
+		return `the message has no Risk trailer: end it with a line "Risk: none" or "Risk: item N (reason)" naming the high-risk items the commit touches, for example git commit -m "feat: x" -m "Risk: none"`
+	}
+	raised := risk.Classify(files)
+	missing := risk.Missing(raised, declared)
+	if len(missing) == 0 {
+		return ""
+	}
+	byItem := map[int][]string{}
+	for _, f := range raised {
+		if slices.Contains(missing, f.Item) {
+			byItem[f.Item] = append(byItem[f.Item], f.Class+": "+f.Path)
+		}
+	}
+	var lines []string
+	for _, item := range missing {
+		lines = append(lines, fmt.Sprintf("Risk: item %d (%s)", item, strings.Join(byItem[item], ", ")))
+	}
+	return "the Risk trailer omits items the committed paths raise; declare them: " + strings.Join(lines, "; ")
 }
