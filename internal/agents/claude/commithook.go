@@ -92,11 +92,11 @@ func conflictMarkers(root string, c commitCall) []string {
 		return nil
 	}
 	var found []string
-	var path string
+	var path, prev string
 	line := 0
 	for _, l := range strings.Split(diff, "\n") {
 		switch {
-		case strings.HasPrefix(l, "+++ "):
+		case strings.HasPrefix(l, "+++ ") && strings.HasPrefix(prev, "--- "):
 			path = strings.TrimPrefix(strings.TrimPrefix(l, "+++ "), "b/")
 		case strings.HasPrefix(l, "@@ "):
 			line = hunkStart(l)
@@ -106,6 +106,7 @@ func conflictMarkers(root string, c commitCall) []string {
 			}
 			line++
 		}
+		prev = l
 	}
 	return found
 }
@@ -211,7 +212,7 @@ func changesIndex(sub string, args []string) bool {
 	case "restore":
 		return slices.Contains(args, "--staged") || slices.Contains(args, "-S")
 	case "stash":
-		return len(args) > 0 && (args[0] == "pop" || args[0] == "apply")
+		return len(args) == 0 || slices.Contains([]string{"push", "save", "pop", "apply"}, args[0])
 	case "apply":
 		return slices.Contains(args, "--index") || slices.Contains(args, "--cached")
 	}
@@ -291,7 +292,7 @@ func parseCommit(args []string, dir string) (commitCall, bool) {
 }
 
 // subjectOf is the first line of an -m message; a heredoc message, $(cat <<'EOF' ... EOF), starts on the
-// line after the heredoc opener, and any other substitution leaves it unknown.
+// line after the heredoc opener, and any other substitution or variable leaves it unknown.
 func subjectOf(message string, known bool) (string, bool) {
 	if !known {
 		return "", false
@@ -303,7 +304,7 @@ func subjectOf(message string, known bool) (string, bool) {
 		}
 		return strings.TrimSpace(lines[1]), true
 	}
-	if strings.Contains(message, "$(") || strings.Contains(message, "`") {
+	if strings.ContainsAny(message, "$`") {
 		return "", false
 	}
 	subject, _, _ := strings.Cut(message, "\n")
@@ -311,15 +312,24 @@ func subjectOf(message string, known bool) (string, bool) {
 }
 
 // shellSegments splits a command into the words of each simple command, honouring quotes and
-// backslashes; ;, &, |, newlines and comments end a command.
+// backslashes; ;, &, |, newlines and comments end a command, redirections and heredoc bodies are dropped.
 func shellSegments(command string) [][]string {
 	var segments [][]string
 	var words []string
 	var word strings.Builder
-	inWord := false
+	inWord, dropNext := false, false
+	type heredoc struct {
+		delim string
+		strip bool
+	}
+	var heredocs []heredoc
 	endWord := func() {
 		if inWord {
-			words = append(words, word.String())
+			if dropNext {
+				dropNext = false
+			} else {
+				words = append(words, word.String())
+			}
 			word.Reset()
 			inWord = false
 		}
@@ -332,6 +342,12 @@ func shellSegments(command string) [][]string {
 		}
 	}
 	r := []rune(command)
+	peek := func(i int) rune {
+		if i < len(r) {
+			return r[i]
+		}
+		return 0
+	}
 	for i := 0; i < len(r); i++ {
 		switch ch := r[i]; {
 		case ch == '\'':
@@ -357,8 +373,55 @@ func shellSegments(command string) [][]string {
 			for i < len(r) && r[i] != '\n' {
 				i++
 			}
+			i--
+		case ch == '<' && peek(i+1) == '<' && peek(i+2) != '<':
+			endWord()
+			i += 2
+			strip := peek(i) == '-'
+			if strip {
+				i++
+			}
+			for peek(i) == ' ' || peek(i) == '\t' {
+				i++
+			}
+			var delim strings.Builder
+			for ; i < len(r) && !strings.ContainsRune(" \t\n;&|<>()", r[i]); i++ {
+				if r[i] != '\'' && r[i] != '"' && r[i] != '\\' {
+					delim.WriteRune(r[i])
+				}
+			}
+			i--
+			heredocs = append(heredocs, heredoc{delim.String(), strip})
+		case ch == '>' || ch == '<' || ch == '&' && peek(i+1) == '>':
+			if inWord && strings.Trim(word.String(), "0123456789") == "" {
+				word.Reset()
+				inWord = false
+			}
+			endWord()
+			for strings.ContainsRune("<>&|", peek(i+1)) {
+				i++
+			}
+			dropNext = true
+		case ch == '\n':
 			endSegment()
-		case ch == ';' || ch == '&' || ch == '|' || ch == '\n' || ch == '(' || ch == ')':
+			for _, h := range heredocs {
+				for i+1 < len(r) {
+					end := i + 1
+					for end < len(r) && r[end] != '\n' {
+						end++
+					}
+					line := string(r[i+1 : end])
+					i = end
+					if h.strip {
+						line = strings.TrimLeft(line, "\t")
+					}
+					if line == h.delim {
+						break
+					}
+				}
+			}
+			heredocs = nil
+		case ch == ';' || ch == '&' || ch == '|' || ch == '(' || ch == ')':
 			endSegment()
 		case ch == ' ' || ch == '\t':
 			endWord()

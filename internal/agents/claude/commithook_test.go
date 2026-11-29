@@ -176,6 +176,40 @@ func TestPreToolUseBashDeniesStagingBeforeACommitInOneCommand(t *testing.T) {
 	}
 }
 
+func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.txt", "++ not a header\n<<<<<<< HEAD\n")
+	for _, cmd := range []string{
+		`git commit -m "feat: a" 2>&1`,
+		`git commit -m "feat: a" 2>&1 | tail -3`,
+		`git commit -m "feat: a" > /dev/null`,
+		`git commit -m "feat: a" >/dev/null 2>&1`,
+		`git commit -m "feat: a" &>/dev/null`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "a.txt:2") {
+			t.Errorf("%s: marker missed: %q", cmd, got)
+		}
+	}
+	clean := repoOnBranch(t, "feat/demo")
+	stage(t, clean, "a.txt", "a\n")
+	for _, cmd := range []string{
+		`MSG="feat: a"; git commit -m "$MSG"`,
+		`git commit -m "${MSG}"`,
+		"gh pr create --body-file - <<'EOF'\ngit commit -m \"wip\"\nEOF",
+		"cat <<-EOF > notes.txt\n\tgit commit -m wip\n\tEOF\ngit commit -m \"feat: a\"",
+	} {
+		if got := runPreToolUseBash(t, clean, cmd, ""); got != "" {
+			t.Errorf("%s: denied: %q", cmd, got)
+		}
+	}
+	if got := runPreToolUseBash(t, clean, "cat <<EOF > x\nbody\nEOF\ngit commit -m wip", ""); !strings.Contains(got, "Conventional Commit") {
+		t.Errorf("a commit after a heredoc: %q", got)
+	}
+	if got := runPreToolUseBash(t, clean, `git stash && git commit -m "feat: a"`, ""); !strings.Contains(got, "changes the index") {
+		t.Errorf("git stash before a commit: %q", got)
+	}
+}
+
 func TestPreToolUseBashListsEveryFailedCheck(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	putDoc(t, repo, "demo", hookDoc)
