@@ -45,6 +45,7 @@ var wantIDs = []string{
 	"settings.hooks.PostToolUse.Bash",
 	"settings.hooks.SessionStart",
 	"settings.hooks.Stop",
+	"settings.hooks.UserPromptSubmit",
 	"settings.outputStyle",
 	"skill.bushi-slice-diff/SKILL.md",
 	"skill.bushi-slice-diff/references/slicing-details.md",

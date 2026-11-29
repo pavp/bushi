@@ -171,6 +171,7 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 	"post-tool-batch":    claude.PostToolBatch,
 	"stop":               claude.Stop,
 	"session-start":      claude.SessionStart,
+	"user-prompt-submit": claude.UserPromptSubmit,
 }
 
 func afterTUI(final tea.Model, stdout, stderr io.Writer) int {
