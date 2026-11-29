@@ -166,15 +166,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 var hooks = map[string]func(io.Reader, io.Writer) error{
-	"post-tool-use":      claude.PostToolUse,
-	"post-tool-use-bash": claude.PostToolUseBash,
-	"post-tool-batch":    claude.PostToolBatch,
-	"pre-compact":        claude.PreCompact,
-	"pre-tool-use-agent": claude.PreToolUseAgent,
-	"pre-tool-use-bash":  claude.PreToolUseBash,
-	"stop":               claude.Stop,
-	"session-start":      claude.SessionStart,
-	"user-prompt-submit": claude.UserPromptSubmit,
+	"post-tool-use":       claude.PostToolUse,
+	"post-tool-use-agent": claude.PostToolUseAgent,
+	"post-tool-use-bash":  claude.PostToolUseBash,
+	"post-tool-batch":     claude.PostToolBatch,
+	"pre-compact":         claude.PreCompact,
+	"pre-tool-use-agent":  claude.PreToolUseAgent,
+	"pre-tool-use-bash":   claude.PreToolUseBash,
+	"stop":                claude.Stop,
+	"session-start":       claude.SessionStart,
+	"user-prompt-submit":  claude.UserPromptSubmit,
 }
 
 func afterTUI(final tea.Model, stdout, stderr io.Writer) int {

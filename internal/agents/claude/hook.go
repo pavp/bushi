@@ -31,6 +31,7 @@ type hookInput struct {
 	AgentType      string `json:"agent_type"`
 	SessionID      string `json:"session_id"`
 	TranscriptPath string `json:"transcript_path"`
+	ToolUseID      string `json:"tool_use_id"`
 	Source         string `json:"source"`
 	ToolInput      struct {
 		FilePath     string `json:"file_path"`

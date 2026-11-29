@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,9 +77,7 @@ func TestAVerifierLaunchRestartsTheHighRiskCount(t *testing.T) {
 	for i, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
 		commitFile(t, repo, name, "x\n", "feat: high-risk "+string(rune('a'+i)))
 	}
-	if got := launchDecision(t, repo, "bushi-verifier", "verify T2"); got != "" {
-		t.Fatalf("verifier launch denied: %q", got)
-	}
+	verifierRan(t, repo, "toolu_1")
 	commitFile(t, repo, "internal/auth/b.go", "x\n", "feat: high-risk d")
 	commitFile(t, repo, "internal/auth/c.go", "x\n", "feat: high-risk e")
 	if got := stopReason(t, repo); got != "" {
@@ -93,9 +93,7 @@ func TestAVerifierLaunchOnAnotherLineDoesNotCount(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/other")
 	commitFile(t, repo, "go.mod", "module x\n", "feat: other line")
-	if got := launchDecision(t, repo, "bushi-verifier", "verify"); got != "" {
-		t.Fatal(got)
-	}
+	verifierRan(t, repo, "toolu_1")
 	if out, err := exec.Command("git", "-C", repo, "switch", "-q", "-c", "feat/x", "main").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -126,9 +124,7 @@ func TestATrailerDeclaringAnItemCountsTheCommit(t *testing.T) {
 func TestCommitsMergedInFromAnotherBranchDoNotCount(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
-	if got := launchDecision(t, repo, "bushi-verifier", "verify"); got != "" {
-		t.Fatal(got)
-	}
+	verifierRan(t, repo, "toolu_1")
 	gitIn(t, repo, "switch", "-q", "main")
 	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
 		commitFile(t, repo, name, "x\n", "feat: main "+name)
@@ -156,5 +152,55 @@ func TestABlockInOneWorktreeDoesNotSilenceAnother(t *testing.T) {
 	}
 	if got := stopReason(t, wt); !strings.Contains(got, "3 high-risk work-unit commits") {
 		t.Errorf("second worktree silenced by the first one's block: %q", got)
+	}
+}
+
+// verifierAgentCall runs the Agent hook for a bushi-verifier call: PreToolUse when it starts, PostToolUse
+// once it ran.
+func verifierAgentCall(t *testing.T, repo, id string, post bool) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Agent", "tool_use_id": id, "tool_input": map[string]any{"subagent_type": "bushi-verifier", "prompt": "verify"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook := PreToolUseAgent
+	if post {
+		hook = PostToolUseAgent
+	}
+	var out bytes.Buffer
+	if err := hook(bytes.NewReader(raw), &out); err != nil || out.Len() > 0 {
+		t.Fatalf("verifier call: %v %s", err, out.String())
+	}
+}
+
+func verifierRan(t *testing.T, repo, id string) {
+	t.Helper()
+	verifierAgentCall(t, repo, id, false)
+	verifierAgentCall(t, repo, id, true)
+}
+
+func TestAVerifierLaunchThatNeverRanLeavesTheCount(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, name := range []string{"go.mod", "go.sum"} {
+		commitFile(t, repo, name, "x\n", "feat: "+name)
+	}
+	verifierAgentCall(t, repo, "toolu_denied", false)
+	commitFile(t, repo, "internal/auth/a.go", "x\n", "feat: auth")
+	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") {
+		t.Errorf("a launch that never ran restarted the count: %q", got)
+	}
+}
+
+func TestTheBoundaryIsHEADWhenTheVerifierStarted(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	verifierAgentCall(t, repo, "toolu_1", false)
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "x\n", "feat: "+name)
+	}
+	verifierAgentCall(t, repo, "toolu_1", true)
+	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") {
+		t.Errorf("commits made while the verifier ran were counted as verified: %q", got)
 	}
 }
