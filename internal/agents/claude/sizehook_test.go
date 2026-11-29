@@ -55,7 +55,7 @@ func TestSizeHookReportsAnOverBudgetSliceOnce(t *testing.T) {
 	if got := runSizeHook(t, in("go test ./...", "")); got != "" {
 		t.Errorf("a non-git command reported: %q", got)
 	}
-	recordPreCheck(repo)
+	recordPreCheck(repo, false)
 	commit()
 	if got := runSizeHook(t, in("git commit -m a", "bushi-writer")); got != "" {
 		t.Errorf("a subagent's git command reported: %q", got)

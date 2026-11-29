@@ -96,7 +96,7 @@ func TestPostToolUseBashDeliversAPendingZoneAfterACommit(t *testing.T) {
 	}
 	commit := func(name string) string {
 		stage(t, repo, name, "a\n")
-		cmd := `git commit -m "feat: ` + name + `"`
+		cmd := `git commit -m "feat: ` + name + `" -m "Risk: none"`
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Fatalf("pre-check denied: %q", got)
 		}
@@ -120,7 +120,7 @@ func TestPostToolUseBashDeliversAZoneOnlyOnTheCallWhereTheCommitLanded(t *testin
 		return map[string]any{"cwd": repo, "session_id": "s1", "tool_input": map[string]any{"command": cmd}}
 	}
 	stage(t, repo, "a.txt", "a\n")
-	cmd := `git commit -m "feat: a"`
+	cmd := `git commit -m "feat: a" -m "Risk: none"`
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}

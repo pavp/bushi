@@ -28,7 +28,7 @@ func TestPostCheckReportsACommitThatSkippedThePreCheckOnce(t *testing.T) {
 func TestPostCheckStaysQuietAfterAPreCheckedCommitOrABranchSwitch(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
-	cmd := `git commit -m "feat: a"`
+	cmd := `git commit -m "feat: a" -m "Risk: none"`
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
@@ -45,7 +45,7 @@ func TestPostCheckStaysQuietAfterAPreCheckedCommitOrABranchSwitch(t *testing.T) 
 func TestPostCheckSaysWhenTheLandedCommitIsClean(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
-	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a", "-m", "Risk: none")
 	got := runSizeHook(t, map[string]any{"cwd": repo, "tool_input": map[string]any{"command": "git ci -m x"}})
 	if !strings.Contains(got, "landed without the commit checks") || !strings.Contains(got, "found nothing") {
 		t.Errorf("report: %q", got)

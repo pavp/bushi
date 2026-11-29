@@ -12,15 +12,25 @@ import (
 )
 
 var (
-	riskLine = regexp.MustCompile(`(?i)\brisk:\W*([^\n]*)`)
-	reason   = regexp.MustCompile(`\([^)]*\)`)
-	number   = regexp.MustCompile(`\b\d+\b`)
+	riskLine    = regexp.MustCompile(`(?i)\brisk:\W*([^\n]*)`)
+	trailerLine = regexp.MustCompile(`(?im)^[ \t]*risk:[ \t]*([^\n]*)`)
+	reason      = regexp.MustCompile(`\([^)]*\)`)
+	number      = regexp.MustCompile(`\b\d+\b`)
 )
 
 // Declared reads the last Risk declaration of msg, on its own line or inline: "Risk: none" or
 // "Risk: item N (reason)", with several items allowed. Numbers inside parenthesised reasons are not items.
 func Declared(msg string) ([]int, bool) {
-	all := riskLine.FindAllStringSubmatch(msg, -1)
+	return lastDeclaration(riskLine.FindAllStringSubmatch(msg, -1))
+}
+
+// Trailer reads the last Risk declaration of a commit message that starts a line, so "risk:" in prose
+// or in the subject is not one.
+func Trailer(msg string) ([]int, bool) {
+	return lastDeclaration(trailerLine.FindAllStringSubmatch(msg, -1))
+}
+
+func lastDeclaration(all [][]string) ([]int, bool) {
 	if all == nil {
 		return nil, false
 	}
