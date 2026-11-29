@@ -137,7 +137,7 @@ Found while building and verifying M7 (2026-11-28).
 
 - Explorer mapping (user decision 2026-11-28, moved out of M7): build the harder fixture (40+ files, no single grep finds the cause) and its baseline first; build the `PostToolBatch` lookup counter only if the baseline shows a measured cost. The heuristics stay heuristics (fd Thresholds) until then.
 - Size hook does not prevent an oversized commit: on a splittable case (two independent packages, 66 lines against a budget of 40), 0/12 runs split; every run committed first, got the report, and asked the user whether to split or record an exception. A `PreToolUse` check on `git commit` measuring the staged diff is one option. Fixed: M13 (the commit hook denies a commit that takes the slice over budget).
-- `bushi task compact`: a rerun after a failed document write duplicates the archived entries; the validator does not check that the archived range matches the gap.
+- `bushi task compact`: a rerun after a failed document write duplicates the archived entries; the validator does not check that the archived range matches the gap. Fixed: M14.
 - A malformed Bushi config makes `bushi task check`, `task status` and the hooks fall back to the default limits silently (`doctor` and `install` report it). Fixed: M12.
 - A hand-written schema-1 config with the M7 keys gets "unknown field" instead of "upgrade bushi" from an older binary.
 - A Stop block makes the short Risk reply the last `claude -p` result instead of the closing report.

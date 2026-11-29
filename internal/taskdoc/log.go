@@ -10,16 +10,18 @@ var (
 	logLine       = regexp.MustCompile(`^- (L[1-9]\d*) (\d{4}-\d{2}-\d{2}) (\w+)(?: \[([TS][1-9]\d*(?:,[TS][1-9]\d*)*)\])?: \S`)
 	taskShaped    = regexp.MustCompile(`^- \[.\] T[1-9]\d* `)
 	logShaped     = regexp.MustCompile(`^- L[1-9]\d* \(?\d{4}-\d{2}-\d{2}`)
-	archiveMarker = regexp.MustCompile(`^\s+L2-L\d+ are archived in \.bushi/tasks/archive/`)
+	archiveMarker = regexp.MustCompile(`^\s+L2-L(\d+) are archived in \.bushi/tasks/archive/`)
 	logKinds      = map[string]bool{"user": true, "decision": true, "evidence": true, "change": true, "blocker": true, "checkpoint": true, "note": true}
 )
 
 func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 	prevNum, prevDate := 0, ""
-	first, second, archived := true, false, false
+	first, second, archivedTo := true, false, 0
 	for _, l := range lines {
 		if l.fenced || strings.HasPrefix(l.text, " ") || strings.HasPrefix(l.text, "\t") {
-			archived = archived || (prevNum == 1 && !l.fenced && archiveMarker.MatchString(l.text))
+			if m := archiveMarker.FindStringSubmatch(l.text); prevNum == 1 && !l.fenced && m != nil {
+				fmt.Sscanf(m[1], "%d", &archivedTo)
+			}
 			continue
 		}
 		m := logLine.FindStringSubmatch(l.text)
@@ -36,8 +38,10 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 		if first && kind != "user" {
 			r.errorf(l.n, "%s has kind %s; L1 is the user's original request, verbatim, with kind user", id, kind)
 		}
-		compacted := second && archived && prevNum == 1 && num > 2
-		if !first && num != prevNum+1 && !compacted {
+		afterMarker := second && archivedTo > 0 && prevNum == 1
+		if afterMarker && num != archivedTo+1 {
+			r.errorf(l.n, "%s follows the line 'L2-L%d are archived in' under L1; the first entry after the archived range is L%d (if the archive was written but the document was not, run bushi task compact again)", id, archivedTo, archivedTo+1)
+		} else if !first && num != prevNum+1 && !afterMarker {
 			r.errorf(l.n, "%s follows L%d; number entries consecutively and never renumber or delete one (only bushi task compact leaves a gap, right after L1, with its 'L2-L<n> are archived in' line under L1)", id, prevNum)
 		}
 		if date < prevDate {
