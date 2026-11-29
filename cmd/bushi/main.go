@@ -104,7 +104,7 @@ Commands:
                                 and high-risk items, whether the staged diff was inspected and the
                                 size measured before it, stops, hook blocks, verifier launches,
                                 mem_save calls, compactions and instructions from another instance;
-                                exits 1 when the transcript has a field it does not know
+                                exits 1, naming it, when an expected field is missing
   trial compare <a.jsonl> <b.jsonl>
                                 Experimental: print each analyze number summed over a transcript's
                                 sessions, for a and b, and the change from a to b (shares of
