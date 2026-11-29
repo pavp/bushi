@@ -20,33 +20,50 @@ var (
 	surfacesTitle   = `(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:?`
 	surfacesHeading = regexp.MustCompile(`(?im)^(?:#+[ \t]+(?:\*\*)?` + surfacesTitle + `(?:\*\*)?|\*\*` + surfacesTitle + `\*\*:?|(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:)[ \t]*$`)
 	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*)`)
+	gitStateUse     = regexp.MustCompile(`(?i)\bgit\s+(?:worktree|checkout|switch|stash)\b|\bworktree\s+(?:add|remove|prune)\b`)
+	scratchRemoval  = regexp.MustCompile(`(?i)\b(?:remove|delete|clean\s+up|rm\s+-\w*r\w*)\b[^.;\n]*?\b(?:scratch(?:\s+(?:dir\w*|paths?))?|temp(?:orary)?\s+dir\w*|worktrees?)\b`)
+	negation        = regexp.MustCompile(`(?i)\b(?:never|not|don't|no)\b`)
+	clauseEnd       = regexp.MustCompile(`[.;\n]`)
 )
 
-// PreToolUseAgent denies a bushi-writer launch whose prompt does not name the branch's task document, a
-// task ID or its edit surfaces, and, from zone high on, one whose task document is older than the last
-// source edit. Other agents pass. Each deny is also written to the zone log.
+// definitionRules holds, per linted agent, the definition rule a prompt breaks by asking for a git
+// worktree, checkout, switch or stash, and the one it breaks by asking to remove scratch.
+var definitionRules = map[string][2]string{
+	"bushi-writer":   {"bushi-writer never changes git state, the parent owns git and the tree", "bushi-writer reports every scratch path it created and never deletes one; you remove them"},
+	"bushi-verifier": {"bushi-verifier builds its copies with git archive and never uses git checkout, git worktree or git stash", "bushi-verifier reports every scratch directory it created and never deletes one; you remove them"},
+}
+
+// PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
+// definition; for bushi-writer also one whose prompt does not name the branch's task document, a task ID
+// or its edit surfaces, and, from zone high on, one whose task document is older than the last source
+// edit. Other agents pass. Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
 	}
-	if input.ToolInput.SubagentType != "bushi-writer" {
+	agent := input.ToolInput.SubagentType
+	if _, linted := definitionRules[agent]; !linted {
 		return nil
 	}
-	doc := branchDocument(input.Cwd)
-	problems := promptProblems(input.ToolInput.Prompt, doc)
 	dir, dirErr := configDir()
 	var zone zones.Zone
 	if dirErr == nil {
 		zone, _ = zones.Current(dir, input.SessionID)
 	}
-	if doc != "" && zone.AtLeast(zones.High) && staleDocument(doc) {
-		problems = append(problems, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc))
+	var problems []string
+	if agent == "bushi-writer" {
+		doc := branchDocument(input.Cwd)
+		problems = promptProblems(input.ToolInput.Prompt, doc)
+		if doc != "" && zone.AtLeast(zones.High) && staleDocument(doc) {
+			problems = append(problems, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc))
+		}
 	}
+	problems = append(problems, contradictions(agent, input.ToolInput.Prompt)...)
 	if len(problems) == 0 {
 		return nil
 	}
-	reason := stamp("this bushi-writer launch was not run; fix each problem, then launch again:\n- %s", strings.Join(problems, "\n- "))
+	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, strings.Join(problems, "\n- "))
 	if dirErr == nil {
 		_ = zones.LogDenial(dir, zones.Observation{Time: time.Now(), Session: input.SessionID, Zone: zone, Denied: reason})
 	}
@@ -71,6 +88,23 @@ func promptProblems(prompt, doc string) []string {
 	}
 	if heading == nil {
 		problems = append(problems, "add a ## "+content.Sections.EditSurfaces+" section listing the paths the writer may change")
+	}
+	return problems
+}
+
+// contradictions names each clause of the prompt that asks the agent for what its definition forbids;
+// a clause that negates the request before it ("never use git worktree") restates the rule instead.
+func contradictions(agent, prompt string) []string {
+	rules := definitionRules[agent]
+	var problems []string
+	for _, clause := range clauseEnd.Split(prompt, -1) {
+		for i, re := range []*regexp.Regexp{gitStateUse, scratchRemoval} {
+			loc := re.FindStringIndex(clause)
+			if loc == nil || negation.MatchString(clause[:loc[0]]) {
+				continue
+			}
+			problems = append(problems, fmt.Sprintf("drop %q: %s", clause[loc[0]:loc[1]], rules[i]))
+		}
 	}
 	return problems
 }

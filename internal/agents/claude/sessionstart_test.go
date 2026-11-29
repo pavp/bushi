@@ -97,7 +97,7 @@ func TestSessionStartAnnouncesAnOpenCheckpointOnEverySource(t *testing.T) {
 	putDoc(t, repo, "demo", strings.TrimRight(hookDoc, "\n")+"\n- L2 2026-11-29 checkpoint: stop after T1 so I can review\n")
 	for _, source := range []string{"startup", "resume", "compact", "clear"} {
 		got := runSessionStart(t, map[string]any{"cwd": repo, "source": source})
-		if !strings.Contains(got, "Open checkpoint L2: stop after T1 so I can review") || !strings.Contains(got, "wait for the user's next message") {
+		if !strings.Contains(got, "Open checkpoint L2: stop after T1 so I can review") || !strings.Contains(got, "wait for the user's next message") || !strings.Contains(got, `saying "closes L2"`) {
 			t.Errorf("%s: context = %q", source, got)
 		}
 	}

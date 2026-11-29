@@ -195,7 +195,7 @@ func announce(input hookInput) (string, error) {
 		fmt.Fprintf(&b, "Active task document for branch %s: %s. Read it and reconcile it with the code and the evidence before continuing the next unfinished task.\n", branch, path)
 		if src, err := os.ReadFile(path); err == nil {
 			if id, text, open := taskdoc.OpenCheckpoint(src); open {
-				fmt.Fprintf(&b, "Open checkpoint %s: %s. The user asked for this stop; wait for the user's next message before continuing the work.\n", id, text)
+				fmt.Fprintf(&b, "Open checkpoint %s: %s. The user asked for this stop: until you stopped there, stop at it and wait for the user's next message; once you stopped there or the user explicitly continued, append a Log entry saying \"closes %s\" and carry on.\n", id, text, id)
 			}
 		}
 		if len(r.Errors) > 0 {
