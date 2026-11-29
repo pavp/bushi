@@ -40,11 +40,19 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		return err
 	}
 	var problems, secrets []string
-	for _, c := range commitCalls(input.ToolInput.Command, input.Cwd) {
+	calls := commitCalls(input.ToolInput.Command, input.Cwd)
+	for _, c := range calls {
 		p, s := commitProblems(c)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
 	var decision, reason string
+	defer func() {
+		if decision != "deny" {
+			for _, c := range calls {
+				recordPreCheck(c.dir)
+			}
+		}
+	}()
 	switch {
 	case len(problems) > 0:
 		if len(secrets) > 0 {
@@ -160,6 +168,13 @@ func envTemplate(base string) bool {
 }
 
 func committedFiles(root string, c commitCall) []string {
+	if c.dir == "" {
+		out, err := gitOutput(root, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--diff-filter=AMR", "HEAD")
+		if err != nil || out == "" {
+			return nil
+		}
+		return strings.Split(out, "\n")
+	}
 	args := []string{"diff", "--cached", "--name-only", "--diff-filter=AMR"}
 	if c.all || len(c.paths) > 0 {
 		args = []string{"diff", headOrEmpty(root), "--name-only", "--diff-filter=AMR"}
@@ -210,6 +225,11 @@ func addedLines(root string, c commitCall) []addedLine {
 	if err != nil {
 		return nil
 	}
+	return parseAdded(diff)
+}
+
+// parseAdded reads the added lines of a -U0 diff.
+func parseAdded(diff string) []addedLine {
 	var added []addedLine
 	var path, prev string
 	line := 0

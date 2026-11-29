@@ -204,23 +204,43 @@ func announce(input hookInput) (string, error) {
 	return limit(b.String()), nil
 }
 
-// PostToolUseBash reports, once per slice start and budget, a slice over its budget after a git command
-// moved HEAD. Subagents get nothing: git belongs to the main thread.
+// PostToolUseBash reports a commit that skipped the commit checks, in every agent, and, once per slice
+// start and budget, a slice over its budget after a git command moved HEAD in the main thread.
 func PostToolUseBash(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
 	}
-	if input.AgentType != "" || !strings.Contains(input.ToolInput.Command, "git") {
+	if !strings.Contains(input.ToolInput.Command, "git") {
 		return nil
 	}
+	var msgs []string
+	if s := postCheck(input.Cwd); s != "" {
+		msgs = append(msgs, s)
+	}
+	if input.AgentType == "" {
+		s, err := sizeReport(input)
+		if err != nil {
+			return err
+		}
+		if s != "" {
+			msgs = append(msgs, s)
+		}
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(strings.Join(msgs, "\n"))}})
+}
+
+func sizeReport(input hookInput) (string, error) {
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
 	for _, path := range paths {
@@ -230,12 +250,11 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 		}
 		r, over, err := size.Observe(root, src, branch)
 		if err != nil || !over {
-			return err
+			return "", err
 		}
-		msg := stamp("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget)
-		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: msg}})
+		return stamp("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget), nil
 	}
-	return nil
+	return "", nil
 }
 
 // Version is the running bushi's version, set by main; hook messages that report a measurement
