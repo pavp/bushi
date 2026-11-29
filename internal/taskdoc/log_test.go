@@ -58,7 +58,7 @@ func TestOpenCheckpoint(t *testing.T) {
 		{"closed when honoured", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-30 note [T1]: stopped after T1 as asked; closes L2"), "", "", false},
 		{"closed by an explicit continue", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-30 user: \"sigue\"; closes L2"), "", "", false},
 		{"closing another entry leaves it open", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-30 note: closes L20"), "L2", "stop after T1", true},
-		{"closed and listed forms", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: first", "- L3 2026-11-29 checkpoint: second", "- L4 2026-11-29 checkpoint: third", "- L5 2026-11-29 note: Closed L4", "- L6 2026-11-29 user: \"sigue\"; closing L2, L3"), "", "", false},
+		{"closed and listed forms", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: first", "- L3 2026-11-29 checkpoint: second", "- L4 2026-11-29 checkpoint: third", "- L5 2026-11-29 note: Closed L4", "- L6 2026-11-29 note: closing L2, L3"), "", "", false},
 		{"an older open one shows when the later one closed", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: first", "- L3 2026-11-29 checkpoint: second", "- L4 2026-11-29 note: closes L3"), "L2", "first", true},
 		{"the last one counts", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: first", "- L3 2026-11-29 user: ok", "- L4 2026-11-29 checkpoint: second"), "L4", "second", true},
 		{"a fenced checkpoint", doc("- L1 2026-11-29 user: a", "```", "- L9 2026-11-29 checkpoint: example only", "```"), "", "", false},
