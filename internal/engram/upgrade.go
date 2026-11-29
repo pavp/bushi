@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/pavp/bushi/internal/selfupdate"
 )
@@ -97,9 +98,12 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 	return u
 }
 
+// releaseCheckTimeout bounds newerRelease's GitHub lookup; a hanging network must not stall bushi upgrade.
+var releaseCheckTimeout = 10 * time.Second
+
 // newerRelease reports whether engram's latest GitHub release is above v; no answer counts as no.
 func newerRelease(ctx context.Context, d Deps, v selfupdate.Version) bool {
-	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	ctx, cancel := context.WithTimeout(ctx, releaseCheckTimeout)
 	defer cancel()
 	rel, err := latestRelease(ctx, d)
 	if err != nil {
