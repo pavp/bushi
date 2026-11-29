@@ -346,3 +346,27 @@ func TestNoArgumentsOpenTheTUIOnlyOnATerminal(t *testing.T) {
 		})
 	}
 }
+
+func TestTrialAnalyze(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.jsonl")
+	bad := filepath.Join(dir, "bad.jsonl")
+	if err := os.WriteFile(good, []byte(`{"type":"user","sessionId":"s1","message":{"content":"hi"}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte(`{"type":"assistant","sessionId":"s1","madeBy":"model","message":{}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "analyze", good}, &stdout, &stderr); code != 0 || stdout.String() != "session s1: no commits\n" {
+		t.Errorf("good transcript: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"trial", "analyze", bad}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "message.usage") {
+		t.Errorf("unknown field: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"trial"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial analyze <transcript.jsonl>") {
+		t.Errorf("no subcommand: exit %d, stderr %q", code, stderr.String())
+	}
+}

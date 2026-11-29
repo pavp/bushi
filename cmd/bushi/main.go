@@ -34,6 +34,7 @@ import (
 	"github.com/pavp/bushi/internal/selfupdate"
 	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/trial"
 	"github.com/pavp/bushi/internal/tui"
 	"golang.org/x/term"
 )
@@ -95,6 +96,11 @@ Commands:
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
+  trial analyze <transcript.jsonl>
+                                Experimental: report, per session of a Claude Code transcript, each
+                                commit's branch, subject and context tokens, and whether the staged
+                                diff was inspected and the size measured before it; exits 1 when
+                                the transcript has a field it does not know
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -140,6 +146,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runConfig(args[1:], stdout, stderr)
 	case "upgrade":
 		return runUpgrade(args[1:], stdout, stderr)
+	case "trial":
+		return runTrial(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdout)
 	default:
@@ -288,6 +296,26 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if report.Failed() {
 		return 1
 	}
+	return 0
+}
+
+func runTrial(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 2 || args[0] != "analyze" {
+		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>")
+		return 2
+	}
+	f, err := os.Open(args[1])
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi trial analyze: %v\n", err)
+		return 2
+	}
+	defer f.Close()
+	sessions, err := trial.Analyze(f)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi trial analyze: %s: %v\n", args[1], err)
+		return 1
+	}
+	trial.Write(stdout, sessions)
 	return 0
 }
 
