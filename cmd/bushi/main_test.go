@@ -43,7 +43,8 @@ func TestRun(t *testing.T) {
 		{"usage documents the menu", []string{"help"}, 0, "Run bushi with no command in a terminal to open the menu.", ""},
 		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
 		{"usage documents task status", []string{"help"}, 0, "task status [<path>]", ""},
-		{"usage documents task compact", []string{"help"}, 0, "task compact [<path>]", ""},
+		{"usage documents task compact", []string{"help"}, 0, "task compact [<name> | <path>]", ""},
+		{"task compact of a missing name fails", []string{"task", "compact", "nope"}, 2, "", "nope.md"},
 		{"task compact of a missing file fails", []string{"task", "compact", "missing.md"}, 2, "", "missing.md"},
 		{"task status of a missing file fails", []string{"task", "status", "missing.md"}, 2, "", "missing.md"},
 		{"risk rejects unknown flags", []string{"risk", "--lower"}, 2, "", "unknown flag"},
@@ -238,6 +239,10 @@ func TestTaskStatus(t *testing.T) {
 	stdout.Reset()
 	if code := run([]string{"task", "status"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "tasks: 0 of 0 done") || !strings.Contains(stdout.String(), "check: ok, ") {
 		t.Errorf("unfilled scaffold: exit %d, stdout %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"task", "compact", "x"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), filepath.Join(".bushi", "tasks", "x.md")+": nothing to compact") {
+		t.Errorf("compact by name: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".bushi", "tasks", "x.md"), []byte("broken"), 0o644); err != nil {
 		t.Fatal(err)
