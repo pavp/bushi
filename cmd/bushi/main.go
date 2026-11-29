@@ -87,8 +87,8 @@ Commands:
   task compact [<name> | <path>]
                                 Move the Log entries L2 to the tenth-last of the current branch's
                                 task document, .bushi/tasks/<name>.md or the given file into
-                                .bushi/tasks/archive/<name>.md, keeping L1 and the last ten; exits 1
-                                when the document has errors
+                                .bushi/tasks/archive/<name>.md, keeping L1, the last ten and an open
+                                checkpoint with what follows it; exits 1 when the document has errors
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin a Bushi agent's model, effort or both (agent: writer, explorer
                                 or verifier), replacing its previous override, and apply it like

@@ -100,7 +100,7 @@ slices:
 
 ## Log
 
-<!-- - L1 <YYYY-MM-DD> user: <the original request, verbatim>. Kinds: user, decision, evidence, change, blocker, note; optional [T#,S#] before the colon. Append-only. -->
+<!-- - L1 <YYYY-MM-DD> user: <the original request, verbatim>. Kinds: user, decision, evidence, change, blocker, checkpoint (a stop the user asked for), note; optional [T#,S#] before the colon. Append-only. -->
 <!-- Slices rows, under slices: in the frontmatter: "  - <number> <name> <tasks as T1,T2> <start sha>"; omit the start sha until the slice starts. -->
 `, s.Name, s.Branch, s.Base, s.BaseCommit, s.Test, s.Created, s.Budget, s.BudgetSource)
 }

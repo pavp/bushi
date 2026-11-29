@@ -129,3 +129,45 @@ func TestOneLogGapIsAllowedOnlyAfterL1(t *testing.T) {
 		t.Error("a gap later in the Log is accepted")
 	}
 }
+
+func TestCompactKeepsAnOpenCheckpoint(t *testing.T) {
+	repo := repoOnFeature(t, "feat/x")
+	path := filepath.Join(repo, Dir, "x.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, from, to string
+		moved          int
+		keep           string
+	}{
+		{"open checkpoint older than the last ten", "- L4 2026-11-28 note: entry 4\n", "- L4 2026-11-28 checkpoint: stop after T1\n", 2, "- L4 2026-11-28 checkpoint: stop after T1"},
+		{"open checkpoint right after L1", "- L2 2026-11-28 note: entry 2\n", "- L2 2026-11-28 checkpoint: stop here\n", 0, "- L2 2026-11-28 checkpoint: stop here"},
+		{"closed checkpoint", "- L4 2026-11-28 note: entry 4\n", "- L4 2026-11-28 checkpoint: stop\n- L5 2026-11-28 user: go on\n", 4, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := strings.Replace(string(sizedDoc(15, 0)), tt.from, tt.to, 1)
+			if tt.name == "closed checkpoint" {
+				src = strings.Replace(src, "- L5 2026-11-28 note: entry 5\n", "", 1)
+			}
+			if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			os.RemoveAll(filepath.Join(repo, Dir, "archive"))
+			moved, _, err := Compact(repo, path)
+			got, _ := os.ReadFile(path)
+			if err != nil || moved != tt.moved {
+				t.Fatalf("Compact moved %d, %v; want %d\n%s", moved, err, tt.moved, got)
+			}
+			if r := Check("x", got); len(r.Errors) > 0 {
+				t.Errorf("the compacted document is invalid: %v", r.Errors)
+			}
+			if tt.keep != "" && !strings.Contains(string(got), tt.keep) {
+				t.Errorf("the open checkpoint left the document:\n%s", got)
+			}
+			if _, _, open := OpenCheckpoint(got); open != (tt.keep != "") {
+				t.Errorf("OpenCheckpoint after compaction = %v", open)
+			}
+		})
+	}
+}

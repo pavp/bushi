@@ -181,6 +181,11 @@ func announce(input hookInput) (string, error) {
 		}
 		r := results[path]
 		fmt.Fprintf(&b, "Active task document for branch %s: %s. Read it and reconcile it with the code and the evidence before continuing the next unfinished task.\n", branch, path)
+		if src, err := os.ReadFile(path); err == nil {
+			if id, text, open := taskdoc.OpenCheckpoint(src); open {
+				fmt.Fprintf(&b, "Open checkpoint %s: %s. The user asked for this stop; wait for the user's next message before continuing the work.\n", id, text)
+			}
+		}
 		if len(r.Errors) > 0 {
 			fmt.Fprintf(&b, "It is invalid; fix it first:\n%s", r.Report(strings.TrimSuffix(filepath.Base(path), ".md")))
 		}
