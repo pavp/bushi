@@ -145,7 +145,7 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 	for name, want := range map[string][]string{
 		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`"},
 		"bushi-slice-diff":        {"## Bushi task documents", "budget: exception", "plan only", "`delivery`"},
-		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit"},
+		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command"},
 	} {
 		text := skillText(skillByName(t, skills, name))
 		for _, w := range want {
@@ -153,5 +153,24 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 				t.Errorf("%s lacks %q", name, w)
 			}
 		}
+	}
+}
+
+
+func TestWorkUnitCommitsIsAStandingSkill(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := skillByName(t, skills, "bushi-work-unit-commits")
+	if strings.Contains(s.Description, "before each work-unit commit") || !strings.Contains(s.Description, "when tracked work starts") {
+		t.Errorf("description %q still reads as a per-commit step", s.Description)
+	}
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(style, "before each work-unit commit") {
+		t.Error("the output style still loads bushi-work-unit-commits before each commit")
 	}
 }
