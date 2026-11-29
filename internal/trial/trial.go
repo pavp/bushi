@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,21 +31,45 @@ type Commit struct {
 	Risk []int
 }
 
+// Block is a hook decision that stopped a tool call or a stop, with the next tool call after it.
+type Block struct{ Hook, Next string }
+
 type Session struct {
 	ID      string
 	Commits []Commit
+	// Stops counts main-thread turn ends; Open those where the last bushi task status showed undone
+	// tasks, Unknown those with no status seen yet.
+	Stops, Open, Unknown int
+	Blocks               []Block
+	Verifiers            int
+	Memory               map[string]int
+	// Edited counts compactions followed by an edit or commit; Read those where the task document
+	// was read (Read, a Bash command naming it, or bushi task status) before it.
+	Compactions, Edited, Read int
+	Contamination             []string
 }
 
 type entry struct {
 	Type        string          `json:"type"`
+	Subtype     string          `json:"subtype"`
 	Timestamp   string          `json:"timestamp"`
 	SessionID   string          `json:"sessionId"`
 	AgentID     string          `json:"agentId"`
 	IsSidechain bool            `json:"isSidechain"`
+	IsMeta      bool            `json:"isMeta"`
 	Cwd         string          `json:"cwd"`
 	GitBranch   *string         `json:"gitBranch"`
 	MadeBy      string          `json:"madeBy"`
 	Message     json.RawMessage `json:"message"`
+	Permission  *struct {
+		Decision, Source, ReasonCode string
+	} `json:"permissionDecision"`
+	Attachment *struct {
+		Type  string `json:"type"`
+		Files []struct {
+			Path string `json:"path"`
+		} `json:"files"`
+	} `json:"attachment"`
 }
 
 type message struct {
@@ -60,22 +86,29 @@ type block struct {
 	Type  string `json:"type"`
 	ID    string `json:"id"`
 	Name  string `json:"name"`
+	Text  string `json:"text"`
 	Input struct {
-		Command  *string `json:"command"`
-		FilePath string  `json:"file_path"`
+		Command      *string `json:"command"`
+		FilePath     string  `json:"file_path"`
+		SubagentType string  `json:"subagent_type"`
+		Type         string  `json:"type"`
 	} `json:"input"`
-	ToolUseID string `json:"tool_use_id"`
-	IsError   bool   `json:"is_error"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+	Content   json.RawMessage `json:"content"`
 }
 
-// thread is the main thread or one subagent: each keeps its own token count and the inspections and
-// edits since its last commit.
+// thread is the main thread or one subagent: each keeps its own token count, the inspections and
+// edits since its last commit, and the blocks and compaction waiting for its next tool call.
 type thread struct {
 	session             string
 	subagent            bool
 	tokens              int
 	inspected, measured bool
 	edited              []string
+	open                int // -1 unknown, else undone tasks in the last bushi task status
+	blocked             []string
+	compacted, docRead  bool
 }
 
 type pending struct {
@@ -84,6 +117,7 @@ type pending struct {
 }
 
 type analyzer struct {
+	config   string
 	sessions []*Session
 	index    map[string]*Session
 	threads  map[string]*thread
@@ -91,20 +125,24 @@ type analyzer struct {
 }
 
 var (
-	commitRe  = regexp.MustCompile(`(?:^|[\n;&|(])\s*git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b`)
-	inspectRe = regexp.MustCompile(`\bgit\b[^\n;&|]*\bdiff\b[^\n;&|]*--(?:cached|staged)\b`)
-	measureRe = regexp.MustCompile(`\bgit\b[^\n;&|]*\bdiff\b[^\n;&|]*--numstat\b|\bbushi\s+task\s+status\b`)
-	messageRe = regexp.MustCompile(`\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)('(?:[^']|'\\'')*'|"(?:[^"\\]|\\.)*"|\S+)`)
-	heredocRe = regexp.MustCompile(`^\$\(cat <<-?'?"?(\w+)'?"?\n`)
-	ccRe      = regexp.MustCompile(`^[a-z]+(?:\([^()\s]+\))?!?: \S`)
-	editTools = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
+	commitRe   = regexp.MustCompile(`(?:^|[\n;&|(])\s*git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b`)
+	inspectRe  = regexp.MustCompile(`\bgit\b[^\n;&|]*\bdiff\b[^\n;&|]*--(?:cached|staged)\b`)
+	measureRe  = regexp.MustCompile(`\bgit\b[^\n;&|]*\bdiff\b[^\n;&|]*--numstat\b|\bbushi\s+task\s+status\b`)
+	messageRe  = regexp.MustCompile(`\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)('(?:[^']|'\\'')*'|"(?:[^"\\]|\\.)*"|\S+)`)
+	heredocRe  = regexp.MustCompile(`^\$\(cat <<-?'?"?(\w+)'?"?\n`)
+	ccRe       = regexp.MustCompile(`^[a-z]+(?:\([^()\s]+\))?!?: \S`)
+	statusRe   = regexp.MustCompile(`tasks: (\d+) of (\d+) done`)
+	instanceRe = regexp.MustCompile(`\.claude(?:-[\w-]+)?/`)
+	taskDocRe  = regexp.MustCompile(`(^|/)\.bushi/tasks/[^/]+\.md$`)
+	docCmdRe   = regexp.MustCompile(`\.bushi/tasks/[\w.-]+\.md\b|\bbushi\s+task\s+status\b`)
+	editTools  = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
 )
 
 // Analyze reads the transcript at path and the subagent transcripts Claude Code keeps beside it, in
 // <session>/subagents/. A model entry without token counts, or a Bash call without a command, fails
 // naming the field: a format change must not read as zero.
 func Analyze(path string) ([]Session, error) {
-	a := &analyzer{index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}}
+	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}}
 	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
 	for _, p := range append([]string{path}, subs...) {
 		f, err := os.Open(p)
@@ -148,7 +186,7 @@ func (a *analyzer) line(line []byte) error {
 	if err := json.Unmarshal(line, &e); err != nil {
 		return err
 	}
-	if e.Type != "assistant" && e.Type != "user" {
+	if e.Type != "assistant" && e.Type != "user" && e.Type != "system" && e.Type != "attachment" {
 		return nil
 	}
 	if e.SessionID == "" {
@@ -156,14 +194,14 @@ func (a *analyzer) line(line []byte) error {
 	}
 	s := a.index[e.SessionID]
 	if s == nil {
-		s = &Session{ID: e.SessionID}
+		s = &Session{ID: e.SessionID, Memory: map[string]int{}}
 		a.index[e.SessionID] = s
 		a.sessions = append(a.sessions, s)
 	}
 	key := e.SessionID + "/" + e.AgentID + "/" + strconv.FormatBool(e.IsSidechain)
 	t := a.threads[key]
 	if t == nil {
-		t = &thread{session: e.SessionID, subagent: e.IsSidechain}
+		t = &thread{session: e.SessionID, subagent: e.IsSidechain, open: -1}
 		a.threads[key] = t
 	}
 	var m message
@@ -173,11 +211,38 @@ func (a *analyzer) line(line []byte) error {
 		}
 	}
 	var blocks []block
-	_ = json.Unmarshal(m.Content, &blocks)
-	if e.Type == "assistant" {
-		return a.assistant(e, m, blocks, s, t)
+	var text string
+	if json.Unmarshal(m.Content, &text) != nil {
+		_ = json.Unmarshal(m.Content, &blocks)
 	}
-	a.user(blocks)
+	switch e.Type {
+	case "system":
+		switch {
+		case e.Subtype == "compact_boundary":
+			s.Compactions++
+			t.compacted, t.docRead = true, false
+		case e.Subtype == "stop_hook_summary" && !e.IsSidechain:
+			s.Stops++
+			switch {
+			case t.open < 0:
+				s.Unknown++
+			case t.open > 0:
+				s.Open++
+			}
+		}
+	case "attachment":
+		if e.Attachment != nil && e.Attachment.Type == "instructions" {
+			for _, f := range e.Attachment.Files {
+				if !within(f.Path, a.config) && !within(f.Path, e.Cwd) {
+					s.Contamination = append(s.Contamination, "instruction file "+f.Path)
+				}
+			}
+		}
+	case "assistant":
+		return a.assistant(e, m, blocks, s, t)
+	case "user":
+		a.user(e, text, blocks, s, t)
+	}
 	return nil
 }
 
@@ -200,16 +265,35 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		if b.Type != "tool_use" {
 			continue
 		}
+		next := b.Name
 		switch {
 		case b.Name == "Bash":
 			if b.Input.Command == nil {
 				return errors.New("Bash tool_use has no input.command")
 			}
+			first, _, _ := strings.Cut(*b.Input.Command, "\n")
+			next += ": " + first
+			t.docRead = t.docRead || docCmdRe.MatchString(*b.Input.Command)
 		case editTools[b.Name]:
 			if rel, err := filepath.Rel(e.Cwd, b.Input.FilePath); err == nil && !strings.HasPrefix(rel, "..") {
 				t.edited = append(t.edited, filepath.ToSlash(rel))
 			}
+		case b.Name == "Read" && taskDocRe.MatchString(b.Input.FilePath):
+			t.docRead = true
+		case b.Name == "Agent" && b.Input.SubagentType == "bushi-verifier":
+			s.Verifiers++
+		case strings.HasSuffix(b.Name, "mem_save"):
+			s.Memory[cmp(b.Input.Type, "untyped")]++
 		}
+		if t.compacted && (editTools[b.Name] || b.Name == "Bash" && commitRe.MatchString(*b.Input.Command)) {
+			s.Edited++
+			s.Read += b2i(t.docRead)
+			t.compacted = false
+		}
+		for _, h := range t.blocked {
+			s.Blocks = append(s.Blocks, Block{h, next})
+		}
+		t.blocked = nil
 		if b.Name != "Bash" {
 			continue
 		}
@@ -228,15 +312,61 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 	return nil
 }
 
-func (a *analyzer) user(blocks []block) {
+func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thread) {
+	if e.Permission != nil && e.Permission.Decision == "reject" && e.Permission.Source == "hook" {
+		t.blocked = append(t.blocked, strings.TrimPrefix(cmp(e.Permission.ReasonCode, "hook:unknown"), "hook:"))
+	}
 	for _, b := range blocks {
-		if p, ok := a.pending[b.ToolUseID]; ok && b.Type == "tool_result" {
+		if b.Type == "text" {
+			text += b.Text
+		}
+		if b.Type != "tool_result" {
+			continue
+		}
+		var out string
+		if json.Unmarshal(b.Content, &out) != nil {
+			var parts []block
+			_ = json.Unmarshal(b.Content, &parts)
+			for _, p := range parts {
+				out += p.Text
+			}
+		}
+		if m := statusRe.FindStringSubmatch(out); m != nil {
+			done, _ := strconv.Atoi(m[1])
+			all, _ := strconv.Atoi(m[2])
+			t.open = all - done
+		}
+		if p, ok := a.pending[b.ToolUseID]; ok {
 			delete(a.pending, b.ToolUseID)
 			if !b.IsError {
 				a.index[p.t.session].Commits = append(a.index[p.t.session].Commits, p.c)
 			}
 		}
 	}
+	switch {
+	case strings.HasPrefix(text, "Stop hook feedback:"):
+		t.blocked = append(t.blocked, "Stop")
+	case text != "" && !e.IsMeta:
+		own := filepath.Base(a.config) + "/"
+		for _, m := range instanceRe.FindAllString(text, -1) {
+			if m != own {
+				s.Contamination = append(s.Contamination, "prompt names "+strings.TrimSuffix(m, "/"))
+				break
+			}
+		}
+	}
+}
+
+func within(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return dir != "" && err == nil && !strings.HasPrefix(rel, "..")
+}
+
+func cmp(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
 }
 
 func appendUnique(items []int, item int) []int {
@@ -326,7 +456,29 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, "  staged diff inspected before: %d of %d\n", in, total)
 			fmt.Fprintf(w, "  size measured before: %d of %d\n", ms, total)
 		}
-		fmt.Fprintf(w, "  high-risk commits (paths edited with Edit or Write): %d\n", high)
+		fmt.Fprintf(w, "  high-risk commits (paths edited with Edit or Write): %d; bushi-verifier launches: %d\n", high, s.Verifiers)
+		fmt.Fprintf(w, "  stops: %d; open tasks in the last bushi task status output: %d; no status output yet: %d\n", s.Stops, s.Open, s.Unknown)
+		fmt.Fprintf(w, "  hook blocks: %d\n", len(s.Blocks))
+		for _, b := range s.Blocks {
+			fmt.Fprintf(w, "    %s, then %s\n", b.Hook, b.Next)
+		}
+		kinds := slices.Sorted(maps.Keys(s.Memory))
+		var mem []string
+		saves := 0
+		for _, k := range kinds {
+			mem = append(mem, fmt.Sprintf("%s %d", k, s.Memory[k]))
+			saves += s.Memory[k]
+		}
+		fmt.Fprintf(w, "  mem_save calls: %d", saves)
+		if saves > 0 {
+			fmt.Fprintf(w, " (%s)", strings.Join(mem, ", "))
+		}
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "  compactions: %d; followed by an edit: %d; task document read before it: %d\n", s.Compactions, s.Edited, s.Read)
+		fmt.Fprintf(w, "  contamination: %d\n", len(s.Contamination))
+		for _, c := range s.Contamination {
+			fmt.Fprintf(w, "    %s\n", c)
+		}
 		for j, c := range s.Commits {
 			subj := c.Subject
 			if subj == "" {

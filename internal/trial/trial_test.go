@@ -173,6 +173,16 @@ func toolResult(t *testing.T, sidechain bool, id string, content any, extra map[
 	return rec(t, fields)
 }
 
+func prompt(t *testing.T, text string) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "user", "message": map[string]any{"content": text}})
+}
+
+func stop(t *testing.T) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "system", "subtype": "stop_hook_summary"})
+}
+
 func TestSubagentTranscriptsJoinTheirSession(t *testing.T) {
 	path := transcript(t,
 		tool(t, false, "2026-01-01T10:00:00Z", "m1", "Bash", map[string]any{"command": "git commit -m 'feat: main late'"}),
@@ -186,34 +196,114 @@ func TestSubagentTranscriptsJoinTheirSession(t *testing.T) {
 	}
 }
 
-func TestCommitRiskFromEditedPaths(t *testing.T) {
+func TestSessionMetrics(t *testing.T) {
 	s := session(t, transcript(t,
 		tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/go.mod"}),
 		tool(t, false, "", "e2", "Write", map[string]any{"file_path": "/repo/.github/workflows/ci.yml"}),
 		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git commit -m 'build: bump'"}),
 		toolResult(t, false, "c1", "", nil),
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-verifier", "prompt": "x"}),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-writer", "prompt": "x"}),
+		tool(t, false, "", "s1", "mcp__engram__mem_save", map[string]any{"type": "decision"}),
+		tool(t, false, "", "s2", "mcp__plugin_engram_engram__mem_save", map[string]any{"type": "decision"}),
+		tool(t, false, "", "s3", "mcp__engram__mem_save", map[string]any{}),
+		stop(t),
+		tool(t, false, "", "b1", "Bash", map[string]any{"command": "bushi task status"}),
+		toolResult(t, false, "b1", []map[string]any{{"type": "text", "text": "tasks: 2 of 3 done; next: T3"}}, nil),
+		stop(t),
+		tool(t, false, "", "d1", "Bash", map[string]any{"command": "git push"}),
+		toolResult(t, false, "d1", "denied", map[string]any{"permissionDecision": map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}}),
+		tool(t, false, "", "n1", "Bash", map[string]any{"command": "git status\ngit log"}),
+		rec(t, map[string]any{"type": "user", "message": map[string]any{"content": "Stop hook feedback:\nadd the Risk line"}}),
+		tool(t, false, "", "n2", "Read", map[string]any{"file_path": "/repo/x.go"}),
+		toolResult(t, false, "b1", "tasks: 3 of 3 done", nil),
+		stop(t),
 	))
 	if len(s.Commits) != 1 || fmt.Sprint(s.Commits[0].Risk) != "[5]" {
 		t.Errorf("commit risk: %+v, want items [5] from go.mod and the workflow", s.Commits)
+	}
+	if s.Verifiers != 1 {
+		t.Errorf("verifiers %d, want 1 (bushi-writer launches do not count)", s.Verifiers)
+	}
+	if fmt.Sprint(s.Memory) != "map[decision:2 untyped:1]" {
+		t.Errorf("memory %v", s.Memory)
+	}
+	if s.Stops != 3 || s.Unknown != 1 || s.Open != 1 {
+		t.Errorf("stops %d, unknown %d, open %d; want 3, 1, 1", s.Stops, s.Unknown, s.Open)
+	}
+	want := []Block{{"PreToolUse", "Bash: git status"}, {"Stop", "Read"}}
+	if fmt.Sprint(s.Blocks) != fmt.Sprint(want) {
+		t.Errorf("blocks %v, want %v", s.Blocks, want)
+	}
+}
+
+func TestCompactions(t *testing.T) {
+	compact := rec(t, map[string]any{"type": "system", "subtype": "compact_boundary"})
+	s := session(t, transcript(t,
+		compact,
+		tool(t, false, "", "r1", "Read", map[string]any{"file_path": "/repo/.bushi/tasks/x.md"}),
+		tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/a.go"}),
+		compact,
+		tool(t, false, "", "e2", "Edit", map[string]any{"file_path": "/repo/a.go"}),
+		compact,
+		tool(t, false, "", "b1", "Bash", map[string]any{"command": "cat .bushi/tasks/x.md"}),
+		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git commit -m 'fix: a'"}),
+		compact,
+	))
+	if s.Compactions != 4 || s.Edited != 3 || s.Read != 2 {
+		t.Errorf("compactions %d, edited %d, read %d; want 4, 3, 2", s.Compactions, s.Edited, s.Read)
+	}
+}
+
+func TestContamination(t *testing.T) {
+	path := transcript(t,
+		rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "instructions", "files": []map[string]any{{"path": "/home/u/AGENTS.md"}, {"path": "/repo/CLAUDE.md"}}}}),
+		prompt(t, "compare with ~/.claude/settings.json"),
+		prompt(t, "see ~/.claude-x/settings.json"),
+		rec(t, map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"content": "~/.claude-y/x"}}))
+	path2 := filepath.Join(t.TempDir(), ".claude-x", "projects", "p", "s1.jsonl")
+	own := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(path2))), "CLAUDE.md")
+	write(t, path2, rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "instructions", "files": []map[string]any{{"path": own}}}}))
+	s := session(t, path2)
+	if len(s.Contamination) != 0 {
+		t.Errorf("own config directory flagged: %v", s.Contamination)
+	}
+	want := []string{"instruction file /home/u/AGENTS.md", "prompt names .claude"}
+	if got := session(t, path).Contamination; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("contamination %v, want %v", got, want)
 	}
 }
 
 func TestWrite(t *testing.T) {
 	var out bytes.Buffer
 	Write(&out, []Session{
-		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}}, {Branch: "feat/x", Subagent: true}}},
-		{ID: "b"},
+		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}}, {Branch: "feat/x", Subagent: true}},
+			Stops: 3, Open: 1, Unknown: 1, Blocks: []Block{{"PreToolUse", "Bash: git status"}}, Verifiers: 1, Memory: map[string]int{"decision": 2, "bugfix": 1},
+			Compactions: 2, Edited: 1, Read: 1, Contamination: []string{"prompt names .claude"}},
+		{ID: "b", Memory: map[string]int{}},
 	})
 	want := `session a: 2 commits
   conventional subject: 1 of 2
   staged diff inspected before: 1 of 2
   size measured before: 0 of 2
-  high-risk commits (paths edited with Edit or Write): 1
+  high-risk commits (paths edited with Edit or Write): 1; bushi-verifier launches: 1
+  stops: 3; open tasks in the last bushi task status output: 1; no status output yet: 1
+  hook blocks: 1
+    PreToolUse, then Bash: git status
+  mem_save calls: 3 (bugfix 1, decision 2)
+  compactions: 2; followed by an edit: 1; task document read before it: 1
+  contamination: 1
+    prompt names .claude
   1. feat/x: feat: a (tokens 12K; staged diff yes; size no; risk items 2,5)
   2. feat/x: (no -m subject) (tokens 0K; staged diff no; size no; subagent)
 
 session b: 0 commits
-  high-risk commits (paths edited with Edit or Write): 0
+  high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0
+  stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0
+  hook blocks: 0
+  mem_save calls: 0
+  compactions: 0; followed by an edit: 0; task document read before it: 0
+  contamination: 0
 `
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
