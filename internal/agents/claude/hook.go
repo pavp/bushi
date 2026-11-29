@@ -121,7 +121,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
 		}
 	}
-	if input.Source == "startup" {
+	if input.Source == "startup" || input.Source == "resume" {
 		if s := skewWarning(); s != "" {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
 		}
@@ -190,6 +190,9 @@ func announce(input hookInput) (string, error) {
 	}
 	if b.Len() > 0 {
 		_ = taskdoc.EnsureExcluded(root)
+		if dir, err := configDir(); err == nil {
+			fmt.Fprintf(&b, "This instance's Claude Code config directory is %s; recent prompts that memory tools show may belong to another instance.\n", dir)
+		}
 	}
 	return limit(b.String()), nil
 }
@@ -222,10 +225,18 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 		if err != nil || !over {
 			return err
 		}
-		msg := fmt.Sprintf("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget)
+		msg := stamp("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget)
 		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: msg}})
 	}
 	return nil
+}
+
+// Version is the running bushi's version, set by main; hook messages that report a measurement
+// start with it, so a report from a stale binary shows where it came from.
+var Version = "dev"
+
+func stamp(format string, args ...any) string {
+	return "bushi " + Version + ": " + fmt.Sprintf(format, args...)
 }
 
 func relTo(root, path string) string {

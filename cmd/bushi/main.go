@@ -120,6 +120,7 @@ Commands:
 `
 
 func main() {
+	claude.Version = version
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 

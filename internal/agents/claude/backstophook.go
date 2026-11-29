@@ -45,7 +45,7 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	if err != nil || !warn {
 		return err
 	}
-	msg := fmt.Sprintf("Context usage reached about %dK tokens, past the context backstop of %dK.", tokens/1000, threshold)
+	msg := stamp("Context usage reached about %dK tokens, past the context backstop of %dK.", tokens/1000, threshold)
 	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: msg}})
 }
 

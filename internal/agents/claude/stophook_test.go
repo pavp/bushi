@@ -49,7 +49,7 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 
 	write("a.go", "package a\n")
 	got := stop("Fixed it.", nil)
-	if got.Decision != "" || got.HookSpecificOutput != nil || !strings.Contains(got.SystemMessage, "no Risk line") {
+	if got.Decision != "" || got.HookSpecificOutput != nil || !strings.HasPrefix(got.SystemMessage, "bushi dev: this turn changed") || !strings.Contains(got.SystemMessage, "no Risk line") {
 		t.Errorf("changed code without a Risk line: want a user-only systemMessage, got %+v", got)
 	}
 	write("b.go", "package a\n")
@@ -62,7 +62,7 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 
 	write("go.mod", "module x\n")
 	got = stop("Added the module.\n\nRisk: none", nil)
-	if got.Decision != "block" || !strings.Contains(got.Reason, "item 5") || !strings.Contains(got.Reason, "go.mod") {
+	if got.Decision != "block" || !strings.HasPrefix(got.Reason, "bushi dev: ") || !strings.Contains(got.Reason, "item 5") || !strings.Contains(got.Reason, "go.mod") {
 		t.Errorf("a raised item missing from the Risk line: %+v", got)
 	}
 	write("go.mod", "module x\n\ngo 1.25\n")

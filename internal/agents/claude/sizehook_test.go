@@ -60,7 +60,7 @@ func TestSizeHookReportsAnOverBudgetSliceOnce(t *testing.T) {
 		t.Errorf("a subagent's git command reported: %q", got)
 	}
 	got := runSizeHook(t, in("git commit -m a", ""))
-	for _, want := range []string{doc, "10 changed lines", "budget of 5", base, "bushi-slice-diff"} {
+	for _, want := range []string{"bushi dev: The current slice", doc, "10 changed lines", "budget of 5", base, "bushi-slice-diff"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report lacks %q: %q", want, got)
 		}

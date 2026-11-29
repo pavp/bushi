@@ -83,6 +83,9 @@ func TestSessionStartAnnouncesTheBranchDocument(t *testing.T) {
 	if !strings.Contains(got, path) || !strings.Contains(got, "reconcile") || strings.Contains(got, "other.md") {
 		t.Errorf("context = %q", got)
 	}
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir == "" || !strings.Contains(got, "config directory is ") || !strings.Contains(got, filepath.Base(dir)+"; recent prompts that memory tools show may belong to another instance") {
+		t.Errorf("context does not name the instance %q: %q", dir, got)
+	}
 	if exclude, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude")); !strings.Contains(string(exclude), ".bushi/") {
 		t.Error("the announcer did not exclude .bushi/")
 	}
