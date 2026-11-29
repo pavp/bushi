@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
@@ -92,6 +93,9 @@ func Load(configDir string) (*Config, error) {
 	dec.DisallowUnknownFields()
 	var c Config
 	if err := dec.Decode(&c); err != nil {
+		if strings.HasPrefix(err.Error(), "json: unknown field") {
+			return nil, fmt.Errorf("%w: %s: %v (a typo, or a key from a newer bushi: then upgrade bushi)", ErrInvalid, Path(configDir), err)
+		}
 		return nil, fmt.Errorf("%w: %s: %v", ErrInvalid, Path(configDir), err)
 	}
 	if err := c.validate(); err != nil {
@@ -103,6 +107,9 @@ func Load(configDir string) (*Config, error) {
 func (c *Config) validate() error {
 	if c.Schema < 1 {
 		return fmt.Errorf("schema must be %d", SchemaVersion)
+	}
+	if key, need := c.newestKey(); need > c.Schema {
+		return fmt.Errorf("%s needs schema %d or later, but the file declares schema %d; set \"schema\": %d, so an older bushi says \"upgrade bushi\" instead of rejecting the key", key, need, c.Schema, SchemaVersion)
 	}
 	for _, f := range c.Thresholds.fields() {
 		if f.value != nil && *f.value < 1 {
@@ -126,6 +133,28 @@ func (c *Config) validate() error {
 		}
 	}
 	return nil
+}
+
+// newestKey returns the set key that arrived with the highest schema, and that schema. An older
+// binary trusts the declared schema, so a key newer than it reaches that binary as an unknown key.
+func (c *Config) newestKey() (string, int) {
+	key, need := "", 1
+	for _, k := range []struct {
+		name   string
+		set    bool
+		schema int
+	}{
+		{"thresholds.taskDocTokensK", c.Thresholds.TaskDocTokensK != nil, 2},
+		{"thresholds.taskLogEntries", c.Thresholds.TaskLogEntries != nil, 2},
+		{"thresholds.taskNotesLines", c.Thresholds.TaskNotesLines != nil, 2},
+		{"agents", len(c.Agents) > 0, 3},
+		{"thresholds.autoCompactWindowTokensK", c.Thresholds.AutoCompactWindowTokensK != nil, 4},
+	} {
+		if k.set && k.schema > need {
+			key, need = k.name, k.schema
+		}
+	}
+	return key, need
 }
 
 // validateAgent checks shape only; whether the runtime knows the model is the adapter catalog's call.
