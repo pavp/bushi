@@ -46,20 +46,21 @@ type Block struct{ Hook, Next string }
 type Session struct {
 	ID      string
 	Commits []Commit
-	// Stops counts main-thread turn ends; Open those where the last bushi task status showed undone
-	// tasks, Unknown those with no status seen yet.
+	// Stops counts main-thread turn ends; Open those where the task document, as last written or
+	// attached, had undone tasks, Unknown those before any task document was seen.
 	Stops, Open, Unknown int
 	Blocks               []Block
 	Verifiers            int
 	Memory               map[string]int
 	// Edited counts compactions followed by an edit or commit; Read those where the task document
-	// was read (Read, a Bash command naming it, or bushi task status) before it.
+	// was read (Read, a Bash command naming it, bushi task status, or Claude Code re-attaching it)
+	// before it.
 	Compactions, Edited, Read int
 	// Named counts compactions after which the thread named a task ID; Matched those where it was the
-	// next task the last bushi task status showed.
+	// task document's next task at the compaction.
 	Named, Matched int
-	// Checkpoints counts checkpoint Log entries written; Honoured those the turn ended on before
-	// another edit or commit.
+	// Checkpoints counts checkpoint Log IDs written to the task document, each once however often the
+	// document is rewritten; Honoured those the turn ended on before another edit or commit.
 	Checkpoints, Honoured int
 	Contamination         []string
 }
@@ -126,14 +127,13 @@ type thread struct {
 	subagent            bool
 	tokens              int
 	inspected, measured bool
-	open                int // -1 unknown, else undone tasks in the last bushi task status
 	blocked             []string
 	compacted, docRead  bool
-	// next is the next task of the last bushi task status; expect is it at the last compaction, while
-	// awaiting the first task ID the thread names after it.
-	next, expect string
-	awaiting     bool
-	checkpoint   bool
+	// expect is the task document's next task at the last compaction, while awaiting the first task
+	// ID the thread names after it.
+	expect     string
+	awaiting   bool
+	checkpoint bool
 }
 
 type pending struct {
@@ -147,6 +147,7 @@ type pending struct {
 type state struct {
 	repo, doc string
 	made      []pending
+	logged    map[string]bool
 }
 
 type analyzer struct {
@@ -167,12 +168,10 @@ var (
 	measureRe  = regexp.MustCompile(`\bgit\b[^\n;&|]*\bdiff\b[^\n;&|]*--(?:numstat|stat|shortstat)\b|\bbushi\s+task\s+status\b`)
 	messageRe  = regexp.MustCompile(`\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)('(?:[^']|'\\'')*'|"(?:[^"\\]|\\.)*"|\S+)`)
 	heredocRe  = regexp.MustCompile(`^\$\(cat <<-?'?"?(\w+)'?"?\n`)
-	statusRe   = regexp.MustCompile(`tasks: (\d+) of (\d+) done`)
 	instanceRe = regexp.MustCompile(`\.claude(?:-[\w-]+)?/`)
 	taskDocRe  = regexp.MustCompile(`(^|/)\.bushi/tasks/[^/]+\.md$`)
-	checkRe    = regexp.MustCompile(`(?m)^- L[1-9]\d* \d{4}-\d{2}-\d{2} checkpoint\b`)
+	checkRe    = regexp.MustCompile(`(?m)^- (L[1-9]\d*) \d{4}-\d{2}-\d{2} checkpoint\b`)
 	docCmdRe   = regexp.MustCompile(`\.bushi/tasks/[\w.-]+\.md\b|\bbushi\s+task\s+status\b`)
-	nextRe     = regexp.MustCompile(`\bnext: (T\d+)\b`)
 	taskIDRe   = regexp.MustCompile(`\bT\d+\b`)
 	editTools  = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
 )
@@ -245,7 +244,7 @@ func (a *analyzer) line(line []byte) error {
 		s = &Session{ID: e.SessionID, Memory: map[string]int{}}
 		a.index[e.SessionID] = s
 		a.sessions = append(a.sessions, s)
-		a.state[e.SessionID] = &state{}
+		a.state[e.SessionID] = &state{logged: map[string]bool{}}
 	}
 	st := a.state[e.SessionID]
 	if st.repo == "" && !e.IsSidechain {
@@ -254,7 +253,7 @@ func (a *analyzer) line(line []byte) error {
 	key := e.SessionID + "/" + e.AgentID + "/" + strconv.FormatBool(e.IsSidechain)
 	t := a.threads[key]
 	if t == nil {
-		t = &thread{session: e.SessionID, subagent: e.IsSidechain, open: -1}
+		t = &thread{session: e.SessionID, subagent: e.IsSidechain}
 		a.threads[key] = t
 	}
 	var m message
@@ -274,17 +273,19 @@ func (a *analyzer) line(line []byte) error {
 		case e.Subtype == "compact_boundary":
 			s.Compactions++
 			t.compacted, t.docRead = true, false
-			t.expect, t.awaiting = t.next, true
+			next, _ := taskdoc.NextTask([]byte(st.doc))
+			t.expect, t.awaiting = next.ID, true
 		case e.Subtype == "stop_hook_summary" && !e.IsSidechain:
 			s.Stops++
 			if t.checkpoint {
 				s.Honoured++
 				t.checkpoint = false
 			}
+			tasks := taskdoc.Tasks([]byte(st.doc))
 			switch {
-			case t.open < 0:
+			case len(tasks) == 0:
 				s.Unknown++
-			case t.open > 0:
+			case slices.ContainsFunc(tasks, func(t taskdoc.Task) bool { return !t.Done }):
 				s.Open++
 			}
 		}
@@ -298,6 +299,8 @@ func (a *analyzer) line(line []byte) error {
 			}
 			if json.Unmarshal(e.Attachment.Content, &c) == nil {
 				st.doc = c.File.Content
+				st.checkpoints(c.File.Content)
+				t.docRead = true
 			}
 		}
 		if e.Attachment != nil && e.Attachment.Type == "instructions" {
@@ -363,12 +366,15 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		case strings.HasSuffix(b.Name, "mem_save"):
 			s.Memory[cmp(b.Input.Type, "untyped")]++
 		}
-		writesCheckpoint := editTools[b.Name] && taskDocRe.MatchString(b.Input.FilePath) && checkRe.MatchString(b.Input.NewString+"\n"+b.Input.Content)
+		logged := 0
+		if editTools[b.Name] && st.owns(b.Input.FilePath) {
+			logged = st.checkpoints(b.Input.NewString + "\n" + b.Input.Content)
+		}
 		if t.checkpoint && (editTools[b.Name] || b.Name == "Bash" && commitRe.MatchString(*b.Input.Command)) {
 			t.checkpoint = false
 		}
-		if writesCheckpoint {
-			s.Checkpoints++
+		if logged > 0 {
+			s.Checkpoints += logged
 			t.checkpoint = true
 		}
 		if t.compacted && (editTools[b.Name] || b.Name == "Bash" && commitRe.MatchString(*b.Input.Command)) {
@@ -415,16 +421,8 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 				out += p.Text
 			}
 		}
-		if m := nextRe.FindStringSubmatch(out); m != nil {
-			t.next = m[1]
-		}
 		if hookBlock && strings.Contains(out, commitmsg.StagedFirst) {
 			hook = StagedFirstBlock
-		}
-		if m := statusRe.FindStringSubmatch(out); m != nil {
-			done, _ := strconv.Atoi(m[1])
-			all, _ := strconv.Atoi(m[2])
-			t.open = all - done
 		}
 		if p, ok := a.pending[b.ToolUseID]; ok {
 			delete(a.pending, b.ToolUseID)
@@ -480,6 +478,18 @@ func cmp(s, fallback string) string {
 // a probe built.
 func (st *state) owns(path string) bool {
 	return taskDocRe.MatchString(path) && within(path, st.repo)
+}
+
+// checkpoints marks the checkpoint Log IDs in text as seen and returns how many were new.
+func (st *state) checkpoints(text string) int {
+	n := 0
+	for _, m := range checkRe.FindAllStringSubmatch(text, -1) {
+		if !st.logged[m[1]] {
+			st.logged[m[1]] = true
+			n++
+		}
+	}
+	return n
 }
 
 // commits keeps the commits made in the session repository on the task document's branch or one of
@@ -644,7 +654,7 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, "  size measured before: %d of %d\n", ms, total)
 		}
 		fmt.Fprintf(w, "  high-risk commits (Risk trailer in git): %d; not found in git: %d; bushi-verifier launches: %d\n", high, lost, s.Verifiers)
-		fmt.Fprintf(w, "  stops: %d; open tasks in the last bushi task status output: %d; no status output yet: %d\n", s.Stops, s.Open, s.Unknown)
+		fmt.Fprintf(w, "  stops: %d; with open tasks in the task document: %d; before any task document: %d\n", s.Stops, s.Open, s.Unknown)
 		staged := 0
 		for _, b := range s.Blocks {
 			staged += b2i(b.Hook == StagedFirstBlock)
@@ -665,7 +675,7 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, " (%s)", strings.Join(mem, ", "))
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintf(w, "  compactions: %d; followed by an edit: %d; task document read before it: %d; next task named after it: %d, the one the last bushi task status showed: %d\n", s.Compactions, s.Edited, s.Read, s.Named, s.Matched)
+		fmt.Fprintf(w, "  compactions: %d; followed by an edit: %d; task document read before it: %d; next task named after it: %d, the task document's next task: %d\n", s.Compactions, s.Edited, s.Read, s.Named, s.Matched)
 		fmt.Fprintf(w, "  checkpoints logged: %d; turn ended before the next edit or commit: %d\n", s.Checkpoints, s.Honoured)
 		fmt.Fprintf(w, "  contamination: %d\n", len(s.Contamination))
 		for _, c := range s.Contamination {

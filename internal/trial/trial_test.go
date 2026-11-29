@@ -218,12 +218,14 @@ func TestSessionMetrics(t *testing.T) {
 		tool(t, false, "", "b1", "Bash", map[string]any{"command": "bushi task status"}),
 		toolResult(t, false, "b1", []map[string]any{{"type": "text", "text": "tasks: 2 of 3 done; next: T3"}}, nil),
 		stop(t),
+		tool(t, false, "", "w1", "Write", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "content": doc("[x] T1", "[ ] T2")}),
+		stop(t),
 		tool(t, false, "", "d1", "Bash", map[string]any{"command": "git push"}),
 		toolResult(t, false, "d1", "denied", map[string]any{"permissionDecision": map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}}),
 		tool(t, false, "", "n1", "Bash", map[string]any{"command": "git status\ngit log"}),
 		rec(t, map[string]any{"type": "user", "message": map[string]any{"content": "Stop hook feedback:\nadd the Risk line"}}),
 		tool(t, false, "", "n2", "Read", map[string]any{"file_path": "/repo/x.go"}),
-		toolResult(t, false, "b1", "tasks: 3 of 3 done", nil),
+		tool(t, false, "", "w2", "Edit", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "old_string": "- [ ] T2", "new_string": "- [x] T2"}),
 		stop(t),
 	))
 	if len(s.Commits) != 1 || s.Commits[0].Risk != nil || s.Commits[0].InGit {
@@ -235,8 +237,8 @@ func TestSessionMetrics(t *testing.T) {
 	if fmt.Sprint(s.Memory) != "map[decision:2 untyped:1]" {
 		t.Errorf("memory %v", s.Memory)
 	}
-	if s.Stops != 3 || s.Unknown != 1 || s.Open != 1 {
-		t.Errorf("stops %d, unknown %d, open %d; want 3, 1, 1", s.Stops, s.Unknown, s.Open)
+	if s.Stops != 4 || s.Unknown != 2 || s.Open != 1 {
+		t.Errorf("stops %d, unknown %d, open %d; want 4, 2, 1: open tasks come from the document as written, not from bushi task status", s.Stops, s.Unknown, s.Open)
 	}
 	want := []Block{{"PreToolUse", "Bash: git status"}, {"Stop", "Read"}}
 	if fmt.Sprint(s.Blocks) != fmt.Sprint(want) {
@@ -278,9 +280,14 @@ func TestCompactions(t *testing.T) {
 		tool(t, false, "", "b1", "Bash", map[string]any{"command": "cat .bushi/tasks/x.md"}),
 		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git commit -m 'fix: a'"}),
 		compact,
+		attached(t, "/repo/.bushi/tasks/x.md", doc("[ ] T1")),
+		tool(t, false, "", "e3", "Edit", map[string]any{"file_path": "/repo/a.go"}),
+		compact,
+		attached(t, "/tmp/probe/.bushi/tasks/demo.md", doc("[ ] T1")),
+		tool(t, false, "", "e4", "Edit", map[string]any{"file_path": "/repo/a.go"}),
 	))
-	if s.Compactions != 4 || s.Edited != 3 || s.Read != 2 {
-		t.Errorf("compactions %d, edited %d, read %d; want 4, 3, 2", s.Compactions, s.Edited, s.Read)
+	if s.Compactions != 5 || s.Edited != 5 || s.Read != 3 {
+		t.Errorf("compactions %d, edited %d, read %d; want 5, 5, 3: the document Claude Code re-attaches counts as read", s.Compactions, s.Edited, s.Read)
 	}
 }
 
@@ -294,9 +301,13 @@ func TestCheckpoints(t *testing.T) {
 		stop(t),
 		tool(t, false, "", "w3", "Edit", map[string]any{"file_path": "/repo/notes.md", "new_string": entry}),
 		stop(t),
+		attached(t, "/repo/.bushi/tasks/x.md", "## Log\n\n"+entry+"\n"),
+		tool(t, false, "", "w4", "Write", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "content": "## Log\n\n" + entry + "\n- L7 2026-11-29 checkpoint [T2]: stop after T2\n"}),
+		tool(t, false, "", "e2", "Edit", map[string]any{"file_path": "/repo/b.go"}),
+		stop(t),
 	))
 	if s.Checkpoints != 2 || s.Honoured != 1 {
-		t.Errorf("checkpoints %d, honoured %d; want 2, 1 (one followed by an edit, notes.md is not a task document)", s.Checkpoints, s.Honoured)
+		t.Errorf("checkpoints %d, honoured %d; want 2, 1: L5 once however often the document is rewritten, L7 followed by an edit, notes.md is not a task document", s.Checkpoints, s.Honoured)
 	}
 }
 
@@ -332,11 +343,11 @@ func TestWrite(t *testing.T) {
   staged diff inspected before: 1 of 2
   size measured before: 0 of 2
   high-risk commits (Risk trailer in git): 1; not found in git: 1; bushi-verifier launches: 1
-  stops: 3; open tasks in the last bushi task status output: 1; no status output yet: 1
+  stops: 3; with open tasks in the task document: 1; before any task document: 1
   hook blocks: 1; of them commits denied for staging in the same command: 0
     PreToolUse, then Bash: git status
   mem_save calls: 3 (bugfix 1, decision 2)
-  compactions: 2; followed by an edit: 1; task document read before it: 1; next task named after it: 2, the one the last bushi task status showed: 1
+  compactions: 2; followed by an edit: 1; task document read before it: 1; next task named after it: 2, the task document's next task: 1
   checkpoints logged: 2; turn ended before the next edit or commit: 1
   contamination: 1
     prompt names .claude
@@ -345,10 +356,10 @@ func TestWrite(t *testing.T) {
 
 session b: 0 commits
   high-risk commits (Risk trailer in git): 0; not found in git: 0; bushi-verifier launches: 0
-  stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0
+  stops: 0; with open tasks in the task document: 0; before any task document: 0
   hook blocks: 0; of them commits denied for staging in the same command: 0
   mem_save calls: 0
-  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0
+  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the task document's next task: 0
   checkpoints logged: 0; turn ended before the next edit or commit: 0
   contamination: 0
 `
@@ -383,8 +394,7 @@ func say(t *testing.T, text string) string {
 func TestCompactionsCompareTheNextTaskWithTheDocument(t *testing.T) {
 	compact := rec(t, map[string]any{"type": "system", "subtype": "compact_boundary"})
 	s := session(t, transcript(t,
-		tool(t, false, "", "b1", "Bash", map[string]any{"command": "bushi task status"}),
-		toolResult(t, false, "b1", "tasks: 1 of 3 done\nnext: T2 parser", nil),
+		tool(t, false, "", "w1", "Write", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "content": doc("[x] T1", "[ ] T2", "[ ] T3")}),
 		compact,
 		say(t, "Continuing with T2 from the task document."),
 		compact,
@@ -469,4 +479,19 @@ func TestRiskComesFromTheTrailerGitRecorded(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("commits %q, want %q: the trailer of the nearest git commit with the subject, not the edited paths", got, want)
 	}
+}
+
+// doc is a task document whose tasks are the given "[x] T1" status and ID pairs.
+func doc(tasks ...string) string {
+	out := "---\ntask: x\nbranch: feat/x\n---\n\n## Tasks\n\n"
+	for _, s := range tasks {
+		out += "- " + s + " S1 name: do it. Route: inline.\n"
+	}
+	return out
+}
+
+func attached(t *testing.T, path, content string) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "file", "filename": path,
+		"content": map[string]any{"type": "text", "file": map[string]any{"filePath": path, "content": content}}}})
 }
