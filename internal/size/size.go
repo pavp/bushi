@@ -77,7 +77,20 @@ func Current(repo string, doc []byte, branch string) (taskdoc.SliceRow, bool) {
 // Measure sums additions and deletions from start to HEAD, skipping binaries, lockfiles, snapshots,
 // linguist-generated paths and .bushi/, as the slicing skills count.
 func Measure(repo, start string) (int, error) {
-	out, err := git(repo, "diff", "--numstat", "-M", "-z", start+"..HEAD")
+	return measure(repo, start+"..HEAD")
+}
+
+// MeasureNext counts as Measure does from start to what the next commit would hold: the index, or the
+// tracked working tree for a commit -a.
+func MeasureNext(repo, start string, worktree bool) (int, error) {
+	if worktree {
+		return measure(repo, start)
+	}
+	return measure(repo, "--cached", start)
+}
+
+func measure(repo string, rev ...string) (int, error) {
+	out, err := git(repo, append([]string{"diff", "--numstat", "-M", "-z"}, rev...)...)
 	if err != nil {
 		return 0, err
 	}

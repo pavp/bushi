@@ -13,6 +13,15 @@ import (
 // runPreToolUseBash returns the deny reason, or "" when the hook let the command run.
 func runPreToolUseBash(t *testing.T, cwd, command, agent string) string {
 	t.Helper()
+	decision, reason := preToolUseBashDecision(t, cwd, command, agent)
+	if decision != "" && decision != "deny" {
+		t.Fatalf("decision %q, want deny: %s", decision, reason)
+	}
+	return reason
+}
+
+func preToolUseBashDecision(t *testing.T, cwd, command, agent string) (string, string) {
+	t.Helper()
 	raw, err := json.Marshal(map[string]any{"cwd": cwd, "agent_type": agent, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +31,7 @@ func runPreToolUseBash(t *testing.T, cwd, command, agent string) string {
 		t.Fatal(err)
 	}
 	if out.Len() == 0 {
-		return ""
+		return "", ""
 	}
 	var got struct {
 		HookSpecificOutput struct {
@@ -35,10 +44,70 @@ func runPreToolUseBash(t *testing.T, cwd, command, agent string) string {
 		t.Fatalf("output is not JSON: %v\n%s", err, out.String())
 	}
 	h := got.HookSpecificOutput
-	if h.HookEventName != "PreToolUse" || h.PermissionDecision != "deny" || h.PermissionDecisionReason == "" {
-		t.Fatalf("output is not a PreToolUse deny with a reason: %s", out.String())
+	if h.HookEventName != "PreToolUse" || h.PermissionDecision == "" || h.PermissionDecisionReason == "" {
+		t.Fatalf("output is not a PreToolUse decision with a reason: %s", out.String())
 	}
-	return h.PermissionDecisionReason
+	return h.PermissionDecision, h.PermissionDecisionReason
+}
+
+// sizedDoc is a document for feat/demo whose slice starts at the repository's first commit.
+func sizedDoc(t *testing.T, repo, budget string) string {
+	t.Helper()
+	base, err := exec.Command("git", "-C", repo, "rev-parse", "--short", "main").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.Replace(hookDoc, "base-commit: b850a76", "base-commit: "+strings.TrimSpace(string(base)), 1)
+	return putDoc(t, repo, "demo", strings.Replace(doc, "budget: 400", "budget: "+budget, 1))
+}
+
+func TestPreToolUseBashDeniesASliceOverBudgetOnTheStagedDiff(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	path := sizedDoc(t, repo, "5")
+	stage(t, repo, "a.txt", "1\n2\n3\n")
+	if out, err := exec.Command("git", "-C", repo, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "feat: a").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	stage(t, repo, "b.txt", "1\n2\n")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, ""); got != "" {
+		t.Errorf("5 lines against a budget of 5: %q", got)
+	}
+	stage(t, repo, "b.txt", "1\n2\n3\n")
+	stage(t, repo, "go.sum", "x\ny\nz\n")
+	got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, "bushi-writer")
+	for _, want := range []string{"6 changed lines", "budget of 5", path, "bushi-slice-diff", "budget: exception"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason lacks %q: %q", want, got)
+		}
+	}
+	sizedDoc(t, repo, "exception")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b"`, ""); got != "" {
+		t.Errorf("under budget: exception: %q", got)
+	}
+}
+
+func TestPreToolUseBashAsksAboutStagedSecrets(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	key := "AKIA" + "ABCDEFGHIJKLMNOP"
+	stage(t, repo, "conf.go", "package conf\n\nconst id = \""+key+"\"\n")
+	stage(t, repo, ".env", "TOKEN=x\n")
+	stage(t, repo, ".env.example", "TOKEN=\n")
+	decision, reason := preToolUseBashDecision(t, repo, `git commit -m "feat: conf"`, "")
+	if decision != "ask" {
+		t.Fatalf("decision %q: %s", decision, reason)
+	}
+	for _, want := range []string{"conf.go:3", "AWS access key", ".env"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("reason lacks %q: %q", want, reason)
+		}
+	}
+	if strings.Contains(reason, key) || strings.Contains(reason, ".env.example") {
+		t.Errorf("reason shows the secret or flags the example file: %q", reason)
+	}
+	got := runPreToolUseBash(t, repo, `git commit -m "wip"`, "")
+	if !strings.Contains(got, "Conventional Commit") || !strings.Contains(got, "conf.go:3") {
+		t.Errorf("a deny keeps the secret finding: %q", got)
+	}
 }
 
 func stage(t *testing.T, repo, name, content string) {
