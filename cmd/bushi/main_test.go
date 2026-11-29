@@ -60,6 +60,7 @@ func TestRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 			stubTerminal(t, false, "")
 			var stdout, stderr bytes.Buffer
 			code := run(tt.args, &stdout, &stderr)
