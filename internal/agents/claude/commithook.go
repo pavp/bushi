@@ -106,7 +106,7 @@ func sizeProblem(root string, c commitCall) string {
 		if err != nil || budget < 1 || start == "" {
 			return ""
 		}
-		lines, err := size.MeasureNext(root, start, c.all || len(c.paths) > 0)
+		lines, err := size.MeasureNext(root, start, size.Next{Worktree: c.all, Paths: c.paths})
 		if err != nil || lines <= budget {
 			return ""
 		}
@@ -121,11 +121,12 @@ var secretPatterns = []struct {
 	name string
 	re   *regexp.Regexp
 }{
-	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
+	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)},
 	{"AWS access key", regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
 	{"GitHub token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})`)},
+	{"GitLab token", regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`)},
 	{"Anthropic API key", regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
-	{"OpenAI API key", regexp.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9]{40,}`)},
+	{"OpenAI API key", regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|[A-Za-z0-9]{40,})`)},
 	{"Slack token", regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`)},
 	{"Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`)},
 	{"Stripe live key", regexp.MustCompile(`\b[rs]k_live_[0-9A-Za-z]{20,}`)},
@@ -135,7 +136,7 @@ func secretFindings(root string, c commitCall, added []addedLine) []string {
 	var found []string
 	for _, a := range added {
 		for _, p := range secretPatterns {
-			if p.re.MatchString(a.text) {
+			if m := p.re.FindString(a.text); m != "" && !strings.HasSuffix(m, "EXAMPLE") {
 				found = append(found, fmt.Sprintf("%s at %s:%d", p.name, a.path, a.line))
 				break
 			}
@@ -159,9 +160,9 @@ func envTemplate(base string) bool {
 }
 
 func committedFiles(root string, c commitCall) []string {
-	args := []string{"diff", "--cached", "--name-only", "--diff-filter=AM"}
+	args := []string{"diff", "--cached", "--name-only", "--diff-filter=AMR"}
 	if c.all || len(c.paths) > 0 {
-		args = []string{"diff", "HEAD", "--name-only", "--diff-filter=AM"}
+		args = []string{"diff", headOrEmpty(root), "--name-only", "--diff-filter=AMR"}
 	}
 	out, err := gitOutput(root, append(append(args, "--"), c.paths...)...)
 	if err != nil || out == "" {
@@ -202,7 +203,7 @@ func conflictMarkers(added []addedLine) []string {
 func addedLines(root string, c commitCall) []addedLine {
 	args := []string{"diff", "--cached"}
 	if c.all || len(c.paths) > 0 {
-		args = []string{"diff", "HEAD"}
+		args = []string{"diff", headOrEmpty(root)}
 	}
 	args = append(args, "-U0", "--no-color", "--no-ext-diff", "--")
 	diff, err := gitOutput(root, append(args, c.paths...)...)
@@ -225,6 +226,14 @@ func addedLines(root string, c commitCall) []addedLine {
 		prev = l
 	}
 	return added
+}
+
+// headOrEmpty is HEAD, or git's empty tree before the first commit.
+func headOrEmpty(root string) string {
+	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+	}
+	return "HEAD"
 }
 
 func isMarker(l string) bool {

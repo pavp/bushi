@@ -80,10 +80,28 @@ func Measure(repo, start string) (int, error) {
 	return measure(repo, start+"..HEAD")
 }
 
-// MeasureNext counts as Measure does from start to what the next commit would hold: the index, or the
-// tracked working tree for a commit -a.
-func MeasureNext(repo, start string, worktree bool) (int, error) {
-	if worktree {
+// Next is what the next commit takes: the index, the tracked working tree (commit -a), or HEAD with the
+// working tree of its pathspecs.
+type Next struct {
+	Worktree bool
+	Paths    []string
+}
+
+// MeasureNext counts as Measure does from start to what the next commit would hold.
+func MeasureNext(repo, start string, next Next) (int, error) {
+	switch {
+	case len(next.Paths) > 0:
+		rest := []string{start, "HEAD", "--"}
+		for _, p := range next.Paths {
+			rest = append(rest, ":(exclude)"+p)
+		}
+		kept, err := measure(repo, rest...)
+		if err != nil {
+			return 0, err
+		}
+		paths, err := measure(repo, append([]string{start, "--"}, next.Paths...)...)
+		return kept + paths, err
+	case next.Worktree:
 		return measure(repo, start)
 	}
 	return measure(repo, "--cached", start)

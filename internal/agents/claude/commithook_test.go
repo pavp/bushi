@@ -110,6 +110,13 @@ func TestPreToolUseBashAsksAboutStagedSecrets(t *testing.T) {
 	}
 }
 
+func gitIn(t *testing.T, repo string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
 func stage(t *testing.T, repo, name, content string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
@@ -276,6 +283,60 @@ func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) 
 	}
 	if got := runPreToolUseBash(t, clean, `git stash && git commit -m "feat: a"`, ""); !strings.Contains(got, "changes the index") {
 		t.Errorf("git stash before a commit: %q", got)
+	}
+}
+
+func TestPreToolUseBashMeasuresOnlyThePathspecOfACommit(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	sizedDoc(t, repo, "5")
+	stage(t, repo, "a.txt", "1\n")
+	stage(t, repo, "b.txt", "1\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("1\n2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "b.txt"), []byte(strings.Repeat("x\n", 20)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -- a.txt`, ""); got != "" {
+		t.Errorf("unstaged b.txt counted: %q", got)
+	}
+	stage(t, repo, "b.txt", strings.Repeat("x\n", 20))
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" a.txt`, ""); got != "" {
+		t.Errorf("staged b.txt counted for a pathspec commit: %q", got)
+	}
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, ""); !strings.Contains(got, "over its budget") {
+		t.Errorf("the staged b.txt: %q", got)
+	}
+}
+
+func TestPreToolUseBashSecretFormatsAndFirstCommits(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	stage(t, repo, "k.txt", "gh"+"p_"+strings.Repeat("A", 36)+"\n")
+	if d, r := preToolUseBashDecision(t, repo, `git commit -am "feat: init"`, ""); d != "ask" {
+		t.Errorf("first commit -a: decision %q: %s", d, r)
+	}
+	repo = repoOnBranch(t, "feat/demo")
+	for name, line := range map[string]string{
+		"OpenAI API key": "sk-" + "proj-" + strings.Repeat("Ab_-", 15),
+		"private key":    "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----",
+		"GitLab token":   "glpat-" + strings.Repeat("x", 20),
+	} {
+		stage(t, repo, "s.txt", line+"\n")
+		if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "ask" || !strings.Contains(r, name) {
+			t.Errorf("%s: decision %q: %s", name, d, r)
+		}
+	}
+	stage(t, repo, "s.txt", "AKIA"+"IOSFODNN7EXAMPLE\n")
+	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "" {
+		t.Errorf("the AWS documentation key: %q %s", d, r)
+	}
+	stage(t, repo, "env.txt", "A=1\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: env")
+	gitIn(t, repo, "mv", "env.txt", ".env")
+	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s"`, ""); d != "ask" || !strings.Contains(r, ".env") {
+		t.Errorf("a file renamed to .env: %q %s", d, r)
 	}
 }
 
