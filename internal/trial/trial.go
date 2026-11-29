@@ -46,7 +46,10 @@ type Session struct {
 	// Edited counts compactions followed by an edit or commit; Read those where the task document
 	// was read (Read, a Bash command naming it, or bushi task status) before it.
 	Compactions, Edited, Read int
-	Contamination             []string
+	// Named counts compactions after which the thread named a task ID; Matched those where it was the
+	// next task the last bushi task status showed.
+	Named, Matched int
+	Contamination  []string
 }
 
 type entry struct {
@@ -110,6 +113,10 @@ type thread struct {
 	open                int // -1 unknown, else undone tasks in the last bushi task status
 	blocked             []string
 	compacted, docRead  bool
+	// next is the next task of the last bushi task status; expect is it at the last compaction, while
+	// awaiting the first task ID the thread names after it.
+	next, expect string
+	awaiting     bool
 }
 
 type pending struct {
@@ -136,6 +143,8 @@ var (
 	instanceRe = regexp.MustCompile(`\.claude(?:-[\w-]+)?/`)
 	taskDocRe  = regexp.MustCompile(`(^|/)\.bushi/tasks/[^/]+\.md$`)
 	docCmdRe   = regexp.MustCompile(`\.bushi/tasks/[\w.-]+\.md\b|\bbushi\s+task\s+status\b`)
+	nextRe     = regexp.MustCompile(`\bnext: (T\d+)\b`)
+	taskIDRe   = regexp.MustCompile(`\bT\d+\b`)
 	editTools  = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
 )
 
@@ -230,6 +239,7 @@ func (a *analyzer) line(line []byte) error {
 		case e.Subtype == "compact_boundary":
 			s.Compactions++
 			t.compacted, t.docRead = true, false
+			t.expect, t.awaiting = t.next, true
 		case e.Subtype == "stop_hook_summary" && !e.IsSidechain:
 			s.Stops++
 			switch {
@@ -274,6 +284,13 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		t.tokens = *u.Input + *u.Creation + *u.Read
 	}
 	for _, b := range blocks {
+		if t.awaiting {
+			if id := taskIDRe.FindString(b.Text + " " + deref(b.Input.Command)); id != "" {
+				s.Named++
+				s.Matched += b2i(t.expect == id)
+				t.awaiting = false
+			}
+		}
 		if b.Type != "tool_use" {
 			continue
 		}
@@ -343,6 +360,9 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 				out += p.Text
 			}
 		}
+		if m := nextRe.FindStringSubmatch(out); m != nil {
+			t.next = m[1]
+		}
 		if m := statusRe.FindStringSubmatch(out); m != nil {
 			done, _ := strconv.Atoi(m[1])
 			all, _ := strconv.Atoi(m[2])
@@ -374,6 +394,13 @@ func (t *thread) block(hook string) {
 	if n := len(t.blocked); n == 0 || t.blocked[n-1] != hook {
 		t.blocked = append(t.blocked, hook)
 	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func within(p, dir string) bool {
@@ -493,7 +520,7 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, " (%s)", strings.Join(mem, ", "))
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintf(w, "  compactions: %d; followed by an edit: %d; task document read before it: %d\n", s.Compactions, s.Edited, s.Read)
+		fmt.Fprintf(w, "  compactions: %d; followed by an edit: %d; task document read before it: %d; next task named after it: %d, the one the last bushi task status showed: %d\n", s.Compactions, s.Edited, s.Read, s.Named, s.Matched)
 		fmt.Fprintf(w, "  contamination: %d\n", len(s.Contamination))
 		for _, c := range s.Contamination {
 			fmt.Fprintf(w, "    %s\n", c)
