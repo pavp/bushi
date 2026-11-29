@@ -23,6 +23,8 @@ type Observation struct {
 	Window  Window    `json:"window"`
 	Zone    Zone      `json:"zone"`
 	Changed bool      `json:"changed"`
+	// Denied is the reason a launch was denied in this zone; such lines record no reading.
+	Denied string `json:"denied,omitempty"`
 }
 
 // Reading is a recorded zone with the usage and window that put the session there.
@@ -119,6 +121,15 @@ func take(configDir, session string, delivered bool) (Reading, bool) {
 		}
 	}
 	return Reading{Zone: st.Zone, Used: st.Used, Window: st.Window}, true
+}
+
+// LogDenial appends a launch the hooks denied to the zone log, so the zone floors can be calibrated.
+func LogDenial(configDir string, o Observation) error {
+	path := LogPath(configDir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return appendLog(path, o)
 }
 
 func prune(dir string, now time.Time) {

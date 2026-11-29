@@ -1,0 +1,157 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pavp/bushi/internal/zones"
+)
+
+const completePrompt = "Spec: .bushi/tasks/demo.md, T2, S3. Read it until ## Log.\n\n## Edit surfaces\ninternal/a.go\n"
+
+// launchDecision runs the launch guard and returns its deny reason, or "" when it let the launch run.
+func launchDecision(t *testing.T, cwd, agent, prompt string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"cwd": cwd, "session_id": "s1", "tool_name": "Agent", "tool_input": map[string]any{"subagent_type": agent, "prompt": prompt}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := PreToolUseAgent(bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() == 0 {
+		return ""
+	}
+	var got hookOutput
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out.String())
+	}
+	h := got.HookSpecificOutput
+	if h == nil || h.HookEventName != "PreToolUse" || h.PermissionDecision != "deny" || !strings.HasPrefix(h.PermissionDecisionReason, "bushi dev: ") {
+		t.Fatalf("output is not a stamped PreToolUse deny: %s", out.String())
+	}
+	return h.PermissionDecisionReason
+}
+
+// launchRepo is a repository on feat/demo with its task document, a config directory and the session's zone.
+func launchRepo(t *testing.T, zone zones.Zone) (repo, doc, config string) {
+	t.Helper()
+	config = t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	repo = repoOnBranch(t, "feat/demo")
+	doc = putDoc(t, repo, "demo", hookDoc)
+	if zone != "" {
+		if _, err := zones.Record(config, zones.Observation{Time: time.Now(), Session: "s1", Zone: zone}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return repo, doc, config
+}
+
+func touch(t *testing.T, path string, at time.Time) {
+	t.Helper()
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func deniedLaunches(t *testing.T, config string) []zones.Observation {
+	t.Helper()
+	var out []zones.Observation
+	for _, o := range zoneLog(t, config) {
+		if o.Denied != "" {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func TestPreToolUseAgentDeniesAWriterPromptMissingAnElementWithItsFix(t *testing.T) {
+	repo, _, config := launchRepo(t, "")
+	for _, tt := range []struct {
+		name, prompt, fix string
+	}{
+		{"no task document", strings.Replace(completePrompt, ".bushi/tasks/demo.md", "the plan", 1), "name the task document .bushi/tasks/demo.md"},
+		{"no task ID", strings.Replace(completePrompt, "T2", "the task", 1), "name the task ID"},
+		{"no edit surfaces", strings.Replace(completePrompt, "## Edit surfaces", "Files:", 1), "add a ## Edit surfaces section"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := launchDecision(t, repo, "bushi-writer", tt.prompt)
+			if !strings.Contains(got, tt.fix) || strings.Count(got, "\n- ") != 1 {
+				t.Errorf("reason = %q; want the one fix %q", got, tt.fix)
+			}
+		})
+	}
+	if n := len(deniedLaunches(t, config)); n != 3 {
+		t.Errorf("zone log holds %d denied launches, want 3", n)
+	}
+}
+
+func TestPreToolUseAgentAllowsACompleteWriterPromptAndOtherAgents(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	if got := launchDecision(t, repo, "bushi-writer", completePrompt); got != "" {
+		t.Errorf("complete prompt denied: %q", got)
+	}
+	if got := launchDecision(t, repo, "bushi-writer", strings.Replace(completePrompt, "## Edit surfaces", "## Allowed edit surfaces", 1)); got != "" {
+		t.Errorf("an Allowed edit surfaces heading denied: %q", got)
+	}
+	for _, agent := range []string{"bushi-explorer", "bushi-verifier", "general-purpose", ""} {
+		if got := launchDecision(t, repo, agent, "map the module"); got != "" {
+			t.Errorf("%q denied: %q", agent, got)
+		}
+	}
+}
+
+func TestPreToolUseAgentChecksTheDocumentFreshnessFromZoneHigh(t *testing.T) {
+	stale, fresh := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	t.Run("elevated with a stale document", func(t *testing.T) {
+		repo, doc, _ := launchRepo(t, zones.Elevated)
+		touch(t, doc, stale)
+		if got := launchDecision(t, repo, "bushi-writer", completePrompt); got != "" {
+			t.Errorf("denied below high: %q", got)
+		}
+	})
+	t.Run("high with a stale document", func(t *testing.T) {
+		repo, doc, config := launchRepo(t, zones.High)
+		if err := os.WriteFile(filepath.Join(repo, "a.go"), []byte("package a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		touch(t, doc, stale)
+		got := launchDecision(t, repo, "bushi-writer", completePrompt)
+		for _, want := range []string{"zone high", doc, "update the task document's ## Log, then launch again"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("reason lacks %q: %q", want, got)
+			}
+		}
+		if d := deniedLaunches(t, config); len(d) != 1 || d[0].Zone != zones.High || d[0].Session != "s1" {
+			t.Errorf("zone log denials = %+v; want one in zone high", d)
+		}
+	})
+	t.Run("critical with a fresh document", func(t *testing.T) {
+		repo, doc, _ := launchRepo(t, zones.Critical)
+		if err := os.WriteFile(filepath.Join(repo, "a.go"), []byte("package a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		touch(t, doc, fresh)
+		if got := launchDecision(t, repo, "bushi-writer", completePrompt); got != "" {
+			t.Errorf("fresh document denied: %q", got)
+		}
+	})
+	t.Run("high without a task document", func(t *testing.T) {
+		repo, doc, _ := launchRepo(t, zones.High)
+		if err := os.Remove(doc); err != nil {
+			t.Fatal(err)
+		}
+		prompt := "Request: \"fix the parser\"\n\n## Edit surfaces\ninternal/a.go\n"
+		if got := launchDecision(t, repo, "bushi-writer", prompt); got != "" {
+			t.Errorf("denied without a task document: %q", got)
+		}
+	})
+}
