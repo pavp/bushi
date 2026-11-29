@@ -15,6 +15,10 @@ func (a Adapter) EngramPluginSetting() string {
 	return "engram.settings.enabledPlugins." + engramPluginKey
 }
 
+func (a Adapter) EngramSetupFiles() []string {
+	return []string{a.Root.ClaudeJSON, filepath.Join(a.Root.Dir, "plugins", "installed_plugins.json")}
+}
+
 // EngramSetupKeys are the settings entries engram setup writes besides the plugin itself.
 func (a Adapter) EngramSetupKeys() []manifest.Entry {
 	settings := filepath.Join(a.Root.Dir, "settings.json")

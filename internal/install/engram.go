@@ -2,7 +2,11 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,6 +127,12 @@ func protocolMode(ctx context.Context, opts Options, engramPath, slug string) (s
 func runSetup(ctx context.Context, opts Options, b engram.Binary, m *manifest.Manifest) {
 	_, hadPlugin := opts.Adapter.EngramPlugin()
 	before := snapshotSetup(opts.Adapter)
+	var absent []string
+	for _, f := range opts.Adapter.EngramSetupFiles() {
+		if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) {
+			absent = append(absent, f)
+		}
+	}
 	if _, err := opts.Engram.Run(ctx, opts.Adapter.EngramSetup(b.Path), setupTimeout); err != nil {
 		fmt.Fprintf(opts.Out, "warning: engram setup failed (%v); memory tools stay unavailable until it succeeds: run bushi install again\n", err)
 		return
@@ -135,4 +145,9 @@ func runSetup(ctx context.Context, opts Options, b engram.Binary, m *manifest.Ma
 		m.Engram.PluginOwned = true
 	}
 	claimSetupKeys(opts.Adapter, before, m)
+	for _, f := range absent {
+		if _, err := os.Stat(f); err == nil && !slices.Contains(m.Engram.CreatedFiles, f) {
+			m.Engram.CreatedFiles = append(m.Engram.CreatedFiles, f)
+		}
+	}
 }

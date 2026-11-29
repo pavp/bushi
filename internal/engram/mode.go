@@ -23,16 +23,9 @@ func ModeFilePath(getenv func(string) string, home string) string {
 // engram has no command that sets the mode without re-running setup. Other slugs are left untouched,
 // and a file that is not a flat object of strings is refused unchanged.
 func RestoreMode(file, slug, previous string) (restored bool, current string, err error) {
-	data, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, "", nil
-	}
+	modes, err := readModes(file)
 	if err != nil {
 		return false, "", err
-	}
-	modes := map[string]string{}
-	if err := json.Unmarshal(data, &modes); err != nil {
-		return false, "", fmt.Errorf("%s has an unexpected format: %v", file, err)
 	}
 	current = modes[slug]
 	if current != "slim" {
@@ -47,4 +40,25 @@ func RestoreMode(file, slug, previous string) (restored bool, current string, er
 		return false, current, err
 	}
 	return true, current, nil
+}
+
+// ReadMode returns slug's mode in Engram's protocol-mode file, "" when the file or the slug is missing.
+func ReadMode(file, slug string) (string, error) {
+	modes, err := readModes(file)
+	return modes[slug], err
+}
+
+func readModes(file string) (map[string]string, error) {
+	modes := map[string]string{}
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return modes, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &modes); err != nil {
+		return nil, fmt.Errorf("%s has an unexpected format: %v", file, err)
+	}
+	return modes, nil
 }
