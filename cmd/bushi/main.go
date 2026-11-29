@@ -102,7 +102,8 @@ Commands:
                                 one would be replaced; --dry-run also lists the installs it would
                                 converge; both change nothing; exit 3 when the latest release
                                 cannot be verified (offline or rate limited), 4 when bushi must
-                                be upgraded by hand (the command is printed)
+                                be upgraded by hand (the command is printed; --check and
+                                --dry-run exit 4 too)
   help                          Show this help
   version                       Print the Bushi version
 `
