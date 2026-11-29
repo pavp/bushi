@@ -15,12 +15,7 @@ const postCommand = "/opt/bin/bushi hook post-tool-use"
 
 func seedPostToolUse(t *testing.T, opts Options, entry string) string {
 	t.Helper()
-	path := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
-	if err := os.WriteFile(path, []byte(`{"hooks":{"PostToolUse":[`+entry+`]}}
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return seedHook(t, opts, "PostToolUse", entry)
 }
 
 func postEntry(t *testing.T, path string) map[string]any {
@@ -109,12 +104,7 @@ func TestAHandWrittenEntryRunningTwoBushiHooksIsTakenOverOnceAndRestoredOnce(t *
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	states := map[string]string{}
-	for _, line := range strings.Split(out.String(), "\n") {
-		if f := strings.Fields(line); len(f) >= 2 {
-			states[f[1]] = f[0]
-		}
-	}
+	states := installStates(out.String())
 	if got := states["settings.hooks.PostToolUse"]; got != "overwrite" {
 		t.Errorf("settings.hooks.PostToolUse: %q, want overwrite", got)
 	}
@@ -126,5 +116,106 @@ func TestAHandWrittenEntryRunningTwoBushiHooksIsTakenOverOnceAndRestoredOnce(t *
 	}
 	if got := decode(t, string(read(t, path))); !reflect.DeepEqual(got, before) {
 		t.Errorf("uninstall did not restore the original settings:\n%s", read(t, path))
+	}
+}
+
+func seedHook(t *testing.T, opts Options, event, entry string) string {
+	t.Helper()
+	path := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"hooks":{"`+event+`":[`+entry+`]}}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func installStates(out string) map[string]string {
+	states := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) >= 2 {
+			states[f[1]] = f[0]
+		}
+	}
+	return states
+}
+
+func bushiEntry(commands ...string) string {
+	hooks := make([]string, len(commands))
+	for i, c := range commands {
+		hooks[i] = `{"type":"command","command":"/opt/bin/bushi hook ` + c + `"}`
+	}
+	return `{"matcher":"*","hooks":[` + strings.Join(hooks, ",") + `]}`
+}
+
+func TestHandWrittenMultiCommandEntriesAreTakenOverOnceAndRestoredOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, event string
+		commands    []string
+		want        map[string]string
+	}{
+		{
+			name:     "PostToolUse with three Bushi hooks",
+			event:    "PostToolUse",
+			commands: []string{"post-tool-use", "post-tool-use-bash", "post-tool-use-agent"},
+			want: map[string]string{
+				"settings.hooks.PostToolUse":       "overwrite",
+				"settings.hooks.PostToolUse.Bash":  "create",
+				"settings.hooks.PostToolUse.Agent": "create",
+			},
+		},
+		{
+			name:     "PreToolUse with two Bushi hooks",
+			event:    "PreToolUse",
+			commands: []string{"pre-tool-use-bash", "pre-tool-use-agent"},
+			want: map[string]string{
+				"settings.hooks.PreToolUse.Bash":  "overwrite",
+				"settings.hooks.PreToolUse.Agent": "create",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := setup(t)
+			out := &bytes.Buffer{}
+			opts.Out = out
+			path := seedHook(t, opts, tc.event, bushiEntry(tc.commands...))
+			before := decode(t, string(read(t, path)))
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			states := installStates(out.String())
+			for id, want := range tc.want {
+				if got := states[id]; got != want {
+					t.Errorf("%s: %q, want %s", id, got, want)
+				}
+			}
+			if err := Uninstall(opts); err != nil {
+				t.Fatal(err)
+			}
+			if got := decode(t, string(read(t, path))); !reflect.DeepEqual(got, before) {
+				t.Errorf("uninstall did not restore the original settings:\n%s", read(t, path))
+			}
+		})
+	}
+}
+
+func TestReinstallingOverATakenOverEntryChangesNothing(t *testing.T) {
+	opts := setup(t)
+	path := seedPostToolUse(t, opts, bushiEntry("post-tool-use", "post-tool-use-agent"))
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	installed := read(t, path)
+	out := &bytes.Buffer{}
+	opts.Out = out
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if f := strings.Fields(line); len(f) == 0 || f[0] != "unchanged" {
+			t.Errorf("second install printed %q, want only unchanged", line)
+		}
+	}
+	if got := read(t, path); !bytes.Equal(got, installed) {
+		t.Errorf("second install changed settings.json:\n%s\nwant:\n%s", got, installed)
 	}
 }
