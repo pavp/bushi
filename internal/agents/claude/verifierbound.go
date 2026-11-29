@@ -13,6 +13,7 @@ import (
 
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 const (
@@ -115,17 +116,20 @@ type riskCommit struct {
 // unverified returns the newest verified commit in HEAD's history, else the risk base, and the branch's
 // own commits after it (first parent, no merges) whose paths risk.Classify raises or whose Risk trailer
 // declares an item, oldest first.
-func unverified(root string, st verifierState) (string, []riskCommit) {
+func unverified(root string, st verifierState, ref string) (string, []riskCommit) {
 	boundary := ""
 	for i := len(st.Verified) - 1; i >= 0 && boundary == ""; i-- {
-		if _, err := gitOutput(root, "merge-base", "--is-ancestor", st.Verified[i], "HEAD"); err == nil {
+		if _, err := gitOutput(root, "merge-base", "--is-ancestor", st.Verified[i], ref); err == nil {
 			boundary = st.Verified[i]
 		}
+	}
+	if boundary == "" && ref != "HEAD" {
+		boundary, _ = gitOutput(root, "merge-base", ref, taskdoc.DefaultBranch(root))
 	}
 	if boundary == "" {
 		boundary = risk.Base(root)
 	}
-	out, err := gitOutput(root, "log", "--first-parent", "--no-merges", "--reverse", "--format=%x00%h%x09%s%x1f%B%x1e", "--name-only", boundary+"..HEAD")
+	out, err := gitOutput(root, "log", "--first-parent", "--no-merges", "--reverse", "--format=%x00%h%x09%s%x1f%B%x1e", "--name-only", boundary+".."+ref)
 	if err != nil {
 		return boundary, nil
 	}
@@ -158,7 +162,7 @@ func verifierReason(root string) string {
 	}
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	boundary, commits := unverified(root, st)
+	boundary, commits := unverified(root, st, "HEAD")
 	if len(commits) < verifierBound || st.Blocked[branch] == boundary {
 		return ""
 	}
@@ -170,15 +174,15 @@ func verifierReason(root string) string {
 	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s", len(commits), listCommits(commits, "- "))
 }
 
-// unverifiedProblem names the fix for publishing while high-risk commits since the last passing verdict
+// unverifiedProblem names the fix for publishing ref while high-risk commits since the last passing verdict
 // wait for one.
-func unverifiedProblem(dir string) string {
+func unverifiedProblem(dir, ref string) string {
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	file, ok := verifierFile(dir)
 	if err != nil || !ok {
 		return ""
 	}
-	_, commits := unverified(root, loadVerifier(file))
+	_, commits := unverified(root, loadVerifier(file), ref)
 	if len(commits) == 0 {
 		return ""
 	}

@@ -168,19 +168,19 @@ func TestABushiHookFromAnotherPathIsNotForeign(t *testing.T) {
 	}
 }
 
-func TestDontAskModeIsReported(t *testing.T) {
+func TestDontAskModeIsReportedWithoutAWarning(t *testing.T) {
 	for _, tt := range []struct {
 		settings string
 		level    check.Level
 	}{
-		{`{"permissions": {"defaultMode": "dontAsk"}}`, check.Warn},
+		{`{"permissions": {"defaultMode": "dontAsk"}}`, check.OK},
 		{`{"permissions": {"defaultMode": "acceptEdits"}}`, check.OK},
 		{`{}`, check.OK},
 	} {
 		f := newSettingsFixture(t)
 		f.write(t, filepath.Join(f.config, "settings.json"), tt.settings)
 		got := only(f.adapter(f.project).RuntimeChecks("/opt/bin/bushi"), "permissions-mode")
-		if len(got) != 1 || got[0].Level != tt.level || !strings.Contains(got[0].Message, "claude -p") {
+		if len(got) != 1 || got[0].Level != tt.level || !strings.Contains(got[0].Message, "claude -p") || strings.Contains(got[0].Message, "secrets") {
 			t.Errorf("%s: permissions-mode = %+v, want %s mentioning claude -p", tt.settings, got, tt.level)
 		}
 	}

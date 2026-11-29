@@ -86,17 +86,17 @@ func TestPreToolUseBashDeniesASliceOverBudgetOnTheStagedDiff(t *testing.T) {
 	}
 }
 
-func TestPreToolUseBashAsksAboutStagedSecrets(t *testing.T) {
+func TestPreToolUseBashDeniesStagedSecrets(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	key := "AKIA" + "ABCDEFGHIJKLMNOP"
 	stage(t, repo, "conf.go", "package conf\n\nconst id = \""+key+"\"\n")
 	stage(t, repo, ".env", "TOKEN=x\n")
 	stage(t, repo, ".env.example", "TOKEN=\n")
 	decision, reason := preToolUseBashDecision(t, repo, `git commit -m "feat: conf" -m "Risk: none"`, "")
-	if decision != "ask" {
+	if decision != "deny" {
 		t.Fatalf("decision %q: %s", decision, reason)
 	}
-	for _, want := range []string{"conf.go:3", "AWS access key", ".env"} {
+	for _, want := range []string{"conf.go:3", "AWS access key", ".env", "the user"} {
 		if !strings.Contains(reason, want) {
 			t.Errorf("reason lacks %q: %q", want, reason)
 		}
@@ -314,7 +314,7 @@ func TestPreToolUseBashSecretFormatsAndFirstCommits(t *testing.T) {
 	repo := t.TempDir()
 	gitIn(t, repo, "init", "-q", "-b", "main")
 	stage(t, repo, "k.txt", "gh"+"p_"+strings.Repeat("A", 36)+"\n")
-	if d, r := preToolUseBashDecision(t, repo, `git commit -am "feat: init" -m "Risk: none"`, ""); d != "ask" {
+	if d, r := preToolUseBashDecision(t, repo, `git commit -am "feat: init" -m "Risk: none"`, ""); d != "deny" {
 		t.Errorf("first commit -a: decision %q: %s", d, r)
 	}
 	repo = repoOnBranch(t, "feat/demo")
@@ -324,7 +324,7 @@ func TestPreToolUseBashSecretFormatsAndFirstCommits(t *testing.T) {
 		"GitLab token":   "glpat-" + strings.Repeat("x", 20),
 	} {
 		stage(t, repo, "s.txt", line+"\n")
-		if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s" -m "Risk: none"`, ""); d != "ask" || !strings.Contains(r, name) {
+		if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s" -m "Risk: none"`, ""); d != "deny" || !strings.Contains(r, name) {
 			t.Errorf("%s: decision %q: %s", name, d, r)
 		}
 	}
@@ -335,7 +335,7 @@ func TestPreToolUseBashSecretFormatsAndFirstCommits(t *testing.T) {
 	stage(t, repo, "env.txt", "A=1\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: env")
 	gitIn(t, repo, "mv", "env.txt", ".env")
-	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s" -m "Risk: none"`, ""); d != "ask" || !strings.Contains(r, ".env") {
+	if d, r := preToolUseBashDecision(t, repo, `git commit -m "feat: s" -m "Risk: none"`, ""); d != "deny" || !strings.Contains(r, ".env") {
 		t.Errorf("a file renamed to .env: %q %s", d, r)
 	}
 }
@@ -366,13 +366,16 @@ func TestCommitCallsSeeThroughWrappers(t *testing.T) {
 	}
 }
 
-func TestPublishDirsWrapperEdges(t *testing.T) {
+func TestPublishChecksWrapperEdges(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a\n\nRisk: item 2 (auth)")
 	for _, cmd := range []string{"/usr/bin/env git push", "env -iu HOME git push"} {
-		if got := publishDirs(cmd, "/r"); len(got) != 1 {
-			t.Errorf("%s: publishDirs = %v, want one", cmd, got)
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "1 high-risk work-unit commit") {
+			t.Errorf("%s: %q, want the push checked", cmd, got)
 		}
 	}
-	if got := publishDirs("command -pv git push", "/r"); len(got) != 0 {
-		t.Errorf("command -pv runs nothing, got %v", got)
+	if got := runPreToolUseBash(t, repo, "command -pv git push", ""); got != "" {
+		t.Errorf("command -pv runs nothing, got %q", got)
 	}
 }

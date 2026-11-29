@@ -36,10 +36,12 @@ type commitCall struct {
 	stagedIn []string
 }
 
-// PreToolUseBash denies git push and gh pr create while high-risk commits wait for a verifier, and a git
-// commit that follows a staging command in the same Bash command, whose staged diff adds conflict markers or takes the slice over budget, whose -m subject is not a
+// PreToolUseBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
+// a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
+// delete .bushi/, and a git commit that follows a staging command in the same Bash command, whose staged
+// diff adds conflict markers or secrets or takes the slice over budget, whose -m subject is not a
 // Conventional Commit, or that lands on the default branch while a task document owns open work. It runs
-// in every agent, subagents included, since a subagent's commit lands on the same branch. Staged secrets ask instead.
+// in every agent, subagents included, since a subagent's commit lands on the same branch. It never asks.
 func PreToolUseBash(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -51,8 +53,8 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		p, s := commitProblems(c)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
-	for _, dir := range publishDirs(input.ToolInput.Command, input.Cwd) {
-		if p := unverifiedProblem(dir); p != "" && !slices.Contains(problems, p) {
+	for _, p := range publishProblems(input.ToolInput.Command, input.Cwd) {
+		if !slices.Contains(problems, p) {
 			problems = append(problems, p)
 		}
 	}
@@ -75,7 +77,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		}
 		decision, reason = "deny", stamp("%s was not run; fix each problem, then %s again:\n- %s", what, again, strings.Join(problems, "\n- "))
 	case len(secrets) > 0:
-		decision, reason = "ask", stamp("this commit may hold secrets (%s); commit only if they are not secrets", strings.Join(secrets, ", "))
+		decision, reason = "deny", stamp("this commit was not run: it may hold secrets (%s); take them out of the commit, or, when the user confirms they are not secrets, the user commits it from their own terminal", strings.Join(secrets, ", "))
 	default:
 		return nil
 	}
@@ -84,7 +86,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	}})
 }
 
-// commitProblems returns the problems that deny the commit and the secret findings that ask about it.
+// commitProblems returns the problems that deny the commit and its secret findings.
 func commitProblems(c commitCall) ([]string, []string) {
 	root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -456,22 +458,196 @@ func shellScript(args []string) (string, bool) {
 	return args[i], true
 }
 
-// publishDirs returns the directory of each git push and gh pr create in a Bash command.
-func publishDirs(command, cwd string) []string {
-	var dirs []string
-	for _, sc := range shellCommands(command, cwd) {
-		switch w := sc.words; w[0] {
-		case "git":
-			if sub, _, d := gitSubcommand(w[1:], sc.dir); sub == "push" {
-				dirs = append(dirs, d)
-			}
-		case "gh":
-			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" && rest[1] == "create" {
-				dirs = append(dirs, sc.dir)
+// publishProblems returns the problems of each git push, git clean, gh pr create and gh pr merge in a Bash
+// command.
+func publishProblems(command, cwd string) []string {
+	var out []string
+	add := func(ps ...string) {
+		for _, p := range ps {
+			if p != "" && !slices.Contains(out, p) {
+				out = append(out, p)
 			}
 		}
 	}
-	return dirs
+	for _, sc := range shellCommands(command, cwd) {
+		switch w := sc.words; w[0] {
+		case "git":
+			switch sub, args, d := gitSubcommand(w[1:], sc.dir); sub {
+			case "push":
+				add(pushProblems(d, args)...)
+			case "clean":
+				add(cleanProblem(d, args))
+			}
+		case "gh":
+			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" {
+				switch rest[1] {
+				case "create":
+					add(unverifiedProblem(sc.dir, "HEAD"))
+				case "merge":
+					add(mergeProblem(sc.dir, rest[2:]))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// pushProblems checks a git push: a branch it deletes must be merged into the default branch, it must
+// not force the default branch, and anything else it pushes waits for the verifier like gh pr create.
+func pushProblems(dir string, args []string) []string {
+	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil
+	}
+	def := taskdoc.DefaultBranch(root)
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	del, force := false, false
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--":
+			positional = append(positional, args[i+1:]...)
+			i = len(args)
+		case a == "--delete":
+			del = true
+		case a == "--force" || strings.HasPrefix(a, "--force-with-lease"):
+			force = true
+		case a == "--repo" || a == "--push-option" || a == "--receive-pack" || a == "--exec":
+			i++
+		case strings.HasPrefix(a, "--"):
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			force = force || strings.Contains(a, "f")
+			del = del || strings.Contains(a, "d")
+			if strings.HasSuffix(a, "o") {
+				i++
+			}
+		default:
+			positional = append(positional, a)
+		}
+	}
+	remote, refspecs := "origin", []string(nil)
+	if len(positional) > 0 {
+		remote, refspecs = positional[0], positional[1:]
+	}
+	var problems, deleted []string
+	pushes := len(refspecs) == 0 && !del
+	if pushes && force && branch == def {
+		problems = append(problems, forcePushProblem(def))
+	}
+	for _, r := range refspecs {
+		if del {
+			deleted = append(deleted, r)
+			continue
+		}
+		plus := strings.HasPrefix(r, "+")
+		src, dst, mapped := strings.Cut(strings.TrimPrefix(r, "+"), ":")
+		if mapped && src == "" {
+			deleted = append(deleted, dst)
+			continue
+		}
+		pushes = true
+		if !mapped {
+			dst = src
+		}
+		if dst == "HEAD" {
+			dst = branch
+		}
+		if (force || plus) && strings.TrimPrefix(dst, "refs/heads/") == def {
+			problems = append(problems, forcePushProblem(def))
+		}
+	}
+	for _, d := range deleted {
+		name := strings.TrimPrefix(d, "refs/heads/")
+		merged := false
+		for _, ref := range []string{"refs/remotes/" + remote + "/" + name, "refs/heads/" + name} {
+			if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err == nil {
+				_, err := gitOutput(root, "merge-base", "--is-ancestor", ref, def)
+				merged = err == nil
+				break
+			}
+		}
+		if !merged {
+			problems = append(problems, fmt.Sprintf("the push deletes branch %s, which is not merged into %s: merge it first, or leave the deletion to the user", name, def))
+		}
+	}
+	if pushes {
+		problems = append(problems, unverifiedProblem(dir, "HEAD"))
+	}
+	return problems
+}
+
+func forcePushProblem(def string) string {
+	return fmt.Sprintf("the push force-pushes the default branch %s, which rewrites shared history: push to a feature branch instead, or leave it to the user", def)
+}
+
+// ghMergeValueFlags are the gh pr merge options that take the next word as their value.
+var ghMergeValueFlags = map[string]bool{"-b": true, "--body": true, "-F": true, "--body-file": true, "-t": true, "--subject": true, "--match-head-commit": true, "-A": true, "--author-email": true, "-R": true, "--repo": true}
+
+// mergeProblem checks gh pr merge on the branch it merges: the current one without an argument, else the
+// named local branch. A number or URL cannot be resolved without the network, so it is denied.
+func mergeProblem(dir string, args []string) string {
+	target := ""
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-h" || a == "--help":
+			return ""
+		case ghMergeValueFlags[a]:
+			i++
+		case strings.HasPrefix(a, "-"):
+		case target == "":
+			target = a
+		}
+	}
+	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	ref := "HEAD"
+	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); target != "" && target != branch {
+		ref = "refs/heads/" + target
+		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err != nil {
+			return fmt.Sprintf("gh pr merge %s names a pull request this check cannot resolve to a local branch: check out the pull request's branch, then run gh pr merge with no number", target)
+		}
+	}
+	return unverifiedProblem(dir, ref)
+}
+
+// cleanProblem denies a git clean that removes ignored files while .bushi/ exists: git ignores the task
+// documents by design, so -x or -X would delete them.
+func cleanProblem(dir string, args []string) string {
+	ignored, dry := false, false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--":
+			i = len(args)
+		case a == "--dry-run":
+			dry = true
+		case a == "-e" || a == "--exclude":
+			if i+1 < len(args) && excludesBushi(args[i+1]) {
+				return ""
+			}
+			i++
+		case strings.HasPrefix(a, "--exclude="):
+			if excludesBushi(strings.TrimPrefix(a, "--exclude=")) {
+				return ""
+			}
+		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--"):
+			ignored = ignored || strings.ContainsAny(a, "xX")
+			dry = dry || strings.Contains(a, "n")
+		}
+	}
+	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
+	if !ignored || dry || err != nil {
+		return ""
+	}
+	if info, err := os.Stat(filepath.Join(root, ".bushi")); err != nil || !info.IsDir() {
+		return ""
+	}
+	return "git clean -x/-X would delete .bushi/, the task documents git ignores by design: drop -x/-X, or add -e .bushi"
+}
+
+func excludesBushi(pattern string) bool {
+	return strings.Trim(pattern, "/") == ".bushi"
 }
 
 func joinDir(dir, path string) string {
