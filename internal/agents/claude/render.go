@@ -105,7 +105,9 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		return nil, err
 	}
 	style.OnForeign = plan.OverwritePrevious
-	attribution, err := jsonEntry("settings.attribution", manifest.KindJSON, settings, []string{"attribution"}, "", []byte("false"))
+	// The object form, not false: settings.json holds this form on real installs, and Claude Code before
+	// 2.1.281 skips a whole settings file whose attribution is false.
+	attribution, err := jsonEntry("settings.attribution", manifest.KindJSON, settings, []string{"attribution"}, "", []byte(`{"commit":"","pr":"","sessionUrl":false}`))
 	if err != nil {
 		return nil, err
 	}

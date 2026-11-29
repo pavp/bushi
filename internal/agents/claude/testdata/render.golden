@@ -96,12 +96,12 @@
     "Kind": "json",
     "File": "/cfg/settings.json",
     "Match": "",
-    "Hash": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+    "Hash": "43c29209e9992eb76e1a81c740e8b3067c5eeed05ca3b84d2d3cf1deea6ab581",
     "OnForeign": "",
     "JSONPath": [
       "attribution"
     ],
-    "Content": "false"
+    "Content": "{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}"
   },
   {
     "ID": "settings.hooks.SessionStart",
