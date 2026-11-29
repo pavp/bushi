@@ -143,6 +143,19 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
   },
   {
+    "ID": "settings.hooks.PreToolUse.Bash",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook pre-tool-use-bash",
+    "Hash": "331220a6179c6cb59be9baf62ba52979155f6356c850441c82ee7d863c89bc6b",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "PreToolUse"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
+  },
+  {
     "ID": "settings.hooks.PostToolBatch",
     "Kind": "json-element",
     "File": "/cfg/settings.json",

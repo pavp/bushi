@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pavp/bushi/internal/commitmsg"
+
 	"github.com/pavp/bushi/internal/risk"
 )
 
@@ -144,7 +146,6 @@ var (
 	measureRe  = regexp.MustCompile(`\bgit\b[^\n;&|]*\bdiff\b[^\n;&|]*--numstat\b|\bbushi\s+task\s+status\b`)
 	messageRe  = regexp.MustCompile(`\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)('(?:[^']|'\\'')*'|"(?:[^"\\]|\\.)*"|\S+)`)
 	heredocRe  = regexp.MustCompile(`^\$\(cat <<-?'?"?(\w+)'?"?\n`)
-	ccRe       = regexp.MustCompile(`^[a-z]+(?:\([^()\s]+\))?!?: \S`)
 	statusRe   = regexp.MustCompile(`tasks: (\d+) of (\d+) done`)
 	instanceRe = regexp.MustCompile(`\.claude(?:-[\w-]+)?/`)
 	taskDocRe  = regexp.MustCompile(`(^|/)\.bushi/tasks/[^/]+\.md$`)
@@ -466,7 +467,7 @@ func scan(cmd string, t *thread) []Commit {
 			t.measured = true
 		case 'c':
 			c := Commit{Subject: subject(cmd[h.end:]), Inspected: t.inspected, Measured: t.measured, Subagent: t.subagent, Tokens: t.tokens}
-			c.Conventional = ccRe.MatchString(c.Subject)
+			c.Conventional = commitmsg.Conventional(c.Subject)
 			t.inspected, t.measured = false, false
 			if len(commits) == 0 {
 				commits = append(commits, c)
