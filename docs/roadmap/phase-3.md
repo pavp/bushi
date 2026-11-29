@@ -112,6 +112,14 @@ Found while verifying M6 (2026-11-28).
 - Earlier task documents in this repository predate the grammar (no `## Scope` or `## Notes`) and fail `bushi task check`.
 - Hook errors are silent: no Bushi log yet (M7).
 
+## Follow-ups found in M14
+
+Found while verifying M14 (2026-11-29).
+
+- A hand-written hook entry that runs `bushi hook post-tool-use` from another bushi path (an old install, a moved binary) is neither taken over nor reported: install adds its own entry beside it, so the hook runs twice, once from a path that may not exist, and doctor reports `foreign-hooks` and `hook-path` as ok.
+- Two identical hand-written Bushi-shaped hook entries make the first `bushi install` exit 1 with "settings.hooks.PostToolUse does not hold what was written" after it has already changed settings.json; uninstall then does not return the original file.
+- `bushi upgrade` saying "nothing to upgrade" with a stale brew tap clone was seen with bushi 0.2.0; 01ff5bf and 4608ded (in v0.3.0) refresh the tap first and fail on a failed `brew update`, and it was not reproduced on v0.3.0 or later. Reopen it with the version and output if it is seen again.
+
 ## Follow-ups found in M12
 
 Found while building and reviewing M12 (2026-11-29), including a trial of Bushi in a separate config directory.
