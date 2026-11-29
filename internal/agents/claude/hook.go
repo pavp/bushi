@@ -20,6 +20,7 @@ import (
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/zones"
 )
 
 // fieldLimit keeps each output field under Claude Code's 10,000-character cap on hook output fields.
@@ -132,6 +133,12 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if input.Source == "compact" {
+		if s := takeZone(input.SessionID, zones.TakeCurrent); s != "" {
+			o.SystemMessage = s
+			announcement += s + "\n"
+		}
+	}
 	if announcement != "" {
 		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
 	}
@@ -204,8 +211,9 @@ func announce(input hookInput) (string, error) {
 	return limit(b.String()), nil
 }
 
-// PostToolUseBash reports a commit that skipped the commit checks, in every agent, and, once per slice
-// start and budget, a slice over its budget after a git command moved HEAD in the main thread.
+// PostToolUseBash reports a commit that skipped the commit checks, in every agent, and, in the main
+// thread, once per slice start and budget, a slice over its budget after a git command moved HEAD, and
+// a pending zone change after a commit landed.
 func PostToolUseBash(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -218,6 +226,7 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	if s := postCheck(input.Cwd); s != "" {
 		msgs = append(msgs, s)
 	}
+	var zone string
 	if input.AgentType == "" {
 		s, err := sizeReport(input)
 		if err != nil {
@@ -226,11 +235,16 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 		if s != "" {
 			msgs = append(msgs, s)
 		}
+		if commitLanded(input.Cwd) {
+			if zone = takeZone(input.SessionID, zones.TakePending); zone != "" {
+				msgs = append(msgs, zone)
+			}
+		}
 	}
 	if len(msgs) == 0 {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(strings.Join(msgs, "\n"))}})
+	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: zone, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(strings.Join(msgs, "\n"))}})
 }
 
 func sizeReport(input hookInput) (string, error) {
@@ -260,6 +274,23 @@ func sizeReport(input hookInput) (string, error) {
 // Version is the running bushi's version, set by main; hook messages that report a measurement
 // start with it, so a report from a stale binary shows where it came from.
 var Version = "dev"
+
+// zoneMessage words a zone reading for delivery; it is empty when there is none.
+func zoneMessage(r zones.Reading, ok bool) string {
+	if !ok {
+		return ""
+	}
+	return stamp("context zone %s: usage reached about %dK tokens of a %dK-token auto-compact window.", r.Zone, r.Used/1000, r.Window/1000)
+}
+
+// takeZone delivers the session's zone through take, failing open when the config directory is unknown.
+func takeZone(session string, take func(string, string) (zones.Reading, bool)) string {
+	dir, err := configDir()
+	if err != nil {
+		return ""
+	}
+	return zoneMessage(take(dir, session))
+}
 
 func stamp(format string, args ...any) string {
 	return "bushi " + Version + ": " + fmt.Sprintf(format, args...)

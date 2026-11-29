@@ -60,6 +60,14 @@ func recordPreCheck(dir string) {
 	savePostCheck(file, st)
 }
 
+// commitLanded reports whether HEAD's last move is a commit recent enough to come from the current command.
+func commitLanded(cwd string) bool {
+	entry, err := gitOutput(cwd, "reflog", "-1", "--date=unix", "--format=%gd%x00%gs")
+	selector, subject, _ := strings.Cut(entry, "\x00")
+	when, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(selector, "HEAD@{"), "}"), 10, 64)
+	return err == nil && strings.HasPrefix(subject, "commit") && time.Since(time.Unix(when, 0)) <= recentCommit
+}
+
 // postCheck reports, once per commit, a commit that landed without the commit hook letting it run (an
 // alias, a hook that failed open, an older bushi), with what the checks find on the landed commit.
 func postCheck(cwd string) string {
@@ -75,10 +83,7 @@ func postCheck(cwd string) string {
 	if st.Handled == head {
 		return ""
 	}
-	entry, err := gitOutput(cwd, "reflog", "-1", "--date=unix", "--format=%gd%x00%gs")
-	selector, subject, _ := strings.Cut(entry, "\x00")
-	when, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(selector, "HEAD@{"), "}"), 10, 64)
-	if err != nil || !strings.HasPrefix(subject, "commit") || time.Since(time.Unix(when, 0)) > recentCommit {
+	if !commitLanded(cwd) {
 		return ""
 	}
 	st.Handled = head
