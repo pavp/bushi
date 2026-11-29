@@ -199,7 +199,7 @@ func TestMalformedSettingsFailsBeforeAnyWrite(t *testing.T) {
 
 func TestConcurrentInstallIsRefused(t *testing.T) {
 	opts := setup(t)
-	release, _, err := lock(opts.Adapter.ConfigDir())
+	release, _, _, err := lock(opts.Adapter.ConfigDir())
 	if err != nil {
 		t.Fatal(err)
 	}

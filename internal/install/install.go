@@ -74,14 +74,12 @@ func Install(opts Options) (err error) {
 	}
 	defer releaseRecord()
 	if !opts.DryRun {
-		release, created, lockErr := lock(opts.Adapter.ConfigDir())
+		release, newDir, newLock, lockErr := lock(opts.Adapter.ConfigDir())
 		if lockErr != nil {
 			return lockErr
 		}
 		defer release()
-		if created {
-			defer removeIfNoManifest(opts.Adapter.ConfigDir(), &err)
-		}
+		defer removeIfNoManifest(opts.Adapter.ConfigDir(), newDir, newLock, &err)
 	}
 	m, err := manifest.Load(opts.Adapter.ConfigDir())
 	if err != nil {
@@ -400,13 +398,20 @@ func verify(decisions []plan.Decision) error {
 	return errors.Join(errs...)
 }
 
-// removeIfNoManifest drops the Bushi directory a failed first run created only to hold its lock.
-func removeIfNoManifest(configDir string, err *error) {
+// removeIfNoManifest undoes what a failed first run added only to hold its lock: the Bushi directory
+// when the run created it, else the lock file alone, so a config.json or hook.log already there stays.
+func removeIfNoManifest(configDir string, newDir, newLock bool, err *error) {
 	if *err == nil {
 		return
 	}
-	if _, statErr := os.Stat(manifest.Path(configDir)); errors.Is(statErr, fs.ErrNotExist) {
+	if _, statErr := os.Stat(manifest.Path(configDir)); !errors.Is(statErr, fs.ErrNotExist) {
+		return
+	}
+	switch {
+	case newDir:
 		os.RemoveAll(filepath.Dir(manifest.Path(configDir)))
+	case newLock:
+		os.Remove(lockFile(configDir))
 	}
 }
 
