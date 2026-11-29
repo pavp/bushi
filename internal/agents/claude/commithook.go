@@ -1,0 +1,708 @@
+package claude
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/pavp/bushi/internal/commitmsg"
+	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/size"
+	"github.com/pavp/bushi/internal/taskdoc"
+)
+
+// commitCall is one git commit a Bash command runs, with the directory cd and -C left it in.
+type commitCall struct {
+	dir string
+	// all is -a: tracked changes are committed without being staged.
+	all bool
+	// amend replaces HEAD, so the commit holds HEAD's changes too.
+	amend bool
+	paths []string
+	// subject is the first -m line; known is false when the message comes from a file, an editor or a
+	// command substitution the hook cannot evaluate.
+	subject string
+	known   bool
+	// message is every -m paragraph, joined as git joins them; it is read only when known.
+	message string
+	// stagedIn holds the directories of git commands earlier in the same Bash command that change the
+	// index; the hook runs before them, so the index it would read is stale.
+	stagedIn []string
+}
+
+// PreToolUseBash denies git push and gh pr create while high-risk commits wait for a verifier, and a git
+// commit that follows a staging command in the same Bash command, whose staged diff adds conflict markers or takes the slice over budget, whose -m subject is not a
+// Conventional Commit, or that lands on the default branch while a task document owns open work. It runs
+// in every agent, subagents included, since a subagent's commit lands on the same branch. Staged secrets ask instead.
+func PreToolUseBash(in io.Reader, out io.Writer) error {
+	var input hookInput
+	if err := json.NewDecoder(in).Decode(&input); err != nil {
+		return err
+	}
+	var problems, secrets []string
+	calls := commitCalls(input.ToolInput.Command, input.Cwd)
+	for _, c := range calls {
+		p, s := commitProblems(c)
+		problems, secrets = append(problems, p...), append(secrets, s...)
+	}
+	for _, dir := range publishDirs(input.ToolInput.Command, input.Cwd) {
+		if p := unverifiedProblem(dir); p != "" && !slices.Contains(problems, p) {
+			problems = append(problems, p)
+		}
+	}
+	var decision, reason string
+	defer func() {
+		if decision != "deny" {
+			for _, c := range calls {
+				recordPreCheck(c.dir, !c.known)
+			}
+		}
+	}()
+	switch {
+	case len(problems) > 0:
+		if len(secrets) > 0 {
+			problems = append(problems, "the commit may hold secrets: "+strings.Join(secrets, ", ")+"; take them out of the commit unless the user confirms they are not secrets")
+		}
+		what, again := "this commit", "commit"
+		if len(calls) == 0 {
+			what, again = "this command", "run it"
+		}
+		decision, reason = "deny", stamp("%s was not run; fix each problem, then %s again:\n- %s", what, again, strings.Join(problems, "\n- "))
+	case len(secrets) > 0:
+		decision, reason = "ask", stamp("this commit may hold secrets (%s); commit only if they are not secrets", strings.Join(secrets, ", "))
+	default:
+		return nil
+	}
+	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
+		HookEventName: "PreToolUse", PermissionDecision: decision, PermissionDecisionReason: limit(reason),
+	}})
+}
+
+// commitProblems returns the problems that deny the commit and the secret findings that ask about it.
+func commitProblems(c commitCall) ([]string, []string) {
+	root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, nil
+	}
+	var problems []string
+	var secrets []string
+	blind := stagesFirst(root, c)
+	if blind {
+		problems = append(problems, commitmsg.StagedFirst+", so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run git commit alone")
+	} else {
+		added := addedLines(root, c)
+		if markers := conflictMarkers(added); len(markers) > 0 {
+			problems = append(problems, fmt.Sprintf("the commit adds conflict markers at %s: resolve the conflict, remove the markers and stage the files again", strings.Join(markers, ", ")))
+		}
+		if p := sizeProblem(root, c); p != "" {
+			problems = append(problems, p)
+		}
+		secrets = secretFindings(root, c, added)
+	}
+	if c.known && !commitmsg.Conventional(c.subject) {
+		problems = append(problems, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject))
+	}
+	if c.known {
+		var files []string
+		if !blind {
+			files = committedPaths(root, c)
+		}
+		if p := trailerProblem(c.message, files); p != "" {
+			problems = append(problems, p)
+		}
+	}
+	if p := defaultBranchProblem(root); p != "" {
+		problems = append(problems, p)
+	}
+	return problems, secrets
+}
+
+func sizeProblem(root string, c commitCall) string {
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return ""
+	}
+	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+	for _, path := range paths {
+		src, ok := ownedBy(path, branch)
+		if !ok {
+			continue
+		}
+		budget, err := strconv.Atoi(taskdoc.FrontmatterValue(src, "budget"))
+		start := size.Start(root, src, branch)
+		if err != nil || budget < 1 || start == "" {
+			return ""
+		}
+		lines, err := size.MeasureNext(root, start, size.Next{Worktree: c.all, Paths: c.paths})
+		if err != nil || lines <= budget {
+			return ""
+		}
+		return fmt.Sprintf("with this commit the current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped): split it with bushi-slice-diff, or, if the user accepts the overrun, set budget: exception in the document and record the user's words in its Log", path, lines, start, budget)
+	}
+	return ""
+}
+
+// secretPatterns name the credential formats whose added lines make the hook ask; the reason names the
+// kind and place, never the value.
+var secretPatterns = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"private key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)},
+	{"AWS access key", regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
+	{"GitHub token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})`)},
+	{"GitLab token", regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`)},
+	{"Anthropic API key", regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
+	{"OpenAI API key", regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|[A-Za-z0-9]{40,})`)},
+	{"Slack token", regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`)},
+	{"Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`)},
+	{"Stripe live key", regexp.MustCompile(`\b[rs]k_live_[0-9A-Za-z]{20,}`)},
+}
+
+func secretFindings(root string, c commitCall, added []addedLine) []string {
+	var found []string
+	for _, a := range added {
+		for _, p := range secretPatterns {
+			if m := p.re.FindString(a.text); m != "" && !strings.HasSuffix(m, "EXAMPLE") {
+				found = append(found, fmt.Sprintf("%s at %s:%d", p.name, a.path, a.line))
+				break
+			}
+		}
+	}
+	for _, f := range committedFiles(root, c) {
+		if base := filepath.Base(f); base == ".env" || strings.HasPrefix(base, ".env.") && !envTemplate(base) {
+			found = append(found, "environment file "+f)
+		}
+	}
+	return found
+}
+
+func envTemplate(base string) bool {
+	for _, s := range []string{".example", ".sample", ".template", ".dist"} {
+		if strings.HasSuffix(base, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func committedFiles(root string, c commitCall) []string {
+	return changedBy(root, c, "--diff-filter=AMR")
+}
+
+// committedPaths includes deletions: removing a migration is as risky as adding one.
+func committedPaths(root string, c commitCall) []string {
+	return changedBy(root, c, "--diff-filter=ACDMRT")
+}
+
+// changedBy lists the files the commit would change, against HEAD's parent for an amend; a zero call
+// (the post-check) reads the landed HEAD.
+func changedBy(root string, c commitCall, filter string) []string {
+	if c.dir == "" {
+		out, err := gitOutput(root, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", filter, "HEAD")
+		if err != nil || out == "" {
+			return nil
+		}
+		return strings.Split(out, "\n")
+	}
+	base := headOrEmpty(root)
+	if c.amend {
+		base = parentOrEmpty(root)
+	}
+	args := []string{"diff", "--cached", base, "--name-only", filter}
+	if c.all || len(c.paths) > 0 {
+		args = []string{"diff", base, "--name-only", filter}
+	}
+	out, err := gitOutput(root, append(append(args, "--"), c.paths...)...)
+	if err != nil || out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
+}
+
+func stagesFirst(root string, c commitCall) bool {
+	for _, dir := range c.stagedIn {
+		if r, err := gitOutput(dir, "rev-parse", "--show-toplevel"); err == nil && r == root {
+			return true
+		}
+	}
+	return false
+}
+
+type addedLine struct {
+	path string
+	line int
+	text string
+}
+
+// conflictMarkers lists path:line for each added line that opens or closes a conflict; a bare =======
+// is left alone, since it is also a Markdown heading underline.
+func conflictMarkers(added []addedLine) []string {
+	var found []string
+	for _, a := range added {
+		if isMarker(a.text) {
+			found = append(found, a.path+":"+strconv.Itoa(a.line))
+		}
+	}
+	return found
+}
+
+// addedLines reads the lines the commit would add: the staged diff, or the tracked changes for -a and
+// pathspec commits.
+func addedLines(root string, c commitCall) []addedLine {
+	args := []string{"diff", "--cached"}
+	if c.all || len(c.paths) > 0 {
+		args = []string{"diff", headOrEmpty(root)}
+	}
+	args = append(args, "-U0", "--no-color", "--no-ext-diff", "--")
+	diff, err := gitOutput(root, append(args, c.paths...)...)
+	if err != nil {
+		return nil
+	}
+	return parseAdded(diff)
+}
+
+// parseAdded reads the added lines of a -U0 diff.
+func parseAdded(diff string) []addedLine {
+	var added []addedLine
+	var path, prev string
+	line := 0
+	for _, l := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(l, "+++ ") && strings.HasPrefix(prev, "--- "):
+			path = strings.TrimPrefix(strings.TrimPrefix(l, "+++ "), "b/")
+		case strings.HasPrefix(l, "@@ "):
+			line = hunkStart(l)
+		case strings.HasPrefix(l, "+"):
+			added = append(added, addedLine{path, line, l[1:]})
+			line++
+		}
+		prev = l
+	}
+	return added
+}
+
+// parentOrEmpty is HEAD's first parent, or git's empty tree for a root commit.
+func parentOrEmpty(root string) string {
+	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD^"); err != nil {
+		return emptyTree
+	}
+	return "HEAD^"
+}
+
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// headOrEmpty is HEAD, or git's empty tree before the first commit.
+func headOrEmpty(root string) string {
+	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return emptyTree
+	}
+	return "HEAD"
+}
+
+func isMarker(l string) bool {
+	for _, m := range []string{"<<<<<<<", ">>>>>>>"} {
+		if rest, ok := strings.CutPrefix(l, m); ok && (rest == "" || rest[0] == ' ') {
+			return true
+		}
+	}
+	return false
+}
+
+// hunkStart reads the new-file start line of a hunk header: @@ -a,b +c,d @@.
+func hunkStart(header string) int {
+	_, after, _ := strings.Cut(header, " +")
+	n, _ := strconv.Atoi(strings.FieldsFunc(after, func(r rune) bool { return r == ',' || r == ' ' })[0])
+	return n
+}
+
+func defaultBranchProblem(root string) string {
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	def := taskdoc.DefaultBranch(root)
+	if err != nil || branch != def {
+		return ""
+	}
+	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+	for _, path := range paths {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		owner := taskdoc.FrontmatterValue(src, "branch")
+		if _, open := taskdoc.NextTask(src); open && owner != "" && owner != def {
+			return fmt.Sprintf("the commit lands on the default branch %s while task document %s owns open work for branch %s: run git switch %s (or create that branch from here) and commit there", def, path, owner, owner)
+		}
+	}
+	return ""
+}
+
+// commitCalls finds the git commit invocations of a Bash command, following cd and git -C. It reads the
+// command as plain words: variables, globs and command substitutions stay unevaluated.
+func commitCalls(command, cwd string) []commitCall {
+	var calls []commitCall
+	var staged []string
+	for _, sc := range shellCommands(command, cwd) {
+		if sc.words[0] != "git" {
+			continue
+		}
+		if c, ok := parseCommit(sc.words[1:], sc.dir); ok {
+			c.stagedIn = slices.Clone(staged)
+			calls = append(calls, c)
+		} else if sub, args, d := gitSubcommand(sc.words[1:], sc.dir); changesIndex(sub, args) {
+			staged = append(staged, d)
+		}
+	}
+	return calls
+}
+
+type shellCommand struct {
+	words []string
+	dir   string
+}
+
+// shellCommands reads each simple command of a Bash command, without its leading variable assignments,
+// with the directory earlier cd commands leave it in; cd itself is not returned.
+func shellCommands(command, cwd string) []shellCommand {
+	var out []shellCommand
+	dir := cwd
+	for _, words := range shellSegments(command) {
+		for len(words) > 0 && strings.Contains(words[0], "=") && !strings.HasPrefix(words[0], "-") {
+			words = words[1:]
+		}
+		switch {
+		case len(words) == 0:
+		case words[0] == "cd":
+			if len(words) > 1 {
+				dir = joinDir(dir, words[1])
+			}
+		default:
+			out = append(out, shellCommand{words, dir})
+		}
+	}
+	return out
+}
+
+// publishDirs returns the directory of each git push and gh pr create in a Bash command.
+func publishDirs(command, cwd string) []string {
+	var dirs []string
+	for _, sc := range shellCommands(command, cwd) {
+		switch w := sc.words; w[0] {
+		case "git":
+			if sub, _, d := gitSubcommand(w[1:], sc.dir); sub == "push" {
+				dirs = append(dirs, d)
+			}
+		case "gh":
+			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" && rest[1] == "create" {
+				dirs = append(dirs, sc.dir)
+			}
+		}
+	}
+	return dirs
+}
+
+func joinDir(dir, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(dir, path)
+}
+
+// gitValueOptions are the global git options that take the next word as their value.
+var gitValueOptions = map[string]bool{"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true, "--config-env": true, "--exec-path": true}
+
+// gitSubcommand skips git's global options, returning the subcommand, its arguments and the directory -C
+// leaves it in.
+func gitSubcommand(args []string, dir string) (string, []string, string) {
+	i := 0
+	for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
+		if gitValueOptions[args[i]] && i+1 < len(args) {
+			if args[i] == "-C" {
+				dir = joinDir(dir, args[i+1])
+			}
+			i++
+		}
+	}
+	if i >= len(args) {
+		return "", nil, dir
+	}
+	return args[i], args[i+1:], dir
+}
+
+func changesIndex(sub string, args []string) bool {
+	switch sub {
+	case "add", "rm", "mv", "reset", "checkout", "switch", "merge", "cherry-pick", "revert", "pull", "rebase", "am":
+		return true
+	case "restore":
+		return slices.Contains(args, "--staged") || slices.Contains(args, "-S")
+	case "stash":
+		return len(args) == 0 || slices.Contains([]string{"push", "save", "pop", "apply"}, args[0])
+	case "apply":
+		return slices.Contains(args, "--index") || slices.Contains(args, "--cached")
+	}
+	return false
+}
+
+func parseCommit(args []string, dir string) (commitCall, bool) {
+	sub, rest, dir := gitSubcommand(args, dir)
+	if sub != "commit" {
+		return commitCall{}, false
+	}
+	c := commitCall{dir: dir}
+	message, other := "", false
+	var paragraphs []string
+	setMessage := func(m string) {
+		paragraphs = append(paragraphs, m)
+		if message == "" {
+			message, c.known = m, true
+		}
+	}
+	for j := 0; j < len(rest); j++ {
+		a := rest[j]
+		next := func() string {
+			if j+1 < len(rest) {
+				j++
+				return rest[j]
+			}
+			return ""
+		}
+		switch {
+		case a == "--":
+			c.paths = append(c.paths, rest[j+1:]...)
+			j = len(rest)
+		case a == "--all":
+			c.all = true
+		case a == "--amend":
+			c.amend = true
+		case a == "--message":
+			setMessage(next())
+		case strings.HasPrefix(a, "--message="):
+			setMessage(strings.TrimPrefix(a, "--message="))
+		case a == "--file" || a == "--reuse-message" || a == "--reedit-message" || a == "--fixup" || a == "--squash" || a == "--template":
+			next()
+			other = true
+		case strings.HasPrefix(a, "--file=") || strings.HasPrefix(a, "--reuse-message=") || strings.HasPrefix(a, "--reedit-message=") || strings.HasPrefix(a, "--fixup=") || strings.HasPrefix(a, "--squash=") || strings.HasPrefix(a, "--template="):
+			other = true
+		case a == "--author" || a == "--date" || a == "--cleanup" || a == "--trailer" || a == "--pathspec-from-file":
+			next()
+		case strings.HasPrefix(a, "--"):
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			for k := 1; k < len(a); k++ {
+				switch a[k] {
+				case 'a':
+					c.all = true
+					continue
+				case 'm':
+					m := a[k+1:]
+					if m == "" {
+						m = next()
+					}
+					setMessage(m)
+				case 'F', 'C', 'c', 't':
+					if a[k+1:] == "" {
+						next()
+					}
+					other = true
+				default:
+					continue
+				}
+				break
+			}
+		default:
+			c.paths = append(c.paths, a)
+		}
+	}
+	if other && message == "" {
+		c.known = false
+	}
+	c.subject, c.known = subjectOf(message, c.known)
+	if c.known && strings.ContainsAny(strings.Join(paragraphs[1:], ""), "$`") {
+		c.known = false
+	}
+	c.message = strings.Join(paragraphs, "\n\n")
+	return c, true
+}
+
+// subjectOf is the first line of an -m message; a heredoc message, $(cat <<'EOF' ... EOF), starts on the
+// line after the heredoc opener, and any other substitution or variable leaves it unknown.
+func subjectOf(message string, known bool) (string, bool) {
+	if !known {
+		return "", false
+	}
+	if strings.HasPrefix(message, "$(cat <<") {
+		lines := strings.Split(message, "\n")
+		if len(lines) < 2 {
+			return "", false
+		}
+		return strings.TrimSpace(lines[1]), true
+	}
+	if strings.ContainsAny(message, "$`") {
+		return "", false
+	}
+	subject, _, _ := strings.Cut(message, "\n")
+	return strings.TrimSpace(subject), true
+}
+
+// shellSegments splits a command into the words of each simple command, honouring quotes and
+// backslashes; ;, &, |, newlines and comments end a command, redirections and heredoc bodies are dropped.
+func shellSegments(command string) [][]string {
+	var segments [][]string
+	var words []string
+	var word strings.Builder
+	inWord, dropNext := false, false
+	type heredoc struct {
+		delim string
+		strip bool
+	}
+	var heredocs []heredoc
+	endWord := func() {
+		if inWord {
+			if dropNext {
+				dropNext = false
+			} else {
+				words = append(words, word.String())
+			}
+			word.Reset()
+			inWord = false
+		}
+	}
+	endSegment := func() {
+		endWord()
+		if len(words) > 0 {
+			segments = append(segments, words)
+			words = nil
+		}
+	}
+	r := []rune(command)
+	peek := func(i int) rune {
+		if i < len(r) {
+			return r[i]
+		}
+		return 0
+	}
+	for i := 0; i < len(r); i++ {
+		switch ch := r[i]; {
+		case ch == '\'':
+			inWord = true
+			for i++; i < len(r) && r[i] != '\''; i++ {
+				word.WriteRune(r[i])
+			}
+		case ch == '"':
+			inWord = true
+			for i++; i < len(r) && r[i] != '"'; i++ {
+				if r[i] == '\\' && i+1 < len(r) && strings.ContainsRune("\"\\$`", r[i+1]) {
+					i++
+				}
+				word.WriteRune(r[i])
+			}
+		case ch == '\\':
+			if i+1 < len(r) && r[i+1] != '\n' {
+				inWord = true
+				word.WriteRune(r[i+1])
+			}
+			i++
+		case ch == '#' && !inWord:
+			for i < len(r) && r[i] != '\n' {
+				i++
+			}
+			i--
+		case ch == '<' && peek(i+1) == '<' && peek(i+2) != '<':
+			endWord()
+			i += 2
+			strip := peek(i) == '-'
+			if strip {
+				i++
+			}
+			for peek(i) == ' ' || peek(i) == '\t' {
+				i++
+			}
+			var delim strings.Builder
+			for ; i < len(r) && !strings.ContainsRune(" \t\n;&|<>()", r[i]); i++ {
+				if r[i] != '\'' && r[i] != '"' && r[i] != '\\' {
+					delim.WriteRune(r[i])
+				}
+			}
+			i--
+			heredocs = append(heredocs, heredoc{delim.String(), strip})
+		case ch == '>' || ch == '<' || ch == '&' && peek(i+1) == '>':
+			if inWord && strings.Trim(word.String(), "0123456789") == "" {
+				word.Reset()
+				inWord = false
+			}
+			endWord()
+			for strings.ContainsRune("<>&|", peek(i+1)) {
+				i++
+			}
+			dropNext = true
+		case ch == '\n':
+			endSegment()
+			for _, h := range heredocs {
+				for i+1 < len(r) {
+					end := i + 1
+					for end < len(r) && r[end] != '\n' {
+						end++
+					}
+					line := string(r[i+1 : end])
+					i = end
+					if h.strip {
+						line = strings.TrimLeft(line, "\t")
+					}
+					if line == h.delim {
+						break
+					}
+				}
+			}
+			heredocs = nil
+		case ch == ';' || ch == '&' || ch == '|' || ch == '(' || ch == ')':
+			endSegment()
+		case ch == ' ' || ch == '\t':
+			endWord()
+		default:
+			inWord = true
+			word.WriteRune(ch)
+		}
+	}
+	endSegment()
+	return segments
+}
+
+// trailerProblem names the fix for a message without a Risk trailer, or whose trailer omits an item
+// risk.Classify raises on the committed files.
+func trailerProblem(message string, files []string) string {
+	declared, found := risk.Trailer(message)
+	if !found {
+		return `the message has no Risk trailer: end it with a line "Risk: none" or "Risk: item N (reason)" naming the high-risk items the commit touches, for example git commit -m "feat: x" -m "Risk: none"`
+	}
+	raised := risk.Classify(files)
+	missing := risk.Missing(raised, declared)
+	if len(missing) == 0 {
+		return ""
+	}
+	byItem := map[int][]string{}
+	for _, f := range raised {
+		if slices.Contains(missing, f.Item) {
+			byItem[f.Item] = append(byItem[f.Item], f.Class+": "+f.Path)
+		}
+	}
+	var lines []string
+	for _, item := range missing {
+		lines = append(lines, fmt.Sprintf("Risk: item %d (%s)", item, strings.Join(byItem[item], ", ")))
+	}
+	return "the Risk trailer omits items the committed paths raise; declare them: " + strings.Join(lines, "; ")
+}
+
+// ghSubcommand skips gh's global options (-R/--repo takes a value) before the subcommand.
+func ghSubcommand(args []string) []string {
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if (args[0] == "-R" || args[0] == "--repo") && len(args) > 1 {
+			args = args[1:]
+		}
+		args = args[1:]
+	}
+	return args
+}

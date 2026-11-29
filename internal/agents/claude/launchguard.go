@@ -1,0 +1,138 @@
+package claude
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/zones"
+)
+
+var (
+	taskID          = regexp.MustCompile(`(?i)\bT\d+\b`)
+	surfacesTitle   = `(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:?`
+	surfacesHeading = regexp.MustCompile(`(?im)^(?:#+[ \t]+(?:\*\*)?` + surfacesTitle + `(?:\*\*)?|\*\*` + surfacesTitle + `\*\*:?|(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:)[ \t]*$`)
+	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*)`)
+)
+
+// PreToolUseAgent denies a bushi-writer launch whose prompt does not name the branch's task document, a
+// task ID or its edit surfaces, and, from zone high on, one whose task document is older than the last
+// source edit. Other agents pass; a bushi-verifier call records HEAD as it starts, for the Stop verifier bound. Each
+// deny is also written to the zone log.
+func PreToolUseAgent(in io.Reader, out io.Writer) error {
+	var input hookInput
+	if err := json.NewDecoder(in).Decode(&input); err != nil {
+		return err
+	}
+	if input.ToolInput.SubagentType == "bushi-verifier" {
+		recordVerifierStart(input.Cwd, input.ToolUseID)
+	}
+	if input.ToolInput.SubagentType != "bushi-writer" {
+		return nil
+	}
+	doc := branchDocument(input.Cwd)
+	problems := promptProblems(input.ToolInput.Prompt, doc)
+	dir, dirErr := configDir()
+	var zone zones.Zone
+	if dirErr == nil {
+		zone, _ = zones.Current(dir, input.SessionID)
+	}
+	if doc != "" && zone.AtLeast(zones.High) && staleDocument(doc) {
+		problems = append(problems, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc))
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	reason := stamp("this bushi-writer launch was not run; fix each problem, then launch again:\n- %s", strings.Join(problems, "\n- "))
+	if dirErr == nil {
+		_ = zones.LogDenial(dir, zones.Observation{Time: time.Now(), Session: input.SessionID, Zone: zone, Denied: reason})
+	}
+	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
+		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: limit(reason),
+	}})
+}
+
+// promptProblems names the fix for each element a writer prompt lacks; without a task document, or for
+// a writer whose edit surfaces are none (one that only runs suites), no document or task ID is needed.
+func promptProblems(prompt, doc string) []string {
+	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
+	var problems []string
+	heading := surfacesHeading.FindStringIndex(prompt)
+	if doc != "" && !(heading != nil && editsNothing(prompt[heading[1]:])) {
+		if ref := filepath.Join(taskdoc.Dir, filepath.Base(doc)); !strings.Contains(prompt, ref) {
+			problems = append(problems, "name the task document "+ref+" (its absolute path in another worktree) and tell the writer to read it up to ## Log")
+		}
+		if !taskID.MatchString(prompt) {
+			problems = append(problems, "name the task ID the writer works on, for example T2, with its spec IDs")
+		}
+	}
+	if heading == nil {
+		problems = append(problems, "add a ## "+content.Sections.EditSurfaces+" section listing the paths the writer may change")
+	}
+	return problems
+}
+
+// editsNothing reports whether the edit-surfaces section starting at body says none.
+func editsNothing(body string) bool {
+	if next := sectionStart.FindStringIndex(body); next != nil {
+		body = body[:next[0]]
+	}
+	return strings.EqualFold(strings.Trim(body, " \t\n`*."), "none")
+}
+
+func branchDocument(cwd string) string {
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return ""
+	}
+	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+	for _, path := range paths {
+		if _, ok := ownedBy(path, branch); ok {
+			return path
+		}
+	}
+	return ""
+}
+
+// staleDocument reports whether the last source edit is newer than the task document. The last source
+// edit is the newest modification time on disk among the files HEAD changed and the modified, staged and
+// untracked files, outside .bushi/; a commit made after the Log update does not count as an edit.
+func staleDocument(doc string) bool {
+	info, err := os.Stat(doc)
+	if err != nil {
+		return false
+	}
+	root := filepath.Dir(filepath.Dir(filepath.Dir(doc)))
+	last, ok := lastSourceEdit(root)
+	return ok && last.After(info.ModTime())
+}
+
+func lastSourceEdit(root string) (time.Time, bool) {
+	changed, err := gitOutput(root, "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+	if err != nil {
+		return time.Time{}, false
+	}
+	staged, _ := gitOutput(root, "diff", "--cached", "--name-only", "-z")
+	committed, _ := gitOutput(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", "HEAD")
+	var last time.Time
+	for _, p := range strings.Split(changed+"\x00"+staged+"\x00"+committed, "\x00") {
+		if p == "" || strings.HasPrefix(p, ".bushi/") {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(root, p)); err == nil && info.ModTime().After(last) {
+			last = info.ModTime()
+		}
+	}
+	return last, true
+}

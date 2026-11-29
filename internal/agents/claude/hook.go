@@ -20,6 +20,7 @@ import (
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/zones"
 )
 
 // fieldLimit keeps each output field under Claude Code's 10,000-character cap on hook output fields.
@@ -30,16 +31,21 @@ type hookInput struct {
 	AgentType      string `json:"agent_type"`
 	SessionID      string `json:"session_id"`
 	TranscriptPath string `json:"transcript_path"`
+	ToolUseID      string `json:"tool_use_id"`
 	Source         string `json:"source"`
 	ToolInput      struct {
-		FilePath string `json:"file_path"`
-		Command  string `json:"command"`
+		FilePath     string `json:"file_path"`
+		Command      string `json:"command"`
+		SubagentType string `json:"subagent_type"`
+		Prompt       string `json:"prompt"`
 	} `json:"tool_input"`
 }
 
 type hookSpecific struct {
-	HookEventName     string `json:"hookEventName"`
-	AdditionalContext string `json:"additionalContext,omitempty"`
+	HookEventName            string `json:"hookEventName"`
+	AdditionalContext        string `json:"additionalContext,omitempty"`
+	PermissionDecision       string `json:"permissionDecision,omitempty"`
+	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
 }
 
 type hookOutput struct {
@@ -121,7 +127,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
 		}
 	}
-	if input.Source == "startup" {
+	if input.Source == "startup" || input.Source == "resume" {
 		if s := skewWarning(); s != "" {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
 		}
@@ -129,6 +135,12 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	announcement, err := announce(input)
 	if err != nil {
 		return err
+	}
+	if input.Source == "compact" {
+		if s := takeZone(input.SessionID, zones.TakeCurrent); s != "" {
+			o.SystemMessage = s
+			announcement += s + "\n"
+		}
 	}
 	if announcement != "" {
 		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
@@ -181,6 +193,11 @@ func announce(input hookInput) (string, error) {
 		}
 		r := results[path]
 		fmt.Fprintf(&b, "Active task document for branch %s: %s. Read it and reconcile it with the code and the evidence before continuing the next unfinished task.\n", branch, path)
+		if src, err := os.ReadFile(path); err == nil {
+			if id, text, open := taskdoc.OpenCheckpoint(src); open {
+				fmt.Fprintf(&b, "Open checkpoint %s: %s. The user asked for this stop; wait for the user's next message before continuing the work.\n", id, text)
+			}
+		}
 		if len(r.Errors) > 0 {
 			fmt.Fprintf(&b, "It is invalid; fix it first:\n%s", r.Report(strings.TrimSuffix(filepath.Base(path), ".md")))
 		}
@@ -190,27 +207,58 @@ func announce(input hookInput) (string, error) {
 	}
 	if b.Len() > 0 {
 		_ = taskdoc.EnsureExcluded(root)
+		if dir, err := configDir(); err == nil {
+			fmt.Fprintf(&b, "This instance's Claude Code config directory is %s; recent prompts that memory tools show may belong to another instance.\n", dir)
+		}
 	}
 	return limit(b.String()), nil
 }
 
-// PostToolUseBash reports, once per slice start and budget, a slice over its budget after a git command
-// moved HEAD. Subagents get nothing: git belongs to the main thread.
+// PostToolUseBash reports a commit that skipped the commit checks, in every agent, and, in the main
+// thread, once per slice start and budget, a slice over its budget after a git command moved HEAD, and
+// a pending zone change on the call where a commit landed.
 func PostToolUseBash(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
 	}
-	if input.AgentType != "" || !strings.Contains(input.ToolInput.Command, "git") {
+	if !strings.Contains(input.ToolInput.Command, "git") {
 		return nil
 	}
+	var msgs []string
+	s, landed := postCheck(input.Cwd)
+	if s != "" {
+		msgs = append(msgs, s)
+	}
+	var zone string
+	if input.AgentType == "" {
+		s, err := sizeReport(input)
+		if err != nil {
+			return err
+		}
+		if s != "" {
+			msgs = append(msgs, s)
+		}
+		if landed {
+			if zone = takeZone(input.SessionID, zones.TakePending); zone != "" {
+				msgs = append(msgs, zone)
+			}
+		}
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: zone, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(strings.Join(msgs, "\n"))}})
+}
+
+func sizeReport(input hookInput) (string, error) {
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
 	for _, path := range paths {
@@ -220,12 +268,36 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 		}
 		r, over, err := size.Observe(root, src, branch)
 		if err != nil || !over {
-			return err
+			return "", err
 		}
-		msg := fmt.Sprintf("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget)
-		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: msg}})
+		return stamp("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget), nil
 	}
-	return nil
+	return "", nil
+}
+
+// Version is the running bushi's version, set by main; hook messages that report a measurement
+// start with it, so a report from a stale binary shows where it came from.
+var Version = "dev"
+
+// zoneMessage words a zone reading for delivery; it is empty when there is none.
+func zoneMessage(r zones.Reading, ok bool) string {
+	if !ok {
+		return ""
+	}
+	return stamp("context zone %s: usage reached about %dK tokens of a %dK-token auto-compact window.", r.Zone, r.Used/1000, r.Window/1000)
+}
+
+// takeZone delivers the session's zone through take, failing open when the config directory is unknown.
+func takeZone(session string, take func(string, string) (zones.Reading, bool)) string {
+	dir, err := configDir()
+	if err != nil {
+		return ""
+	}
+	return zoneMessage(take(dir, session))
+}
+
+func stamp(format string, args ...any) string {
+	return "bushi " + Version + ": " + fmt.Sprintf(format, args...)
 }
 
 func relTo(root, path string) string {

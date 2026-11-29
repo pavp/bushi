@@ -34,6 +34,7 @@ import (
 	"github.com/pavp/bushi/internal/selfupdate"
 	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/trial"
 	"github.com/pavp/bushi/internal/tui"
 	"golang.org/x/term"
 )
@@ -83,9 +84,11 @@ Commands:
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task, the current slice's committed size
                                 against its budget, and the check result; exits 1 when it has errors
-  task compact [<path>]         Move the current branch's task document Log entries L2 to the
-                                tenth-last into .bushi/tasks/archive/<name>.md, keeping L1 and the
-                                last ten; exits 1 when the document has errors
+  task compact [<name> | <path>]
+                                Move the Log entries L2 to the tenth-last of the current branch's
+                                task document, .bushi/tasks/<name>.md or the given file into
+                                .bushi/tasks/archive/<name>.md, keeping L1, the last ten and an open
+                                checkpoint with what follows it; exits 1 when the document has errors
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin a Bushi agent's model, effort or both (agent: writer, explorer
                                 or verifier), replacing its previous override, and apply it like
@@ -95,6 +98,17 @@ Commands:
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
+  trial analyze <transcript.jsonl>
+                                Experimental: report, per session of a Claude Code transcript and its
+                                subagent transcripts, each commit's branch, subject, context tokens
+                                and high-risk items, whether the staged diff was inspected and the
+                                size measured before it, stops, hook blocks, verifier launches,
+                                mem_save calls, compactions and instructions from another instance;
+                                exits 1, naming it, when an expected field is missing
+  trial compare <a.jsonl> <b.jsonl>
+                                Experimental: print each analyze number summed over a transcript's
+                                sessions, for a and b, and the change from a to b (shares of
+                                commits in percentage points)
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -108,6 +122,7 @@ Commands:
 `
 
 func main() {
+	claude.Version = version
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -140,6 +155,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runConfig(args[1:], stdout, stderr)
 	case "upgrade":
 		return runUpgrade(args[1:], stdout, stderr)
+	case "trial":
+		return runTrial(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdout)
 	default:
@@ -149,11 +166,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 var hooks = map[string]func(io.Reader, io.Writer) error{
-	"post-tool-use":      claude.PostToolUse,
-	"post-tool-use-bash": claude.PostToolUseBash,
-	"post-tool-batch":    claude.PostToolBatch,
-	"stop":               claude.Stop,
-	"session-start":      claude.SessionStart,
+	"post-tool-use":       claude.PostToolUse,
+	"post-tool-use-agent": claude.PostToolUseAgent,
+	"post-tool-use-bash":  claude.PostToolUseBash,
+	"post-tool-batch":     claude.PostToolBatch,
+	"pre-compact":         claude.PreCompact,
+	"pre-tool-use-agent":  claude.PreToolUseAgent,
+	"pre-tool-use-bash":   claude.PreToolUseBash,
+	"stop":                claude.Stop,
+	"session-start":       claude.SessionStart,
+	"user-prompt-submit":  claude.UserPromptSubmit,
 }
 
 func afterTUI(final tea.Model, stdout, stderr io.Writer) int {
@@ -291,6 +313,32 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func runTrial(args []string, stdout, stderr io.Writer) int {
+	if !(len(args) == 2 && args[0] == "analyze" || len(args) == 3 && args[0] == "compare") {
+		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl> or trial compare <a.jsonl> <b.jsonl>")
+		return 2
+	}
+	var all [][]trial.Session
+	for _, path := range args[1:] {
+		if _, err := os.Stat(path); err != nil {
+			fmt.Fprintf(stderr, "bushi trial %s: %v\n", args[0], err)
+			return 2
+		}
+		sessions, err := trial.Analyze(path)
+		if err != nil {
+			fmt.Fprintf(stderr, "bushi trial %s: %s: %v\n", args[0], path, err)
+			return 1
+		}
+		all = append(all, sessions)
+	}
+	if args[0] == "analyze" {
+		trial.Write(stdout, all[0])
+	} else {
+		trial.Compare(stdout, trial.Metrics(all[0]), trial.Metrics(all[1]))
+	}
+	return 0
+}
+
 func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "new" {
 		return runTaskNew(args[1:], stdout, stderr)
@@ -302,7 +350,7 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 		return runTaskCompact(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
-		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>], task status [<path>] or task compact [<path>]\n")
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>], task status [<path>] or task compact [<name> | <path>]\n")
 		return 2
 	}
 	var results map[string]taskdoc.Result
@@ -398,6 +446,9 @@ func branchDocument(args []string, stderr io.Writer) (root, branch, path string,
 }
 
 func runTaskCompact(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && !strings.ContainsRune(args[0], filepath.Separator) && !strings.HasSuffix(args[0], ".md") {
+		args = []string{filepath.Join(repoRoot(), taskdoc.Dir, args[0]+".md")}
+	}
 	root, _, path, results, err := branchDocument(args, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task compact: %v\n", err)

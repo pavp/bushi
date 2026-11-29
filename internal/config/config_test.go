@@ -66,7 +66,7 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 		"unknown opt":   {`{"schema": 1, "optOuts": ["engram-typo"]}`, ErrInvalid, "engram-typo"},
 		"no schema":     {`{"optOuts": ["context7"]}`, ErrInvalid, "schema"},
 		"trailing data": {`{"schema": 1} {}`, ErrInvalid, "after top-level value"},
-		"newer schema":  {`{"schema": 4, "future": true}`, ErrNewerSchema, ""},
+		"newer schema":  {`{"schema": 5, "future": true}`, ErrNewerSchema, ""},
 		"unknown agent": {`{"schema": 3, "agents": {"bushi-reviewer": {"model": "opus"}}}`, ErrInvalid, "bushi-reviewer"},
 		"empty agent":   {`{"schema": 3, "agents": {"bushi-writer": {}}}`, ErrInvalid, "bushi-writer"},
 		"unsafe model":  {`{"schema": 3, "agents": {"bushi-writer": {"model": "opus\nmodel: haiku"}}}`, ErrInvalid, "model"},
@@ -88,9 +88,9 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 }
 
 func TestNewerSchemaNamesTheFileAndTheSchemas(t *testing.T) {
-	dir := writeConfig(t, `{"schema": 4}`)
+	dir := writeConfig(t, `{"schema": 5}`)
 	_, err := Load(dir)
-	want := Path(dir) + " has schema 4, this bushi reads up to 3"
+	want := Path(dir) + " has schema 5, this bushi reads up to 4"
 	if !errors.Is(err, ErrNewerSchema) || !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %v, want it to mention %q", err, want)
 	}
@@ -159,8 +159,8 @@ func TestAgentOverridePersistsAndResets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Schema != 3 || got.Agents["bushi-verifier"] != want {
-		t.Fatalf("reloaded = %+v, want schema 3 and %+v", got, want)
+	if got.Schema != 4 || got.Agents["bushi-verifier"] != want {
+		t.Fatalf("reloaded = %+v, want schema 4 and %+v", got, want)
 	}
 
 	if err := got.ResetAgent("bushi-verifier"); err != nil {
@@ -199,5 +199,25 @@ func TestSetAgentRejectsWhatLoadWouldReject(t *testing.T) {
 				t.Errorf("rejected override stored: %+v", c.Agents)
 			}
 		})
+	}
+}
+
+func TestAutoCompactWindowFallback(t *testing.T) {
+	c, err := Load(t.TempDir())
+	if err != nil || c.AutoCompactWindowTokens() != 967_000 {
+		t.Errorf("default fallback = %d, %v; want 967000", c.AutoCompactWindowTokens(), err)
+	}
+	c, err = Load(writeConfig(t, `{"schema": 4, "thresholds": {"autoCompactWindowTokensK": 200}}`))
+	if err != nil || c.AutoCompactWindowTokens() != 200_000 {
+		t.Errorf("configured fallback = %v, %v; want 200000", c, err)
+	}
+	if c.Resolve(nil) != content.DefaultThresholds {
+		t.Error("the window fallback changed the rendered thresholds")
+	}
+	if _, err := Load(writeConfig(t, `{"schema": 4, "thresholds": {"autoCompactWindowTokensK": 99}}`)); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "autoCompactWindowTokensK must be at least 100") {
+		t.Errorf("a window under Claude Code's minimum: %v", err)
+	}
+	if _, err := Load(writeConfig(t, `{"schema": 4, "thresholds": {"autoCompactWindowTokensK": 1001}}`)); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "autoCompactWindowTokensK must be at most 1000") {
+		t.Errorf("a window over Claude Code's maximum: %v", err)
 	}
 }

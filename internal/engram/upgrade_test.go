@@ -156,6 +156,16 @@ func TestUpgradeUpdatesAStaleTapWhenGitHubHasANewerEngram(t *testing.T) {
 	}
 }
 
+func TestUpgradeNotesATapThatStillLagsGitHub(t *testing.T) {
+	link, _ := brewEngram(t)
+	w := &brewWorld{version: "1.2.0", target: "1.2.0", release: "v1.3.0"}
+	u := Upgrade(context.Background(), upgradeDeps(t, link, w), "")
+	if !ranUpdate(w) || w.upgraded || !u.Current || u.To != "1.2.0" || len(u.Notes) != 1 ||
+		!strings.Contains(u.Notes[0], "GitHub has engram 1.3.0") || !strings.Contains(u.Notes[0], "brew still offers 1.2.0") {
+		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
+	}
+}
+
 func TestUpgradeSkipsBrewUpdateWhenGitHubHasNothingNewer(t *testing.T) {
 	link, _ := brewEngram(t)
 	w := &brewWorld{version: "1.2.0", target: "1.2.0", fresh: "1.3.0", release: "v1.2.0"}

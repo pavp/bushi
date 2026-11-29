@@ -55,6 +55,22 @@ func TestWrite(t *testing.T) {
 	}
 }
 
+func TestNextFollowsTheSliceOrder(t *testing.T) {
+	src := []byte("---\ntask: x\nbranch: feat/x\nbase-commit:\nbudget: 400\nslices:\n  - 1 a T1\n  - 2 c T3,T2\n---\n\n## Tasks\n\n" +
+		"- [x] T1 S1 a: done. Route: inline.\n- [ ] T2 S1 b: later. Route: inline.\n- [ ] T3 S1 c: next. Route: inline.\n- [ ] T4 S1 d: unsliced. Route: inline.\n")
+	var out bytes.Buffer
+	Write(&out, Input{Repo: t.TempDir(), Path: "x.md", Branch: "feat/x", Src: src})
+	if !strings.Contains(out.String(), "tasks: 1 of 4 done; next: T3 c\n") {
+		t.Errorf("status:\n%s", out.String())
+	}
+	done := []byte(strings.NewReplacer("- [ ] T2", "- [x] T2", "- [ ] T3", "- [x] T3").Replace(string(src)))
+	out.Reset()
+	Write(&out, Input{Repo: t.TempDir(), Path: "x.md", Branch: "feat/x", Src: done})
+	if !strings.Contains(out.String(), "tasks: 3 of 4 done; next: T4 d\n") {
+		t.Errorf("after the sliced tasks:\n%s", out.String())
+	}
+}
+
 func TestWriteWithoutSlicesOrOpenTasks(t *testing.T) {
 	src := []byte("---\ntask: x\nbranch: feat/x\nbase-commit:\nbudget: 400\nslices:\n---\n\n## Tasks\n\n- [x] T1 S1 a: done. Route: inline. Commit abcdef1.\n")
 	var out bytes.Buffer

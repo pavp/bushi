@@ -11,7 +11,7 @@ var (
 	taskShaped    = regexp.MustCompile(`^- \[.\] T[1-9]\d* `)
 	logShaped     = regexp.MustCompile(`^- L[1-9]\d* \(?\d{4}-\d{2}-\d{2}`)
 	archiveMarker = regexp.MustCompile(`^\s+L2-L\d+ are archived in \.bushi/tasks/archive/`)
-	logKinds      = map[string]bool{"user": true, "decision": true, "evidence": true, "change": true, "blocker": true, "note": true}
+	logKinds      = map[string]bool{"user": true, "decision": true, "evidence": true, "change": true, "blocker": true, "checkpoint": true, "note": true}
 )
 
 func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
@@ -31,7 +31,7 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 		var num int
 		fmt.Sscanf(id, "L%d", &num)
 		if !logKinds[kind] {
-			r.errorf(l.n, "%s has kind %q; the kind is user, decision, evidence, change, blocker or note", id, kind)
+			r.errorf(l.n, "%s has kind %q; the kind is user, decision, evidence, change, blocker, checkpoint or note", id, kind)
 		}
 		if first && kind != "user" {
 			r.errorf(l.n, "%s has kind %s; L1 is the user's original request, verbatim, with kind user", id, kind)
@@ -54,6 +54,34 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 		second = first
 		prevNum, prevDate, first = num, date, false
 	}
+}
+
+// OpenCheckpoint returns the last checkpoint entry of the Log when no user entry follows it: a stop
+// the user asked for stays open until the user speaks again.
+func OpenCheckpoint(src []byte) (id, text string, open bool) {
+	inLog, fenced := false, false
+	for _, l := range strings.Split(string(src), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			fenced = !fenced
+			continue
+		}
+		if !fenced && strings.HasPrefix(l, "## ") {
+			inLog = strings.TrimSpace(l) == "## Log"
+			continue
+		}
+		m := logLine.FindStringSubmatch(l)
+		if !inLog || fenced || m == nil {
+			continue
+		}
+		switch m[3] {
+		case "checkpoint":
+			_, rest, _ := strings.Cut(l, ": ")
+			id, text, open = m[1], strings.TrimSpace(rest), true
+		case "user":
+			id, text, open = "", "", false
+		}
+	}
+	return id, text, open
 }
 
 func checkMisplaced(r *Result, body map[string][]bodyLine) {

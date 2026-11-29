@@ -15,7 +15,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 4
+	RenderVersion = 10
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -74,9 +74,50 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
+	commitCommand := bushiPath + " hook pre-tool-use-bash"
+	commitEntry, err := json.Marshal(map[string]any{
+		"matcher": "Bash",
+		"hooks": []map[string]any{
+			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(git *)"},
+			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(gh pr create*)"},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	agentCommand := bushiPath + " hook pre-tool-use-agent"
+	agentEntry, err := json.Marshal(map[string]any{
+		"matcher": "Agent",
+		"hooks":   []map[string]any{{"type": "command", "command": agentCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	ranCommand := bushiPath + " hook post-tool-use-agent"
+	ranEntry, err := json.Marshal(map[string]any{
+		"matcher": "Agent",
+		"hooks":   []map[string]any{{"type": "command", "command": ranCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
 	batchCommand := bushiPath + " hook post-tool-batch"
 	batchEntry, err := json.Marshal(map[string]any{
 		"hooks": []map[string]any{{"type": "command", "command": batchCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	promptCommand := bushiPath + " hook user-prompt-submit"
+	promptEntry, err := json.Marshal(map[string]any{
+		"hooks": []map[string]any{{"type": "command", "command": promptCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	compactCommand := bushiPath + " hook pre-compact"
+	compactEntry, err := json.Marshal(map[string]any{
+		"hooks": []map[string]any{{"type": "command", "command": compactCommand, "timeout": 5}},
 	})
 	if err != nil {
 		return nil, err
@@ -123,6 +164,18 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
+	commit, err := jsonEntry("settings.hooks.PreToolUse.Bash", manifest.KindJSONElement, settings, []string{"hooks", "PreToolUse"}, commitCommand, commitEntry)
+	if err != nil {
+		return nil, err
+	}
+	launch, err := jsonEntry("settings.hooks.PreToolUse.Agent", manifest.KindJSONElement, settings, []string{"hooks", "PreToolUse"}, agentCommand, agentEntry)
+	if err != nil {
+		return nil, err
+	}
+	ran, err := jsonEntry("settings.hooks.PostToolUse.Agent", manifest.KindJSONElement, settings, []string{"hooks", "PostToolUse"}, ranCommand, ranEntry)
+	if err != nil {
+		return nil, err
+	}
 	batch, err := jsonEntry("settings.hooks.PostToolBatch", manifest.KindJSONElement, settings, []string{"hooks", "PostToolBatch"}, batchCommand, batchEntry)
 	if err != nil {
 		return nil, err
@@ -131,7 +184,15 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, style, attribution, hook, post, bash, batch, stop)
+	prompt, err := jsonEntry("settings.hooks.UserPromptSubmit", manifest.KindJSONElement, settings, []string{"hooks", "UserPromptSubmit"}, promptCommand, promptEntry)
+	if err != nil {
+		return nil, err
+	}
+	compact, err := jsonEntry("settings.hooks.PreCompact", manifest.KindJSONElement, settings, []string{"hooks", "PreCompact"}, compactCommand, compactEntry)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, style, attribution, hook, post, bash, commit, launch, ran, batch, stop, prompt, compact)
 	var deny []string
 	for _, c := range state.Deny.Commands {
 		deny = append(deny, "Bash("+c+")")

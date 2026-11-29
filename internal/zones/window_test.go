@@ -1,0 +1,130 @@
+package zones
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func settingsFile(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func env(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+func TestResolveWindowPrecedence(t *testing.T) {
+	both := settingsFile(t, `{"autoCompactWindow": 300000, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}}`)
+	topOnly := settingsFile(t, `{"autoCompactWindow": 300000, "modelSettings": {"claude-fable-5-1": {"autoCompactWindow": 500000}}}`)
+	auto := settingsFile(t, `{"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}`)
+	autoTop := settingsFile(t, `{"autoCompactWindow": "auto"}`)
+	twoForms := settingsFile(t, `{"modelSettings": {"claude-opus-5-5[1m]": {"autoCompactWindow": 500000}, "claude-opus-5-5-20261101": {"autoCompactWindow": 600000}}}`)
+	broken := settingsFile(t, `{not json`)
+	badEntry := settingsFile(t, `{"autoCompactWindow": 350000, "modelSettings": {"claude-opus-5-5": 5, "claude-fable-5-1": {"autoCompactWindow": 500000}}}`)
+	badExact := settingsFile(t, `{"modelSettings": {"claude-opus-5-5": "big", "claude-opus-5-5[1m]": {"autoCompactWindow": 450000}}}`)
+	cases := []struct {
+		name   string
+		env    map[string]string
+		files  []string
+		model  string
+		tokens int
+		source string
+	}{
+		{"env over settings", map[string]string{EnvWindow: "250000"}, []string{both}, "claude-opus-5-5", 250_000, "env " + EnvWindow},
+		{"env with a k suffix", map[string]string{EnvWindow: "200k"}, nil, "", 200_000, "env " + EnvWindow},
+		{"env below the minimum", map[string]string{EnvWindow: "200"}, nil, "", 100_000, "env " + EnvWindow},
+		{"env above the maximum", map[string]string{EnvWindow: "2M"}, nil, "", 1_000_000, "env " + EnvWindow},
+		{"unusable env falls through", map[string]string{EnvWindow: "lots"}, []string{both}, "claude-opus-5-5", 400_000, "modelSettings.claude-opus-5-5.autoCompactWindow in " + both},
+		{"model entry over the top-level key", nil, []string{both}, "claude-opus-5-5", 400_000, "modelSettings.claude-opus-5-5.autoCompactWindow in " + both},
+		{"1M and dated model ids match the entry", nil, []string{both}, "claude-opus-5-5-20261101[1m]", 400_000, "modelSettings.claude-opus-5-5.autoCompactWindow in " + both},
+		{"top-level key for another model", nil, []string{topOnly}, "claude-opus-5-5", 300_000, "autoCompactWindow in " + topOnly},
+		{"top-level key in a higher file over a model entry in a lower one", nil, []string{topOnly, both}, "claude-opus-5-5", 300_000, "autoCompactWindow in " + topOnly},
+		{"model entry in a lower file when higher files set nothing", nil, []string{settingsFile(t, `{}`), both}, "claude-opus-5-5", 400_000, "modelSettings.claude-opus-5-5.autoCompactWindow in " + both},
+		{"non-object entry skipped, top-level key of the same file kept", nil, []string{badEntry, both}, "claude-opus-5-5", 350_000, "autoCompactWindow in " + badEntry},
+		{"non-object entry skipped, other entries of the file kept", nil, []string{badEntry}, "claude-fable-5-1", 500_000, "modelSettings.claude-fable-5-1.autoCompactWindow in " + badEntry},
+		{"non-object exact key skipped for a canonical match", nil, []string{badExact}, "claude-opus-5-5", 450_000, "modelSettings.claude-opus-5-5[1m].autoCompactWindow in " + badExact},
+		{"broken and missing files fall through", nil, []string{broken, filepath.Join(t.TempDir(), "none.json"), both}, "claude-opus-5-5", 400_000, "modelSettings.claude-opus-5-5.autoCompactWindow in " + both},
+		{"auto model entry stops the search", nil, []string{auto, both}, "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
+		{"auto top-level key stops the search", nil, []string{autoTop, topOnly}, "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
+		{"canonical matches in sorted key order", nil, []string{twoForms}, "claude-opus-5-5", 600_000, "modelSettings.claude-opus-5-5-20261101.autoCompactWindow in " + twoForms},
+		{"exact key before canonical matches", nil, []string{twoForms}, "claude-opus-5-5[1m]", 500_000, "modelSettings.claude-opus-5-5[1m].autoCompactWindow in " + twoForms},
+		{"Bushi fallback last", nil, []string{auto}, "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ResolveWindow(Sources{Getenv: env(tt.env), SettingsFiles: tt.files, Model: tt.model, FallbackTokens: 967_000})
+			if got.Tokens != tt.tokens || got.Source != tt.source {
+				t.Errorf("ResolveWindow = %+v, want %d from %q", got, tt.tokens, tt.source)
+			}
+		})
+	}
+}
+
+func TestResolveWindowNeverWritesSettings(t *testing.T) {
+	body := `{"autoCompactWindow": 300000}`
+	path := settingsFile(t, body)
+	ResolveWindow(Sources{Getenv: env(nil), SettingsFiles: []string{path}, FallbackTokens: 967_000})
+	if got, _ := os.ReadFile(path); string(got) != body {
+		t.Errorf("settings changed to %q", got)
+	}
+}
+
+func TestClassifyTakesTheWorseOfRatioAndAbsolute(t *testing.T) {
+	cases := []struct {
+		name         string
+		used, window int
+		want         Zone
+	}{
+		{"low on both", 50_000, 1_000_000, Normal},
+		{"absolute elevated, ratio normal", 100_000, 1_000_000, Elevated},
+		{"absolute high, ratio normal", 150_000, 1_000_000, High},
+		{"ratio elevated, absolute normal", 40_000, 100_000, Elevated},
+		{"ratio high, absolute elevated", 120_000, 200_000, High},
+		{"ratio critical", 160_000, 200_000, Critical},
+		{"ratio critical on a large window", 800_000, 1_000_000, Critical},
+		{"high exactly at 0.55 of 200K", 110_000, 200_000, High},
+		{"elevated just below 0.55 of 200K", 109_999, 200_000, Elevated},
+		{"elevated exactly at 0.35 of 100K", 35_000, 100_000, Elevated},
+		{"high exactly at 0.55 of 100K", 55_000, 100_000, High},
+		{"critical exactly at 0.80 of 100K", 80_000, 100_000, Critical},
+		{"elevated exactly at 0.35 of 180K", 63_000, 180_000, Elevated},
+		{"high exactly at 0.55 of 180K", 99_000, 180_000, High},
+		{"critical exactly at 0.80 of 180K", 144_000, 180_000, Critical},
+		{"high exactly at 0.55 of 400K", 220_000, 400_000, High},
+		{"critical exactly at 0.80 of 400K", 320_000, 400_000, Critical},
+		{"high just below 0.80 of 400K", 319_999, 400_000, High},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Classify(tt.used, tt.window); got != tt.want {
+				t.Errorf("Classify(%d, %d) = %s, want %s", tt.used, tt.window, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestClassifyIntegerBoundaries(t *testing.T) {
+	for _, tt := range []struct {
+		used, window int
+		want         Zone
+	}{
+		{69_999, 200_000, Normal},
+		{70_000, 200_000, Elevated},
+		{109_999, 200_000, Elevated},
+		{110_000, 200_000, High},
+		{159_999, 200_000, High},
+		{160_000, 200_000, Critical},
+		{773_599, 967_000, High},
+		{773_600, 967_000, Critical},
+	} {
+		if got := Classify(tt.used, tt.window); got != tt.want {
+			t.Errorf("Classify(%d, %d) = %s, want %s", tt.used, tt.window, got, tt.want)
+		}
+	}
+}

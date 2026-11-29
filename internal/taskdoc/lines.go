@@ -87,6 +87,20 @@ func Tasks(src []byte) []Task {
 	return out
 }
 
+// NextTask is the first undone task in slice order, since a chain can deliver tasks out of document
+// order; tasks no slice lists follow in document order.
+func NextTask(src []byte) (Task, bool) {
+	tasks := Tasks(src)
+	for _, id := range append(SliceTaskOrder(src), "") {
+		for _, t := range tasks {
+			if !t.Done && (t.ID == id || id == "") {
+				return t, true
+			}
+		}
+	}
+	return Task{}, false
+}
+
 func specRefs(refs string) []string {
 	var out []string
 	for _, part := range strings.Split(refs, ",") {

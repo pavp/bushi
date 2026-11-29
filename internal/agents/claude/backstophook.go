@@ -2,16 +2,21 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pavp/bushi/internal/backstop"
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/zones"
 )
 
 // tailSize is the first transcript read; the last assistant entry usually sits near the end, but a
@@ -21,7 +26,8 @@ const (
 	maxTail  = 16 << 20
 )
 
-// PostToolBatch warns once when the main thread's context usage crosses the backstop threshold.
+// PostToolBatch records the main thread's context zone, delivers a change to critical at once, and
+// warns once when its usage crosses the backstop threshold.
 // A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the backstop.
 func PostToolBatch(in io.Reader, out io.Writer) error {
@@ -32,27 +38,61 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	if input.AgentType != "" {
 		return nil
 	}
-	tokens, ok, err := lastUsage(input.TranscriptPath)
+	usage, ok, err := lastUsage(input.TranscriptPath)
 	if err != nil || !ok {
 		return err
 	}
+	tokens := usage.tokens
 	dir, err := configDir()
 	if err != nil {
 		return err
 	}
-	threshold := hookConfig(dir).Resolve(nil).ContextBackstopTokensK
-	warn, err := backstop.Observe(dir, input.SessionID, tokens, threshold, time.Now())
-	if err != nil || !warn {
+	cfg := hookConfig(dir)
+	now := time.Now()
+	// A zone failure goes to the hook log itself: returning it would drop the backstop warning.
+	zone, err := recordZone(dir, cfg, input, usage, now)
+	if err != nil {
+		_ = hooklog.Append(dir, now, "post-tool-batch", "zones: "+err.Error())
+	}
+	threshold := cfg.Resolve(nil).ContextBackstopTokensK
+	warn, err := backstop.Observe(dir, input.SessionID, tokens, threshold, now)
+	if err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("Context usage reached about %dK tokens, past the context backstop of %dK.", tokens/1000, threshold)
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: msg}})
+	var o hookOutput
+	var msgs []string
+	if zone == zones.Critical {
+		if o.SystemMessage = zoneMessage(zones.TakePending(dir, input.SessionID)); o.SystemMessage != "" {
+			msgs = append(msgs, o.SystemMessage)
+		}
+	}
+	if warn {
+		msgs = append(msgs, stamp("Context usage reached about %dK tokens, past the context backstop of %dK.", tokens/1000, threshold))
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	o.HookSpecificOutput = &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: strings.Join(msgs, "\n")}
+	return json.NewEncoder(out).Encode(o)
+}
+
+func recordZone(dir string, cfg *config.Config, input hookInput, u usage, now time.Time) (zones.Zone, error) {
+	files := []string{filepath.Join(dir, "settings.json")}
+	project := cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), input.Cwd)
+	if project != "" {
+		files = append([]string{filepath.Join(project, ".claude", "settings.local.json"), filepath.Join(project, ".claude", "settings.json")}, files...)
+	}
+	window := zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: u.model, FallbackTokens: cfg.AutoCompactWindowTokens()})
+	zone := zones.Classify(u.tokens, window.Tokens)
+	_, err := zones.Record(dir, zones.Observation{Time: now, Session: input.SessionID, Used: u.tokens, Window: window, Zone: zone})
+	return zone, err
 }
 
 type transcriptEntry struct {
 	Type        string `json:"type"`
 	IsSidechain bool   `json:"isSidechain"`
 	Message     struct {
+		Model string `json:"model"`
 		Usage *struct {
 			Input    *int `json:"input_tokens"`
 			Creation *int `json:"cache_creation_input_tokens"`
@@ -61,17 +101,22 @@ type transcriptEntry struct {
 	} `json:"message"`
 }
 
+type usage struct {
+	tokens int
+	model  string
+}
+
 // lastUsage sums the context tokens of the last main-thread assistant entry. A short transcript with
 // no assistant entry yet is not an error: the transcript is written asynchronously.
-func lastUsage(path string) (int, bool, error) {
+func lastUsage(path string) (usage, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, false, err
+		return usage{}, false, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return 0, false, err
+		return usage{}, false, err
 	}
 	size := info.Size()
 	var last *transcriptEntry
@@ -85,17 +130,17 @@ func lastUsage(path string) (int, bool, error) {
 	}
 	switch {
 	case err != nil:
-		return 0, false, err
+		return usage{}, false, err
 	case last == nil && size > tailSize:
-		return 0, false, fmt.Errorf("no assistant entry in the last %d KiB of %s", min(size, window)>>10, path)
+		return usage{}, false, fmt.Errorf("no assistant entry in the last %d KiB of %s", min(size, window)>>10, path)
 	case last == nil:
-		return 0, false, nil
+		return usage{}, false, nil
 	}
 	u := last.Message.Usage
 	if u == nil || u.Input == nil || u.Creation == nil || u.Read == nil {
-		return 0, false, fmt.Errorf("the last assistant entry of %s has no input, cache creation and cache read token counts", path)
+		return usage{}, false, fmt.Errorf("the last assistant entry of %s has no input, cache creation and cache read token counts", path)
 	}
-	return *u.Input + *u.Creation + *u.Read, true, nil
+	return usage{tokens: *u.Input + *u.Creation + *u.Read, model: last.Message.Model}, true, nil
 }
 
 // lastAssistant parses the whole lines of f[start:end]; a line cut by start is skipped.

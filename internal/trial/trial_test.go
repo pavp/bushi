@@ -1,0 +1,392 @@
+package trial
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pavp/bushi/internal/commitmsg"
+)
+
+func model(t *testing.T, sidechain bool, tokens int, cmds ...string) string {
+	t.Helper()
+	var content []map[string]any
+	for i, c := range cmds {
+		content = append(content, map[string]any{"type": "tool_use", "id": id(sidechain, tokens, i), "name": "Bash", "input": map[string]any{"command": c}})
+	}
+	return line(t, map[string]any{"type": "assistant", "sessionId": "s1", "isSidechain": sidechain, "gitBranch": "feat/x", "madeBy": "model",
+		"message": map[string]any{"model": "m", "usage": map[string]any{"input_tokens": 1, "cache_creation_input_tokens": tokens - 1001, "cache_read_input_tokens": 1000}, "content": content}})
+}
+
+func result(t *testing.T, sidechain bool, tokens, i int, isError bool) string {
+	t.Helper()
+	return line(t, map[string]any{"type": "user", "sessionId": "s1", "isSidechain": sidechain,
+		"message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": id(sidechain, tokens, i), "is_error": isError}}}})
+}
+
+func id(sidechain bool, tokens, i int) string {
+	return strings.Join([]string{"t", map[bool]string{true: "sub", false: "main"}[sidechain], string(rune('a' + tokens/1000)), string(rune('a' + i))}, "-")
+}
+
+func line(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// transcript writes lines where Claude Code keeps a session transcript, under a config directory
+// named .claude-x, and returns its path.
+func transcript(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), ".claude-x", "projects", "p", "s1.jsonl")
+	write(t, path, lines...)
+	return path
+}
+
+func write(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func session(t *testing.T, path string) Session {
+	t.Helper()
+	s, err := Analyze(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s) != 1 {
+		t.Fatalf("sessions: %+v", s)
+	}
+	return s[0]
+}
+
+func analyze(t *testing.T, lines ...string) []Commit {
+	t.Helper()
+	return session(t, transcript(t, lines...)).Commits
+}
+
+func TestCommitMetrics(t *testing.T) {
+	tests := []struct {
+		name  string
+		lines func(t *testing.T) []string
+		want  []Commit
+	}{
+		{"inspected and measured in earlier calls", func(t *testing.T) []string {
+			return []string{model(t, false, 5000, "git diff --cached", "git diff --numstat main"), model(t, false, 9000, "git commit -m 'feat(x): add y'"), result(t, false, 9000, 0, false)}
+		}, []Commit{{Branch: "feat/x", Subject: "feat(x): add y", Conventional: true, Inspected: true, Measured: true, Tokens: 9000}}},
+		{"chained in one command with options before commit", func(t *testing.T) []string {
+			return []string{model(t, false, 5000, "git add -A && bushi task status && git -c core.x=1 --no-pager diff --staged | head; git -C . commit -q -m \"fix: z\""), result(t, false, 5000, 0, false)}
+		}, []Commit{{Branch: "feat/x", Subject: "fix: z", Conventional: true, Inspected: true, Measured: true, Tokens: 5000}}},
+		{"inspection after the commit counts for the next one", func(t *testing.T) []string {
+			return []string{model(t, false, 5000, "git commit -m 'Update stuff' && git diff --cached"), result(t, false, 5000, 0, false), model(t, false, 6000, "git commit -m 'docs: a'"), result(t, false, 6000, 0, false)}
+		}, []Commit{{Branch: "feat/x", Subject: "Update stuff", Tokens: 5000}, {Branch: "feat/x", Subject: "docs: a", Conventional: true, Inspected: true, Tokens: 6000}}},
+		{"failed and unanswered commits do not count", func(t *testing.T) []string {
+			return []string{model(t, false, 5000, "git commit -m 'feat: a'", "git commit -m 'feat: b'"), result(t, false, 5000, 0, true)}
+		}, nil},
+		{"heredoc and escaped quotes", func(t *testing.T) []string {
+			return []string{model(t, false, 5000, "git commit -m \"$(cat <<'EOF'\nrefactor(core)!: drop it\n\nbody\nEOF\n)\"", "git commit -q -m 'fix(a): keep the plugin'\\''s mode\n\nbody'", "git commit"),
+				result(t, false, 5000, 0, false), result(t, false, 5000, 1, false), result(t, false, 5000, 2, false)}
+		}, []Commit{{Branch: "feat/x", Subject: "refactor(core)!: drop it", Conventional: true, Tokens: 5000}, {Branch: "feat/x", Subject: "fix(a): keep the plugin's mode", Conventional: true, Tokens: 5000}, {Branch: "feat/x", Tokens: 5000}}},
+		{"subagent keeps its own tokens and inspections", func(t *testing.T) []string {
+			return []string{model(t, false, 5000, "git diff --cached"), model(t, true, 2000, "git commit -m 'test: b'"), result(t, true, 2000, 0, false)}
+		}, []Commit{{Branch: "feat/x", Subject: "test: b", Conventional: true, Subagent: true, Tokens: 2000}}},
+		{"synthetic entries take the last model tokens", func(t *testing.T) []string {
+			synthetic := line(t, map[string]any{"type": "assistant", "sessionId": "s1", "gitBranch": "feat/x", "madeBy": "other",
+				"message": map[string]any{"model": "<synthetic>", "usage": map[string]any{"input_tokens": 0}, "content": []map[string]any{{"type": "tool_use", "id": "r1", "name": "Bash", "input": map[string]any{"command": "git commit -m 'chore: c'"}}}}})
+			ok := line(t, map[string]any{"type": "user", "sessionId": "s1", "message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": "r1"}}}})
+			return []string{model(t, false, 7000), synthetic, ok}
+		}, []Commit{{Branch: "feat/x", Subject: "chore: c", Conventional: true, Tokens: 7000}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := analyze(t, tt.lines(t)...)
+			for i := range got {
+				got[i].Risk = nil
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("commits %+v, want %+v", got, tt.want)
+			}
+			for i := range got {
+				if !equal(got[i], tt.want[i]) {
+					t.Errorf("commit %d: %+v, want %+v", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestUnknownFieldsFailNamingTheField(t *testing.T) {
+	tests := []struct{ name, line, want string }{
+		{"no usage", `{"type":"assistant","sessionId":"s","madeBy":"model","message":{"model":"m","content":[]}}`, "line 1: model entry has no message.usage"},
+		{"no cache read", `{"type":"assistant","sessionId":"s","madeBy":"model","message":{"usage":{"input_tokens":1,"cache_creation_input_tokens":1}}}`, "message.usage.cache_read_input_tokens"},
+		{"no command", `{"type":"assistant","sessionId":"s","madeBy":"other","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{}}]}}`, "Bash tool_use has no input.command"},
+		{"no branch", `{"type":"assistant","sessionId":"s","madeBy":"other","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"git commit -m 'a'"}}]}}`, "has no gitBranch"},
+		{"no session", `{"type":"user","message":{"content":"hi"}}`, "line 1: user entry has no sessionId"},
+		{"not json", "{", "s1.jsonl: line 1:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Analyze(transcript(t, tt.line))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func equal(a, b Commit) bool {
+	return fmt.Sprintf("%+v", a) == fmt.Sprintf("%+v", b)
+}
+
+func rec(t *testing.T, fields map[string]any) string {
+	t.Helper()
+	base := map[string]any{"sessionId": "s1", "cwd": "/repo", "gitBranch": "feat/x"}
+	for k, v := range fields {
+		base[k] = v
+	}
+	return line(t, base)
+}
+
+func tool(t *testing.T, sidechain bool, at, id, name string, input map[string]any) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "assistant", "timestamp": at, "isSidechain": sidechain, "madeBy": "other",
+		"message": map[string]any{"content": []map[string]any{{"type": "tool_use", "id": id, "name": name, "input": input}}}})
+}
+
+func toolResult(t *testing.T, sidechain bool, id string, content any, extra map[string]any) string {
+	t.Helper()
+	fields := map[string]any{"type": "user", "isSidechain": sidechain,
+		"message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": id, "content": content}}}}
+	for k, v := range extra {
+		fields[k] = v
+	}
+	return rec(t, fields)
+}
+
+func prompt(t *testing.T, text string) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "user", "message": map[string]any{"content": text}})
+}
+
+func stop(t *testing.T) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "system", "subtype": "stop_hook_summary"})
+}
+
+func TestSubagentTranscriptsJoinTheirSession(t *testing.T) {
+	path := transcript(t,
+		tool(t, false, "2026-01-01T10:00:00Z", "m1", "Bash", map[string]any{"command": "git commit -m 'feat: main late'"}),
+		toolResult(t, false, "m1", "", nil))
+	write(t, filepath.Join(filepath.Dir(path), "s1", "subagents", "agent-a1.jsonl"),
+		tool(t, true, "2026-01-01T09:00:00Z", "w1", "Bash", map[string]any{"command": "git commit -m 'fix: writer early'"}),
+		toolResult(t, true, "w1", "", nil))
+	got := session(t, path).Commits
+	if len(got) != 2 || got[0].Subject != "fix: writer early" || !got[0].Subagent || got[1].Subject != "feat: main late" {
+		t.Errorf("commits %+v, want the writer's commit first, marked subagent", got)
+	}
+}
+
+func TestSessionMetrics(t *testing.T) {
+	s := session(t, transcript(t,
+		tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/go.mod"}),
+		tool(t, false, "", "e2", "Write", map[string]any{"file_path": "/repo/.github/workflows/ci.yml"}),
+		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git commit -m 'build: bump'"}),
+		toolResult(t, false, "c1", "", nil),
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-verifier", "prompt": "x"}),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-writer", "prompt": "x"}),
+		tool(t, false, "", "s1", "mcp__engram__mem_save", map[string]any{"type": "decision"}),
+		tool(t, false, "", "s2", "mcp__plugin_engram_engram__mem_save", map[string]any{"type": "decision"}),
+		tool(t, false, "", "s3", "mcp__engram__mem_save", map[string]any{}),
+		stop(t),
+		tool(t, false, "", "b1", "Bash", map[string]any{"command": "bushi task status"}),
+		toolResult(t, false, "b1", []map[string]any{{"type": "text", "text": "tasks: 2 of 3 done; next: T3"}}, nil),
+		stop(t),
+		tool(t, false, "", "d1", "Bash", map[string]any{"command": "git push"}),
+		toolResult(t, false, "d1", "denied", map[string]any{"permissionDecision": map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}}),
+		tool(t, false, "", "n1", "Bash", map[string]any{"command": "git status\ngit log"}),
+		rec(t, map[string]any{"type": "user", "message": map[string]any{"content": "Stop hook feedback:\nadd the Risk line"}}),
+		tool(t, false, "", "n2", "Read", map[string]any{"file_path": "/repo/x.go"}),
+		toolResult(t, false, "b1", "tasks: 3 of 3 done", nil),
+		stop(t),
+	))
+	if len(s.Commits) != 1 || fmt.Sprint(s.Commits[0].Risk) != "[5]" {
+		t.Errorf("commit risk: %+v, want items [5] from go.mod and the workflow", s.Commits)
+	}
+	if s.Verifiers != 1 {
+		t.Errorf("verifiers %d, want 1 (bushi-writer launches do not count)", s.Verifiers)
+	}
+	if fmt.Sprint(s.Memory) != "map[decision:2 untyped:1]" {
+		t.Errorf("memory %v", s.Memory)
+	}
+	if s.Stops != 3 || s.Unknown != 1 || s.Open != 1 {
+		t.Errorf("stops %d, unknown %d, open %d; want 3, 1, 1", s.Stops, s.Unknown, s.Open)
+	}
+	want := []Block{{"PreToolUse", "Bash: git status"}, {"Stop", "Read"}}
+	if fmt.Sprint(s.Blocks) != fmt.Sprint(want) {
+		t.Errorf("blocks %v, want %v", s.Blocks, want)
+	}
+}
+
+func TestStagingDeniesCountApart(t *testing.T) {
+	s := session(t, transcript(t,
+		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git add -A && git commit -m 'feat: a'"}),
+		toolResult(t, false, "c1", "bushi dev: this commit was not run; fix each problem, then commit again:\n- "+commitmsg.StagedFirst+", so this check cannot see it", map[string]any{"permissionDecision": map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}}),
+		tool(t, false, "", "c2", "Bash", map[string]any{"command": "git commit -m 'wip'"}),
+		toolResult(t, false, "c2", "bushi dev: this commit was not run; fix each problem, then commit again:\n- the subject \"wip\" is not a Conventional Commit", map[string]any{"permissionDecision": map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}}),
+		tool(t, false, "", "c3", "Bash", map[string]any{"command": "git add -A"}),
+		stop(t),
+	))
+	want := []Block{{StagedFirstBlock, "Bash: git commit -m 'wip'"}, {"PreToolUse", "Bash: git add -A"}}
+	if fmt.Sprint(s.Blocks) != fmt.Sprint(want) {
+		t.Errorf("blocks %v, want %v", s.Blocks, want)
+	}
+	m := map[string]float64{}
+	for _, x := range Metrics([]Session{s}) {
+		m[x.Name] = x.Value
+	}
+	if m["hook blocks"] != 1 || m["commits denied for staging"] != 1 {
+		t.Errorf("metrics %v", m)
+	}
+}
+
+func TestCompactions(t *testing.T) {
+	compact := rec(t, map[string]any{"type": "system", "subtype": "compact_boundary"})
+	s := session(t, transcript(t,
+		compact,
+		tool(t, false, "", "r1", "Read", map[string]any{"file_path": "/repo/.bushi/tasks/x.md"}),
+		tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/a.go"}),
+		compact,
+		tool(t, false, "", "e2", "Edit", map[string]any{"file_path": "/repo/a.go"}),
+		compact,
+		tool(t, false, "", "b1", "Bash", map[string]any{"command": "cat .bushi/tasks/x.md"}),
+		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git commit -m 'fix: a'"}),
+		compact,
+	))
+	if s.Compactions != 4 || s.Edited != 3 || s.Read != 2 {
+		t.Errorf("compactions %d, edited %d, read %d; want 4, 3, 2", s.Compactions, s.Edited, s.Read)
+	}
+}
+
+func TestCheckpoints(t *testing.T) {
+	entry := "- L5 2026-11-29 checkpoint [T1]: stop after T1"
+	s := session(t, transcript(t,
+		tool(t, false, "", "w1", "Edit", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "new_string": "- L4 2026-11-29 note: a\n" + entry}),
+		stop(t),
+		tool(t, false, "", "w2", "Write", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "content": "## Log\n\n" + entry + "\n"}),
+		tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/a.go"}),
+		stop(t),
+		tool(t, false, "", "w3", "Edit", map[string]any{"file_path": "/repo/notes.md", "new_string": entry}),
+		stop(t),
+	))
+	if s.Checkpoints != 2 || s.Honoured != 1 {
+		t.Errorf("checkpoints %d, honoured %d; want 2, 1 (one followed by an edit, notes.md is not a task document)", s.Checkpoints, s.Honoured)
+	}
+}
+
+func TestContamination(t *testing.T) {
+	path := transcript(t,
+		rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "instructions", "files": []map[string]any{{"path": "/home/u/AGENTS.md"}, {"path": "/repo/CLAUDE.md"}}}}),
+		prompt(t, "compare with ~/.claude/settings.json"),
+		prompt(t, "see ~/.claude-x/settings.json"),
+		rec(t, map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"content": "~/.claude-y/x"}}))
+	path2 := filepath.Join(t.TempDir(), ".claude-x", "projects", "p", "s1.jsonl")
+	own := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(path2))), "CLAUDE.md")
+	write(t, path2, rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "instructions", "files": []map[string]any{{"path": own}}}}))
+	s := session(t, path2)
+	if len(s.Contamination) != 0 {
+		t.Errorf("own config directory flagged: %v", s.Contamination)
+	}
+	want := []string{"instruction file /home/u/AGENTS.md", "prompt names .claude"}
+	if got := session(t, path).Contamination; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("contamination %v, want %v", got, want)
+	}
+}
+
+func TestWrite(t *testing.T) {
+	var out bytes.Buffer
+	Write(&out, []Session{
+		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}}, {Branch: "feat/x", Subagent: true}},
+			Stops: 3, Open: 1, Unknown: 1, Blocks: []Block{{"PreToolUse", "Bash: git status"}}, Verifiers: 1, Memory: map[string]int{"decision": 2, "bugfix": 1},
+			Compactions: 2, Edited: 1, Read: 1, Named: 2, Matched: 1, Checkpoints: 2, Honoured: 1, Contamination: []string{"prompt names .claude"}},
+		{ID: "b", Memory: map[string]int{}},
+	})
+	want := `session a: 2 commits
+  conventional subject: 1 of 2
+  staged diff inspected before: 1 of 2
+  size measured before: 0 of 2
+  high-risk commits (paths edited with Edit or Write): 1; bushi-verifier launches: 1
+  stops: 3; open tasks in the last bushi task status output: 1; no status output yet: 1
+  hook blocks: 1; of them commits denied for staging in the same command: 0
+    PreToolUse, then Bash: git status
+  mem_save calls: 3 (bugfix 1, decision 2)
+  compactions: 2; followed by an edit: 1; task document read before it: 1; next task named after it: 2, the one the last bushi task status showed: 1
+  checkpoints logged: 2; turn ended before the next edit or commit: 1
+  contamination: 1
+    prompt names .claude
+  1. feat/x: feat: a (tokens 12K; staged diff yes; size no; risk items 2,5)
+  2. feat/x: (no -m subject) (tokens 0K; staged diff no; size no; subagent)
+
+session b: 0 commits
+  high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0
+  stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0
+  hook blocks: 0; of them commits denied for staging in the same command: 0
+  mem_save calls: 0
+  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0
+  checkpoints logged: 0; turn ended before the next edit or commit: 0
+  contamination: 0
+`
+	if out.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+func blocking(t *testing.T, hook string) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "hook_blocking_error", "hookName": hook, "hookEvent": hook, "blockingError": map[string]any{"blockingError": "fix it"}}})
+}
+
+func TestHookBlockingErrorAttachmentsCountWithTheirNextAction(t *testing.T) {
+	s := session(t, transcript(t,
+		blocking(t, "Stop"),
+		rec(t, map[string]any{"type": "user", "message": map[string]any{"content": "Stop hook feedback:\nfix it"}}),
+		tool(t, false, "", "n1", "Bash", map[string]any{"command": "git status"}),
+		blocking(t, "PostToolUse:Edit"),
+	))
+	want := []Block{{"Stop", "Bash: git status"}, {"PostToolUse:Edit", "nothing"}}
+	if fmt.Sprint(s.Blocks) != fmt.Sprint(want) {
+		t.Errorf("blocks %v, want %v", s.Blocks, want)
+	}
+}
+
+func say(t *testing.T, text string) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "assistant", "madeBy": "other", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}})
+}
+
+func TestCompactionsCompareTheNextTaskWithTheDocument(t *testing.T) {
+	compact := rec(t, map[string]any{"type": "system", "subtype": "compact_boundary"})
+	s := session(t, transcript(t,
+		tool(t, false, "", "b1", "Bash", map[string]any{"command": "bushi task status"}),
+		toolResult(t, false, "b1", "tasks: 1 of 3 done\nnext: T2 parser", nil),
+		compact,
+		say(t, "Continuing with T2 from the task document."),
+		compact,
+		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git commit -m 'feat: T5 extra'"}),
+		compact,
+	))
+	if s.Named != 2 || s.Matched != 1 {
+		t.Errorf("next task named %d, matched %d; want 2, 1", s.Named, s.Matched)
+	}
+}

@@ -30,8 +30,11 @@ func TestSessionStartWarnsOnStartupWhenTheInstallIsStale(t *testing.T) {
 	if !strings.Contains(got.SystemMessage, "run bushi install") {
 		t.Errorf("startup: %q", got.SystemMessage)
 	}
-	if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "resume", "session_id": "s1"}); strings.Contains(got.SystemMessage, "bushi install") {
-		t.Errorf("resume warned about skew: %q", got.SystemMessage)
+	if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "resume", "session_id": "s1"}); !strings.Contains(got.SystemMessage, "run bushi install") {
+		t.Errorf("resume: %q", got.SystemMessage)
+	}
+	if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "compact", "session_id": "s1"}); strings.Contains(got.SystemMessage, "bushi install") {
+		t.Errorf("compact warned about skew: %q", got.SystemMessage)
 	}
 	if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1", "agent_type": "bushi-writer"}); got.SystemMessage != "" {
 		t.Errorf("an agent session warned: %q", got.SystemMessage)

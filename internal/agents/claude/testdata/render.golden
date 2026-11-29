@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "d00c10747b281090dd781f071cccc9e21b4b07aa91a2ccf3aa00f0f3b9554687",
+    "Hash": "a278f446f49f7dc41fb7efb162b46c4fbda28452dde9cb509f4e9d20b7127632",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -74,7 +74,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-work-unit-commits/SKILL.md",
     "Match": "",
-    "Hash": "09104f70977ec8832463a9b8667b4e4698094db887b69a864c9044b689f6695b",
+    "Hash": "94e56f2fa3fb7f48161bee6d41c636215538ea0a64afc82725091afa6bdafa99",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -143,6 +143,45 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
   },
   {
+    "ID": "settings.hooks.PreToolUse.Bash",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook pre-tool-use-bash",
+    "Hash": "6bb71fd024d34fb29dedc5389966ada5149ec259d7c4cfe7006706b9e551f6a2",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "PreToolUse"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(gh pr create*)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
+  },
+  {
+    "ID": "settings.hooks.PreToolUse.Agent",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook pre-tool-use-agent",
+    "Hash": "cf4bf7d15a36feb46151347fc968b3f17b1ad965f25435b37830157232767487",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "PreToolUse"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent\"}"
+  },
+  {
+    "ID": "settings.hooks.PostToolUse.Agent",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook post-tool-use-agent",
+    "Hash": "c237bdeea085b6ab43395f0bbc6e572a01e20fba85d44dd10214be8c3813d6b5",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "PostToolUse"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent\"}"
+  },
+  {
     "ID": "settings.hooks.PostToolBatch",
     "Kind": "json-element",
     "File": "/cfg/settings.json",
@@ -167,6 +206,32 @@
       "Stop"
     ],
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook stop\",\"timeout\":5,\"type\":\"command\"}]}"
+  },
+  {
+    "ID": "settings.hooks.UserPromptSubmit",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook user-prompt-submit",
+    "Hash": "dd4f2c0928d463b8deda2da0507bea97660d78b8751089051ee8546902dd45cf",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "UserPromptSubmit"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook user-prompt-submit\",\"timeout\":5,\"type\":\"command\"}]}"
+  },
+  {
+    "ID": "settings.hooks.PreCompact",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook pre-compact",
+    "Hash": "fa31a3610658f4428aacbac7f7bd93152735b07d54fd0d912347fc8ad443b9a1",
+    "OnForeign": "",
+    "JSONPath": [
+      "hooks",
+      "PreCompact"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-compact\",\"timeout\":5,\"type\":\"command\"}]}"
   },
   {
     "ID": "settings.permissions.deny.Bash(rm -rf /)",

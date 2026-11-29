@@ -43,7 +43,8 @@ func TestRun(t *testing.T) {
 		{"usage documents the menu", []string{"help"}, 0, "Run bushi with no command in a terminal to open the menu.", ""},
 		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
 		{"usage documents task status", []string{"help"}, 0, "task status [<path>]", ""},
-		{"usage documents task compact", []string{"help"}, 0, "task compact [<path>]", ""},
+		{"usage documents task compact", []string{"help"}, 0, "task compact [<name> | <path>]", ""},
+		{"task compact of a missing name fails", []string{"task", "compact", "nope"}, 2, "", "nope.md"},
 		{"task compact of a missing file fails", []string{"task", "compact", "missing.md"}, 2, "", "missing.md"},
 		{"task status of a missing file fails", []string{"task", "status", "missing.md"}, 2, "", "missing.md"},
 		{"risk rejects unknown flags", []string{"risk", "--lower"}, 2, "", "unknown flag"},
@@ -239,6 +240,10 @@ func TestTaskStatus(t *testing.T) {
 	if code := run([]string{"task", "status"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "tasks: 0 of 0 done") || !strings.Contains(stdout.String(), "check: ok, ") {
 		t.Errorf("unfilled scaffold: exit %d, stdout %q", code, stdout.String())
 	}
+	stdout.Reset()
+	if code := run([]string{"task", "compact", "x"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), filepath.Join(".bushi", "tasks", "x.md")+": nothing to compact") {
+		t.Errorf("compact by name: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
 	if err := os.WriteFile(filepath.Join(dir, ".bushi", "tasks", "x.md"), []byte("broken"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -344,5 +349,38 @@ func TestNoArgumentsOpenTheTUIOnlyOnATerminal(t *testing.T) {
 				t.Errorf("exit %d, stdout %q, want usage and 0", code, stdout.String())
 			}
 		})
+	}
+}
+
+func TestTrialAnalyze(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.jsonl")
+	bad := filepath.Join(dir, "bad.jsonl")
+	if err := os.WriteFile(good, []byte(`{"type":"user","sessionId":"s1","message":{"content":"hi"}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte(`{"type":"assistant","sessionId":"s1","madeBy":"model","message":{}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	want := "session s1: 0 commits\n  high-risk commits (paths edited with Edit or Write): 0; bushi-verifier launches: 0\n  stops: 0; open tasks in the last bushi task status output: 0; no status output yet: 0\n  hook blocks: 0; of them commits denied for staging in the same command: 0\n  mem_save calls: 0\n  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the one the last bushi task status showed: 0\n  checkpoints logged: 0; turn ended before the next edit or commit: 0\n  contamination: 0\n"
+	if code := run([]string{"trial", "analyze", good}, &stdout, &stderr); code != 0 || stdout.String() != want {
+		t.Errorf("good transcript: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"trial", "analyze", bad}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "message.usage") {
+		t.Errorf("unknown field: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"trial", "compare", good, good}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "commits                              0    0    +0\n") {
+		t.Errorf("compare: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"trial", "compare", good, bad}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "bad.jsonl") {
+		t.Errorf("compare with an unknown field: exit %d, stderr %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"trial"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial compare <a.jsonl> <b.jsonl>") {
+		t.Errorf("no subcommand: exit %d, stderr %q", code, stderr.String())
 	}
 }

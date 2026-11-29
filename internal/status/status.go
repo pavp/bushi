@@ -21,17 +21,14 @@ func Write(w io.Writer, in Input) {
 	fmt.Fprintf(w, "%s (branch %s)\n", in.Path, in.Branch)
 	tasks := taskdoc.Tasks(in.Src)
 	done := 0
-	next := ""
 	for _, t := range tasks {
 		if t.Done {
 			done++
-		} else if next == "" {
-			next = t.ID + " " + t.Name
 		}
 	}
 	fmt.Fprintf(w, "tasks: %d of %d done", done, len(tasks))
-	if next != "" {
-		fmt.Fprintf(w, "; next: %s", next)
+	if next, ok := taskdoc.NextTask(in.Src); ok {
+		fmt.Fprintf(w, "; next: %s %s", next.ID, next.Name)
 	}
 	fmt.Fprintln(w)
 	writeSlice(w, in)

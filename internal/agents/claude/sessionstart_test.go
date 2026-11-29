@@ -83,8 +83,23 @@ func TestSessionStartAnnouncesTheBranchDocument(t *testing.T) {
 	if !strings.Contains(got, path) || !strings.Contains(got, "reconcile") || strings.Contains(got, "other.md") {
 		t.Errorf("context = %q", got)
 	}
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir == "" || !strings.Contains(got, "config directory is ") || !strings.Contains(got, filepath.Base(dir)+"; recent prompts that memory tools show may belong to another instance") {
+		t.Errorf("context does not name the instance %q: %q", dir, got)
+	}
 	if exclude, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude")); !strings.Contains(string(exclude), ".bushi/") {
 		t.Error("the announcer did not exclude .bushi/")
+	}
+}
+
+func TestSessionStartAnnouncesAnOpenCheckpointOnEverySource(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", strings.TrimRight(hookDoc, "\n")+"\n- L2 2026-11-29 checkpoint: stop after T1 so I can review\n")
+	for _, source := range []string{"startup", "resume", "compact", "clear"} {
+		got := runSessionStart(t, map[string]any{"cwd": repo, "source": source})
+		if !strings.Contains(got, "Open checkpoint L2: stop after T1 so I can review") || !strings.Contains(got, "wait for the user's next message") {
+			t.Errorf("%s: context = %q", source, got)
+		}
 	}
 }
 

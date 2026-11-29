@@ -1,0 +1,138 @@
+package claude
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pavp/bushi/internal/atomicfile"
+	"github.com/pavp/bushi/internal/commitmsg"
+)
+
+// preCheckWindow bounds how long a pre-check record stands for the commit after it; an ask can wait on
+// the user, and a commit reflog entry older than recentCommit predates the command that fired the hook.
+const (
+	preCheckWindow = 10 * time.Minute
+	recentCommit   = 2 * time.Minute
+)
+
+type postCheckState struct {
+	// PreChecked is HEAD when the commit hook last let a commit run.
+	PreChecked string    `json:"pre_checked"`
+	At         time.Time `json:"at"`
+	// Unread is true when the pre-check could not read the message (-F, an editor), so its Risk trailer
+	// is checked once the commit lands.
+	Unread bool `json:"unread,omitempty"`
+	// Handled is the last commit the post-check looked at, so each is reported once.
+	Handled string `json:"handled"`
+}
+
+func postCheckFile(dir string) (string, bool) {
+	gitDir, err := gitOutput(dir, "rev-parse", "--absolute-git-dir")
+	return filepath.Join(gitDir, "bushi", "commit-check.json"), err == nil
+}
+
+func loadPostCheck(file string) postCheckState {
+	var st postCheckState
+	if data, err := os.ReadFile(file); err == nil {
+		_ = json.Unmarshal(data, &st)
+	}
+	return st
+}
+
+func savePostCheck(file string, st postCheckState) {
+	data, err := json.Marshal(st)
+	if err != nil || os.MkdirAll(filepath.Dir(file), 0o755) != nil {
+		return
+	}
+	_, _ = atomicfile.Write(file, data, 0o644)
+}
+
+func recordPreCheck(dir string, unread bool) {
+	file, ok := postCheckFile(dir)
+	if !ok {
+		return
+	}
+	head, _ := gitOutput(dir, "rev-parse", "HEAD")
+	st := loadPostCheck(file)
+	st.PreChecked, st.At, st.Unread = head, time.Now(), unread
+	savePostCheck(file, st)
+}
+
+// commitLanded reports whether HEAD's last move is a commit recent enough to come from the current command.
+func commitLanded(cwd string) bool {
+	entry, err := gitOutput(cwd, "reflog", "-1", "--date=unix", "--format=%gd%x00%gs")
+	selector, subject, _ := strings.Cut(entry, "\x00")
+	when, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(selector, "HEAD@{"), "}"), 10, 64)
+	return err == nil && strings.HasPrefix(subject, "commit") && time.Since(time.Unix(when, 0)) <= recentCommit
+}
+
+// postCheck reports, once per commit, a commit that landed without the commit hook letting it run (an
+// alias, a hook that failed open, an older bushi), with what the checks find on the landed commit;
+// landed reports whether this call is the first to see HEAD as a commit that just landed.
+func postCheck(cwd string) (report string, landed bool) {
+	file, ok := postCheckFile(cwd)
+	if !ok {
+		return "", false
+	}
+	head, err := gitOutput(cwd, "rev-parse", "HEAD")
+	if err != nil {
+		return "", false
+	}
+	st := loadPostCheck(file)
+	if st.Handled == head {
+		return "", false
+	}
+	if !commitLanded(cwd) {
+		return "", false
+	}
+	st.Handled = head
+	parent, _ := gitOutput(cwd, "rev-parse", "HEAD@{1}")
+	checked := st.PreChecked != "" && st.PreChecked == parent && time.Since(st.At) < preCheckWindow
+	unread := st.Unread
+	st.PreChecked, st.Unread = "", false
+	savePostCheck(file, st)
+	if checked && !unread {
+		return "", true
+	}
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", true
+	}
+	message, _ := gitOutput(root, "log", "-1", "--format=%B")
+	trailer := trailerProblem(message, committedPaths(root, commitCall{}))
+	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
+	if checked {
+		if trailer == "" {
+			return "", true
+		}
+		return stamp("commit %s: %s; fix it with git commit --amend.", short, trailer), true
+	}
+	var found []string
+	if trailer != "" {
+		found = append(found, trailer)
+	}
+	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")
+	added := parseAdded(diff)
+	if markers := conflictMarkers(added); len(markers) > 0 {
+		found = append(found, "conflict markers at "+strings.Join(markers, ", "))
+	}
+	if s, _ := gitOutput(root, "log", "-1", "--format=%s"); !commitmsg.Conventional(s) {
+		found = append(found, fmt.Sprintf("the subject %q is not a Conventional Commit", s))
+	}
+	if secrets := secretFindings(root, commitCall{}, added); len(secrets) > 0 {
+		found = append(found, "possible secrets: "+strings.Join(secrets, ", "))
+	}
+	if p := defaultBranchProblem(root); p != "" {
+		found = append(found, p)
+	}
+	result := "the checks run on it now found nothing"
+	if len(found) > 0 {
+		result = "the checks run on it now found: " + strings.Join(found, "; ")
+	}
+	return stamp("commit %s landed without the commit checks (no pre-check let it run: an alias, a wrapper, or a commit hook that failed); %s.", short, result), true
+}
