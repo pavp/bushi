@@ -228,11 +228,12 @@ func TestRenderSeedsTheBaseDenyRulesOnlyWithoutADenyList(t *testing.T) {
 	}
 }
 
-func TestRenderNeverSetsThePermissionModeOrAPreToolUseHook(t *testing.T) {
+// The commit checks (M13) are the only PreToolUse hook; guards stay ask rules.
+func TestRenderNeverSetsThePermissionModeOrAPreToolUseHookBesidesTheCommitChecks(t *testing.T) {
 	got, _ := Render(Root{Dir: "/cfg"}, defaultState(t), "/opt/bin/bushi")
 	for _, d := range got {
-		switch p := strings.Join(d.JSONPath, "."); p {
-		case "permissions.defaultMode", "hooks.PreToolUse":
+		switch p := strings.Join(d.JSONPath, "."); {
+		case p == "permissions.defaultMode", p == "hooks.PreToolUse" && d.ID != "settings.hooks.PreToolUse.Bash":
 			t.Errorf("%s renders %s", d.ID, p)
 		}
 	}

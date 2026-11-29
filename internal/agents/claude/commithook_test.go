@@ -1,0 +1,226 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// runPreToolUseBash returns the deny reason, or "" when the hook let the command run.
+func runPreToolUseBash(t *testing.T, cwd, command, agent string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"cwd": cwd, "agent_type": agent, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := PreToolUseBash(bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() == 0 {
+		return ""
+	}
+	var got struct {
+		HookSpecificOutput struct {
+			HookEventName            string `json:"hookEventName"`
+			PermissionDecision       string `json:"permissionDecision"`
+			PermissionDecisionReason string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out.String())
+	}
+	h := got.HookSpecificOutput
+	if h.HookEventName != "PreToolUse" || h.PermissionDecision != "deny" || h.PermissionDecisionReason == "" {
+		t.Fatalf("output is not a PreToolUse deny with a reason: %s", out.String())
+	}
+	return h.PermissionDecisionReason
+}
+
+func stage(t *testing.T, repo, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "add", name).CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v %s", err, out)
+	}
+}
+
+func TestPreToolUseBashDeniesStagedConflictMarkersInEveryAgent(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "ok.md", "Title\n=======\n")
+	stage(t, repo, "a.txt", "keep\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> other\n")
+	for _, agent := range []string{"", "bushi-writer"} {
+		got := runPreToolUseBash(t, repo, `git commit -m "feat: add a"`, agent)
+		for _, want := range []string{"conflict marker", "a.txt:2", "a.txt:6"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("agent %q: reason lacks %q: %q", agent, want, got)
+			}
+		}
+		if strings.Contains(got, "ok.md") {
+			t.Errorf("agent %q: a setext underline counted as a marker: %q", agent, got)
+		}
+	}
+}
+
+func TestPreToolUseBashChecksTheTrackedChangesOfACommitAll(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.txt", "one\n")
+	if out, err := exec.Command("git", "-C", repo, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "a").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte(">>>>>>> theirs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runPreToolUseBash(t, repo, `git commit -m "fix: a"`, ""); got != "" {
+		t.Errorf("unstaged change checked without -a: %q", got)
+	}
+	if got := runPreToolUseBash(t, repo, `git commit -am "fix: a"`, ""); !strings.Contains(got, "a.txt:1") {
+		t.Errorf("-a: %q", got)
+	}
+}
+
+func TestPreToolUseBashDeniesANonConventionalSubject(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.txt", "a\n")
+	heredoc := "git commit -m \"$(cat <<'EOF'\n%s\n\nBody line.\nEOF\n)\""
+	for _, cmd := range []string{
+		`git commit -m "Update stuff"`,
+		`git -c user.name=x commit -am 'Update stuff'`,
+		`git add . && git commit --message="Update stuff" -m "feat: body is not the subject"`,
+		`cd ` + repo + ` && git commit -m"Update stuff"`,
+		`git -C ` + repo + ` commit --message "Update stuff"`,
+		strings.Replace(heredoc, "%s", "Update stuff", 1),
+	} {
+		got := runPreToolUseBash(t, t.TempDir(), cmd, "")
+		if strings.HasPrefix(cmd, "git commit") || strings.HasPrefix(cmd, "git -c") || strings.HasPrefix(cmd, "git add") {
+			got = runPreToolUseBash(t, repo, cmd, "")
+		}
+		if !strings.Contains(got, "Conventional Commit") || !strings.Contains(got, `"Update stuff"`) {
+			t.Errorf("%s: reason %q", cmd, got)
+		}
+	}
+	for _, cmd := range []string{
+		`git commit -m "feat(hooks): add a"`,
+		`git commit -m 'fix!: drop it' -m "Update stuff"`,
+		strings.Replace(heredoc, "%s", "refactor(core): tidy", 1),
+		`git commit -F msg.txt`,
+		`git commit --amend --no-edit`,
+		`git commit --fixup HEAD`,
+		`git status && git log --grep commit`,
+		`git commit-tree HEAD^{tree} -m "Update stuff"`,
+		`echo git commit -m "Update stuff"`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Errorf("%s: denied: %q", cmd, got)
+		}
+	}
+}
+
+func TestPreToolUseBashDeniesTheDefaultBranchWhileADocumentOwnsOpenWork(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.txt", "a\n")
+	path := putDoc(t, repo, "demo", hookDoc)
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, ""); got != "" {
+		t.Errorf("on the document's branch: %q", got)
+	}
+	if out, err := exec.Command("git", "-C", repo, "switch", "-q", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git switch: %v %s", err, out)
+	}
+	got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, "")
+	for _, want := range []string{"default branch main", path, "git switch feat/demo"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason lacks %q: %q", want, got)
+		}
+	}
+	putDoc(t, repo, "demo", strings.Replace(hookDoc, "- [ ] T1", "- [x] T1", 1))
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a"`, ""); got != "" {
+		t.Errorf("a document with no open task: %q", got)
+	}
+}
+
+func TestPreToolUseBashDeniesStagingBeforeACommitInOneCommand(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	other := repoOnBranch(t, "feat/other")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("<<<<<<< HEAD\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		`git add -A && git commit -m "feat: a"`,
+		`git -C ` + repo + ` add a.txt; git commit -m "feat: a"`,
+		`git stash pop && git commit -m "feat: a"`,
+		`git restore --staged a.txt && git commit -m "feat: a"`,
+	} {
+		got := runPreToolUseBash(t, repo, cmd, "")
+		if !strings.Contains(got, "run the git add (or other staging command) as its own Bash command") {
+			t.Errorf("%s: reason %q", cmd, got)
+		}
+		if strings.Contains(got, "conflict marker") {
+			t.Errorf("%s: diff checks ran on the stale index: %q", cmd, got)
+		}
+	}
+	for _, cmd := range []string{
+		`git commit -m "feat: a" && git add -A`,
+		`git status && git diff --cached && git commit -m "feat: a"`,
+		`git -C ` + other + ` add . && git commit -m "feat: a"`,
+		`git restore a.txt && git commit -m "feat: a"`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Errorf("%s: denied: %q", cmd, got)
+		}
+	}
+}
+
+func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.txt", "++ not a header\n<<<<<<< HEAD\n")
+	for _, cmd := range []string{
+		`git commit -m "feat: a" 2>&1`,
+		`git commit -m "feat: a" 2>&1 | tail -3`,
+		`git commit -m "feat: a" > /dev/null`,
+		`git commit -m "feat: a" >/dev/null 2>&1`,
+		`git commit -m "feat: a" &>/dev/null`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "a.txt:2") {
+			t.Errorf("%s: marker missed: %q", cmd, got)
+		}
+	}
+	clean := repoOnBranch(t, "feat/demo")
+	stage(t, clean, "a.txt", "a\n")
+	for _, cmd := range []string{
+		`MSG="feat: a"; git commit -m "$MSG"`,
+		`git commit -m "${MSG}"`,
+		"gh pr create --body-file - <<'EOF'\ngit commit -m \"wip\"\nEOF",
+		"cat <<-EOF > notes.txt\n\tgit commit -m wip\n\tEOF\ngit commit -m \"feat: a\"",
+	} {
+		if got := runPreToolUseBash(t, clean, cmd, ""); got != "" {
+			t.Errorf("%s: denied: %q", cmd, got)
+		}
+	}
+	if got := runPreToolUseBash(t, clean, "cat <<EOF > x\nbody\nEOF\ngit commit -m wip", ""); !strings.Contains(got, "Conventional Commit") {
+		t.Errorf("a commit after a heredoc: %q", got)
+	}
+	if got := runPreToolUseBash(t, clean, `git stash && git commit -m "feat: a"`, ""); !strings.Contains(got, "changes the index") {
+		t.Errorf("git stash before a commit: %q", got)
+	}
+}
+
+func TestPreToolUseBashListsEveryFailedCheck(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", hookDoc)
+	if out, err := exec.Command("git", "-C", repo, "switch", "-q", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git switch: %v %s", err, out)
+	}
+	stage(t, repo, "a.txt", "<<<<<<< HEAD\n")
+	got := runPreToolUseBash(t, repo, `git commit -m "wip"`, "")
+	for _, want := range []string{"conflict marker", "Conventional Commit", "default branch"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason lacks %q: %q", want, got)
+		}
+	}
+}

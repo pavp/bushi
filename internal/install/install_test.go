@@ -44,6 +44,7 @@ var wantIDs = []string{
 	"settings.hooks.PostToolUse",
 	"settings.hooks.PostToolUse.Bash",
 	"settings.hooks.PreCompact",
+	"settings.hooks.PreToolUse.Bash",
 	"settings.hooks.SessionStart",
 	"settings.hooks.Stop",
 	"settings.hooks.UserPromptSubmit",
