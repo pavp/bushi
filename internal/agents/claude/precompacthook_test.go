@@ -64,3 +64,31 @@ func TestPreCompactPrintsNothingForSubagentsOrWithoutADocument(t *testing.T) {
 		t.Errorf("outside a repository: %q", got)
 	}
 }
+
+func TestPreCompactFollowsSliceOrderAndAClosedCheckpoint(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	doc := strings.Replace(strings.Replace(hookDoc, "- [ ] T1 S1 demo: do it. Route: inline.", "- [x] T1 S1 demo: do it. Route: inline. Commit abcdef1.\n- [ ] T2 S1 second: b. Route: inline.\n- [ ] T3 S1 third: c. Route: inline.", 1), "slices:\n", "slices:\n  - 1 a T1\n  - 2 c T3\n  - 3 b T2\n", 1)
+	putDoc(t, repo, "demo", strings.TrimRight(doc, "\n")+"\n- L2 2026-11-29 checkpoint: stop\n- L3 2026-11-29 user: go on\n")
+	got := runPreCompact(t, map[string]any{"cwd": repo})
+	if !strings.Contains(got, "T3 third") || !strings.Contains(got, "no open checkpoint") {
+		t.Errorf("output:\n%s", got)
+	}
+}
+
+func TestPreCompactRejectsBadJSONWithoutOutput(t *testing.T) {
+	var out bytes.Buffer
+	if err := PreCompact(strings.NewReader("{not json"), &out); err == nil || out.Len() != 0 {
+		t.Errorf("err %v, out %q", err, out.String())
+	}
+}
+
+func TestPreCompactWithEveryTaskDoneAsksNoContinuation(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", strings.Replace(hookDoc, "- [ ] T1 S1 demo: do it. Route: inline.", "- [x] T1 S1 demo: do it. Route: inline. Commit abcdef1.", 1))
+	got := runPreCompact(t, map[string]any{"cwd": repo})
+	if strings.Contains(got, "continue that task") || !strings.Contains(got, "none open") {
+		t.Errorf("output:\n%s", got)
+	}
+}
