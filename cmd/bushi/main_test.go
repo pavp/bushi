@@ -366,8 +366,16 @@ func TestTrialAnalyze(t *testing.T) {
 	if code := run([]string{"trial", "analyze", bad}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "message.usage") {
 		t.Errorf("unknown field: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
+	stdout.Reset()
+	if code := run([]string{"trial", "compare", good, good}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "commits                              0    0    +0\n") {
+		t.Errorf("compare: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
 	stderr.Reset()
-	if code := run([]string{"trial"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial analyze <transcript.jsonl>") {
+	if code := run([]string{"trial", "compare", good, bad}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "bad.jsonl") {
+		t.Errorf("compare with an unknown field: exit %d, stderr %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"trial"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial compare <a.jsonl> <b.jsonl>") {
 		t.Errorf("no subcommand: exit %d, stderr %q", code, stderr.String())
 	}
 }
