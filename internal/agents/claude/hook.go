@@ -33,8 +33,10 @@ type hookInput struct {
 	TranscriptPath string `json:"transcript_path"`
 	Source         string `json:"source"`
 	ToolInput      struct {
-		FilePath string `json:"file_path"`
-		Command  string `json:"command"`
+		FilePath     string `json:"file_path"`
+		Command      string `json:"command"`
+		SubagentType string `json:"subagent_type"`
+		Prompt       string `json:"prompt"`
 	} `json:"tool_input"`
 }
 

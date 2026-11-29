@@ -15,7 +15,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 7
+	RenderVersion = 8
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -78,6 +78,14 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	commitEntry, err := json.Marshal(map[string]any{
 		"matcher": "Bash",
 		"hooks":   []map[string]any{{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(git *)"}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	agentCommand := bushiPath + " hook pre-tool-use-agent"
+	agentEntry, err := json.Marshal(map[string]any{
+		"matcher": "Agent",
+		"hooks":   []map[string]any{{"type": "command", "command": agentCommand, "timeout": 5}},
 	})
 	if err != nil {
 		return nil, err
@@ -149,6 +157,10 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
+	launch, err := jsonEntry("settings.hooks.PreToolUse.Agent", manifest.KindJSONElement, settings, []string{"hooks", "PreToolUse"}, agentCommand, agentEntry)
+	if err != nil {
+		return nil, err
+	}
 	batch, err := jsonEntry("settings.hooks.PostToolBatch", manifest.KindJSONElement, settings, []string{"hooks", "PostToolBatch"}, batchCommand, batchEntry)
 	if err != nil {
 		return nil, err
@@ -165,7 +177,7 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, style, attribution, hook, post, bash, commit, batch, stop, prompt, compact)
+	out = append(out, style, attribution, hook, post, bash, commit, launch, batch, stop, prompt, compact)
 	var deny []string
 	for _, c := range state.Deny.Commands {
 		deny = append(deny, "Bash("+c+")")
