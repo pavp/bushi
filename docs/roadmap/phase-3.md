@@ -129,6 +129,7 @@ Found while building and reviewing M12 (2026-11-29), including a trial of Bushi 
 - The verifier for high-risk deliveries may wait for the feature's end without a bound (six high-risk tasks over eight chained slices); bound it, for example before publishing a chain or every few high-risk slices.
 - The base-versus-change differential was skipped without a stated exception in four tasks, and one slice edited code before observing RED; "sibling command" is unclear for doctor and uninstall changes.
 - The trial instance lacked skillkit's `verify-before-pr` and `pr-description`, needed when the chain's pull requests are prepared.
+- From the M12 verification (pre-existing, each needs a decision): a failed `brew update` in `bushi upgrade` prints "nothing to upgrade" and exits 0; engram is reported current with no note when GitHub has a newer release but the tap still lags after the refresh; after a failed plugin uninstall the `--no-engram` retirement drops the manifest's Engram state, so a later uninstall never retries the kept plugin and the recorded previous mode has no Bushi path back.
 
 ## Follow-ups found in M7
 
