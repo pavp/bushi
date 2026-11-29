@@ -52,7 +52,7 @@ func Stop(in io.Reader, out io.Writer) error {
 	if found {
 		return nil
 	}
-	msg := fmt.Sprintf("Bushi: this turn changed %d paths since %s; the path check raised no high-risk item, and the reply has no Risk line.", len(paths), base)
+	msg := stamp("this turn changed %d paths since %s; the path check raised no high-risk item, and the reply has no Risk line.", len(paths), base)
 	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: msg})
 }
 
@@ -92,7 +92,7 @@ func missingReason(raised []risk.Finding, missing []int) string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString("The changed paths raise high-risk items the Risk line omits; add them to the Risk line before finishing:\n")
+	b.WriteString(stamp("the changed paths raise high-risk items the Risk line omits; add them to the Risk line before finishing:\n"))
 	for _, item := range slices.Sorted(maps.Keys(byItem)) {
 		fmt.Fprintf(&b, "Risk: item %d (%s)\n", item, strings.Join(byItem[item], ", "))
 	}

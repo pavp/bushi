@@ -52,7 +52,7 @@ func TestBackstopWarnsOncePerCrossing(t *testing.T) {
 		t.Errorf("a subagent batch warned: %q", got)
 	}
 	got, err := runBatch(t, in(over, ""))
-	if err != nil || !strings.Contains(got, "152K") || !strings.Contains(got, "150K") {
+	if err != nil || !strings.Contains(got, "bushi dev: Context usage") || !strings.Contains(got, "152K") || !strings.Contains(got, "150K") {
 		t.Errorf("crossing: %q, %v", got, err)
 	}
 	if got, _ := runBatch(t, in(over, "")); got != "" {
