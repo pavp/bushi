@@ -41,7 +41,7 @@ func (a Adapter) context7Findings(layers []settingsFile) []check.Finding {
 	}
 	cfg, err := config.Load(a.Root.Dir)
 	if err != nil {
-		return nil
+		return []check.Finding{finding(check.Warn, "not checked: the opt-outs in the Bushi config are unknown", "fix the config first")}
 	}
 	if cfg.OptedOut(config.OptOutContext7) {
 		return []check.Finding{finding(check.OK, "opted out: Bushi installs no Context7 server", "")}

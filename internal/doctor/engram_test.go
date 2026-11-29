@@ -121,3 +121,13 @@ func TestEngramOptedOutIsOneLine(t *testing.T) {
 		t.Errorf("findings = %+v", fs)
 	}
 }
+
+func TestEngramIsNotCheckedWithAnUnreadableConfig(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "bushi"), 0o755)
+	os.WriteFile(config.Path(dir), []byte(`{"schema": 1,`), 0o644)
+	fs := engramFindings(engramOpts(dir, engramWorld{mode: "full"}))
+	if len(fs) != 1 || fs[0].ID != "engram" || fs[0].Level != check.Warn || !strings.Contains(fs[0].Message, "not checked") || fs[0].Remedy != "fix the config first" {
+		t.Errorf("findings = %+v", fs)
+	}
+}

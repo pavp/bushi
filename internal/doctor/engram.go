@@ -22,7 +22,11 @@ func engramFindings(opts Options) []check.Finding {
 	if opts.Engram.Run == nil {
 		return nil
 	}
-	if cfg, err := config.Load(opts.Adapter.ConfigDir()); err == nil && cfg.OptedOut(config.OptOutEngram) {
+	cfg, err := config.Load(opts.Adapter.ConfigDir())
+	if err != nil {
+		return []check.Finding{{ID: "engram", Level: check.Warn, Consumers: doctorOnly, Message: "not checked: the opt-outs in the Bushi config are unknown", Remedy: "fix the config first"}}
+	}
+	if cfg.OptedOut(config.OptOutEngram) {
 		return []check.Finding{{ID: "engram", Level: check.OK, Consumers: doctorOnly, Message: "Engram is opted out (--no-engram)"}}
 	}
 	ctx := context.Background()

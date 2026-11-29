@@ -40,11 +40,7 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(dir)
-	if err != nil {
-		return err
-	}
-	threshold := cfg.Resolve(nil).ContextBackstopTokensK
+	threshold := hookConfig(dir).Resolve(nil).ContextBackstopTokensK
 	warn, err := backstop.Observe(dir, input.SessionID, tokens, threshold, time.Now())
 	if err != nil || !warn {
 		return err
@@ -128,11 +124,28 @@ func docLimits() taskdoc.Limits {
 	if err != nil {
 		return taskdoc.DefaultLimits()
 	}
+	return taskdoc.LimitsFrom(hookConfig(dir).Resolve(nil))
+}
+
+// hookConfig is the Bushi config, or an empty one when it cannot be read. Hooks run on every tool
+// call, so they stay quiet about it: configWarning tells the user once, when the session starts.
+func hookConfig(dir string) *config.Config {
 	cfg, err := config.Load(dir)
 	if err != nil {
-		return taskdoc.DefaultLimits()
+		return &config.Config{}
 	}
-	return taskdoc.LimitsFrom(cfg.Resolve(nil))
+	return cfg
+}
+
+func configWarning() string {
+	dir, err := configDir()
+	if err != nil {
+		return ""
+	}
+	if _, err := config.Load(dir); err != nil {
+		return fmt.Sprintf("Bushi: %v; using the default limits", err)
+	}
+	return ""
 }
 
 func configDir() (string, error) {

@@ -12,7 +12,10 @@ import (
 // Only settings env is read: the shell environment of a later session is unknown here.
 func overrideFindings(dir string, layers []settingsFile) []check.Finding {
 	cfg, err := config.Load(dir)
-	if err != nil || len(cfg.Agents) == 0 {
+	if err != nil {
+		return []check.Finding{{ID: "model-override", Level: check.Warn, Consumers: []check.Consumer{check.Doctor}, Message: "not checked: the agent overrides in the Bushi config are unknown", Remedy: "fix the config first"}}
+	}
+	if len(cfg.Agents) == 0 {
 		return nil
 	}
 	var active []string
