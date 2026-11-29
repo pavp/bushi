@@ -309,3 +309,21 @@ session b: 0 commits
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
+
+func blocking(t *testing.T, hook string) string {
+	t.Helper()
+	return rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "hook_blocking_error", "hookName": hook, "hookEvent": hook, "blockingError": map[string]any{"blockingError": "fix it"}}})
+}
+
+func TestHookBlockingErrorAttachmentsCountWithTheirNextAction(t *testing.T) {
+	s := session(t, transcript(t,
+		blocking(t, "Stop"),
+		rec(t, map[string]any{"type": "user", "message": map[string]any{"content": "Stop hook feedback:\nfix it"}}),
+		tool(t, false, "", "n1", "Bash", map[string]any{"command": "git status"}),
+		blocking(t, "PostToolUse:Edit"),
+	))
+	want := []Block{{"Stop", "Bash: git status"}, {"PostToolUse:Edit", "nothing"}}
+	if fmt.Sprint(s.Blocks) != fmt.Sprint(want) {
+		t.Errorf("blocks %v, want %v", s.Blocks, want)
+	}
+}

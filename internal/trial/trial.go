@@ -65,8 +65,9 @@ type entry struct {
 		Decision, Source, ReasonCode string
 	} `json:"permissionDecision"`
 	Attachment *struct {
-		Type  string `json:"type"`
-		Files []struct {
+		Type     string `json:"type"`
+		HookName string `json:"hookName"`
+		Files    []struct {
 			Path string `json:"path"`
 		} `json:"files"`
 	} `json:"attachment"`
@@ -156,8 +157,16 @@ func Analyze(path string) ([]Session, error) {
 		}
 	}
 	out := make([]Session, len(a.sessions))
-	for i, s := range a.sessions {
+	for _, s := range a.sessions {
 		sort.SliceStable(s.Commits, func(x, y int) bool { return s.Commits[x].At < s.Commits[y].At })
+	}
+	for _, key := range slices.Sorted(maps.Keys(a.threads)) {
+		t := a.threads[key]
+		for _, h := range t.blocked {
+			a.index[t.session].Blocks = append(a.index[t.session].Blocks, Block{h, "nothing"})
+		}
+	}
+	for i, s := range a.sessions {
 		out[i] = *s
 	}
 	return out, nil
@@ -231,6 +240,9 @@ func (a *analyzer) line(line []byte) error {
 			}
 		}
 	case "attachment":
+		if e.Attachment != nil && e.Attachment.Type == "hook_blocking_error" {
+			t.block(cmp(e.Attachment.HookName, "unknown"))
+		}
 		if e.Attachment != nil && e.Attachment.Type == "instructions" {
 			for _, f := range e.Attachment.Files {
 				if !within(f.Path, a.config) && !within(f.Path, e.Cwd) {
@@ -345,7 +357,7 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 	}
 	switch {
 	case strings.HasPrefix(text, "Stop hook feedback:"):
-		t.blocked = append(t.blocked, "Stop")
+		t.block("Stop")
 	case text != "" && !e.IsMeta:
 		own := filepath.Base(a.config) + "/"
 		for _, m := range instanceRe.FindAllString(text, -1) {
@@ -354,6 +366,13 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 				break
 			}
 		}
+	}
+}
+
+// block records a hook block; Claude Code may log one block twice (an attachment and a feedback prompt).
+func (t *thread) block(hook string) {
+	if n := len(t.blocked); n == 0 || t.blocked[n-1] != hook {
+		t.blocked = append(t.blocked, hook)
 	}
 }
 
