@@ -12,8 +12,9 @@ import (
 const keepEntries = 10
 
 // Compact moves Log entries L2 through the tenth-last, with their continuation lines, to
-// .bushi/tasks/archive/<name>.md, keeping L1 and the last ten. The archive is written before the
-// document, so an interrupted run can duplicate entries but never lose one.
+// .bushi/tasks/archive/<name>.md, keeping L1 and the last ten, and never an open checkpoint or what
+// follows it: SessionStart reads checkpoints from the document only. The archive is written before
+// the document, so an interrupted run can duplicate entries but never lose one.
 func Compact(repo, path string) (int, string, error) {
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
 	archive := filepath.Join(filepath.Dir(path), "archive", name+".md")
@@ -30,6 +31,7 @@ func Compact(repo, path string) (int, string, error) {
 	lines := strings.SplitAfter(string(src), "\n")
 	type span struct{ start, end int }
 	var entries []span
+	checkpoint := -1
 	inLog, fenced := false, false
 	for i, l := range lines {
 		text := strings.TrimRight(l, "\n")
@@ -48,15 +50,25 @@ func Compact(repo, path string) (int, string, error) {
 		case strings.HasPrefix(text, "## "):
 			inLog = text == "## Log"
 		case inLog && logLine.MatchString(text):
+			switch logLine.FindStringSubmatch(text)[3] {
+			case "checkpoint":
+				checkpoint = len(entries)
+			case "user":
+				checkpoint = -1
+			}
 			entries = append(entries, span{i, i + 1})
 		case inLog && len(entries) > 0 && entries[len(entries)-1].end == i && (strings.HasPrefix(text, " ") || strings.HasPrefix(text, "\t")):
 			entries[len(entries)-1].end = i + 1
 		}
 	}
-	if len(entries) <= 1+keepEntries {
+	keepFrom := len(entries) - keepEntries
+	if checkpoint >= 0 {
+		keepFrom = min(keepFrom, checkpoint)
+	}
+	if keepFrom <= 1 {
 		return 0, archive, nil
 	}
-	moved := entries[1 : len(entries)-keepEntries]
+	moved := entries[1:keepFrom]
 	from, to := moved[0].start, moved[len(moved)-1].end
 	l1 := entries[0]
 	marker := -1
