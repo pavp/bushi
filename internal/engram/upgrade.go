@@ -69,6 +69,11 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 		return u
 	}
 	if cur, ok := selfupdate.ParseVersion(u.From); ok && !cur.Less(target) {
+		// brew update touches every tap, so it runs only when GitHub shows a release brew's formula lacks.
+		if !newerRelease(ctx, d, target) {
+			u.Current = true
+			return u
+		}
 		if target, err = selfupdate.BrewRefresh(ctx, d.Run, brew, Formula); err != nil {
 			u.Notes = append(u.Notes, fmt.Sprintf("%v; engram left at %s", err, u.From))
 			return u
@@ -90,6 +95,18 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 	}
 	u.Current = true
 	return u
+}
+
+// newerRelease reports whether engram's latest GitHub release is above v; no answer counts as no.
+func newerRelease(ctx context.Context, d Deps, v selfupdate.Version) bool {
+	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
+	defer cancel()
+	rel, err := latestRelease(ctx, d)
+	if err != nil {
+		return false
+	}
+	latest, ok := selfupdate.ParseVersion(rel.Tag)
+	return ok && v.Less(latest)
 }
 
 // shadowed lists the other engram executables on PATH, which never run while first comes before them.
