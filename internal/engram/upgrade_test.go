@@ -214,3 +214,12 @@ func TestUpgradeTreatsASlowGitHubAnswerAsNoSignal(t *testing.T) {
 		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
 	}
 }
+
+func TestUpgradeDoesNotUpdateTheTapWhenEngramIsBehindBrew(t *testing.T) {
+	link, _ := brewEngram(t)
+	w := &brewWorld{version: "1.0.0", target: "1.2.0", after: "1.2.0", release: "v9.0.0"}
+	u := Upgrade(context.Background(), upgradeDeps(t, link, w), "")
+	if ranUpdate(w) || !w.upgraded || u.To != "1.2.0" {
+		t.Errorf("Upgrade = %+v, calls %v", u, w.calls)
+	}
+}

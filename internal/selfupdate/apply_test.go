@@ -197,3 +197,13 @@ func TestApplyDoesNotUpdateTheTapWhenBrewOffersTheRelease(t *testing.T) {
 		t.Errorf("ran brew update although the tap was current; calls %v", f.calls)
 	}
 }
+
+func TestApplyDoesNotUpdateTheTapWhenBushiIsTheLatest(t *testing.T) {
+	d, f := brewDeps(t, "bushi 1.4.0\n", nil)
+	d.Version, d.Resolved = "1.4.0", "/opt/homebrew/Cellar/bushi/1.4.0/bin/bushi"
+	var out bytes.Buffer
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitOK || o.Replaced || ranBrew(f, "update") || ranBrew(f, "upgrade "+Formula) {
+		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
+	}
+}
