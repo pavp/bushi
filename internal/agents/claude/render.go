@@ -98,10 +98,18 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	ranCommand := bushiPath + " hook post-tool-use-agent"
-	ranEntry, err := json.Marshal(map[string]any{
-		"matcher": "Agent",
-		"hooks":   []map[string]any{{"type": "command", "command": ranCommand, "timeout": 5}},
+	verifierStartCommand := bushiPath + " hook subagent-start"
+	verifierStartEntry, err := json.Marshal(map[string]any{
+		"matcher": "bushi-verifier",
+		"hooks":   []map[string]any{{"type": "command", "command": verifierStartCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	verifierStopCommand := bushiPath + " hook subagent-stop"
+	verifierStopEntry, err := json.Marshal(map[string]any{
+		"matcher": "bushi-verifier",
+		"hooks":   []map[string]any{{"type": "command", "command": verifierStopCommand, "timeout": 5}},
 	})
 	if err != nil {
 		return nil, err
@@ -177,7 +185,11 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	ran, err := jsonEntry("settings.hooks.PostToolUse.Agent", manifest.KindJSONElement, settings, []string{"hooks", "PostToolUse"}, ranCommand, ranEntry)
+	verifierStart, err := jsonEntry("settings.hooks.SubagentStart", manifest.KindJSONElement, settings, []string{"hooks", "SubagentStart"}, verifierStartCommand, verifierStartEntry)
+	if err != nil {
+		return nil, err
+	}
+	verifierStop, err := jsonEntry("settings.hooks.SubagentStop", manifest.KindJSONElement, settings, []string{"hooks", "SubagentStop"}, verifierStopCommand, verifierStopEntry)
 	if err != nil {
 		return nil, err
 	}
@@ -197,11 +209,11 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	for _, h := range []*plan.Desired{&hook, &post, &bash, &commit, &launch, &ran, &batch, &stop, &prompt, &compact} {
+	for _, h := range []*plan.Desired{&hook, &post, &bash, &commit, &launch, &verifierStart, &verifierStop, &batch, &stop, &prompt, &compact} {
 		h.OnForeign = plan.OverwriteIf
 		h.Overwritable = onlyBushiHooks
 	}
-	out = append(out, style, attribution, hook, post, bash, commit, launch, ran, batch, stop, prompt, compact)
+	out = append(out, style, attribution, hook, post, bash, commit, launch, verifierStart, verifierStop, batch, stop, prompt, compact)
 	var deny []string
 	for _, c := range state.Deny.Commands {
 		deny = append(deny, "Bash("+c+")")

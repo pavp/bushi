@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -20,9 +21,9 @@ const (
 )
 
 type verifierState struct {
-	// Verified holds HEAD at each bushi-verifier launch, newest last.
+	// Verified holds HEAD at the start of each bushi-verifier whose report ended in a passing verdict, newest last.
 	Verified []string `json:"verified"`
-	// Started holds HEAD when each bushi-verifier call started, until PostToolUse reports that it ran.
+	// Started holds HEAD when each bushi-verifier started, by agent ID, until SubagentStop reads its verdict.
 	Started []startedVerifier `json:"started,omitempty"`
 	// Blocked maps a branch to the boundary Stop last blocked at, so it blocks once per stretch of
 	// unverified commits and a block in one worktree leaves the others alone.
@@ -67,30 +68,34 @@ func recordVerifierStart(cwd, id string) {
 	saveVerifier(file, st)
 }
 
-// recordVerifierRan moves the call's start to the launches; without one (an older bushi started it) the
-// current HEAD stands in.
-func recordVerifierRan(cwd, id string) {
+var verdictLine = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked)\\b")
+
+// passed reports whether the last verdict line of a bushi-verifier report is a pass.
+func passed(report string) bool {
+	m := verdictLine.FindAllStringSubmatch(report, -1)
+	return len(m) > 0 && strings.EqualFold(m[len(m)-1][1], "pass")
+}
+
+// recordVerdict closes the verifier's start and, only on a passing verdict, makes the HEAD it started at
+// the newest verified commit. Without a start (it began before this hook was installed) nothing counts,
+// since commits made while it ran would otherwise pass as verified.
+func recordVerdict(cwd, id, report string) {
 	file, ok := verifierFile(cwd)
-	if !ok {
+	if !ok || id == "" {
 		return
 	}
 	st := loadVerifier(file)
 	head := ""
 	st.Started = slices.DeleteFunc(st.Started, func(s startedVerifier) bool {
-		if s.ID == id && id != "" {
+		if s.ID == id {
 			head = s.Head
 			return true
 		}
 		return false
 	})
-	if head == "" {
-		h, err := gitOutput(cwd, "rev-parse", "HEAD")
-		if err != nil {
-			return
-		}
-		head = h
+	if head != "" && passed(report) {
+		st.Verified = lastN(append(st.Verified, head), verifiedKept)
 	}
-	st.Verified = lastN(append(st.Verified, head), verifiedKept)
 	saveVerifier(file, st)
 }
 
@@ -106,7 +111,7 @@ type riskCommit struct {
 	items          []int
 }
 
-// unverified returns the newest verifier launch in HEAD's history, else the risk base, and the branch's
+// unverified returns the newest verified commit in HEAD's history, else the risk base, and the branch's
 // own commits after it (first parent, no merges) whose paths risk.Classify raises or whose Risk trailer
 // declares an item, oldest first.
 func unverified(root string, st verifierState) (string, []riskCommit) {
@@ -143,8 +148,8 @@ func unverified(root string, st verifierState) (string, []riskCommit) {
 	return boundary, commits
 }
 
-// verifierReason asks for a bushi-verifier once the high-risk commits since the last launch reach the
-// bound, once per boundary.
+// verifierReason asks for a bushi-verifier once the high-risk commits since the last passing verdict
+// reach the bound, once per boundary.
 func verifierReason(root string) string {
 	file, ok := verifierFile(root)
 	if !ok {
@@ -161,10 +166,10 @@ func verifierReason(root string) string {
 	}
 	st.Blocked[branch] = boundary
 	saveVerifier(file, st)
-	return stamp("%d high-risk work-unit commits since the last bushi-verifier launch; launch a bushi-verifier on them before finishing:\n%s", len(commits), listCommits(commits, "- "))
+	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s", len(commits), listCommits(commits, "- "))
 }
 
-// unverifiedProblem names the fix for publishing while high-risk commits since the last verifier launch
+// unverifiedProblem names the fix for publishing while high-risk commits since the last passing verdict
 // wait for one.
 func unverifiedProblem(dir string) string {
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
@@ -180,7 +185,7 @@ func unverifiedProblem(dir string) string {
 	if len(commits) > 1 {
 		plural = "s"
 	}
-	return fmt.Sprintf("%d high-risk work-unit commit%s since the last bushi-verifier launch, unverified: launch a bushi-verifier on them, then publish again (a rebase or amend since the launch rewrites the commits it covered, so they count again):\n%s", len(commits), plural, strings.TrimSuffix(listCommits(commits, "  - "), "\n"))
+	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s", len(commits), plural, strings.TrimSuffix(listCommits(commits, "  - "), "\n"))
 }
 
 func listCommits(commits []riskCommit, prefix string) string {
@@ -195,15 +200,37 @@ func listCommits(commits []riskCommit, prefix string) string {
 	return b.String()
 }
 
-// PostToolUseAgent records a bushi-verifier call that ran, with HEAD from when it started, as the newest
-// verifier launch; other agents pass. It never writes output.
-func PostToolUseAgent(in io.Reader, out io.Writer) error {
-	var input hookInput
+type subagentInput struct {
+	Cwd                  string `json:"cwd"`
+	AgentID              string `json:"agent_id"`
+	AgentType            string `json:"agent_type"`
+	LastAssistantMessage string `json:"last_assistant_message"`
+}
+
+func decodeVerifier(in io.Reader) (subagentInput, bool, error) {
+	var input subagentInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
-		return err
+		return input, false, err
 	}
-	if input.ToolInput.SubagentType == "bushi-verifier" {
-		recordVerifierRan(input.Cwd, input.ToolUseID)
+	return input, input.AgentType == "bushi-verifier", nil
+}
+
+// SubagentStart records HEAD as a bushi-verifier starts, foreground or background; other agents pass. It
+// never writes output.
+func SubagentStart(in io.Reader, out io.Writer) error {
+	input, ok, err := decodeVerifier(in)
+	if ok {
+		recordVerifierStart(input.Cwd, input.AgentID)
 	}
-	return nil
+	return err
+}
+
+// SubagentStop records a bushi-verifier's verdict once it finishes; PostToolUse cannot, because it fires
+// at launch for a background agent. Other agents pass. It never writes output.
+func SubagentStop(in io.Reader, out io.Writer) error {
+	input, ok, err := decodeVerifier(in)
+	if ok {
+		recordVerdict(input.Cwd, input.AgentID, input.LastAssistantMessage)
+	}
+	return err
 }

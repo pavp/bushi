@@ -108,8 +108,8 @@ func TestAHandWrittenEntryRunningTwoBushiHooksIsTakenOverOnceAndRestoredOnce(t *
 	if got := states["settings.hooks.PostToolUse"]; got != "overwrite" {
 		t.Errorf("settings.hooks.PostToolUse: %q, want overwrite", got)
 	}
-	if got := states["settings.hooks.PostToolUse.Agent"]; got != "create" {
-		t.Errorf("settings.hooks.PostToolUse.Agent: %q, want create", got)
+	if got, ok := states["settings.hooks.PostToolUse.Agent"]; ok {
+		t.Errorf("the retired settings.hooks.PostToolUse.Agent was planned: %q", got)
 	}
 	if err := Uninstall(opts); err != nil {
 		t.Fatal(err)
@@ -154,13 +154,12 @@ func TestHandWrittenMultiCommandEntriesAreTakenOverOnceAndRestoredOnce(t *testin
 		want        map[string]string
 	}{
 		{
-			name:     "PostToolUse with three Bushi hooks",
+			name:     "PostToolUse with two Bushi hooks",
 			event:    "PostToolUse",
-			commands: []string{"post-tool-use", "post-tool-use-bash", "post-tool-use-agent"},
+			commands: []string{"post-tool-use", "post-tool-use-bash"},
 			want: map[string]string{
-				"settings.hooks.PostToolUse":       "overwrite",
-				"settings.hooks.PostToolUse.Bash":  "create",
-				"settings.hooks.PostToolUse.Agent": "create",
+				"settings.hooks.PostToolUse":      "overwrite",
+				"settings.hooks.PostToolUse.Bash": "create",
 			},
 		},
 		{

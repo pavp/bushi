@@ -24,15 +24,11 @@ var (
 
 // PreToolUseAgent denies a bushi-writer launch whose prompt does not name the branch's task document, a
 // task ID or its edit surfaces, and, from zone high on, one whose task document is older than the last
-// source edit. Other agents pass; a bushi-verifier call records HEAD as it starts, for the Stop verifier bound. Each
-// deny is also written to the zone log.
+// source edit. Other agents pass. Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
-	}
-	if input.ToolInput.SubagentType == "bushi-verifier" {
-		recordVerifierStart(input.Cwd, input.ToolUseID)
 	}
 	if input.ToolInput.SubagentType != "bushi-writer" {
 		return nil

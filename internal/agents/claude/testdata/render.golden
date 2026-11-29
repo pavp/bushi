@@ -34,7 +34,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-verifier.md",
     "Match": "",
-    "Hash": "b7e300c1b2e7a8977106342e48985185aadca00e31131d407fa1159f30aa01cc",
+    "Hash": "b4356809024a98219787fcf879b783cef133346bd017d414a119ef9be7228f0c",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -169,17 +169,30 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent\"}"
   },
   {
-    "ID": "settings.hooks.PostToolUse.Agent",
+    "ID": "settings.hooks.SubagentStart",
     "Kind": "json-element",
     "File": "/cfg/settings.json",
-    "Match": "/opt/bin/bushi hook post-tool-use-agent",
-    "Hash": "c237bdeea085b6ab43395f0bbc6e572a01e20fba85d44dd10214be8c3813d6b5",
+    "Match": "/opt/bin/bushi hook subagent-start",
+    "Hash": "15b4b15506b781bb6a15b6663854998dfd7583cf40bddfeae2f2ddbb2a3c868a",
     "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
-      "PostToolUse"
+      "SubagentStart"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent\"}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook subagent-start\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"bushi-verifier\"}"
+  },
+  {
+    "ID": "settings.hooks.SubagentStop",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook subagent-stop",
+    "Hash": "9057a598d6d823d22a787f6197da61c893c46b1713fb8e70d6f9b17609ae7ef3",
+    "OnForeign": "overwrite-if",
+    "JSONPath": [
+      "hooks",
+      "SubagentStop"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook subagent-stop\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"bushi-verifier\"}"
   },
   {
     "ID": "settings.hooks.PostToolBatch",

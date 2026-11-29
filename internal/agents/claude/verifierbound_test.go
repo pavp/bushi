@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,7 +45,7 @@ func stopReason(t *testing.T, repo string) string {
 	return got.Reason
 }
 
-func TestStopBlocksOnceAtThreeHighRiskCommitsSinceTheLastVerifierLaunch(t *testing.T) {
+func TestStopBlocksOnceAtThreeHighRiskCommitsSinceTheLastPassingVerdict(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	commitFile(t, repo, "go.mod", "module x\n", "feat: add the module")
@@ -57,7 +58,7 @@ func TestStopBlocksOnceAtThreeHighRiskCommitsSinceTheLastVerifierLaunch(t *testi
 	commitFile(t, repo, ".github/workflows/ci.yml", "on: push\n", "ci: add the workflow")
 	third := shortHead(t, repo)
 	got := stopReason(t, repo)
-	if !strings.HasPrefix(got, "bushi dev: ") || !strings.Contains(got, "3 high-risk work-unit commits since the last bushi-verifier launch") ||
+	if !strings.HasPrefix(got, "bushi dev: ") || !strings.Contains(got, "3 high-risk work-unit commits since the last passing bushi-verifier verdict") ||
 		!strings.Contains(got, first+" feat: add the module (item 5)") || !strings.Contains(got, third+" ci: add the workflow (item 5)") ||
 		!strings.Contains(got, "(item 2)") || strings.Contains(got, "add a (") {
 		t.Errorf("third high-risk commit: reason = %q", got)
@@ -155,22 +156,27 @@ func TestABlockInOneWorktreeDoesNotSilenceAnother(t *testing.T) {
 	}
 }
 
-// verifierAgentCall runs the Agent hook for a bushi-verifier call: PreToolUse when it starts, PostToolUse
-// once it ran.
-func verifierAgentCall(t *testing.T, repo, id string, post bool) {
+func subagentCall(t *testing.T, hook func(io.Reader, io.Writer) error, input map[string]any) {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Agent", "tool_use_id": id, "tool_input": map[string]any{"subagent_type": "bushi-verifier", "prompt": "verify"}})
+	raw, err := json.Marshal(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook := PreToolUseAgent
-	if post {
-		hook = PostToolUseAgent
-	}
 	var out bytes.Buffer
 	if err := hook(bytes.NewReader(raw), &out); err != nil || out.Len() > 0 {
-		t.Fatalf("verifier call: %v %s", err, out.String())
+		t.Fatalf("subagent hook: %v %s", err, out.String())
 	}
+}
+
+// verifierAgentCall runs the hook for a bushi-verifier: SubagentStart when it starts, SubagentStop with a
+// passing report once it finished.
+func verifierAgentCall(t *testing.T, repo, id string, finished bool) {
+	t.Helper()
+	if !finished {
+		subagentCall(t, SubagentStart, map[string]any{"cwd": repo, "session_id": "s1", "agent_id": id, "agent_type": "bushi-verifier"})
+		return
+	}
+	subagentCall(t, SubagentStop, map[string]any{"cwd": repo, "session_id": "s1", "agent_id": id, "agent_type": "bushi-verifier", "last_assistant_message": "S1: met\n\nVerdict: pass"})
 }
 
 func verifierRan(t *testing.T, repo, id string) {
