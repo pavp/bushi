@@ -54,6 +54,20 @@ func TestAnUninstallWithInstallsLeftKeepsSlim(t *testing.T) {
 	}
 }
 
+func TestAMissingModeFileAtTheLastUninstallWarns(t *testing.T) {
+	opts, _ := installedWithPlugin(t, true)
+	file := filepath.Join(t.TempDir(), "protocol-mode.json")
+	opts.Engram.ModeFile = file
+	var out bytes.Buffer
+	opts.Out = &out
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "warning: "+file+" holds no Engram protocol mode for claude-code, so it was not restored to full; run: engram setup claude-code --protocol=full\n") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
 func TestAModeTheUserChangedIsLeftAndReported(t *testing.T) {
 	opts, _ := installedWithPlugin(t, true)
 	file := withModeFile(t, &opts, "minimal")

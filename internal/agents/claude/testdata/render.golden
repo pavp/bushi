@@ -54,7 +54,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/SKILL.md",
     "Match": "",
-    "Hash": "568c9fbd4a9bb44c33f2e5d7630cc6275cffed5fe63e5ee79296cbcbb84201cc",
+    "Hash": "41b168f1aacaab07379e09bc5bf20223bf59812948393cf1171fdca54102c08f",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -96,12 +96,12 @@
     "Kind": "json",
     "File": "/cfg/settings.json",
     "Match": "",
-    "Hash": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+    "Hash": "43c29209e9992eb76e1a81c740e8b3067c5eeed05ca3b84d2d3cf1deea6ab581",
     "OnForeign": "",
     "JSONPath": [
       "attribution"
     ],
-    "Content": "false"
+    "Content": "{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}"
   },
   {
     "ID": "settings.hooks.SessionStart",

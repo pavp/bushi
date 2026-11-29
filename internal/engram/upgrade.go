@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/pavp/bushi/internal/selfupdate"
 )
@@ -69,8 +70,19 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 		return u
 	}
 	if cur, ok := selfupdate.ParseVersion(u.From); ok && !cur.Less(target) {
-		u.Current = true
-		return u
+		// brew update touches every tap, so it runs only when GitHub shows a release brew's formula lacks.
+		if !newerRelease(ctx, d, target) {
+			u.Current = true
+			return u
+		}
+		if target, err = selfupdate.BrewRefresh(ctx, d.Run, brew, Formula); err != nil {
+			u.Notes = append(u.Notes, fmt.Sprintf("%v; engram left at %s", err, u.From))
+			return u
+		}
+		if !cur.Less(target) {
+			u.Current = true
+			return u
+		}
 	}
 	if _, err := d.Run(ctx, []string{brew, "upgrade", Formula}, brewTimeout); err != nil {
 		u.Notes = append(u.Notes, fmt.Sprintf("brew upgrade %s failed (%v); engram left at %s", Formula, err, u.From))
@@ -84,6 +96,21 @@ func upgradeBrew(ctx context.Context, d Deps, brew string, u Upgraded) Upgraded 
 	}
 	u.Current = true
 	return u
+}
+
+// releaseCheckTimeout bounds newerRelease's GitHub lookup; a hanging network must not stall bushi upgrade.
+var releaseCheckTimeout = 10 * time.Second
+
+// newerRelease reports whether engram's latest GitHub release is above v; no answer counts as no.
+func newerRelease(ctx context.Context, d Deps, v selfupdate.Version) bool {
+	ctx, cancel := context.WithTimeout(ctx, releaseCheckTimeout)
+	defer cancel()
+	rel, err := latestRelease(ctx, d)
+	if err != nil {
+		return false
+	}
+	latest, ok := selfupdate.ParseVersion(rel.Tag)
+	return ok && v.Less(latest)
 }
 
 // shadowed lists the other engram executables on PATH, which never run while first comes before them.

@@ -10,11 +10,20 @@ import (
 
 const engramPluginKey = "engram@engram"
 
+// EngramPluginSetting is the ID of the setup key that enables the Engram plugin.
+func (a Adapter) EngramPluginSetting() string {
+	return "engram.settings.enabledPlugins." + engramPluginKey
+}
+
+func (a Adapter) EngramSetupFiles() []string {
+	return []string{a.Root.ClaudeJSON, filepath.Join(a.Root.Dir, "plugins", "installed_plugins.json")}
+}
+
 // EngramSetupKeys are the settings entries engram setup writes besides the plugin itself.
 func (a Adapter) EngramSetupKeys() []manifest.Entry {
 	settings := filepath.Join(a.Root.Dir, "settings.json")
 	return []manifest.Entry{
-		{ID: "engram.settings.enabledPlugins." + engramPluginKey, Kind: manifest.KindJSON, File: settings, JSONPath: []string{"enabledPlugins", engramPluginKey}},
+		{ID: a.EngramPluginSetting(), Kind: manifest.KindJSON, File: settings, JSONPath: []string{"enabledPlugins", engramPluginKey}},
 		{ID: "engram.settings.extraKnownMarketplaces.engram", Kind: manifest.KindJSON, File: settings, JSONPath: []string{"extraKnownMarketplaces", "engram"}},
 	}
 }

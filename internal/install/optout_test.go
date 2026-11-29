@@ -2,11 +2,15 @@ package install
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/pavp/bushi/internal/execrun"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/manifest"
 )
@@ -61,6 +65,32 @@ func TestNoEngramOnAnExistingInstallRetiresEngram(t *testing.T) {
 	}
 	if len(fake.calls) != before {
 		t.Errorf("a later run without the flag touched engram again: %v", fake.calls[before:])
+	}
+}
+
+func TestNoEngramAfterAFailedPluginUninstallKeepsItsSettingAndTheMode(t *testing.T) {
+	opts, _, file := installedWithSetupKeys(t)
+	run := opts.Engram.Run
+	opts.Engram.Run = func(ctx context.Context, argv []string, timeout time.Duration) (execrun.Result, error) {
+		if strings.Join(argv, " ") == pluginUninstall {
+			return execrun.Result{ExitCode: 1}, errors.New("claude plugin uninstall: exit 1: not logged in")
+		}
+		return run(ctx, argv, timeout)
+	}
+	var out bytes.Buffer
+	opts.Out, opts.NoEngram = &out, true
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	s := readJSON(t, filepath.Join(opts.Adapter.ConfigDir(), "settings.json"))
+	if v := sub(s, "enabledPlugins")["engram@engram"]; v != true {
+		t.Errorf("enabledPlugins.engram@engram = %v, want it kept for the plugin still installed", v)
+	}
+	if data, _ := os.ReadFile(file); !strings.Contains(string(data), `"claude-code": "slim"`) {
+		t.Errorf("mode file = %s, want slim kept", data)
+	}
+	if !strings.Contains(out.String(), "the Engram protocol mode for claude-code stays slim while the Engram plugin is installed") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }
 

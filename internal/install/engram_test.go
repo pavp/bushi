@@ -33,7 +33,8 @@ func (f *fakeEngram) deps() engram.Deps {
 				f.present = true
 			}
 			if strings.Join(argv, " ") == "claude plugin uninstall engram@engram --keep-data" && f.configDir != "" {
-				os.Remove(filepath.Join(f.configDir, "plugins", "installed_plugins.json"))
+				// Claude Code leaves the registry with an empty plugins map, not a missing file.
+				os.WriteFile(filepath.Join(f.configDir, "plugins", "installed_plugins.json"), []byte(`{"version":2,"plugins":{}}`), 0o644)
 				dropKey(filepath.Join(f.configDir, "settings.json"), "enabledPlugins", "engram@engram")
 			}
 			if strings.Join(argv, " ") == "claude mcp remove engram --scope user" && f.configDir != "" {

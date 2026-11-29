@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,45 @@ func TestAFailedPluginUninstallWarnsAndFinishesTheUninstall(t *testing.T) {
 	}
 	if _, err := os.Stat(manifest.Path(opts.Adapter.ConfigDir())); !os.IsNotExist(err) {
 		t.Errorf("manifest kept after an Engram failure: %v", err)
+	}
+}
+
+func TestAFailedPluginUninstallKeepsItsSettingAndTheMode(t *testing.T) {
+	opts := withRecord(t, setup(t))
+	dir := opts.Adapter.ConfigDir()
+	settings := filepath.Join(dir, "settings.json")
+	fake := &fakeEngram{present: true, mode: "full", configDir: dir, onSetup: func() {
+		writePluginRegistry(t, dir)
+		editJSON(t, settings, func(d map[string]any) { sub(d, "enabledPlugins")["engram@engram"] = true })
+	}}
+	opts.Engram = fake.deps()
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	file := withModeFile(t, &opts, fake.mode)
+	run := opts.Engram.Run
+	opts.Engram.Run = func(ctx context.Context, argv []string, timeout time.Duration) (execrun.Result, error) {
+		if strings.Join(argv, " ") == pluginUninstall {
+			return execrun.Result{ExitCode: 1}, errors.New("claude plugin uninstall: exit 1: not logged in")
+		}
+		return run(ctx, argv, timeout)
+	}
+	var out bytes.Buffer
+	opts.Out = &out
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if v := sub(readJSON(t, settings), "enabledPlugins")["engram@engram"]; v != true {
+		t.Errorf("enabledPlugins.engram@engram = %v, want it kept for the plugin still installed", v)
+	}
+	if data, _ := os.ReadFile(file); !strings.Contains(string(data), `"claude-code": "slim"`) {
+		t.Errorf("mode file = %s, want slim kept", data)
+	}
+	if r := loadRecord(t, opts.RecordDir); r.Engram.PreviousProtocolMode["claude-code"] != "full" {
+		t.Errorf("previous mode dropped: %v", r.Engram.PreviousProtocolMode)
+	}
+	if !strings.Contains(out.String(), "the Engram protocol mode for claude-code stays slim while the Engram plugin is installed; after removing the plugin, run: engram setup claude-code --protocol=full\n") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }
 

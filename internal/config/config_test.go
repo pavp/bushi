@@ -87,6 +87,15 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 	}
 }
 
+func TestNewerSchemaNamesTheFileAndTheSchemas(t *testing.T) {
+	dir := writeConfig(t, `{"schema": 4}`)
+	_, err := Load(dir)
+	want := Path(dir) + " has schema 4, this bushi reads up to 3"
+	if !errors.Is(err, ErrNewerSchema) || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to mention %q", err, want)
+	}
+}
+
 func TestSaveSkipsAnAllDefaultConfig(t *testing.T) {
 	dir := t.TempDir()
 	if err := Save(dir, &Config{}); err != nil {

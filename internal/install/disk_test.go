@@ -63,18 +63,18 @@ func TestObserveReportsAbsentAndMalformed(t *testing.T) {
 
 func TestLockIsExclusive(t *testing.T) {
 	dir := t.TempDir()
-	release, created, err := lock(dir)
+	release, created, _, err := lock(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !created {
 		t.Error("first lock did not report creating Bushi's directory")
 	}
-	if _, _, err := lock(dir); !errors.Is(err, ErrLocked) {
+	if _, _, _, err := lock(dir); !errors.Is(err, ErrLocked) {
 		t.Errorf("second lock err = %v, want ErrLocked", err)
 	}
 	release()
-	again, _, err := lock(dir)
+	again, _, _, err := lock(dir)
 	if err != nil {
 		t.Fatalf("lock after release: %v", err)
 	}

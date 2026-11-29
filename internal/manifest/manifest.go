@@ -70,6 +70,8 @@ type Engram struct {
 	Keys []Entry `json:"keys,omitempty"`
 	// MCP is the server entry setup registered, removed through the runtime's own command.
 	MCP *Entry `json:"mcp,omitempty"`
+	// CreatedFiles are the files engram setup created (absent before it ran), removed on uninstall once they hold no data.
+	CreatedFiles []string `json:"createdFiles,omitempty"`
 }
 
 type Manifest struct {

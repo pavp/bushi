@@ -36,8 +36,19 @@ func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
 	}
 	prev, _ := ParseVersion(d.Version)
 	if r.Installed.Method == Brew && r.BrewTarget != nil && !prev.Less(*r.BrewTarget) {
-		fmt.Fprintf(w, "brew offers %s, not newer than bushi %s; nothing to upgrade with brew yet\n", r.BrewTarget, d.Version)
-		return o
+		fresh, err := BrewRefresh(ctx, d.Run, r.Installed.Brew, Formula)
+		if err != nil {
+			fmt.Fprintf(w, "%v\n", err)
+		} else {
+			r.BrewTarget = &fresh
+			if prev.Less(fresh) {
+				fmt.Fprintf(w, "brew update refreshed the formula; brew now offers %s\n", fresh)
+			}
+		}
+		if !prev.Less(*r.BrewTarget) {
+			fmt.Fprintf(w, "brew offers %s, not newer than bushi %s; nothing to upgrade with brew yet\n", r.BrewTarget, d.Version)
+			return o
+		}
 	}
 	var to Version
 	if r.Installed.Method == Brew {

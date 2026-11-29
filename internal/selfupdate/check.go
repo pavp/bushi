@@ -113,7 +113,7 @@ func WriteCheck(w io.Writer, r Report, err error) int {
 	case r.Installed.Method != Manual:
 		fmt.Fprintf(w, "bushi %s is the latest release\n", r.Version)
 	}
-	return ExitOK
+	return finalCode(r)
 }
 
 // WriteDryRun prints the steps bushi upgrade would take for the installs the global record lists.
@@ -137,6 +137,14 @@ func WriteDryRun(w io.Writer, r Report, err error, installs []string) int {
 		fmt.Fprintf(w, "would converge %s\n", dir)
 	}
 	fmt.Fprintln(w, "dry run: nothing changed")
+	return finalCode(r)
+}
+
+// finalCode gives --check and --dry-run the code Apply gives the same install.
+func finalCode(r Report) int {
+	if r.Installed.Method == Manual {
+		return ExitManual
+	}
 	return ExitOK
 }
 

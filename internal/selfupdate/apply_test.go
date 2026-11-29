@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/pavp/bushi/internal/execrun"
 )
 
 func releaseDeps(t *testing.T, version string, staged func(string) string) (Deps, string) {
@@ -129,5 +132,78 @@ func TestApplySkipsBrewWhenItsTargetIsNotNewer(t *testing.T) {
 		if strings.Join(c[1:], " ") == "upgrade "+Formula {
 			t.Error("ran brew upgrade although brew offers nothing newer")
 		}
+	}
+}
+
+func staleTap(t *testing.T, afterUpdate string, updateErr error) (Deps, *fakeRun) {
+	d, f := brewDeps(t, "bushi 1.4.0\n", nil)
+	f.out["info --json=v2 "+Formula] = `{"formulae":[{"versions":{"stable":"1.3.0"}}]}`
+	f.err["update"] = updateErr
+	run := d.Run
+	d.Run = func(ctx context.Context, argv []string, to time.Duration) (execrun.Result, error) {
+		if strings.Join(argv[1:], " ") == "update" && updateErr == nil {
+			f.out["info --json=v2 "+Formula] = `{"formulae":[{"versions":{"stable":"` + afterUpdate + `"}}]}`
+		}
+		return run(ctx, argv, to)
+	}
+	return d, f
+}
+
+func ranBrew(f *fakeRun, args string) bool {
+	for _, c := range f.calls {
+		if strings.Join(c[1:], " ") == args {
+			return true
+		}
+	}
+	return false
+}
+
+func TestApplyUpdatesAStaleTapThenUpgrades(t *testing.T) {
+	d, f := staleTap(t, "1.4.0", nil)
+	var out bytes.Buffer
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitOK || !o.Replaced || o.To != "1.4.0" || !ranBrew(f, "update") || !ranBrew(f, "upgrade "+Formula) {
+		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
+	}
+	// The head line said the formula lags; the refresh that changed that must say so before the upgrade.
+	if !strings.Contains(out.String(), "brew update refreshed the formula; brew now offers 1.4.0\n") {
+		t.Errorf("output does not report the refresh:\n%s", out.String())
+	}
+}
+
+func TestApplyKeepsTheStaleMessageWhenTheTapStaysBehind(t *testing.T) {
+	d, f := staleTap(t, "1.3.0", nil)
+	var out bytes.Buffer
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitOK || o.Replaced || ranBrew(f, "upgrade "+Formula) || !strings.Contains(out.String(), "nothing to upgrade with brew yet") {
+		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
+	}
+}
+
+func TestApplyReportsAFailedTapUpdateAndKeepsTheStaleMessage(t *testing.T) {
+	d, f := staleTap(t, "", errors.New("brew update: exit 1"))
+	var out bytes.Buffer
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitOK || o.Replaced || ranBrew(f, "upgrade "+Formula) ||
+		!strings.Contains(out.String(), "brew update failed") || !strings.Contains(out.String(), "nothing to upgrade with brew yet") {
+		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
+	}
+}
+
+func TestApplyDoesNotUpdateTheTapWhenBrewOffersTheRelease(t *testing.T) {
+	d, f := brewDeps(t, "bushi 1.4.0\n", nil)
+	Apply(context.Background(), d, &bytes.Buffer{})
+	if ranBrew(f, "update") {
+		t.Errorf("ran brew update although the tap was current; calls %v", f.calls)
+	}
+}
+
+func TestApplyDoesNotUpdateTheTapWhenBushiIsTheLatest(t *testing.T) {
+	d, f := brewDeps(t, "bushi 1.4.0\n", nil)
+	d.Version, d.Resolved = "1.4.0", "/opt/homebrew/Cellar/bushi/1.4.0/bin/bushi"
+	var out bytes.Buffer
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitOK || o.Replaced || ranBrew(f, "update") || ranBrew(f, "upgrade "+Formula) {
+		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
 	}
 }

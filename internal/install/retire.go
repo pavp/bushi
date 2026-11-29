@@ -26,8 +26,6 @@ func retireEngram(opts Options, memory bool, m *manifest.Manifest, record *globa
 		return
 	}
 	fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", "retire", "engram", "opted out; the engram binary stays")
-	uninstallPlugin(opts, m)
-	removeSetupKeys(opts, m)
-	restoreMode(opts, record)
+	releaseEngram(opts, m, record)
 	m.Engram = nil
 }

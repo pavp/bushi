@@ -23,7 +23,6 @@ import (
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/config"
-	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/execrun"
@@ -102,7 +101,8 @@ Commands:
                                 one would be replaced; --dry-run also lists the installs it would
                                 converge; both change nothing; exit 3 when the latest release
                                 cannot be verified (offline or rate limited), 4 when bushi must
-                                be upgraded by hand (the command is printed)
+                                be upgraded by hand (the command is printed; --check and
+                                --dry-run exit 4 too)
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -308,9 +308,9 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	var results map[string]taskdoc.Result
 	var err error
 	if len(args) == 2 {
-		results, err = checkOne(args[1])
+		results, err = checkOne(args[1], taskLimits(stderr))
 	} else {
-		results, err = taskdoc.CheckDirWith(filepath.Join(repoRoot(), taskdoc.Dir), taskLimits())
+		results, err = taskdoc.CheckDirWith(filepath.Join(repoRoot(), taskdoc.Dir), taskLimits(stderr))
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task check: %v\n", err)
@@ -354,14 +354,10 @@ func runTaskNew(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bushi task: use task new <name> [--test <command>]")
 		return 2
 	}
-	opts.Budget = content.DefaultThresholds.SliceBudget
-	if adapter, _, err := resolve(); err == nil {
-		if cfg, err := config.Load(adapter.ConfigDir()); err == nil {
-			opts.Budget = cfg.Resolve(nil).SliceBudget
-			if cfg.Thresholds.SliceBudget != nil {
-				opts.BudgetSource = "user"
-			}
-		}
+	cfg := bushiConfig(stderr)
+	opts.Budget = cfg.Resolve(nil).SliceBudget
+	if cfg.Thresholds.SliceBudget != nil {
+		opts.BudgetSource = "user"
 	}
 	path, err := taskdoc.New(opts)
 	if path != "" {
@@ -380,15 +376,15 @@ func runTaskNew(args []string, stdout, stderr io.Writer) int {
 // checkOne validates path together with its sibling documents, so a shared branch is reported too.
 // branchDocument returns the given path, or the task document owning the current branch, with the
 // check results of its directory.
-func branchDocument(args []string) (root, branch, path string, results map[string]taskdoc.Result, err error) {
+func branchDocument(args []string, stderr io.Writer) (root, branch, path string, results map[string]taskdoc.Result, err error) {
 	root = repoRoot()
 	out, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	branch = strings.TrimSpace(string(out))
 	if len(args) == 1 {
-		results, err = checkOne(args[0])
+		results, err = checkOne(args[0], taskLimits(stderr))
 		return root, branch, args[0], results, err
 	}
-	results, err = taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), taskLimits())
+	results, err = taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), taskLimits(stderr))
 	for _, p := range slices.Sorted(maps.Keys(results)) {
 		src, _ := os.ReadFile(p)
 		if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
@@ -402,7 +398,7 @@ func branchDocument(args []string) (root, branch, path string, results map[strin
 }
 
 func runTaskCompact(args []string, stdout, stderr io.Writer) int {
-	root, _, path, results, err := branchDocument(args)
+	root, _, path, results, err := branchDocument(args, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task compact: %v\n", err)
 		return 2
@@ -425,7 +421,7 @@ func runTaskCompact(args []string, stdout, stderr io.Writer) int {
 }
 
 func runTaskStatus(args []string, stdout, stderr io.Writer) int {
-	root, branch, path, results, err := branchDocument(args)
+	root, branch, path, results, err := branchDocument(args, stderr)
 	in := status.Input{Repo: root, Branch: branch, Path: path}
 	if err == nil {
 		in.Src, err = os.ReadFile(in.Path)
@@ -443,27 +439,36 @@ func runTaskStatus(args []string, stdout, stderr io.Writer) int {
 }
 
 // taskLimits are the task-document size limits from the Bushi config, else the defaults.
-func taskLimits() taskdoc.Limits {
-	if adapter, _, err := resolve(); err == nil {
-		if cfg, err := config.Load(adapter.ConfigDir()); err == nil {
-			return taskdoc.LimitsFrom(cfg.Resolve(nil))
-		}
-	}
-	return taskdoc.DefaultLimits()
+func taskLimits(stderr io.Writer) taskdoc.Limits {
+	return taskdoc.LimitsFrom(bushiConfig(stderr).Resolve(nil))
 }
 
-func checkOne(path string) (map[string]taskdoc.Result, error) {
+// bushiConfig is the Bushi config, or an empty one after telling the user why it could not be read.
+func bushiConfig(stderr io.Writer) *config.Config {
+	adapter, _, err := resolve()
+	if err != nil {
+		return &config.Config{}
+	}
+	cfg, err := config.Load(adapter.ConfigDir())
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi: %v; using the default limits\n", err)
+		return &config.Config{}
+	}
+	return cfg
+}
+
+func checkOne(path string, limits taskdoc.Limits) (map[string]taskdoc.Result, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	all, err := taskdoc.CheckDirWith(filepath.Dir(path), taskLimits())
+	all, err := taskdoc.CheckDirWith(filepath.Dir(path), limits)
 	if err != nil {
 		return nil, err
 	}
 	r, ok := all[filepath.Join(filepath.Dir(path), filepath.Base(path))]
 	if !ok {
-		r = taskdoc.CheckWith(strings.TrimSuffix(filepath.Base(path), ".md"), src, taskLimits())
+		r = taskdoc.CheckWith(strings.TrimSuffix(filepath.Base(path), ".md"), src, limits)
 	}
 	return map[string]taskdoc.Result{path: r}, nil
 }

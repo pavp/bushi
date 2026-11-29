@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
@@ -34,7 +35,7 @@ func Uninstall(opts Options) error {
 	}
 	defer releaseRecord()
 	if !opts.DryRun {
-		release, _, err := lock(opts.Adapter.ConfigDir())
+		release, _, _, err := lock(opts.Adapter.ConfigDir())
 		if err != nil {
 			return err
 		}
@@ -87,6 +88,7 @@ func Uninstall(opts Options) error {
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", action, e.ID, e.File)
 	}
 	planEngramUninstall(opts, m, record)
+	planBushiDir(opts)
 	if opts.DryRun {
 		return nil
 	}
@@ -266,4 +268,15 @@ func newContainers(e manifest.Entry) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// planBushiDir says uninstall deletes Bushi's whole directory, the user's config.json and hook.log included.
+func planBushiDir(opts Options) {
+	dir := filepath.Dir(manifest.Path(opts.Adapter.ConfigDir()))
+	entries, _ := os.ReadDir(dir)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	fmt.Fprintf(opts.Out, "%-16s %-28s %s (the whole directory: %s)\n", "remove", "bushi", dir, strings.Join(names, ", "))
 }

@@ -28,21 +28,40 @@ type Report struct {
 	Budget int
 }
 
-// Start returns the commit the current slice starts at: the slice branch's own row, else the last
-// started row, else base-commit.
-func Start(doc []byte, branch string) string {
-	if r, ok := Current(doc, branch); ok {
+// Start returns the commit the current slice starts at: the slice branch's own row, else where it
+// forked from the previous slice branch (the feature branch for slice 1), else the last started
+// row, else base-commit.
+func Start(repo string, doc []byte, branch string) string {
+	if r, ok := Current(repo, doc, branch); ok {
 		return r.Start
 	}
 	return taskdoc.FrontmatterValue(doc, "base-commit")
 }
 
-// Current returns the slice branch's own started row, else the last started row.
-func Current(doc []byte, branch string) (taskdoc.SliceRow, bool) {
+// Current returns the slice branch's own started row, else that row starting where the branch forked
+// from the previous slice branch, else the last started row.
+func Current(repo string, doc []byte, branch string) (taskdoc.SliceRow, bool) {
 	rows := taskdoc.SliceRows(doc)
-	if n, ok := taskdoc.SliceNumber(taskdoc.FrontmatterValue(doc, "branch"), branch); ok {
+	feature := taskdoc.FrontmatterValue(doc, "branch")
+	if n, ok := taskdoc.SliceNumber(feature, branch); ok {
+		prev := ""
+		if n == 1 {
+			prev = feature
+		}
 		for _, r := range rows {
-			if r.Number == n && r.Start != "" {
+			if r.Number == n-1 {
+				prev = fmt.Sprintf("%s-%d-%s", feature, r.Number, r.Name)
+			}
+		}
+		for _, r := range rows {
+			if r.Number != n {
+				continue
+			}
+			if r.Start != "" {
+				return r, true
+			}
+			if start, ok := forkPoint(repo, prev); ok {
+				r.Start = start
 				return r, true
 			}
 		}
@@ -171,7 +190,7 @@ func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 
 func over(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
 	budget, err := strconv.Atoi(taskdoc.FrontmatterValue(doc, "budget"))
-	start := Start(doc, branch)
+	start := Start(repo, doc, branch)
 	if err != nil || budget < 1 || start == "" {
 		return Report{}, false, nil
 	}
@@ -181,6 +200,19 @@ func over(repo string, doc []byte, branch string, done []warned) (Report, bool, 
 	}
 	r := Report{Start: start, Lines: lines, Budget: budget}
 	return r, lines > budget && !slices.Contains(done, warned{start, budget}), nil
+}
+
+// forkPoint returns where HEAD left branch, abbreviated, when branch exists locally.
+func forkPoint(repo, branch string) (string, bool) {
+	if branch == "" {
+		return "", false
+	}
+	base, err := git(repo, "merge-base", "HEAD", "refs/heads/"+branch)
+	if err != nil {
+		return "", false
+	}
+	short, err := git(repo, "rev-parse", "--short", base)
+	return short, err == nil
 }
 
 func save(file string, st state) error {
