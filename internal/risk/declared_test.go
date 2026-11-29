@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestDeclared(t *testing.T) {
@@ -71,4 +72,60 @@ func TestFingerprintChangesOnlyWithTheWork(t *testing.T) {
 	if c, _ := Fingerprint(dir, "HEAD"); c == b {
 		t.Error("editing an untracked file did not change the fingerprint")
 	}
+}
+
+func TestFingerprintSeesAnEditThatKeepsTheLineCounts(t *testing.T) {
+	dir := fingerprintRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, "t.go"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "t.go")
+	git(t, dir, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "t")
+	if err := os.WriteFile(filepath.Join(dir, "t.go"), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a, err := Fingerprint(dir, "HEAD~1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "t.go"), []byte("six\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(2 * time.Second)
+	os.Chtimes(filepath.Join(dir, "t.go"), later, later)
+	if b, _ := Fingerprint(dir, "HEAD~1"); b == a {
+		t.Error("an edit that keeps the line counts did not change the fingerprint")
+	}
+}
+
+func TestFingerprintDoesNotReadUntrackedContents(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads unreadable files")
+	}
+	dir := fingerprintRepo(t)
+	secret := filepath.Join(dir, "unreadable.bin")
+	if err := os.WriteFile(secret, []byte("x"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	a, err := Fingerprint(dir, "HEAD")
+	if err != nil {
+		t.Fatalf("an unreadable untracked file failed the fingerprint: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := Fingerprint(dir, "HEAD"); b == a {
+		t.Error("a new untracked file did not change the fingerprint")
+	}
+}
+
+func fingerprintRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+	return dir
 }

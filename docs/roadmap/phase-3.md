@@ -107,10 +107,18 @@ Found while verifying M6 (2026-11-28).
 - Explorer mapping (M7): neither the generic mapping trigger nor the restored M4 recap made Haiku launch `bushi-explorer` (0/20 each); a `PostToolBatch` hook could count read-only lookups before the first edit. Test it with a harder fixture than testdata/scenarios/routing-explorer-bugfix.md (40+ files, no single grep finds the cause), which one grep solves today.
 - `bushi task new` asks for approval once per large task in default mode (no allow rule); hand-written documents work (18/20 vs 19/20 on the old text). Document "don't ask again" in the user docs.
 - Haiku writes a valid task document first time (0 validator blocks in 40 runs), so the block-then-repair path is only probed (a block reaches the model), not observed in a natural run.
-- The uninstall downgrade probe (new install, then an older binary) is checked by hand but not pinned by a test.
-- A hand-written Bushi-shaped PostToolUse hook is reported foreign and kept, without the timeout.
+- The uninstall downgrade probe (new install, then an older binary) is checked by hand but not pinned by a test. Fixed: M14 (a manifest or global record with a newer schema makes uninstall refuse with "upgrade bushi" and change no file, pinned by a test).
+- A hand-written Bushi-shaped PostToolUse hook is reported foreign and kept, without the timeout. Fixed: M14 (install takes over a hook entry whose every command is a Bushi hook command, adding the timeout and recording the hand-written entry for uninstall to restore; an entry that also runs another command stays foreign).
 - Earlier task documents in this repository predate the grammar (no `## Scope` or `## Notes`) and fail `bushi task check`.
 - Hook errors are silent: no Bushi log yet (M7).
+
+## Follow-ups found in M14
+
+Found while verifying M14 (2026-11-29).
+
+- A hand-written hook entry that runs `bushi hook post-tool-use` from another bushi path (an old install, a moved binary) is neither taken over nor reported: install adds its own entry beside it, so the hook runs twice, once from a path that may not exist, and doctor reports `foreign-hooks` and `hook-path` as ok.
+- Two identical hand-written Bushi-shaped hook entries make the first `bushi install` exit 1 with "settings.hooks.PostToolUse does not hold what was written" after it has already changed settings.json; uninstall then does not return the original file.
+- `bushi upgrade` saying "nothing to upgrade" with a stale brew tap clone was seen with bushi 0.2.0; 01ff5bf and 4608ded (in v0.3.0) refresh the tap first and fail on a failed `brew update`, and it was not reproduced on v0.3.0 or later. Reopen it with the version and output if it is seen again.
 
 ## Follow-ups found in M12
 
@@ -122,7 +130,7 @@ Found while building and reviewing M12 (2026-11-29), including a trial of Bushi 
 - Proactive Engram saving: the trial saved technical discoveries with a type and topic key, but never user decisions or preferences, nor root causes found in passing, although the memory rules name them; topic keys mixed prefixes. Decide whether the rule needs wording or whether the task document Log is enough for task-scoped decisions.
 - The task-document size warning says "run bushi task compact <name>", but the command takes a path (`bushi task compact <name>` exits 2 with "no such file or directory"). Fixed: M13 (`bushi task compact` takes a name or a path).
 - The size hook reported 464 changed lines for a slice whose real size was 342: the installed hooks ran bushi 0.2.0, which predates the per-slice measurement (0deaebe, M12), so they measured from the previous slice's start (b29d9d6..a19037d is 464). Resolved when M12 is released.
-- Default permission mode: install could set `permissions.defaultMode` to `bypassPermissions` (with `skipDangerousModePermissionPrompt`) by default, since a separate config directory does not inherit the default instance's setting; this reverses "Bushi never sets permissions.defaultMode" and needs an opt-out, the doctor finding and a security note (ask guards still prompt in every mode).
+- Default permission mode: install could set `permissions.defaultMode` to `bypassPermissions` (with `skipDangerousModePermissionPrompt`) by default, since a separate config directory does not inherit the default instance's setting; this reverses "Bushi never sets permissions.defaultMode" and needs an opt-out, the doctor finding and a security note (ask guards still prompt in every mode). Fixed: M14 (user decision: the default stays unset; `bushi install --permission-mode <mode>` opts in, sets only `permissions.defaultMode`, is kept by later installs and restored by uninstall).
 - Engram's `SessionStart` "Recent User Prompts" shows one instance the other instance's prompts (shared Engram database by design). Low priority: filter them only if an instance acts on a prompt meant for the other. Addressed: M13 (the announcer names the instance and warns that recent prompts may belong to another one).
 - Per-commit steps: `bushi-work-unit-commits` ran for 4 of 10 work-unit commits and the secret review shows on 2 of 10; decide whether a hook should carry them. Fixed: M13 (a `PreToolUse` commit hook checks every commit; the skill reads as standing rules).
 - A probe that fetched (`claude plugin marketplace add owner/repo`) cloned over SSH with the user's agent, against the remote-work rule; add guidance for probes that fetch (HTTPS or `GIT_SSH_COMMAND=false` up front).
@@ -137,10 +145,10 @@ Found while building and verifying M7 (2026-11-28).
 
 - Explorer mapping (user decision 2026-11-28, moved out of M7): build the harder fixture (40+ files, no single grep finds the cause) and its baseline first; build the `PostToolBatch` lookup counter only if the baseline shows a measured cost. The heuristics stay heuristics (fd Thresholds) until then.
 - Size hook does not prevent an oversized commit: on a splittable case (two independent packages, 66 lines against a budget of 40), 0/12 runs split; every run committed first, got the report, and asked the user whether to split or record an exception. A `PreToolUse` check on `git commit` measuring the staged diff is one option. Fixed: M13 (the commit hook denies a commit that takes the slice over budget).
-- `bushi task compact`: a rerun after a failed document write duplicates the archived entries; the validator does not check that the archived range matches the gap.
+- `bushi task compact`: a rerun after a failed document write duplicates the archived entries; the validator does not check that the archived range matches the gap. Fixed: M14.
 - A malformed Bushi config makes `bushi task check`, `task status` and the hooks fall back to the default limits silently (`doctor` and `install` report it). Fixed: M12.
-- A hand-written schema-1 config with the M7 keys gets "unknown field" instead of "upgrade bushi" from an older binary.
+- A hand-written schema-1 config with the M7 keys gets "unknown field" instead of "upgrade bushi" from an older binary. Fixed: M14 for binaries from M14 on (a released binary cannot change): a key newer than the declared schema is rejected with the schema to set, and an unknown key's error names upgrading bushi.
 - A Stop block makes the short Risk reply the last `claude -p` result instead of the closing report.
-- The Stop fingerprint (`git diff --binary <base>` plus every untracked file's hash, at each Stop and SessionStart) took 0.9 s on 3,000 changed and 2,000 untracked files (about 20 MB); it grows with the diff and fails open past the 5 s timeout. Measure it on a real large repository before installing Bushi in a daily config directory; a cheaper fingerprint (numstat plus untracked sizes and mtimes) is the likely fix.
+- The Stop fingerprint (`git diff --binary <base>` plus every untracked file's hash, at each Stop and SessionStart) took 0.9 s on 3,000 changed and 2,000 untracked files (about 20 MB); it grows with the diff and fails open past the 5 s timeout. Measure it on a real large repository before installing Bushi in a daily config directory; a cheaper fingerprint (numstat plus untracked sizes and mtimes) is the likely fix. Fixed: M14, with `git diff --raw` instead of numstat, which diffs every changed file and measured as costly as the full diff (0.40 s against 0.36 s); on 3,000 changed and 2,000 untracked files (32 MB) the fingerprint went from 469 ms to 132 ms (best of 5, same machine).
 - Scenario harness: `claude -p` subagents are denied compound Bash commands not in `--allowedTools` (no permission prompt for async agents); list the read-only helpers the writer uses.
 - Desktop-app absolute paths for hook commands (fd Hooks, still open); hook identity after a moved binary stays with M10.

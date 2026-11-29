@@ -76,6 +76,9 @@ func Uninstall(opts Options) error {
 		case e.Kind == manifest.KindJSON && e.Previous != nil && e.Previous.Present:
 			action = "restore"
 			changes = append(changes, setChange(e, e.Previous.Value))
+		case e.Kind == manifest.KindJSONElement && e.Previous != nil && e.Previous.Present:
+			action = "restore"
+			changes = append(changes, elementChange(e, e.Previous.Value))
 		case e.Kind == manifest.KindJSON:
 			action = "remove"
 			changes = append(changes, deleteChange(e))

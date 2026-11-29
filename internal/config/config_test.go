@@ -38,7 +38,7 @@ func TestMissingConfigResolvesToDefaults(t *testing.T) {
 }
 
 func TestPrecedenceFrontmatterThenConfigThenDefault(t *testing.T) {
-	dir := writeConfig(t, `{"schema": 1, "thresholds": {"sliceBudget": 600, "sequentialLookups": 7, "taskLogEntries": 50}}`)
+	dir := writeConfig(t, `{"schema": 2, "thresholds": {"sliceBudget": 600, "sequentialLookups": 7, "taskLogEntries": 50}}`)
 	c, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -219,5 +219,62 @@ func TestAutoCompactWindowFallback(t *testing.T) {
 	}
 	if _, err := Load(writeConfig(t, `{"schema": 4, "thresholds": {"autoCompactWindowTokensK": 1001}}`)); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "autoCompactWindowTokensK must be at most 1000") {
 		t.Errorf("a window over Claude Code's maximum: %v", err)
+	}
+}
+
+func TestLoadRejectsAKeyNewerThanTheDeclaredSchema(t *testing.T) {
+	cases := map[string]struct{ body, msg string }{
+		"M7 threshold at schema 1":  {`{"schema": 1, "thresholds": {"taskLogEntries": 50}}`, "thresholds.taskLogEntries needs schema 2 or later, but the file declares schema 1; set \"schema\": 4"},
+		"agents at schema 2":        {`{"schema": 2, "agents": {"bushi-writer": {"model": "opus"}}}`, "agents needs schema 3 or later, but the file declares schema 2"},
+		"M13 threshold at schema 3": {`{"schema": 3, "thresholds": {"autoCompactWindowTokensK": 200}}`, "thresholds.autoCompactWindowTokensK needs schema 4 or later, but the file declares schema 3"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, tc.body))
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.msg) {
+				t.Errorf("err = %v, want ErrInvalid mentioning %q", err, tc.msg)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsKeysAtOrBelowTheDeclaredSchema(t *testing.T) {
+	for _, body := range []string{
+		`{"schema": 1, "thresholds": {"sliceBudget": 600}, "optOuts": ["context7"]}`,
+		`{"schema": 2, "thresholds": {"taskLogEntries": 50}}`,
+		`{"schema": 4, "thresholds": {"autoCompactWindowTokensK": 200}, "agents": {"bushi-writer": {"model": "opus"}}}`,
+	} {
+		if _, err := Load(writeConfig(t, body)); err != nil {
+			t.Errorf("Load(%s) = %v", body, err)
+		}
+	}
+}
+
+func TestAnUnknownKeyNamesUpgradeAsACause(t *testing.T) {
+	_, err := Load(writeConfig(t, `{"schema": 4, "thresholds": {"someFutureKey": 1}}`))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "someFutureKey") || !strings.Contains(err.Error(), "upgrade bushi") {
+		t.Errorf("err = %v, want the key and \"upgrade bushi\"", err)
+	}
+}
+
+func TestTheSchemaAKeyArrivedWithIsItsBoundary(t *testing.T) {
+	cases := map[string]struct{ body, msg string }{
+		"taskDocTokensK at schema 1": {`{"schema": 1, "thresholds": {"taskDocTokensK": 30}}`, "thresholds.taskDocTokensK needs schema 2 or later, but the file declares schema 1"},
+		"taskNotesLines at schema 1": {`{"schema": 1, "thresholds": {"taskNotesLines": 40}}`, "thresholds.taskNotesLines needs schema 2 or later, but the file declares schema 1"},
+		"agents at schema 3":         {`{"schema": 3, "agents": {"bushi-writer": {"model": "opus"}}}`, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, tc.body))
+			if tc.msg == "" {
+				if err != nil {
+					t.Errorf("Load(%s) = %v", tc.body, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.msg) {
+				t.Errorf("err = %v, want ErrInvalid mentioning %q", err, tc.msg)
+			}
+		})
 	}
 }

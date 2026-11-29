@@ -171,3 +171,50 @@ func TestCompactKeepsAnOpenCheckpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactRerunAfterAFailedDocumentWriteArchivesEachEntryOnce(t *testing.T) {
+	repo := repoOnFeature(t, "feat/x")
+	path := filepath.Join(repo, Dir, "x.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := sizedDoc(15, 0)
+	if err := os.WriteFile(path, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	// The archive was written but the document write failed: the document still holds L2-L5.
+	if err := os.WriteFile(path, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	moved, archive, err := Compact(repo, path)
+	if err != nil || moved != 4 {
+		t.Fatalf("rerun moved %d, %v; want 4", moved, err)
+	}
+	arch, _ := os.ReadFile(archive)
+	for _, id := range []string{"- L2 ", "- L3 ", "- L4 ", "- L5 "} {
+		if n := strings.Count(string(arch), id); n != 1 {
+			t.Errorf("archive holds %q %d times, want once:\n%s", id, n, arch)
+		}
+	}
+	got, _ := os.ReadFile(path)
+	if !strings.Contains(string(got), "  L2-L5 are archived in .bushi/tasks/archive/x.md\n") || strings.Contains(string(got), "- L5 ") {
+		t.Errorf("document after the rerun:\n%s", got)
+	}
+	if r := Check("x", got); len(r.Errors) > 0 {
+		t.Errorf("the document after the rerun is invalid: %v", r.Errors)
+	}
+}
+
+func TestTheArchiveLineMustMatchTheGap(t *testing.T) {
+	base := string(sizedDoc(1, 0))
+	r := Check("x", []byte(base+"  L2-L6 are archived in .bushi/tasks/archive/x.md\n- L8 2026-11-28 note: kept\n"))
+	if len(r.Errors) == 0 || !strings.Contains(r.Errors[0].Text, "L2-L6") {
+		t.Errorf("an archive line that does not match the gap: %v", r.Errors)
+	}
+	if r := Check("x", []byte(base+"  L2-L6 are archived in .bushi/tasks/archive/x.md\n- L2 2026-11-28 note: kept\n")); len(r.Errors) == 0 {
+		t.Error("an archive line followed by L2 is accepted")
+	}
+}

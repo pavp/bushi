@@ -2,11 +2,15 @@ package install
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/globalrecord"
+	"github.com/pavp/bushi/internal/manifest"
 )
 
 func TestUninstallRestoresSettingsByteForByte(t *testing.T) {
@@ -118,5 +122,41 @@ func TestUninstallWithoutInstallIsANoOp(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "no Bushi install") {
 		t.Errorf("output: %s", out)
+	}
+}
+
+func TestUninstallByAnOlderBushiRefusesAndChangesNothing(t *testing.T) {
+	for _, newer := range []string{"manifest", "record"} {
+		t.Run(newer, func(t *testing.T) {
+			opts := withRecord(t, setup(t))
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			path, want := manifest.Path(opts.Adapter.ConfigDir()), manifest.ErrNewerSchema
+			if newer == "record" {
+				path, want = globalrecord.Path(opts.RecordDir), globalrecord.ErrNewerSchema
+			}
+			// A newer bushi installed last: its schema is above what this binary reads.
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			doc["schema"] = 99
+			data, _ = json.Marshal(doc)
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := snapshot(t, opts.Adapter.ConfigDir()) + snapshot(t, opts.RecordDir)
+			if err := Uninstall(opts); !errors.Is(err, want) {
+				t.Fatalf("Uninstall = %v, want %v", err, want)
+			}
+			if after := snapshot(t, opts.Adapter.ConfigDir()) + snapshot(t, opts.RecordDir); after != before {
+				t.Errorf("an older bushi changed files before refusing:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+		})
 	}
 }

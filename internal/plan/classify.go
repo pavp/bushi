@@ -1,6 +1,10 @@
 package plan
 
-import "github.com/pavp/bushi/internal/manifest"
+import (
+	"strings"
+
+	"github.com/pavp/bushi/internal/manifest"
+)
 
 type State string
 
@@ -72,11 +76,22 @@ func (d Decision) ID() string {
 func Classify(desired []Desired, m *manifest.Manifest, observe func(manifest.Entry) Observed) []Decision {
 	var out []Decision
 	wanted := map[string]bool{}
+	takenOver := map[string]bool{}
 	for i := range desired {
 		d := &desired[i]
 		wanted[d.ID] = true
 		obs := observe(d.Entry)
-		out = append(out, classifyOne(d, m.Recorded(d.ID, obs.Hash), m, obs))
+		dec := classifyOne(d, m.Recorded(d.ID, obs.Hash), m, obs)
+		if dec.Outcome == OutcomeOverwritten {
+			// Several artifacts can match one foreign element; only the first takes it over and records it
+			// as previous, or uninstall would restore it once per artifact. The others are added beside it.
+			key := d.File + "\x00" + strings.Join(d.JSONPath, "\x00") + "\x00" + string(obs.Raw)
+			if takenOver[key] {
+				dec = Decision{State: Create, Desired: d}
+			}
+			takenOver[key] = true
+		}
+		out = append(out, dec)
 	}
 	for _, known := range m.Known() {
 		if wanted[known.ID] {

@@ -14,7 +14,8 @@ const keepEntries = 10
 // Compact moves Log entries L2 through the tenth-last, with their continuation lines, to
 // .bushi/tasks/archive/<name>.md, keeping L1 and the last ten, and never an open checkpoint or what
 // follows it: SessionStart reads checkpoints from the document only. The archive is written before
-// the document, so an interrupted run can duplicate entries but never lose one.
+// the document, so an interrupted run never loses an entry; a rerun skips the entries the archive
+// already holds, by number, instead of appending them twice.
 func Compact(repo, path string) (int, string, error) {
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
 	archive := filepath.Join(filepath.Dir(path), "archive", name+".md")
@@ -96,7 +97,14 @@ func Compact(repo, path string) (int, string, error) {
 	} else {
 		out = []byte("# Archived Log of " + name + "\n\n")
 	}
-	out = append(out, strings.Join(lines[from:to], "")...)
+	archivedTo := lastEntry(out)
+	for _, e := range moved {
+		var n int
+		fmt.Sscanf(strings.TrimPrefix(lines[e.start], "- "), "L%d", &n)
+		if n > archivedTo {
+			out = append(out, strings.Join(lines[e.start:e.end], "")...)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(archive), 0o755); err != nil {
 		return 0, archive, err
 	}
@@ -108,4 +116,21 @@ func Compact(repo, path string) (int, string, error) {
 	}
 	_ = Backup(repo, path, doc)
 	return len(moved), archive, nil
+}
+
+// lastEntry returns the highest Log entry number in an archive, ignoring fenced lines.
+func lastEntry(archive []byte) int {
+	last, fenced := 0, false
+	for _, l := range strings.Split(string(archive), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			fenced = !fenced
+			continue
+		}
+		if m := logLine.FindStringSubmatch(l); m != nil && !fenced {
+			var n int
+			fmt.Sscanf(m[1], "L%d", &n)
+			last = max(last, n)
+		}
+	}
+	return last
 }

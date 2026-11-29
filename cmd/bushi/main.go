@@ -62,10 +62,13 @@ const usage = `Usage: bushi <command>
 Run bushi with no command in a terminal to open the menu.
 
 Commands:
-  install [--dry-run] [--no-context7] [--no-engram]
+  install [--dry-run] [--no-context7] [--no-engram] [--permission-mode <mode>]
                                 Install or converge Bushi in the Claude Code config directory;
                                 --no-context7 skips the Context7 docs server and --no-engram
-                                skips Engram memory, and each choice is kept
+                                skips Engram memory, and each choice is kept; --permission-mode
+                                sets permissions.defaultMode (default, acceptEdits, plan, auto,
+                                dontAsk or bypassPermissions), kept by later installs and restored
+                                by uninstall; without it install leaves the mode as it is
   uninstall [--dry-run] [--yes] [--remove-engram]
                                 Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given;
@@ -215,11 +218,25 @@ func logHookError(event, msg string) {
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("install", args, stderr, "--dry-run", "--no-context7", "--no-engram")
+	var mode string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--permission-mode" {
+			rest = append(rest, args[i])
+			continue
+		}
+		if i+1 == len(args) || !slices.Contains(claude.PermissionModes, args[i+1]) {
+			fmt.Fprintf(stderr, "bushi install: --permission-mode takes one of %s\n", strings.Join(claude.PermissionModes, ", "))
+			return 2
+		}
+		i++
+		mode = args[i]
+	}
+	flags, ok := parseFlags("install", rest, stderr, "--dry-run", "--no-context7", "--no-engram")
 	if !ok {
 		return 2
 	}
-	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"]}, stdout, stderr)
+	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], PermissionMode: mode}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {

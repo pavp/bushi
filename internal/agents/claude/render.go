@@ -197,6 +197,10 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
+	for _, h := range []*plan.Desired{&hook, &post, &bash, &commit, &launch, &ran, &batch, &stop, &prompt, &compact} {
+		h.OnForeign = plan.OverwriteIf
+		h.Overwritable = onlyBushiHooks
+	}
 	out = append(out, style, attribution, hook, post, bash, commit, launch, ran, batch, stop, prompt, compact)
 	var deny []string
 	for _, c := range state.Deny.Commands {
@@ -241,6 +245,40 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		out = append(out, ask)
 	}
 	return out, nil
+}
+
+// onlyBushiHooks lets install take over a hand-written entry that runs nothing but Bushi hook
+// commands; an entry that also runs a command of the user's stays theirs.
+func onlyBushiHooks(foreign []byte) bool {
+	var entry struct {
+		Hooks []struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(foreign, &entry) != nil || len(entry.Hooks) == 0 {
+		return false
+	}
+	for _, h := range entry.Hooks {
+		if !content.IsBushiHookCommand(h.Command) {
+			return false
+		}
+	}
+	return true
+}
+
+// PermissionModes are the values Claude Code takes for permissions.defaultMode; its manual alias for
+// default is left out because Claude Code before 2.1.200 does not know it.
+var PermissionModes = []string{"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"}
+
+// PermissionMode sets permissions.defaultMode, keeping the value it replaces for uninstall.
+func (a Adapter) PermissionMode(mode string) (plan.Desired, error) {
+	value, err := json.Marshal(mode)
+	if err != nil {
+		return plan.Desired{}, err
+	}
+	d, err := jsonEntry("settings.permissions.defaultMode", manifest.KindJSON, filepath.Join(a.Root.Dir, "settings.json"), []string{"permissions", "defaultMode"}, "", value)
+	d.OnForeign = plan.OverwritePrevious
+	return d, err
 }
 
 func askRule(g content.Guard) string { return "Bash(" + g.Command + " *)" }
