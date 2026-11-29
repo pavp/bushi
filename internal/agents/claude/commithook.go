@@ -21,7 +21,9 @@ import (
 type commitCall struct {
 	dir string
 	// all is -a: tracked changes are committed without being staged.
-	all   bool
+	all bool
+	// amend replaces HEAD, so the commit holds HEAD's changes too.
+	amend bool
 	paths []string
 	// subject is the first -m line; known is false when the message comes from a file, an editor or a
 	// command substitution the hook cannot evaluate.
@@ -109,7 +111,7 @@ func commitProblems(c commitCall) ([]string, []string) {
 	if c.known {
 		var files []string
 		if !blind {
-			files = committedFiles(root, c)
+			files = committedPaths(root, c)
 		}
 		if p := trailerProblem(c.message, files); p != "" {
 			problems = append(problems, p)
@@ -191,16 +193,31 @@ func envTemplate(base string) bool {
 }
 
 func committedFiles(root string, c commitCall) []string {
+	return changedBy(root, c, "--diff-filter=AMR")
+}
+
+// committedPaths includes deletions: removing a migration is as risky as adding one.
+func committedPaths(root string, c commitCall) []string {
+	return changedBy(root, c, "--diff-filter=ACDMRT")
+}
+
+// changedBy lists the files the commit would change, against HEAD's parent for an amend; a zero call
+// (the post-check) reads the landed HEAD.
+func changedBy(root string, c commitCall, filter string) []string {
 	if c.dir == "" {
-		out, err := gitOutput(root, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--diff-filter=AMR", "HEAD")
+		out, err := gitOutput(root, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", filter, "HEAD")
 		if err != nil || out == "" {
 			return nil
 		}
 		return strings.Split(out, "\n")
 	}
-	args := []string{"diff", "--cached", "--name-only", "--diff-filter=AMR"}
+	base := headOrEmpty(root)
+	if c.amend {
+		base = parentOrEmpty(root)
+	}
+	args := []string{"diff", "--cached", base, "--name-only", filter}
 	if c.all || len(c.paths) > 0 {
-		args = []string{"diff", headOrEmpty(root), "--name-only", "--diff-filter=AMR"}
+		args = []string{"diff", base, "--name-only", filter}
 	}
 	out, err := gitOutput(root, append(append(args, "--"), c.paths...)...)
 	if err != nil || out == "" {
@@ -271,10 +288,20 @@ func parseAdded(diff string) []addedLine {
 	return added
 }
 
+// parentOrEmpty is HEAD's first parent, or git's empty tree for a root commit.
+func parentOrEmpty(root string) string {
+	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD^"); err != nil {
+		return emptyTree
+	}
+	return "HEAD^"
+}
+
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
 // headOrEmpty is HEAD, or git's empty tree before the first commit.
 func headOrEmpty(root string) string {
 	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
-		return "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+		return emptyTree
 	}
 	return "HEAD"
 }
@@ -371,7 +398,7 @@ func publishDirs(command, cwd string) []string {
 				dirs = append(dirs, d)
 			}
 		case "gh":
-			if len(w) > 2 && w[1] == "pr" && w[2] == "create" {
+			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" && rest[1] == "create" {
 				dirs = append(dirs, sc.dir)
 			}
 		}
@@ -450,6 +477,8 @@ func parseCommit(args []string, dir string) (commitCall, bool) {
 			j = len(rest)
 		case a == "--all":
 			c.all = true
+		case a == "--amend":
+			c.amend = true
 		case a == "--message":
 			setMessage(next())
 		case strings.HasPrefix(a, "--message="):
@@ -665,4 +694,15 @@ func trailerProblem(message string, files []string) string {
 		lines = append(lines, fmt.Sprintf("Risk: item %d (%s)", item, strings.Join(byItem[item], ", ")))
 	}
 	return "the Risk trailer omits items the committed paths raise; declare them: " + strings.Join(lines, "; ")
+}
+
+// ghSubcommand skips gh's global options (-R/--repo takes a value) before the subcommand.
+func ghSubcommand(args []string) []string {
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if (args[0] == "-R" || args[0] == "--repo") && len(args) > 1 {
+			args = args[1:]
+		}
+		args = args[1:]
+	}
+	return args
 }

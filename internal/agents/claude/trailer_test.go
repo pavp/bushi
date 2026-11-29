@@ -57,3 +57,30 @@ func TestPostCheckReadsTheTrailerOfAMessageItCouldNotReadBefore(t *testing.T) {
 		t.Errorf("a file message with a complete trailer: %q", got)
 	}
 }
+
+func TestCommitHookChecksTheAmendedCommitsPaths(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	if err := os.MkdirAll(filepath.Join(repo, "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stage(t, repo, "migrations/1.sql", "create table t;\n")
+	stage(t, repo, "auth.go", "package x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: m", "-m", "Risk: item 1, 2 (x)")
+	got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: m" -m "Risk: none"`, "")
+	if !strings.Contains(got, "Risk: item 1 (migration: migrations/1.sql)") || !strings.Contains(got, "Risk: item 2 (auth: auth.go)") {
+		t.Errorf("amend declaring none over raised paths: %q", got)
+	}
+}
+
+func TestCommitHookCountsADeletedMigration(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	if err := os.MkdirAll(filepath.Join(repo, "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stage(t, repo, "migrations/1.sql", "create table t;\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: m", "-m", "Risk: item 1 (migration)")
+	gitIn(t, repo, "rm", "-q", "migrations/1.sql")
+	if got := runPreToolUseBash(t, repo, `git commit -m "fix: drop m" -m "Risk: none"`, ""); !strings.Contains(got, "item 1") {
+		t.Errorf("a deleted migration with Risk: none: %q", got)
+	}
+}

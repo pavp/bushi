@@ -24,6 +24,8 @@ func TestPreToolUseBashDeniesPublishingWhileHighRiskCommitsAreUnverified(t *test
 		"cd " + sub + " && git push",
 		"gh pr create --title x --body y",
 		"git status && gh pr create --fill",
+		"gh -R o/r pr create --fill",
+		"gh --repo=o/r pr create",
 	} {
 		got := runPreToolUseBash(t, repo, cmd, "")
 		for _, want := range []string{"1 high-risk work-unit commit", short + " feat(auth): add tokens (item 2)", "bushi-verifier", "rebase"} {
