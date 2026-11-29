@@ -1,5 +1,5 @@
 // Package trial measures, from a Claude Code transcript, how a trial session followed the
-// work-unit commit rules. It is experimental: the transcript format belongs to Claude Code.
+// working rules. It is experimental: the transcript format belongs to Claude Code.
 package trial
 
 import (
@@ -9,16 +9,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/pavp/bushi/internal/risk"
 )
 
 type Commit struct {
-	Branch, Subject                   string
+	At, Branch, Subject               string
 	Conventional, Inspected, Measured bool
 	Subagent                          bool
 	Tokens                            int
+	// Risk holds the high-risk items risk.Classify raises from the files edited since the previous
+	// commit; files a Bash command changed are not seen.
+	Risk []int
 }
 
 type Session struct {
@@ -28,8 +36,11 @@ type Session struct {
 
 type entry struct {
 	Type        string          `json:"type"`
+	Timestamp   string          `json:"timestamp"`
 	SessionID   string          `json:"sessionId"`
+	AgentID     string          `json:"agentId"`
 	IsSidechain bool            `json:"isSidechain"`
+	Cwd         string          `json:"cwd"`
 	GitBranch   *string         `json:"gitBranch"`
 	MadeBy      string          `json:"madeBy"`
 	Message     json.RawMessage `json:"message"`
@@ -50,19 +61,33 @@ type block struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Input struct {
-		Command *string `json:"command"`
+		Command  *string `json:"command"`
+		FilePath string  `json:"file_path"`
 	} `json:"input"`
 	ToolUseID string `json:"tool_use_id"`
 	IsError   bool   `json:"is_error"`
 }
 
-// thread is one session's main thread or its subagents: each keeps its own token count and the
-// inspections done since its last commit.
+// thread is the main thread or one subagent: each keeps its own token count and the inspections and
+// edits since its last commit.
 type thread struct {
 	session             string
 	subagent            bool
 	tokens              int
 	inspected, measured bool
+	edited              []string
+}
+
+type pending struct {
+	t *thread
+	c Commit
+}
+
+type analyzer struct {
+	sessions []*Session
+	index    map[string]*Session
+	threads  map[string]*thread
+	pending  map[string]pending
 }
 
 var (
@@ -72,102 +97,155 @@ var (
 	messageRe = regexp.MustCompile(`\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)('(?:[^']|'\\'')*'|"(?:[^"\\]|\\.)*"|\S+)`)
 	heredocRe = regexp.MustCompile(`^\$\(cat <<-?'?"?(\w+)'?"?\n`)
 	ccRe      = regexp.MustCompile(`^[a-z]+(?:\([^()\s]+\))?!?: \S`)
+	editTools = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
 )
 
-// Analyze reads a transcript and returns its sessions in order of first appearance. A model entry
-// without token counts, or a Bash call without a command, fails naming the field: a format change
-// must not read as zero.
-func Analyze(r io.Reader) ([]Session, error) {
-	var sessions []Session
-	index := map[string]int{}
-	threads := map[string]*thread{}
-	pending := map[string]struct {
-		t *thread
-		c Commit
-	}{}
+// Analyze reads the transcript at path and the subagent transcripts Claude Code keeps beside it, in
+// <session>/subagents/. A model entry without token counts, or a Bash call without a command, fails
+// naming the field: a format change must not read as zero.
+func Analyze(path string) ([]Session, error) {
+	a := &analyzer{index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}}
+	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
+	for _, p := range append([]string{path}, subs...) {
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		err = a.read(f)
+		f.Close()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(p), err)
+		}
+	}
+	out := make([]Session, len(a.sessions))
+	for i, s := range a.sessions {
+		sort.SliceStable(s.Commits, func(x, y int) bool { return s.Commits[x].At < s.Commits[y].At })
+		out[i] = *s
+	}
+	return out, nil
+}
+
+func (a *analyzer) read(r io.Reader) error {
 	br := bufio.NewReader(r)
 	for n := 1; ; n++ {
 		line, err := br.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
-			var e entry
-			if jerr := json.Unmarshal(line, &e); jerr != nil {
-				return nil, fmt.Errorf("line %d: %v", n, jerr)
-			}
-			if e.SessionID == "" && (e.Type == "assistant" || e.Type == "user") {
-				return nil, fmt.Errorf("line %d: %s entry has no sessionId", n, e.Type)
-			}
-			if _, ok := index[e.SessionID]; !ok && (e.Type == "assistant" || e.Type == "user") {
-				index[e.SessionID] = len(sessions)
-				sessions = append(sessions, Session{ID: e.SessionID})
-			}
-			key := fmt.Sprintf("%s/%t", e.SessionID, e.IsSidechain)
-			if threads[key] == nil {
-				threads[key] = &thread{session: e.SessionID, subagent: e.IsSidechain}
-			}
-			t := threads[key]
-			var m message
-			if len(e.Message) > 0 {
-				if jerr := json.Unmarshal(e.Message, &m); jerr != nil {
-					return nil, fmt.Errorf("line %d: message: %v", n, jerr)
-				}
-			}
-			var blocks []block
-			_ = json.Unmarshal(m.Content, &blocks)
-			switch e.Type {
-			case "assistant":
-				if e.MadeBy == "model" || e.MadeBy == "" && m.Model != "<synthetic>" {
-					u := m.Usage
-					switch {
-					case u == nil:
-						return nil, fmt.Errorf("line %d: model entry has no message.usage", n)
-					case u.Input == nil:
-						return nil, fmt.Errorf("line %d: model entry has no message.usage.input_tokens", n)
-					case u.Creation == nil:
-						return nil, fmt.Errorf("line %d: model entry has no message.usage.cache_creation_input_tokens", n)
-					case u.Read == nil:
-						return nil, fmt.Errorf("line %d: model entry has no message.usage.cache_read_input_tokens", n)
-					}
-					t.tokens = *u.Input + *u.Creation + *u.Read
-				}
-				for _, b := range blocks {
-					if b.Type != "tool_use" || b.Name != "Bash" {
-						continue
-					}
-					if b.Input.Command == nil {
-						return nil, fmt.Errorf("line %d: Bash tool_use has no input.command", n)
-					}
-					for _, c := range scan(*b.Input.Command, t) {
-						if e.GitBranch == nil {
-							return nil, fmt.Errorf("line %d: entry with a git commit has no gitBranch", n)
-						}
-						c.Branch = *e.GitBranch
-						pending[b.ID] = struct {
-							t *thread
-							c Commit
-						}{t, c}
-					}
-				}
-			case "user":
-				for _, b := range blocks {
-					p, ok := pending[b.ToolUseID]
-					if b.Type != "tool_result" || !ok {
-						continue
-					}
-					delete(pending, b.ToolUseID)
-					if !b.IsError {
-						s := &sessions[index[p.t.session]]
-						s.Commits = append(s.Commits, p.c)
-					}
-				}
+			if lerr := a.line(line); lerr != nil {
+				return fmt.Errorf("line %d: %w", n, lerr)
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return sessions, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
+}
+
+func (a *analyzer) line(line []byte) error {
+	var e entry
+	if err := json.Unmarshal(line, &e); err != nil {
+		return err
+	}
+	if e.Type != "assistant" && e.Type != "user" {
+		return nil
+	}
+	if e.SessionID == "" {
+		return fmt.Errorf("%s entry has no sessionId", e.Type)
+	}
+	s := a.index[e.SessionID]
+	if s == nil {
+		s = &Session{ID: e.SessionID}
+		a.index[e.SessionID] = s
+		a.sessions = append(a.sessions, s)
+	}
+	key := e.SessionID + "/" + e.AgentID + "/" + strconv.FormatBool(e.IsSidechain)
+	t := a.threads[key]
+	if t == nil {
+		t = &thread{session: e.SessionID, subagent: e.IsSidechain}
+		a.threads[key] = t
+	}
+	var m message
+	if len(e.Message) > 0 {
+		if err := json.Unmarshal(e.Message, &m); err != nil {
+			return fmt.Errorf("message: %v", err)
+		}
+	}
+	var blocks []block
+	_ = json.Unmarshal(m.Content, &blocks)
+	if e.Type == "assistant" {
+		return a.assistant(e, m, blocks, s, t)
+	}
+	a.user(blocks)
+	return nil
+}
+
+func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *thread) error {
+	if e.MadeBy == "model" || e.MadeBy == "" && m.Model != "<synthetic>" {
+		u := m.Usage
+		switch {
+		case u == nil:
+			return errors.New("model entry has no message.usage")
+		case u.Input == nil:
+			return errors.New("model entry has no message.usage.input_tokens")
+		case u.Creation == nil:
+			return errors.New("model entry has no message.usage.cache_creation_input_tokens")
+		case u.Read == nil:
+			return errors.New("model entry has no message.usage.cache_read_input_tokens")
+		}
+		t.tokens = *u.Input + *u.Creation + *u.Read
+	}
+	for _, b := range blocks {
+		if b.Type != "tool_use" {
+			continue
+		}
+		switch {
+		case b.Name == "Bash":
+			if b.Input.Command == nil {
+				return errors.New("Bash tool_use has no input.command")
+			}
+		case editTools[b.Name]:
+			if rel, err := filepath.Rel(e.Cwd, b.Input.FilePath); err == nil && !strings.HasPrefix(rel, "..") {
+				t.edited = append(t.edited, filepath.ToSlash(rel))
+			}
+		}
+		if b.Name != "Bash" {
+			continue
+		}
+		for _, c := range scan(*b.Input.Command, t) {
+			if e.GitBranch == nil {
+				return errors.New("entry with a git commit has no gitBranch")
+			}
+			c.Branch, c.At = *e.GitBranch, e.Timestamp
+			for _, f := range risk.Classify(t.edited) {
+				c.Risk = appendUnique(c.Risk, f.Item)
+			}
+			t.edited = nil
+			a.pending[b.ID] = pending{t, c}
+		}
+	}
+	return nil
+}
+
+func (a *analyzer) user(blocks []block) {
+	for _, b := range blocks {
+		if p, ok := a.pending[b.ToolUseID]; ok && b.Type == "tool_result" {
+			delete(a.pending, b.ToolUseID)
+			if !b.IsError {
+				a.index[p.t.session].Commits = append(a.index[p.t.session].Commits, p.c)
+			}
+		}
+	}
+}
+
+func appendUnique(items []int, item int) []int {
+	for _, i := range items {
+		if i == item {
+			return items
+		}
+	}
+	return append(items, item)
 }
 
 // scan walks one shell command in order, so an inspection chained before a commit in the same
@@ -234,21 +312,21 @@ func Write(w io.Writer, sessions []Session) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		if len(s.Commits) == 0 {
-			fmt.Fprintf(w, "session %s: no commits\n", s.ID)
-			continue
-		}
-		var cc, in, ms int
+		var cc, in, ms, high int
 		for _, c := range s.Commits {
 			cc += b2i(c.Conventional)
 			in += b2i(c.Inspected)
 			ms += b2i(c.Measured)
+			high += b2i(len(c.Risk) > 0)
 		}
 		total := len(s.Commits)
 		fmt.Fprintf(w, "session %s: %d commits\n", s.ID, total)
-		fmt.Fprintf(w, "  conventional subject: %d of %d\n", cc, total)
-		fmt.Fprintf(w, "  staged diff inspected before: %d of %d\n", in, total)
-		fmt.Fprintf(w, "  size measured before: %d of %d\n", ms, total)
+		if total > 0 {
+			fmt.Fprintf(w, "  conventional subject: %d of %d\n", cc, total)
+			fmt.Fprintf(w, "  staged diff inspected before: %d of %d\n", in, total)
+			fmt.Fprintf(w, "  size measured before: %d of %d\n", ms, total)
+		}
+		fmt.Fprintf(w, "  high-risk commits (paths edited with Edit or Write): %d\n", high)
 		for j, c := range s.Commits {
 			subj := c.Subject
 			if subj == "" {
@@ -257,6 +335,13 @@ func Write(w io.Writer, sessions []Session) {
 			who := ""
 			if c.Subagent {
 				who = "; subagent"
+			}
+			if len(c.Risk) > 0 {
+				items := make([]string, len(c.Risk))
+				for k, r := range c.Risk {
+					items[k] = strconv.Itoa(r)
+				}
+				who += "; risk items " + strings.Join(items, ",")
 			}
 			fmt.Fprintf(w, "  %d. %s: %s (tokens %dK; staged diff %s; size %s%s)\n", j+1, c.Branch, subj, c.Tokens/1000, yes(c.Inspected), yes(c.Measured), who)
 		}

@@ -97,10 +97,10 @@ Commands:
                                 CI, dependency manifests) since the task document's base-commit,
                                 or the merge-base with the default branch
   trial analyze <transcript.jsonl>
-                                Experimental: report, per session of a Claude Code transcript, each
-                                commit's branch, subject and context tokens, and whether the staged
-                                diff was inspected and the size measured before it; exits 1 when
-                                the transcript has a field it does not know
+                                Experimental: report, per session of a Claude Code transcript and its
+                                subagent transcripts, each commit's branch, subject, context tokens
+                                and high-risk items, whether the staged diff was inspected and the
+                                size measured before it; exits 1 when the transcript has a field it does not know
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -304,13 +304,11 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>")
 		return 2
 	}
-	f, err := os.Open(args[1])
-	if err != nil {
+	if _, err := os.Stat(args[1]); err != nil {
 		fmt.Fprintf(stderr, "bushi trial analyze: %v\n", err)
 		return 2
 	}
-	defer f.Close()
-	sessions, err := trial.Analyze(f)
+	sessions, err := trial.Analyze(args[1])
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi trial analyze: %s: %v\n", args[1], err)
 		return 1
