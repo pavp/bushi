@@ -101,6 +101,7 @@ func TestUnknownFieldsFailNamingTheField(t *testing.T) {
 		{"no cache read", `{"type":"assistant","sessionId":"s","madeBy":"model","message":{"usage":{"input_tokens":1,"cache_creation_input_tokens":1}}}`, "message.usage.cache_read_input_tokens"},
 		{"no command", `{"type":"assistant","sessionId":"s","madeBy":"other","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{}}]}}`, "Bash tool_use has no input.command"},
 		{"no branch", `{"type":"assistant","sessionId":"s","madeBy":"other","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"git commit -m 'a'"}}]}}`, "has no gitBranch"},
+		{"no session", `{"type":"user","message":{"content":"hi"}}`, "line 1: user entry has no sessionId"},
 		{"not json", "{", "line 1:"},
 	}
 	for _, tt := range tests {

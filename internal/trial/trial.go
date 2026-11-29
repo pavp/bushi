@@ -93,6 +93,9 @@ func Analyze(r io.Reader) ([]Session, error) {
 			if jerr := json.Unmarshal(line, &e); jerr != nil {
 				return nil, fmt.Errorf("line %d: %v", n, jerr)
 			}
+			if e.SessionID == "" && (e.Type == "assistant" || e.Type == "user") {
+				return nil, fmt.Errorf("line %d: %s entry has no sessionId", n, e.Type)
+			}
 			if _, ok := index[e.SessionID]; !ok && (e.Type == "assistant" || e.Type == "user") {
 				index[e.SessionID] = len(sessions)
 				sessions = append(sessions, Session{ID: e.SessionID})
