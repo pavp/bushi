@@ -156,7 +156,6 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 	}
 }
 
-
 func TestWorkUnitCommitsIsAStandingSkill(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
 	if err != nil {
