@@ -82,6 +82,34 @@ func TestReplacedBinaryAdoptsTheLockAndConverges(t *testing.T) {
 	}
 }
 
+func TestUpgradeReportsALaggingEngramTapAndExitsZero(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, home)
+	a, _ := filepath.EvalSymlinks(t.TempDir())
+	installIn(t, a)
+	lock, release, err := globalrecord.LockHandle(home, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	note := "GitHub has engram 3.8.0, but brew still offers 3.7.2 after brew update: the tap lags the release, so engram stays at 3.7.2"
+	upgradeEngram = func(string) engram.Upgraded {
+		return engram.Upgraded{From: "3.7.2", To: "3.7.2", Current: true, Notes: []string{note}}
+	}
+	t.Cleanup(func() { upgradeEngram = defaultUpgradeEngram })
+	t.Setenv(upgradeLockFDEnv, fmt.Sprint(lock.Fd()))
+	t.Setenv(upgradeFromEnv, "1.3.0")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"upgrade"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr: %s\nstdout:\n%s", code, stderr.String(), stdout.String())
+	}
+	for _, w := range []string{"engram 3.7.2 is current", note} {
+		if !strings.Contains(stdout.String(), w) {
+			t.Errorf("missing %q in:\n%s", w, stdout.String())
+		}
+	}
+}
+
 func TestConvergeRecordedRepairsEveryInstallAndSkipsALockedOne(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(globalrecord.HomeEnv, home)

@@ -180,12 +180,12 @@ func TestApplyKeepsTheStaleMessageWhenTheTapStaysBehind(t *testing.T) {
 	}
 }
 
-func TestApplyReportsAFailedTapUpdateAndKeepsTheStaleMessage(t *testing.T) {
+func TestApplyFailsWhenTheTapUpdateFails(t *testing.T) {
 	d, f := staleTap(t, "", errors.New("brew update: exit 1"))
 	var out bytes.Buffer
 	o := Apply(context.Background(), d, &out)
-	if o.Code != ExitOK || o.Replaced || ranBrew(f, "upgrade "+Formula) ||
-		!strings.Contains(out.String(), "brew update failed") || !strings.Contains(out.String(), "nothing to upgrade with brew yet") {
+	if o.Code != ExitFailed || o.Replaced || ranBrew(f, "upgrade "+Formula) ||
+		!strings.Contains(out.String(), "brew update failed") || strings.Contains(out.String(), "nothing to upgrade") {
 		t.Fatalf("outcome = %+v, calls %v, output:\n%s", o, f.calls, out.String())
 	}
 }

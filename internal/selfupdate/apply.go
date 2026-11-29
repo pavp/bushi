@@ -38,12 +38,13 @@ func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
 	if r.Installed.Method == Brew && r.BrewTarget != nil && !prev.Less(*r.BrewTarget) {
 		fresh, err := BrewRefresh(ctx, d.Run, r.Installed.Brew, Formula)
 		if err != nil {
-			fmt.Fprintf(w, "%v\n", err)
-		} else {
-			r.BrewTarget = &fresh
-			if prev.Less(fresh) {
-				fmt.Fprintf(w, "brew update refreshed the formula; brew now offers %s\n", fresh)
-			}
+			fmt.Fprintf(w, "bushi upgrade failed: %v; bushi stays at %s\n", err, d.Version)
+			o.Code = ExitFailed
+			return o
+		}
+		r.BrewTarget = &fresh
+		if prev.Less(fresh) {
+			fmt.Fprintf(w, "brew update refreshed the formula; brew now offers %s\n", fresh)
 		}
 		if !prev.Less(*r.BrewTarget) {
 			fmt.Fprintf(w, "brew offers %s, not newer than bushi %s; nothing to upgrade with brew yet\n", r.BrewTarget, d.Version)

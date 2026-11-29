@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/execrun"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/manifest"
@@ -91,6 +92,60 @@ func TestNoEngramAfterAFailedPluginUninstallKeepsItsSettingAndTheMode(t *testing
 	}
 	if !strings.Contains(out.String(), "the Engram protocol mode for claude-code stays slim while the Engram plugin is installed") {
 		t.Errorf("output:\n%s", out.String())
+	}
+	if m, err := manifest.Load(opts.Adapter.ConfigDir()); err != nil || m.Engram == nil || !m.Engram.PluginOwned {
+		t.Fatalf("manifest Engram state after the failed uninstall = %+v, %v; want it kept", m, err)
+	}
+	opts.Engram.Run = run
+	out.Reset()
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "retire           engram") {
+		t.Errorf("the next run did not retry the retirement:\n%s", out.String())
+	}
+	if m, err := manifest.Load(opts.Adapter.ConfigDir()); err != nil || m.Engram != nil {
+		t.Errorf("manifest Engram state after a successful retry = %+v, %v; want it dropped", m.Engram, err)
+	}
+}
+
+func TestOptingBackInAfterAFailedRetirementRunsSetupAgain(t *testing.T) {
+	opts, fake, _ := installedWithSetupKeys(t)
+	run := opts.Engram.Run
+	opts.Engram.Run = func(ctx context.Context, argv []string, timeout time.Duration) (execrun.Result, error) {
+		if strings.Join(argv, " ") == pluginUninstall {
+			return execrun.Result{ExitCode: 1}, errors.New("claude plugin uninstall: exit 1: not logged in")
+		}
+		return run(ctx, argv, timeout)
+	}
+	opts.NoEngram = true
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	before := len(fake.calls)
+	opts.NoEngram = false
+	cfg, err := config.Load(opts.Adapter.ConfigDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SetOptOut(config.OptOutEngram, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(opts.Adapter.ConfigDir(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	setupRan := false
+	for _, c := range fake.calls[before:] {
+		setupRan = setupRan || strings.Contains(c, " setup ")
+	}
+	if !setupRan {
+		t.Errorf("opting back in did not run engram setup again: %v", fake.calls[before:])
+	}
+	if m, err := manifest.Load(opts.Adapter.ConfigDir()); err != nil || m.Engram == nil || m.Engram.SetupVersion == "" || !m.Engram.PluginOwned {
+		t.Errorf("manifest Engram state after opting back in = %+v, %v", m.Engram, err)
 	}
 }
 
