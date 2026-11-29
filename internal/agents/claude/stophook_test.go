@@ -49,7 +49,7 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 
 	write("a.go", "package a\n")
 	got := stop("Fixed it.", nil)
-	if got.Decision != "" || got.HookSpecificOutput != nil || !strings.HasPrefix(got.SystemMessage, "bushi dev: this turn changed") || !strings.Contains(got.SystemMessage, "no Risk line") {
+	if got.Decision != "" || got.HookSpecificOutput != nil || !strings.HasPrefix(got.SystemMessage, "bushi dev: the branch changed") || !strings.Contains(got.SystemMessage, "no Risk line") {
 		t.Errorf("changed code without a Risk line: want a user-only systemMessage, got %+v", got)
 	}
 	write("b.go", "package a\n")
@@ -73,13 +73,58 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 	for name, extra := range map[string]map[string]any{
 		"stop_hook_active": {"stop_hook_active": true},
 		"subagent":         {"agent_type": "bushi-writer"},
-		"background tasks": {"background_tasks": []any{map[string]any{"id": "b1"}}},
 	} {
 		write("go.mod", "module x // "+name+"\n")
 		if got := stop("Risk: none", extra); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
+}
+
+func TestStopChecksTheRiskLineWithBackgroundTasksPending(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Risk: none", "background_tasks": []any{map[string]any{"id": "b1"}}})
+	if got.Decision != "block" || !strings.Contains(got.Reason, "item 5") {
+		t.Errorf("a raised item missing from the Risk line while a background task runs: %+v", got)
+	}
+}
+
+func TestStopAcceptsTheBranchRiskTrailers(t *testing.T) {
+	stop := func(repo, msg string) hookOutput {
+		return runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": msg})
+	}
+	t.Run("a trailer naming the raised item", func(t *testing.T) {
+		withBushiConfig(t)
+		repo := repoOnBranch(t, "feat/x")
+		runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+		commitFile(t, repo, "go.mod", "module x\n", "feat: add the module\n\nRisk: item 5 (go.mod)")
+		if got := stop(repo, "Committed the module."); got.Decision != "" || got.SystemMessage != "" {
+			t.Errorf("the commit trailer declares item 5: %+v", got)
+		}
+	})
+	t.Run("a Risk: none trailer", func(t *testing.T) {
+		withBushiConfig(t)
+		repo := repoOnBranch(t, "feat/x")
+		runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+		commitFile(t, repo, "a.go", "package a\n", "feat: add a\n\nRisk: none")
+		if got := stop(repo, "Committed a."); got.Decision != "" || got.SystemMessage != "" {
+			t.Errorf("the commit trailer is a declaration: %+v", got)
+		}
+	})
+	t.Run("a trailer not naming the raised item", func(t *testing.T) {
+		withBushiConfig(t)
+		repo := repoOnBranch(t, "feat/x")
+		runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+		commitFile(t, repo, "go.mod", "module x\n", "feat: add the module\n\nRisk: none")
+		if got := stop(repo, "Committed the module."); got.Decision != "block" || !strings.Contains(got.Reason, "item 5") {
+			t.Errorf("item 5 declared nowhere: %+v", got)
+		}
+	})
 }
 
 func TestStopOutsideARepositoryIsSilent(t *testing.T) {

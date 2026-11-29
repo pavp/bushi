@@ -154,8 +154,9 @@ func unverified(root string, st verifierState, ref string) (string, []riskCommit
 }
 
 // verifierReason asks for a bushi-verifier once the high-risk commits since the last passing verdict
-// reach the bound, once per boundary.
-func verifierReason(root string) string {
+// reach the bound, once per boundary. With background tasks pending it waits for a verifier started on
+// HEAD, without spending the boundary's block, so a blocked verdict still asks at the next Stop.
+func verifierReason(root string, background bool) string {
 	file, ok := verifierFile(root)
 	if !ok {
 		return ""
@@ -164,6 +165,10 @@ func verifierReason(root string) string {
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	boundary, commits := unverified(root, st, "HEAD")
 	if len(commits) < verifierBound || st.Blocked[branch] == boundary {
+		return ""
+	}
+	if head, err := gitOutput(root, "rev-parse", "HEAD"); background && err == nil &&
+		slices.ContainsFunc(st.Started, func(s startedVerifier) bool { return s.Head == head }) {
 		return ""
 	}
 	if st.Blocked == nil {
