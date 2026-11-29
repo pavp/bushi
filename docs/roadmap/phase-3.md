@@ -108,7 +108,7 @@ Found while verifying M6 (2026-11-28).
 - `bushi task new` asks for approval once per large task in default mode (no allow rule); hand-written documents work (18/20 vs 19/20 on the old text). Document "don't ask again" in the user docs.
 - Haiku writes a valid task document first time (0 validator blocks in 40 runs), so the block-then-repair path is only probed (a block reaches the model), not observed in a natural run.
 - The uninstall downgrade probe (new install, then an older binary) is checked by hand but not pinned by a test. Fixed: M14 (a manifest or global record with a newer schema makes uninstall refuse with "upgrade bushi" and change no file, pinned by a test).
-- A hand-written Bushi-shaped PostToolUse hook is reported foreign and kept, without the timeout.
+- A hand-written Bushi-shaped PostToolUse hook is reported foreign and kept, without the timeout. Fixed: M14 (install takes over a hook entry whose every command is a Bushi hook command, adding the timeout and recording the hand-written entry for uninstall to restore; an entry that also runs another command stays foreign).
 - Earlier task documents in this repository predate the grammar (no `## Scope` or `## Notes`) and fail `bushi task check`.
 - Hook errors are silent: no Bushi log yet (M7).
 

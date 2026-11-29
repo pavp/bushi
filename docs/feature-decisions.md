@@ -122,7 +122,7 @@ Status: decided.
 
 Status: decided.
 
-- All base hooks are dropped (review stop hook, telemetry, registry refresh), together with the base uninstaller's exact-command list for them. Bushi never removes hooks it does not own; foreign hooks are reported by the generic existing-configuration check (see Install pipeline).
+- All base hooks are dropped (review stop hook, telemetry, registry refresh), together with the base uninstaller's exact-command list for them. Bushi never removes hooks it does not own; foreign hooks are reported by the generic existing-configuration check (see Install pipeline). One exception (M14): a hand-written entry holding Bushi's hook command whose every command is a Bushi hook command is taken over, since it can only be Bushi's hook written without its timeout; install replaces it with Bushi's entry and records the hand-written one as the previous value, which uninstall restores. An entry that also runs a command of the user's stays foreign.
 - Entries go in the user `settings.json` of the config directory, each running `<absolute path>/bushi hook <event>`:
   - `SessionStart`, no matcher (a source list would miss `fork`), branching on `source`: announces the active task document and runs the validator; warns when the effective output style is not Bushi's and when a project agent shadows a Bushi agent.
   - `PostToolUse` `Write|Edit`, path filter in Go: task document validator.
@@ -218,10 +218,10 @@ Status: decided.
 - Plan before apply. Every Bushi-owned artifact (whole files, JSON entries, env var) is classified against manifest and disk:
   - create; update (disk matches manifest); unchanged;
   - user-modified (disk differs from manifest): skipped and reported;
-  - foreign (exists, not in manifest): skipped and reported, except the overwrites decided per feature (env var) and `outputStyle`, which follows the env var rule: overwritten, previous value recorded and reported;
+  - foreign (exists, not in manifest): skipped and reported, except the overwrites decided per feature (env var) and `outputStyle`, which follows the env var rule: overwritten, previous value recorded and reported; and, only for entries whose command is a Bushi hook command, a hook entry running nothing but Bushi hook commands (M14, see Hooks): overwritten, previous value recorded;
   - retired (in manifest, no longer desired): removed when unmodified, else reported;
   - missing (in manifest, deleted on disk): recreated; this is also how a user resets a modified artifact.
-  - A foreign entry identical to Bushi's (for example a permission rule the user already had) is never claimed.
+  - A foreign entry identical to Bushi's (for example a permission rule the user already had) is never claimed, hook entries included.
   - One-time seeds (`deny` when absent) are recorded as seeded and not re-added if the user removes them.
   - A previous value is captured once; a re-run never replaces it with Bushi's own value.
   - Env var changed by the user after install: skipped and reported on re-run (the SessionStart hook already warns).
@@ -327,7 +327,7 @@ Status: decided.
 Status: decided (ADR 0006).
 
 - The adapter describes, core writes. Core owns the runtime-neutral desired state (working instructions and persona text, agent specs, skills, guard list, hook checks, memory and docs capabilities, config) and all machinery (plan, classify, apply, verify, manifest, intent record, surgical JSON writer, locks, upgrade, uninstall, doctor). Every applied artifact is stored in full in the manifest (location, operation, policy outcome, previous value); uninstall never calls the adapter's render.
-- Artifact: two kinds, whole file and JSON entry in a named file (the env var is `env.X` in `settings.json`). Each has a stable ID independent of content; array members (permission rules, hook entries) are addressed by identity (rule value, hook command); an `OnForeign` policy (skip, overwrite-recording-previous, overwrite-if-predicate evaluated at plan time with only its outcome stored); seed-once with a precondition, tracked per element; a container-created flag for pruning. Never claiming an identical foreign entry is the core default.
+- Artifact: two kinds, whole file and JSON entry in a named file (the env var is `env.X` in `settings.json`). Each has a stable ID independent of content; array members (permission rules, hook entries) are addressed by identity (rule value, hook command); an `OnForeign` policy (skip, overwrite-recording-previous, overwrite-if-predicate evaluated at plan time with only its outcome stored); seed-once with a precondition, tracked per element; a container-created flag for pruning. Never claiming an identical foreign entry is the core default. Hook entries are the one overwrite-if in the Claude adapter (M14): the predicate holds only when every command in the foreign entry is a Bushi hook command (`content.IsBushiHookCommand`), so entries with any other command keep the skip behavior.
 - `Render` is pure and ordered: inputs are desired state, config root, the stable bushi invocation path and config; no disk reads. Its order is the install order; uninstall applies the reverse. The skew digest is computed from core desired state plus an adapter render version, not from rendered output (hook commands carry a machine path).
 - Adapter surface (Claude only): identity and runtime id; `ConfigRoot` (resolves `CLAUDE_CONFIG_DIR`, `.claude.json` under it); `claude` on PATH (no version); `Render`; typed Engram pieces (slug `claude-code`, plugin-installed probe, plugin uninstall argv, duplicate-registration check) while core owns the Engram sequence and both records; one `RuntimeChecks` returning neutral findings tagged by consumer (doctor, SessionStart, install); the skill reference form value; the model catalog (aliases and the efforts each supports).
 - Hook codec is a separate small interface (`bushi hook` must not load plan code): decode event stdin, encode the neutral result, parse transcript usage. The neutral result has an audience per message (user-facing `systemMessage`, model-facing `additionalContext`).
