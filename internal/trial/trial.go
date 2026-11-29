@@ -33,6 +33,10 @@ type Commit struct {
 	Risk []int
 }
 
+// StagedFirstBlock names a commit hook deny for staging and committing in one Bash command, counted apart
+// from the blocks that found a fault.
+const StagedFirstBlock = "PreToolUse (staging and commit in one command)"
+
 // Block is a hook decision that stopped a tool call or a stop, with the next tool call after it.
 type Block struct{ Hook, Next string }
 
@@ -362,8 +366,10 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 }
 
 func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thread) {
-	if e.Permission != nil && e.Permission.Decision == "reject" && e.Permission.Source == "hook" {
-		t.blocked = append(t.blocked, strings.TrimPrefix(cmp(e.Permission.ReasonCode, "hook:unknown"), "hook:"))
+	hookBlock := e.Permission != nil && e.Permission.Decision == "reject" && e.Permission.Source == "hook"
+	hook := ""
+	if hookBlock {
+		hook = strings.TrimPrefix(cmp(e.Permission.ReasonCode, "hook:unknown"), "hook:")
 	}
 	for _, b := range blocks {
 		if b.Type == "text" {
@@ -383,6 +389,9 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 		if m := nextRe.FindStringSubmatch(out); m != nil {
 			t.next = m[1]
 		}
+		if hookBlock && strings.Contains(out, commitmsg.StagedFirst) {
+			hook = StagedFirstBlock
+		}
 		if m := statusRe.FindStringSubmatch(out); m != nil {
 			done, _ := strconv.Atoi(m[1])
 			all, _ := strconv.Atoi(m[2])
@@ -394,6 +403,9 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 				a.index[p.t.session].Commits = append(a.index[p.t.session].Commits, p.c)
 			}
 		}
+	}
+	if hookBlock {
+		t.blocked = append(t.blocked, hook)
 	}
 	switch {
 	case strings.HasPrefix(text, "Stop hook feedback:"):
@@ -524,7 +536,11 @@ func Write(w io.Writer, sessions []Session) {
 		}
 		fmt.Fprintf(w, "  high-risk commits (paths edited with Edit or Write): %d; bushi-verifier launches: %d\n", high, s.Verifiers)
 		fmt.Fprintf(w, "  stops: %d; open tasks in the last bushi task status output: %d; no status output yet: %d\n", s.Stops, s.Open, s.Unknown)
-		fmt.Fprintf(w, "  hook blocks: %d\n", len(s.Blocks))
+		staged := 0
+		for _, b := range s.Blocks {
+			staged += b2i(b.Hook == StagedFirstBlock)
+		}
+		fmt.Fprintf(w, "  hook blocks: %d; of them commits denied for staging in the same command: %d\n", len(s.Blocks), staged)
 		for _, b := range s.Blocks {
 			fmt.Fprintf(w, "    %s, then %s\n", b.Hook, b.Next)
 		}

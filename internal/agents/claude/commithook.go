@@ -70,7 +70,7 @@ func commitProblems(c commitCall) ([]string, []string) {
 	var problems []string
 	var secrets []string
 	if stagesFirst(root, c) {
-		problems = append(problems, "the same Bash command changes the index before it commits, so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run git commit alone")
+		problems = append(problems, commitmsg.StagedFirst+", so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run git commit alone")
 	} else {
 		added := addedLines(root, c)
 		if markers := conflictMarkers(added); len(markers) > 0 {

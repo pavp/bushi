@@ -27,6 +27,7 @@ bushi-verifier launches              0    1     +1
 stops                                5    2     -3
 stops with open tasks                3    0     -3
 hook blocks                          1    0     -1
+commits denied for staging           0    0     +0
 mem_save calls                       2    2     +0
 compactions                          1    1     +0
 task document read after compaction  n/a  100%  n/a
