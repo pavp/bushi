@@ -1,0 +1,109 @@
+package claude
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pavp/bushi/internal/zones"
+)
+
+func assistantOn(model string, tokens int) string {
+	return fmt.Sprintf(`{"type":"assistant","message":{"model":%q,"usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":%d}}}`, model, tokens-1)
+}
+
+func zoneLog(t *testing.T, dir string) []zones.Observation {
+	t.Helper()
+	data, err := os.ReadFile(zones.LogPath(dir))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []zones.Observation
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var o zones.Observation
+		if err := json.Unmarshal([]byte(line), &o); err != nil {
+			t.Fatalf("zone log line %q: %v", line, err)
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func TestPostToolBatchRecordsZoneChangesAndKeepsTheBackstopWarning(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv(zones.EnvWindow, "")
+	in := func(tokens int, agent string) map[string]any {
+		return map[string]any{"session_id": "s1", "transcript_path": transcript(t, assistantOn("claude-opus-5-5", tokens)), "agent_type": agent}
+	}
+	for _, tokens := range []int{50_000, 60_000, 110_000} {
+		if got, err := runBatch(t, in(tokens, "")); got != "" || err != nil {
+			t.Fatalf("%d tokens: %q, %v", tokens, got, err)
+		}
+	}
+	got, err := runBatch(t, in(152_000, ""))
+	want := "bushi dev: Context usage reached about 152K tokens, past the context backstop of 150K."
+	if err != nil || got != want {
+		t.Errorf("backstop at a zone change: %q, %v; want %q", got, err, want)
+	}
+	if _, err := runBatch(t, in(160_000, "bushi-writer")); err != nil {
+		t.Fatal(err)
+	}
+	log := zoneLog(t, dir)
+	var changes []zones.Zone
+	for _, o := range log {
+		if o.Changed {
+			changes = append(changes, o.Zone)
+		}
+	}
+	if len(log) != 4 || fmt.Sprint(changes) != "[normal elevated high]" || log[3].Used != 152_000 || log[3].Window.Tokens != 967_000 {
+		t.Errorf("zone log = %+v; want 4 main-thread observations, changes [normal elevated high]", log)
+	}
+	if z, ok := zones.Current(dir, "s1"); !ok || z != zones.High {
+		t.Errorf("recorded zone = %s, %v; want high", z, ok)
+	}
+}
+
+func TestPostToolBatchReadsTheWindowWithoutWritingIt(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	user := filepath.Join(dir, "settings.json")
+	userBody := `{"autoCompactWindow": 900000, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 200000}}}`
+	local := filepath.Join(project, ".claude", "settings.local.json")
+	for path, body := range map[string]string{user: userBody, local: `{"autoCompactWindow": 400000}`} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch := func(cwd, model string) zones.Observation {
+		t.Helper()
+		if _, err := runBatch(t, map[string]any{"session_id": "s1", "cwd": cwd, "transcript_path": transcript(t, assistantOn(model, 120_000))}); err != nil {
+			t.Fatal(err)
+		}
+		log := zoneLog(t, dir)
+		return log[len(log)-1]
+	}
+	t.Setenv(zones.EnvWindow, "300k")
+	if o := batch(project, "claude-opus-5-5"); o.Window.Tokens != 300_000 || o.Zone != zones.Elevated {
+		t.Errorf("env: %+v", o)
+	}
+	t.Setenv(zones.EnvWindow, "")
+	if o := batch(project, "claude-opus-5-5"); o.Window.Tokens != 200_000 || o.Zone != zones.High {
+		t.Errorf("user modelSettings over a project top-level key: %+v", o)
+	}
+	if o := batch(project, "claude-fable-5-1"); o.Window.Tokens != 400_000 || !strings.Contains(o.Window.Source, local) {
+		t.Errorf("project local top-level key over the user one: %+v", o)
+	}
+	if data, _ := os.ReadFile(user); string(data) != userBody {
+		t.Errorf("user settings changed to %s", data)
+	}
+}
