@@ -64,6 +64,16 @@ func TestBackstopWarnsOncePerCrossing(t *testing.T) {
 	}
 }
 
+func TestBackstopReadsPastALineLongerThanTheTail(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	huge := `{"type":"user","message":{"content":"` + strings.Repeat("x", 600<<10) + `"}}`
+	path := transcript(t, assistant(1, 1000, 200_000), huge, `{"type":"user"}`)
+	got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path})
+	if err != nil || !strings.Contains(got, "201K") {
+		t.Errorf("assistant entry before a 600 KiB line: %q, %v", got, err)
+	}
+}
+
 func TestBackstopReportsAnUnreadableTranscript(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	big := strings.Repeat(`{"type":"user","message":{"content":"`+strings.Repeat("x", 1000)+`"}}`+"\n", 400)
