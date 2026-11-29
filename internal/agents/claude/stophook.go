@@ -22,7 +22,7 @@ type stopInput struct {
 
 // Stop checks the final message's Risk line when the work changed since the last check. It blocks
 // when the changed paths raise an item the line omits, and once when the high-risk work-unit commits
-// since the last bushi-verifier launch reach the bound; a missing line only tells the user, because
+// since the last passing bushi-verifier verdict reach the bound; a missing line only tells the user, because
 // Stop additionalContext would make Claude reply once more.
 func Stop(in io.Reader, out io.Writer) error {
 	var input stopInput
