@@ -193,11 +193,13 @@ func TestPreToolUseAgentLetsASuiteOnlyWriterRunWithoutATask(t *testing.T) {
 func TestPreToolUseAgentAcceptsHeadingAndTaskIDVariants(t *testing.T) {
 	repo, _, _ := launchRepo(t, "")
 	for name, prompt := range map[string]string{
-		"trailing colon":    strings.Replace(completePrompt, "## Edit surfaces", "## Edit surfaces:", 1),
-		"bold line":         strings.Replace(completePrompt, "## Edit surfaces", "**Edit surfaces**", 1),
-		"bold allowed line": strings.Replace(completePrompt, "## Edit surfaces", "**Allowed edit surfaces**", 1),
-		"CRLF line endings": strings.ReplaceAll(completePrompt, "\n", "\r\n"),
-		"lowercase task ID": strings.Replace(completePrompt, "T2", "t2", 1),
+		"trailing colon":     strings.Replace(completePrompt, "## Edit surfaces", "## Edit surfaces:", 1),
+		"bold line":          strings.Replace(completePrompt, "## Edit surfaces", "**Edit surfaces**", 1),
+		"bold allowed line":  strings.Replace(completePrompt, "## Edit surfaces", "**Allowed edit surfaces**", 1),
+		"CRLF line endings":  strings.ReplaceAll(completePrompt, "\n", "\r\n"),
+		"lowercase task ID":  strings.Replace(completePrompt, "T2", "t2", 1),
+		"plain colon line":   strings.Replace(completePrompt, "## Edit surfaces", "Edit surfaces:", 1),
+		"plain allowed line": strings.Replace(completePrompt, "## Edit surfaces", "Allowed edit surfaces:", 1),
 	} {
 		if got := launchDecision(t, repo, "bushi-writer", prompt); got != "" {
 			t.Errorf("%s denied: %q", name, got)
