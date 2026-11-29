@@ -132,14 +132,15 @@ func planSetupKeys(opts Options, m *manifest.Manifest) {
 	}
 }
 
-func removeSetupKeys(opts Options, m *manifest.Manifest) {
+// removeSetupKeys keeps the plugin's enabledPlugins entry when pluginOK is false: the plugin is still installed.
+func removeSetupKeys(opts Options, m *manifest.Manifest, pluginOK bool) {
 	if opts.Engram.Run == nil || m.Engram == nil {
 		return
 	}
 	var changes []jsonChange
 	for _, e := range m.Engram.Keys {
 		action := keyAction(e)
-		if action == "keep" {
+		if action == "keep" || !pluginOK && e.ID == opts.Adapter.EngramPluginSetting() {
 			continue
 		}
 		// A key Claude already removed (the plugin uninstall drops enabledPlugins) still leaves its container to prune.
