@@ -26,28 +26,14 @@ func Write(w io.Writer, in Input) {
 			done++
 		}
 	}
-	next := nextTask(tasks, taskdoc.SliceTaskOrder(in.Src))
 	fmt.Fprintf(w, "tasks: %d of %d done", done, len(tasks))
-	if next != "" {
-		fmt.Fprintf(w, "; next: %s", next)
+	if next, ok := taskdoc.NextTask(in.Src); ok {
+		fmt.Fprintf(w, "; next: %s %s", next.ID, next.Name)
 	}
 	fmt.Fprintln(w)
 	writeSlice(w, in)
 	fmt.Fprintf(w, "backup: %s\n", taskdoc.BackupState(in.Repo, in.Path, in.Src))
 	writeCheck(w, in.Result)
-}
-
-// nextTask is the first undone task in slice order, since a chain can deliver tasks out of document
-// order; tasks no slice lists follow in document order.
-func nextTask(tasks []taskdoc.Task, order []string) string {
-	for _, id := range append(order, "") {
-		for _, t := range tasks {
-			if !t.Done && (t.ID == id || id == "") {
-				return t.ID + " " + t.Name
-			}
-		}
-	}
-	return ""
 }
 
 func writeSlice(w io.Writer, in Input) {

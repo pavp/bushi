@@ -169,6 +169,7 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 	"post-tool-use":      claude.PostToolUse,
 	"post-tool-use-bash": claude.PostToolUseBash,
 	"post-tool-batch":    claude.PostToolBatch,
+	"pre-compact":        claude.PreCompact,
 	"stop":               claude.Stop,
 	"session-start":      claude.SessionStart,
 	"user-prompt-submit": claude.UserPromptSubmit,
