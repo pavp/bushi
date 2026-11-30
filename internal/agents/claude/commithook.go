@@ -502,7 +502,7 @@ func pushProblems(dir string, args []string) []string {
 	def := taskdoc.DefaultBranch(root)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	del, force := false, false
-	var positional []string
+	var positional, problems []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--":
@@ -512,6 +512,8 @@ func pushProblems(dir string, args []string) []string {
 			del = true
 		case a == "--force" || strings.HasPrefix(a, "--force-with-lease"):
 			force = true
+		case a == "--mirror" || a == "--prune":
+			problems = append(problems, fmt.Sprintf("git push %s can delete or overwrite any remote branch, the default branch included: push named branches instead, or leave it to the user", a))
 		case a == "--repo" || a == "--push-option" || a == "--receive-pack" || a == "--exec":
 			i++
 		case strings.HasPrefix(a, "--"):
@@ -529,7 +531,7 @@ func pushProblems(dir string, args []string) []string {
 	if len(positional) > 0 {
 		remote, refspecs = positional[0], positional[1:]
 	}
-	var problems, deleted []string
+	var deleted []string
 	pushes := len(refspecs) == 0 && !del
 	if pushes && force && branch == def {
 		problems = append(problems, forcePushProblem(def))
@@ -549,7 +551,7 @@ func pushProblems(dir string, args []string) []string {
 		if !mapped {
 			dst = src
 		}
-		if dst == "HEAD" {
+		if dst == "HEAD" || dst == "@" {
 			dst = branch
 		}
 		if (force || plus) && strings.TrimPrefix(dst, "refs/heads/") == def {
@@ -558,6 +560,10 @@ func pushProblems(dir string, args []string) []string {
 	}
 	for _, d := range deleted {
 		name := strings.TrimPrefix(d, "refs/heads/")
+		if name == def {
+			problems = append(problems, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", def))
+			continue
+		}
 		merged := false
 		for _, ref := range []string{"refs/remotes/" + remote + "/" + name, "refs/heads/" + name} {
 			if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err == nil {
@@ -632,8 +638,16 @@ func cleanProblem(dir string, args []string) string {
 				return ""
 			}
 		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--"):
-			ignored = ignored || strings.ContainsAny(a, "xX")
-			dry = dry || strings.Contains(a, "n")
+			flags, value, attached := strings.Cut(a[1:], "e")
+			ignored = ignored || strings.ContainsAny(flags, "xX")
+			dry = dry || strings.Contains(flags, "n")
+			if attached && value == "" && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			if attached && excludesBushi(value) {
+				return ""
+			}
 		}
 	}
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")

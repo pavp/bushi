@@ -80,6 +80,58 @@ func TestForcePushingTheDefaultBranchIsDenied(t *testing.T) {
 	}
 }
 
+func TestDeletingTheDefaultBranchIsDenied(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, cmd := range []string{"git push origin --delete main", "git push origin :main", "git push -d origin refs/heads/main"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "deletes the default branch main") {
+			t.Errorf("%s deletes the default branch: %q", cmd, got)
+		}
+	}
+	for _, cmd := range []string{"git push --mirror origin", "git push --prune origin"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "can delete or overwrite any remote branch") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+}
+
+func TestPublishGuardsSeeWrappedForms(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, cmd := range []string{"git push origin main --force", "git push -fu origin main", "git push --force-with-lease=main:abc origin main", "command git push -f origin main", "bash -c 'git push -f origin main'", `env A=1 git push --force origin "HEAD:refs/heads/main"`} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "force-pushes the default branch main") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	gitIn(t, repo, "switch", "-q", "main")
+	if got := runPreToolUseBash(t, repo, "git push -f origin @", ""); !strings.Contains(got, "force-pushes the default branch main") {
+		t.Errorf("on main, git push -f origin @: %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".bushi", "tasks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"bash -c 'git clean -xfd'", "git clean -f -x", "git clean -fdx -e node_modules", "git clean -fdx -enode_modules"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "would delete .bushi/") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	for _, cmd := range []string{"git clean -fdx -e.bushi", "git clean -fdxe .bushi"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Errorf("%s keeps .bushi/: %q", cmd, got)
+		}
+	}
+}
+
+func TestOrdinaryPublishCommandsStayAllowed(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, cmd := range []string{"git push", "git push -u origin feat/x", "git push -f origin feat/x", "git clean -fd", "gh pr merge --squash -d", "gh pr merge --auto --merge", `gh pr merge -b "body text" -t subj`, "gh pr merge --help"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+}
+
 func TestGitCleanOfIgnoredFilesIsDeniedWhileBushiHoldsTaskDocuments(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
