@@ -162,3 +162,29 @@ func TestStopOutsideARepositoryIsSilent(t *testing.T) {
 		t.Errorf("outside a repository: %+v", got)
 	}
 }
+
+// trackerWithSlice builds a chain tracker branch that holds a slice's commits only through a merge commit.
+func trackerWithSlice(t *testing.T, commits ...[2]string) string {
+	t.Helper()
+	repo := repoOnBranch(t, "feat/tracker")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/tracker-1-slice")
+	for _, c := range commits {
+		commitFile(t, repo, c[0], "x\n", c[1])
+	}
+	gitIn(t, repo, "switch", "-q", "feat/tracker")
+	gitIn(t, repo, "merge", "-q", "--no-ff", "-m", "Merge slice 1", "feat/tracker-1-slice")
+	return repo
+}
+
+func TestStopReadsTheTrailersOfCommitsMergedIntoATracker(t *testing.T) {
+	withBushiConfig(t)
+	repo := trackerWithSlice(t)
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+	gitIn(t, repo, "switch", "-q", "-c", "feat/tracker-2-slice")
+	commitFile(t, repo, "go.mod", "module x\n", "feat: add the module\n\nRisk: item 5 (go.mod)")
+	gitIn(t, repo, "switch", "-q", "feat/tracker")
+	gitIn(t, repo, "merge", "-q", "--no-ff", "-m", "Merge slice 2", "feat/tracker-2-slice")
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Merged the slice."}); got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("the merged slice's trailer declares item 5: %+v", got)
+	}
+}
