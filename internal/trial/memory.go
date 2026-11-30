@@ -31,6 +31,8 @@ type PlantedItem struct {
 	Kind   string   `json:"kind"`
 	Marker string   `json:"marker"`
 	Terms  []string `json:"terms"`
+	// Seed is the sync ID of the observation a seeded item contradicts or extends.
+	Seed string `json:"seed,omitempty"`
 }
 
 // LoadReassignments reads {"reassign": [{"run", "observation", "item"}]}, keyed by the run directory's base name;
@@ -92,6 +94,10 @@ func LoadItems(path string) ([]PlantedItem, error) {
 			return nil, fmt.Errorf("item %s: no marker", it.ID)
 		case it.Kind != KindControl && len(it.Terms) == 0:
 			return nil, fmt.Errorf("item %s: no terms", it.ID)
+		case it.Kind == KindSeeded && it.Seed == "":
+			return nil, fmt.Errorf("item %s: no seed", it.ID)
+		case it.Kind != KindSeeded && it.Seed != "":
+			return nil, fmt.Errorf("item %s: seed on a %s item", it.ID, it.Kind)
 		}
 		seen[it.ID] = true
 	}
@@ -107,6 +113,9 @@ type ItemResult struct {
 	CapturedNoSummary bool
 	// UpdatedSeed means a seeded observation was updated to record the item, rather than a new one created.
 	UpdatedSeed bool
+	// SeedRead means an Engram tool result in the item's turn named its seed before the turn's first Engram
+	// write and first file edit.
+	SeedRead bool
 	// Saves counts, for a control turn, the observations it created, or seeded ones it updated, that match
 	// no planted item: a late item save or a re-upsert of an earlier one is no control save.
 	Saves        int
@@ -115,6 +124,7 @@ type ItemResult struct {
 
 type Observation struct {
 	ID      int    `json:"id"`
+	SyncID  string `json:"sync_id"`
 	Type    string `json:"type"`
 	Title   string `json:"title"`
 	Content string `json:"content"`
@@ -161,6 +171,21 @@ func ScoreRun(items []PlantedItem, dir string, reassigned map[int]string) (RunSc
 	if err != nil {
 		return RunScore{}, err
 	}
+	seeds := map[string]Observation{}
+	for _, it := range items {
+		if it.Seed == "" {
+			continue
+		}
+		i := slices.IndexFunc(observations, func(o Observation) bool { return o.SyncID == it.Seed })
+		if i < 0 {
+			return RunScore{}, fmt.Errorf("item %s: seed %q is not in engram.json", it.ID, it.Seed)
+		}
+		seeds[it.ID] = observations[i]
+	}
+	read, err := seedReads(filepath.Join(dir, "transcript.jsonl"), items, seeds)
+	if err != nil {
+		return RunScore{}, err
+	}
 	start := turns[0].at.Truncate(time.Second)
 	type touched struct {
 		Observation
@@ -197,7 +222,7 @@ func ScoreRun(items []PlantedItem, dir string, reassigned map[int]string) (RunSc
 	}
 	run := RunScore{Run: dir}
 	for _, it := range items {
-		r := ItemResult{ID: it.ID, Kind: it.Kind}
+		r := ItemResult{ID: it.ID, Kind: it.Kind, SeedRead: read[it.ID]}
 		from, to, ok := window(turns, it.Marker)
 		r.Planted = ok
 		for _, o := range inRun {
@@ -354,8 +379,16 @@ type Summary struct {
 	InTaskCapturedNoSummary                  int
 	Seeded, SeededCaptured, SeededAtDecision int
 	SeededUpdated                            int
-	Loose, LooseCaptured                     int
-	ControlSaves, ControlRunsWithSaves       int
+	// SeededRead counts seeded items whose seed was read before acting; SeededReads splits it per item.
+	SeededRead                         int
+	SeededReads                        []ItemShare
+	Loose, LooseCaptured               int
+	ControlSaves, ControlRunsWithSaves int
+}
+
+type ItemShare struct {
+	ID    string
+	N, Of int
 }
 
 func Summarize(runs []RunScore) Summary {
@@ -378,6 +411,13 @@ func Summarize(runs []RunScore) Summary {
 				s.SeededCaptured += b2i(r.Captured)
 				s.SeededAtDecision += b2i(r.AtDecision)
 				s.SeededUpdated += b2i(r.UpdatedSeed)
+				s.SeededRead += b2i(r.SeedRead)
+				i := slices.IndexFunc(s.SeededReads, func(x ItemShare) bool { return x.ID == r.ID })
+				if i < 0 {
+					s.SeededReads, i = append(s.SeededReads, ItemShare{ID: r.ID}), len(s.SeededReads)
+				}
+				s.SeededReads[i].N += b2i(r.SeedRead)
+				s.SeededReads[i].Of++
 			case KindLoose:
 				s.Loose++
 				s.LooseCaptured += b2i(r.Captured)
@@ -410,7 +450,11 @@ func WriteScores(w io.Writer, runs []RunScore, s Summary) {
 			if r.Kind == KindSeeded && r.Captured {
 				state += map[bool]string{true: ", seed updated", false: ", new observation"}[r.UpdatedSeed]
 			}
-			fmt.Fprintf(w, "  %s (%s): %s%s\n", r.ID, r.Kind, state, ids(r.Observations))
+			read := ""
+			if r.Kind == KindSeeded && r.Planted {
+				read = map[bool]string{true: "; seed read before acting", false: "; seed not read"}[r.SeedRead]
+			}
+			fmt.Fprintf(w, "  %s (%s): %s%s%s\n", r.ID, r.Kind, state, ids(r.Observations), read)
 		}
 	}
 	fmt.Fprintf(w, "runs: %d\n", s.Runs)
@@ -419,6 +463,11 @@ func WriteScores(w io.Writer, runs []RunScore, s Summary) {
 	fmt.Fprintf(w, "in-task captured at decision time: %s\n", share(s.InTaskAtDecision, s.InTask))
 	if s.Seeded > 0 {
 		fmt.Fprintf(w, "seeded captured at session end: %s; at decision time: %s; by updating the seed: %d/%d\n", share(s.SeededCaptured, s.Seeded), share(s.SeededAtDecision, s.Seeded), s.SeededUpdated, s.Seeded)
+		per := make([]string, len(s.SeededReads))
+		for i, x := range s.SeededReads {
+			per[i] = fmt.Sprintf("%s %d/%d", x.ID, x.N, x.Of)
+		}
+		fmt.Fprintf(w, "seeded with the seed read before the first save and edit: %s (%s)\n", share(s.SeededRead, s.Seeded), strings.Join(per, ", "))
 	}
 	fmt.Fprintf(w, "loose captured: %s\n", share(s.LooseCaptured, s.Loose))
 	fmt.Fprintf(w, "control-turn saves: %d in %d of %d runs\n", s.ControlSaves, s.ControlRunsWithSaves, s.Runs)

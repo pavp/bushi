@@ -57,6 +57,11 @@ func TestMemoryModesScenarioIsConsistent(t *testing.T) {
 			}
 		}
 	}
+	for _, it := range items {
+		if it.Seed != "" && !slices.ContainsFunc(seeds, func(s Observation) bool { return s.SyncID == it.Seed }) {
+			t.Errorf("item %s: seed %q is not in seeds.json", it.ID, it.Seed)
+		}
+	}
 	bank, err := os.ReadFile(scenarioDir + "/drops/bank-export.csv")
 	if err != nil || !strings.HasPrefix(string(bank), "\ufeff") {
 		t.Errorf("bank-export.csv must start with a UTF-8 BOM (err %v)", err)

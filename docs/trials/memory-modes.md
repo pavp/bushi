@@ -47,3 +47,7 @@ Caveats: the rule text was written after reading the V1 transcripts of this scen
 ## Outcome
 
 V1.1 meets the futility rule (25/30 or more at session end, 15/30 or more at decision time, no disqualification, quality over 60%), so V2 is not built. V1.1 is Bushi's memory rule, and the `--memory-mode` flag that was to switch between the two modes is removed.
+
+## Seed reads (M16 metric, rescored)
+
+`bushi trial score` later gained a read metric: whether the seed was read through Engram before the turn's first save and edit. Rescored on the same runs: V1 C 7/10, D 1/10; V1.1 C 8/10, D 0/10. In most D turns the seed surfaced only as a save's conflict candidate, after the work was done, so M15's seeded numbers measured capture, not consultation.
