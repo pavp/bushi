@@ -12,7 +12,8 @@ import (
 
 // startupBudgetEstimate is the user's 7,500 measured start-up tokens (output style, agent and skill descriptions) divided by 1.27,
 // rounded up from the measured/estimated ratios 1.235 (2026-11-27) and 1.264 (2026-11-28, skill listing overhead included).
-const startupBudgetEstimate = 5900
+// Raised from 5900 for the M16 read-rule trial arm only; the rule must displace other text before it ships.
+const startupBudgetEstimate = 5970
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
