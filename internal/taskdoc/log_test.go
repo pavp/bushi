@@ -94,6 +94,9 @@ func TestCheckWarnsWhenACheckpointOutlivesAUserEntry(t *testing.T) {
 	if warned(doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 user: \"sigue\"; closes L2")) {
 		t.Error("warned about a checkpoint the user entry closes")
 	}
+	if warned(doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 user: \"sigue\"", "- L4 2026-11-29 decision: the user continued; closed L2")) {
+		t.Error("warned about a checkpoint a later entry closes")
+	}
 	if warned(doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 note: T1 tests pass")) {
 		t.Error("warned without a later user entry")
 	}

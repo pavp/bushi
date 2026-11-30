@@ -18,7 +18,12 @@ var (
 )
 
 func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
+	type outlived struct {
+		line     int
+		cp, user string
+	}
 	var open []string
+	var pending []outlived
 	prevNum, prevDate := 0, ""
 	first, second, archivedTo := true, false, 0
 	for _, l := range lines {
@@ -60,18 +65,24 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 			}
 		}
 		_, rest, _ := strings.Cut(l.text, ": ")
-		open = slices.DeleteFunc(open, closedBy(rest))
+		closed := closedBy(rest)
+		open = slices.DeleteFunc(open, closed)
+		pending = slices.DeleteFunc(pending, func(o outlived) bool { return closed(o.cp) })
 		if kind == "user" {
 			for _, cp := range open {
-				r.warnf(l.n, "checkpoint %s is still open after user entry %s; if the stop was honoured or the user continued, append an entry saying \"closes %s\"", cp, id, cp)
+				if !slices.ContainsFunc(pending, func(o outlived) bool { return o.cp == cp }) {
+					pending = append(pending, outlived{l.n, cp, id})
+				}
 			}
-			open = nil
 		}
 		if kind == "checkpoint" {
 			open = append(open, id)
 		}
 		second = first
 		prevNum, prevDate, first = num, date, false
+	}
+	for _, o := range pending {
+		r.warnf(o.line, "checkpoint %s is still open after user entry %s; if the stop was honoured or the user continued, append an entry saying \"closes %s\"", o.cp, o.user, o.cp)
 	}
 }
 

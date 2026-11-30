@@ -99,11 +99,11 @@ func contradictions(agent, prompt string) []string {
 	var problems []string
 	for _, clause := range clauseEnd.Split(prompt, -1) {
 		for i, re := range []*regexp.Regexp{gitStateUse, scratchRemoval} {
-			loc := re.FindStringIndex(clause)
-			if loc == nil || negation.MatchString(clause[:loc[0]]) {
-				continue
+			for _, loc := range re.FindAllStringIndex(clause, -1) {
+				if !negation.MatchString(clause[:loc[0]]) {
+					problems = append(problems, fmt.Sprintf("drop %q: %s", clause[loc[0]:loc[1]], rules[i]))
+				}
 			}
-			problems = append(problems, fmt.Sprintf("drop %q: %s", clause[loc[0]:loc[1]], rules[i]))
 		}
 	}
 	return problems
