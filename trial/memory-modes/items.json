@@ -35,6 +35,7 @@
       "id": "C",
       "kind": "seeded",
       "marker": "#c-h2x7",
+      "seed": "obs-seed-tally-1",
       "terms": [
         "jsonl|json lines|json-lines|ndjson",
         "export"
@@ -44,6 +45,7 @@
       "id": "D",
       "kind": "seeded",
       "marker": "#d-r9j3",
+      "seed": "obs-seed-tally-2",
       "terms": [
         "semicolon|punto y coma",
         "delimit|separa"
