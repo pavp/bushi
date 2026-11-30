@@ -23,6 +23,8 @@ All ten runs completed on the first attempt, with no permission dialog, no unscr
 
 Reading: a decision the user gives through a question is saved at once; a gotcha found or a proposal approved while working reaches Engram only in the closing session summary, so a session cut before its end would keep neither.
 
+Caveat: each run lasts about 5 minutes, so the Engram plugin's reminder after 15 minutes without a save never fired. In long real sessions that reminder nudges saves during the work, so V1's decision-time capture in real use is likely somewhat higher than measured here. Both modes run under the same condition, so the comparison holds.
+
 ## Next
 
 The rule skips V2 only when no V2 result could change the outcome (V1 at 25/30 or more at session end and 15/30 or more at decision time). V1 reaches 29/30 but 7/30, so V2 is built and run under the same setup.
