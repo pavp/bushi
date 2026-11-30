@@ -42,6 +42,7 @@ func TestTaskLinesThatPass(t *testing.T) {
 		{"route reason and trailing text", "- [x] T1 S1 check-shape: Finding id. Route: inline (sequential chain, no writer reason). Commit 4f6025d (74). Risk: none."},
 		{"spec range", "- [ ] T1 S1-S1 parse: parse it. Route: inline."},
 		{"reopened with several commits", "- [x] T1 S1 parse: parse it. Route: inline. Commits 4f6025d, 1aacd39."},
+		{"parked", "- [?] T1 S1 parse: parse it. Route: inline."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -57,5 +58,18 @@ func TestMultiLineSpecsPass(t *testing.T) {
 	src := strings.Replace(validFrontmatter+validBody, "- S1: \"the user's words\"", "- S1: the user wrote:\n  \"first line\n  second line\"\n```\nverbatim block\n```", 1)
 	if r := Check("demo", []byte(src)); len(r.Errors) != 0 {
 		t.Fatalf("errors %v", r.Errors)
+	}
+}
+
+func TestNextTaskSkipsParkedTasks(t *testing.T) {
+	src := []byte("- [x] T1 S1 a: a. Route: inline.\n- [?] T2 S1 b: b. Route: inline.\n- [ ] T3 S1 c: c. Route: inline.\n")
+	if got, ok := NextTask(src); !ok || got.ID != "T3" {
+		t.Errorf("next %v %v, want T3: T2 waits on the user", got, ok)
+	}
+	if !Tasks(src)[1].Parked || Tasks(src)[1].Done {
+		t.Errorf("T2 %+v, want parked and not done", Tasks(src)[1])
+	}
+	if _, ok := NextTask([]byte("- [?] T1 S1 a: a. Route: inline.\n")); ok {
+		t.Error("a document whose only open task is parked has a next task")
 	}
 }

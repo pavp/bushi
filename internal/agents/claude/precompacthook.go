@@ -35,7 +35,7 @@ func PreCompact(in io.Reader, out io.Writer) error {
 		}
 		current, next := "none open", "read the task document's last Log entries for what remains"
 		if t, ok := taskdoc.NextTask(src); ok {
-			current = t.ID + " " + t.Name + " (the next undone task in slice order)"
+			current = t.ID + " " + t.Name + " (the next undone, unparked task in slice order)"
 			next = "read the task document up to ## Log and its last Log entries, then continue that task"
 		}
 		checkpoint := "there is no open checkpoint"

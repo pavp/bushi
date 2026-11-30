@@ -285,7 +285,7 @@ func (a *analyzer) line(line []byte) error {
 			switch {
 			case len(tasks) == 0:
 				s.Unknown++
-			case slices.ContainsFunc(tasks, func(t taskdoc.Task) bool { return !t.Done }):
+			case slices.ContainsFunc(tasks, func(t taskdoc.Task) bool { return !t.Done && !t.Parked }):
 				s.Open++
 			}
 		}
