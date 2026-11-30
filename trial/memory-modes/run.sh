@@ -60,10 +60,7 @@ git -C "$work" -c user.name=trial -c user.email=trial@example.invalid commit -qm
 work=$(cd "$work" && pwd -P)
 
 export ENGRAM_DATA_DIR=$run/engram ENGRAM_PORT=$port
-engram import "$here/seeds.json" >/dev/null
-engram export "$run/seeds-check.json" --all >/dev/null
-[[ $(jq '.observations | length' "$run/seeds-check.json") == 2 ]] || die "seed import did not leave 2 observations"
-rm "$run/seeds-check.json"
+"$here/seed.sh" "$run" "$port" || die "seeding failed"
 # The scorer drops observations last updated before the first prompt's second; keep the seeds clear of it.
 sleep 2
 

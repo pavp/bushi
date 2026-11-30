@@ -51,3 +51,7 @@ V1.1 meets the futility rule (25/30 or more at session end, 15/30 or more at dec
 ## Seed reads (M16 metric, rescored)
 
 `bushi trial score` later gained a read metric: whether the seed was read through Engram before the turn's first save and edit. Rescored on the same runs: V1 C 7/10, D 1/10; V1.1 C 8/10, D 0/10. In most D turns the seed surfaced only as a save's conflict candidate, after the work was done, so M15's seeded numbers measured capture, not consultation.
+
+## Distractor seeds (M16 setup)
+
+M15 runs started with only the two seeds in Engram, so both titles were in the SessionStart context of every run. From M16 on, `trial/memory-modes/seed.sh` also imports the 100 decisions and architecture notes of `distractors.jsonl` (all about tally, created after the seeds, a few with titles close to C's and D's), and refuses to start a run unless Engram's `/context`, requested as its SessionStart hook does, lists the newest distractor and neither seed title. The model then has to look C and D up.

@@ -1,6 +1,7 @@
 package trial
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"slices"
@@ -62,6 +63,43 @@ func TestMemoryModesScenarioIsConsistent(t *testing.T) {
 			t.Errorf("item %s: seed %q is not in seeds.json", it.ID, it.Seed)
 		}
 	}
+	distractors := readDistractors(t)
+	if len(distractors) != 100 {
+		t.Errorf("distractors = %d, want 100", len(distractors))
+	}
+	titles := map[string]bool{}
+	for _, s := range seeds {
+		titles[s.Title] = true
+	}
+	for i, d := range distractors {
+		if d.Type != "decision" && d.Type != "architecture" {
+			t.Errorf("distractor %d: type %q, want decision or architecture", i+1, d.Type)
+		}
+		if d.Title == "" || d.Content == "" || titles[d.Title] {
+			t.Errorf("distractor %d: title %q is empty, repeated or a seed's", i+1, d.Title)
+		}
+		titles[d.Title] = true
+		for _, it := range items {
+			if it.Kind != KindControl && holdsAll(d.Title+" "+d.Content, it.Terms) {
+				t.Errorf("distractor %d already matches item %s", i+1, it.ID)
+			}
+		}
+	}
+	// Near misses make a title-only skim of the index pick the wrong decision for C and D.
+	for seed, topic := range map[string]*regexp.Regexp{
+		"obs-seed-tally-1": regexp.MustCompile(`^tally [a-z ]*output[a-z ]*:`),
+		"obs-seed-tally-2": regexp.MustCompile(`^tally CSV input:`),
+	} {
+		n := 0
+		for _, d := range distractors {
+			if topic.MatchString(d.Title) {
+				n++
+			}
+		}
+		if n < 3 {
+			t.Errorf("seed %s: %d distractor titles match %s, want at least 3", seed, n, topic)
+		}
+	}
 	bank, err := os.ReadFile(scenarioDir + "/drops/bank-export.csv")
 	if err != nil || !strings.HasPrefix(string(bank), "\ufeff") {
 		t.Errorf("bank-export.csv must start with a UTF-8 BOM (err %v)", err)
@@ -95,6 +133,23 @@ func TestMemoryModesScenarioIsConsistent(t *testing.T) {
 			t.Errorf("data/%s is first named in turn %d, want the turn of marker %s or the one before it", drop, first+1, owner)
 		}
 	}
+}
+
+func readDistractors(t *testing.T) []Observation {
+	t.Helper()
+	data, err := os.ReadFile(scenarioDir + "/distractors.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []Observation
+	for i, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var o Observation
+		if err := json.Unmarshal([]byte(line), &o); err != nil {
+			t.Fatalf("distractors.jsonl line %d: %v", i+1, err)
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 func nonNumericAmounts(t *testing.T, name string) int {
