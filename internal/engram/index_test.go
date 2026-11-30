@@ -148,6 +148,63 @@ func TestIndexSaysAtLeastWhenTheFetchIsFull(t *testing.T) {
 	}
 }
 
+func TestIndexListsAllOldDecisionsUnderManyNewerObservations(t *testing.T) {
+	var obs []fakeObs
+	for i := 1; i <= 450; i++ {
+		typ := "decision"
+		if i%3 == 0 {
+			typ = "architecture"
+		}
+		obs = append(obs, fakeObs{i, typ, fmt.Sprintf("old title %d of a decision", i), fmt.Sprintf("2026-11-01 %02d:%02d:00", 9+i/60, i%60)})
+	}
+	for i := 451; i <= 1050; i++ {
+		obs = append(obs, fakeObs{i, "bugfix", "a fix", fmt.Sprintf("2026-11-29 %02d:%02d:00", i/60, i%60)})
+	}
+	slices.Reverse(obs)
+	srv := httptest.NewServer(fakeEngram(t, "/w/tally", "tally", obs))
+	defer srv.Close()
+	got, err := Server{URL: srv.URL}.Index(context.Background(), "/w/tally", 9500, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(lines) < 2 || !strings.HasPrefix(lines[1], "#450 ") {
+		t.Fatalf("index does not start with the newest old title (#450):\n%s", got)
+	}
+	last := lines[len(lines)-1]
+	m := regexp.MustCompile(`^(\d+) more, use mem_search$`).FindStringSubmatch(last)
+	if m == nil {
+		t.Fatalf("last line %q, want an overflow line without at least", last)
+	}
+	more, _ := strconv.Atoi(m[1])
+	if listed := strings.Count(got, "old title "); listed+more != 450 {
+		t.Errorf("%d old titles listed plus %d more = %d, want 450", listed, more, listed+more)
+	}
+}
+
+func TestIndexAtLeastCountIsFetchedMinusShown(t *testing.T) {
+	var obs []fakeObs
+	for i := fetchLimit + 5; i >= 1; i-- {
+		obs = append(obs, fakeObs{i, "decision", "a decision title of some length", "2026-11-29 09:00:00"})
+	}
+	srv := httptest.NewServer(fakeEngram(t, "/w/tally", "tally", obs))
+	defer srv.Close()
+	got, err := Server{URL: srv.URL}.Index(context.Background(), "/w/tally", 9500, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	shown := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, "#") {
+			shown++
+		}
+	}
+	if want := fmt.Sprintf("at least %d more, use mem_search", fetchLimit-shown); lines[len(lines)-1] != want {
+		t.Errorf("last line %q, want %q", lines[len(lines)-1], want)
+	}
+}
+
 func TestIndexIsEmptyWithoutDecisions(t *testing.T) {
 	srv := httptest.NewServer(fakeEngram(t, "/w/tally", "tally", []fakeObs{{1, "bugfix", "a fix", "2026-11-29 09:00:00"}}))
 	defer srv.Close()
