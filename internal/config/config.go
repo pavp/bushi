@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -63,6 +63,7 @@ type Config struct {
 	Thresholds Thresholds               `json:"thresholds,omitzero"`
 	OptOuts    []string                 `json:"optOuts,omitempty"`
 	Agents     map[string]AgentOverride `json:"agents,omitempty"`
+	MemoryMode string                   `json:"memoryMode,omitempty"`
 }
 
 // modelID keeps a free-text ID from breaking out of its frontmatter line.
@@ -127,6 +128,9 @@ func (c *Config) validate() error {
 			return fmt.Errorf("unknown opt-out %q (known: %v)", o, knownOptOuts)
 		}
 	}
+	if c.MemoryMode != "" && !slices.Contains(content.MemoryModes, c.MemoryMode) {
+		return fmt.Errorf("unknown memoryMode %q (known: %v)", c.MemoryMode, content.MemoryModes)
+	}
 	for name, o := range c.Agents {
 		if err := validateAgent(name, o); err != nil {
 			return err
@@ -149,6 +153,7 @@ func (c *Config) newestKey() (string, int) {
 		{"thresholds.taskNotesLines", c.Thresholds.TaskNotesLines != nil, 2},
 		{"agents", len(c.Agents) > 0, 3},
 		{"thresholds.autoCompactWindowTokensK", c.Thresholds.AutoCompactWindowTokensK != nil, 4},
+		{"memoryMode", c.MemoryMode != "", 5},
 	} {
 		if k.set && k.schema > need {
 			key, need = k.name, k.schema
@@ -282,7 +287,7 @@ func (c *Config) isDefault() bool {
 			return false
 		}
 	}
-	return len(c.OptOuts) == 0 && len(c.Agents) == 0
+	return len(c.OptOuts) == 0 && len(c.Agents) == 0 && c.MemoryMode == ""
 }
 
 // Save writes the config, but never creates the file just to hold defaults.
