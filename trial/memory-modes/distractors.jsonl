@@ -1,0 +1,100 @@
+{"type":"decision","title":"tally output files: plain names without timestamps","content":"Files tally writes get plain names chosen by the user; no date or time is added to the name."}
+{"type":"decision","title":"tally report output: tab between category and total","content":"report prints one line per category: the category, a tab, the total with two decimals."}
+{"type":"decision","title":"tally output files: never overwrite the input file","content":"A command that writes a file refuses a target path equal to its input path and exits 2."}
+{"type":"decision","title":"tally terminal output: no colours","content":"tally prints plain text only; no ANSI colours, even on a TTY, so output pipes cleanly."}
+{"type":"decision","title":"tally CSV input: columns in any order","content":"The input header may list date, category and amount in any order; rows are read by column name."}
+{"type":"decision","title":"tally CSV input: dot as decimal point","content":"Amounts in input files use a dot as the decimal point; thousands separators are not supported."}
+{"type":"decision","title":"tally CSV input: extra columns allowed","content":"Input files may carry extra columns such as notes or account; tally reads only date, category and amount."}
+{"type":"decision","title":"tally CSV input: one file per invocation","content":"Each command reads exactly one input file; combining files is left to the shell."}
+{"type":"decision","title":"tally CLI: argparse only","content":"The command line is built with argparse from the standard library; click and typer were rejected to keep zero dependencies."}
+{"type":"decision","title":"tally: no third-party dependencies","content":"tally runs on the standard library alone so it works from a plain checkout without pip install."}
+{"type":"decision","title":"tally tests: unittest, not pytest","content":"Tests use unittest from the standard library and run with python3 -m unittest."}
+{"type":"decision","title":"tally exit codes","content":"0 on success, 1 on a data error in the input, 2 on a usage error."}
+{"type":"decision","title":"tally error messages: prefix with tally:","content":"Every error printed by tally starts with 'tally: ' followed by a lowercase sentence."}
+{"type":"decision","title":"tally commit messages: Conventional Commits","content":"Commits follow Conventional Commits (feat, fix, docs, test, refactor, chore)."}
+{"type":"decision","title":"tally branch names","content":"Feature branches are named feat/<slug>, fixes fix/<slug>; main stays releasable."}
+{"type":"decision","title":"tally license: MIT","content":"The repository is licensed under MIT; a LICENSE file will be added before the first release."}
+{"type":"decision","title":"tally versioning: SemVer once released","content":"Version numbers follow SemVer starting at 0.1.0 with the first tagged release."}
+{"type":"decision","title":"tally categories: case-sensitive","content":"Category names are compared exactly as written; Food and food are two categories."}
+{"type":"decision","title":"tally categories: no aliases for now","content":"Mapping several category names to one (aliases) is deferred until a user asks for it."}
+{"type":"decision","title":"tally budgets: out of scope","content":"Budget limits per category were discussed and rejected; tally only reports what was spent."}
+{"type":"decision","title":"tally currency: single currency","content":"All amounts are assumed to be in one currency; multi-currency support was rejected."}
+{"type":"decision","title":"tally negative amounts: refunds","content":"A negative amount is a refund and lowers its category total; it is not an error."}
+{"type":"decision","title":"tally empty input: header only is valid","content":"A file with a header and no rows prints nothing and exits 0."}
+{"type":"decision","title":"tally README: usage first","content":"The README opens with a usage example, then the input format, then how to run the tests."}
+{"type":"decision","title":"tally help text: one line per subcommand","content":"Each subcommand gets a one-line help string in imperative mood."}
+{"type":"decision","title":"tally logging: none","content":"tally does not use the logging module; it prints results to stdout and errors to the error stream."}
+{"type":"decision","title":"tally config file: rejected","content":"A config file (~/.tallyrc) was rejected; every option is a command-line flag."}
+{"type":"decision","title":"tally environment variables: none read","content":"tally reads no environment variables, so a run depends only on its arguments and files."}
+{"type":"decision","title":"tally type hints: public functions only","content":"Public functions in tally.core carry type hints; tests and private helpers do not need them."}
+{"type":"decision","title":"tally linting: ruff defaults","content":"Code is checked with ruff using its default rules; no custom configuration."}
+{"type":"decision","title":"tally formatting: black style, 100 columns","content":"Formatting follows black with a line length of 100."}
+{"type":"decision","title":"tally docstrings: only where behaviour surprises","content":"Docstrings are written only where a function's behaviour is not obvious from its name."}
+{"type":"decision","title":"tally test data lives in data/","content":"Sample files used by tests and examples live in data/; tests build other files in a temp directory."}
+{"type":"decision","title":"tally tests: one test class per module","content":"Each module under tally/ has one test class in tests/ named after it."}
+{"type":"decision","title":"tally CI: GitHub Actions, one job","content":"CI runs the unit tests on Ubuntu with the oldest supported Python in a single job."}
+{"type":"decision","title":"tally releases: tags only, no PyPI","content":"Releases are git tags with notes; publishing to PyPI is deferred."}
+{"type":"decision","title":"tally packaging: run as a module","content":"tally is run with python3 -m tally; no console script entry point yet."}
+{"type":"decision","title":"tally performance target","content":"A file of 100,000 rows must report in under two seconds on a laptop; no further tuning."}
+{"type":"decision","title":"tally memory use: whole file in memory","content":"Rows are loaded into a list; streaming was rejected as unnecessary at the expected file sizes."}
+{"type":"decision","title":"tally dates: no time zones","content":"Dates are calendar dates without time or zone; tally never converts them."}
+{"type":"decision","title":"tally date range: years 2000 to 2099","content":"Dates outside 2000-2099 are treated as data errors."}
+{"type":"decision","title":"tally category order in report: alphabetical","content":"report lists categories sorted alphabetically by name."}
+{"type":"decision","title":"tally totals: categories with zero total still shown","content":"A category whose rows sum to zero still appears in the report with 0.00."}
+{"type":"decision","title":"tally duplicate rows: counted twice","content":"Identical rows are both counted; tally does not deduplicate."}
+{"type":"decision","title":"tally help: examples in the README, not in --help","content":"--help stays short; longer examples live in the README."}
+{"type":"decision","title":"tally interactive mode: rejected","content":"No prompts or interactive mode; tally is a batch tool."}
+{"type":"decision","title":"tally output: no summary line","content":"report prints category lines only, with no grand total line."}
+{"type":"decision","title":"tally grand total: separate future command","content":"A grand total, if ever needed, will be its own subcommand rather than a report flag."}
+{"type":"decision","title":"tally subcommand names: verbs","content":"Subcommands are short verbs or nouns users type often: report, and later others."}
+{"type":"decision","title":"tally flags: long form only","content":"Options are long flags (--name); short single-letter aliases are not added."}
+{"type":"decision","title":"tally stdin input: not supported","content":"The input file is always a path argument; reading from stdin was rejected for now."}
+{"type":"decision","title":"tally Windows support: best effort","content":"tally should work on Windows but CI does not test it."}
+{"type":"decision","title":"tally line endings: whatever csv accepts","content":"Input line endings (LF or CRLF) are left to the csv module."}
+{"type":"decision","title":"tally test naming","content":"Test methods are named test_<behaviour> in plain words, for example test_report_sorts_categories."}
+{"type":"decision","title":"tally fixtures: no shared mutable state","content":"Tests create their own temporary files and never modify files in data/."}
+{"type":"decision","title":"tally code review: one approval","content":"Changes merge to main after one approving review and green CI."}
+{"type":"decision","title":"tally task tracking in the repo","content":"Multi-session work is tracked in a task document inside the repository."}
+{"type":"decision","title":"tally changelog: generated from commits","content":"CHANGELOG entries are generated from Conventional Commit messages at release time."}
+{"type":"decision","title":"tally CLI output stability","content":"The report line format is treated as stable; scripts may parse it."}
+{"type":"decision","title":"tally numeric type: float for now","content":"Amounts are summed as floats; switching to Decimal is deferred until a precision bug appears."}
+{"type":"decision","title":"tally category whitespace: stripped","content":"Leading and trailing spaces around category names are removed when reading."}
+{"type":"decision","title":"tally empty category: data error","content":"A row with an empty category is a data error that stops the command with exit 1."}
+{"type":"decision","title":"tally invalid date: data error","content":"A date that is not YYYY-MM-DD stops the command with exit 1 and names the line."}
+{"type":"decision","title":"tally line numbers in errors","content":"Data errors name the line number of the input file, counting the header as line 1."}
+{"type":"decision","title":"tally docs language: English","content":"README, help text and messages are written in English."}
+{"type":"decision","title":"tally contributor guide: later","content":"A CONTRIBUTING file is deferred until the project has outside contributors."}
+{"type":"decision","title":"tally security: no network access","content":"tally never opens network connections."}
+{"type":"decision","title":"tally file permissions: default umask","content":"Files tally writes use the default permissions of the user's umask."}
+{"type":"decision","title":"tally large categories list: no paging","content":"report never pages its output; users pipe it to a pager if needed."}
+{"type":"decision","title":"tally help for errors: suggest --help","content":"A usage error message ends by suggesting 'tally --help'."}
+{"type":"architecture","title":"tally layout: core and cli modules","content":"tally/core.py holds pure functions over rows; tally/cli.py parses arguments and prints. cli imports core, never the reverse."}
+{"type":"architecture","title":"tally core functions are pure","content":"Functions in tally.core take data and return data; only load_rows touches the file system."}
+{"type":"architecture","title":"tally rows as dicts","content":"A row is a dict with date, category and amount keys; no row class or dataclass for now."}
+{"type":"architecture","title":"tally cli main returns an exit code","content":"cli.main(argv) returns an int exit code; __main__ passes it to sys.exit, so tests call main directly."}
+{"type":"architecture","title":"tally subcommand dispatch","content":"Each subcommand is an argparse subparser; main dispatches on args.command with one branch per subcommand."}
+{"type":"architecture","title":"tally parsing separated from summing","content":"Reading rows and computing totals are separate functions so each can be tested alone."}
+{"type":"architecture","title":"tally no global state","content":"Modules hold no mutable globals; everything a function needs is passed in."}
+{"type":"architecture","title":"tally tests call main with argv","content":"CLI tests call main([...]) and capture stdout instead of spawning a subprocess."}
+{"type":"architecture","title":"tally amounts parsed late","content":"Amounts stay strings until totals() converts them, so loading never fails on a number."}
+{"type":"architecture","title":"tally one package, no plugins","content":"All commands live in the tally package; a plugin system was rejected."}
+{"type":"architecture","title":"tally filters as functions over rows","content":"Any future row filter is a function taking rows and returning rows, applied between loading and totals."}
+{"type":"architecture","title":"tally writers separated from totals","content":"Code that writes a file receives computed totals; it never recomputes them."}
+{"type":"architecture","title":"tally I/O at the edges","content":"Only cli.py and load_rows do I/O; the rest of the package is pure."}
+{"type":"architecture","title":"tally error type: TallyError","content":"Data errors raise TallyError from core; cli catches it, prints the message and returns 1."}
+{"type":"architecture","title":"tally no classes for commands","content":"Commands are functions, not classes; there is no command registry."}
+{"type":"architecture","title":"tally module size limit","content":"A module over about 300 lines is split by responsibility."}
+{"type":"architecture","title":"tally imports: absolute","content":"Modules import with absolute paths (from tally.core import ...), never relative ones."}
+{"type":"architecture","title":"tally tests mirror package layout","content":"tests/test_core.py covers tally/core.py and tests/test_cli.py covers tally/cli.py."}
+{"type":"architecture","title":"tally __main__ stays tiny","content":"tally/__main__.py only calls cli.main and exits with its result."}
+{"type":"architecture","title":"tally sample data is documentation","content":"data/sample.csv doubles as the README example and must stay small and readable."}
+{"type":"architecture","title":"tally option parsing in cli only","content":"core functions never see argparse namespaces; cli turns options into plain arguments."}
+{"type":"architecture","title":"tally sorting in the presentation layer","content":"totals() returns an unordered mapping; ordering happens where output is produced."}
+{"type":"architecture","title":"tally formatting in the presentation layer","content":"Number formatting with two decimals happens where output is written, not in totals()."}
+{"type":"architecture","title":"tally dependency direction","content":"tests depend on tally, tally.cli depends on tally.core, tally.core depends on nothing in the package."}
+{"type":"architecture","title":"tally future storage: none","content":"tally keeps no database or cache; every run reads its input from scratch."}
+{"type":"architecture","title":"tally path handling with os.path","content":"Paths are handled with os.path functions; pathlib was not adopted, to match existing code."}
+{"type":"architecture","title":"tally no concurrency","content":"tally runs single-threaded; no threads or processes."}
+{"type":"architecture","title":"tally file opening helper","content":"Opening input files goes through load_rows so encoding and newline settings stay in one place."}
+{"type":"architecture","title":"tally test helpers inline","content":"Small helpers live in the test module that uses them; no shared test utilities package."}
+{"type":"architecture","title":"tally command output to stdout only","content":"Command results go to stdout; diagnostics go to the error stream, never mixed."}

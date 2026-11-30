@@ -118,6 +118,9 @@ Commands:
                                 Prints, per planted item, whether an Engram observation holding its
                                 terms exists at session end and was saved before the next user
                                 prompt, saves in the control turn, and the shares over all runs;
+                                for a seeded item, whether an Engram tool result in its turn
+                                named its seed (items.json "seed", a sync ID) before the turn's
+                                first Engram write and first edit outside the task document;
                                 --rubric writes a sheet to grade each matched observation;
                                 --reassign reads the items a person assigned to observations,
                                 {"reassign": [{"run", "observation", "item"}]}, run being the
