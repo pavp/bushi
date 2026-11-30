@@ -55,8 +55,8 @@ func TestIndexListsDecisionsAndArchitectureNewestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Engram index for project tally: decision and architecture titles, newest first; mem_get_observation returns an entry in full.\n" +
-		"#3 [architecture] one package\n#5 [decision] ISO dates\n#1 [decision] CSV only\n"
+	want := "Engram index for project tally, decisions and architecture, newest first:\n" +
+		"#3 one package\n#5 ISO dates\n#1 CSV only\n"
 	if got != want {
 		t.Errorf("index =\n%s\nwant\n%s", got, want)
 	}
@@ -107,7 +107,7 @@ func TestIndexWaitsForALateServer(t *testing.T) {
 	}()
 	defer srv.Close()
 	got, err := Server{URL: "http://" + addr}.Index(context.Background(), "/w/tally", 9500, 2*time.Second)
-	if err != nil || !strings.Contains(got, "#1 [decision] CSV only") {
+	if err != nil || !strings.Contains(got, "#1 CSV only") {
 		t.Errorf("index = %q, %v", got, err)
 	}
 }
@@ -161,7 +161,7 @@ func TestIndexOverASocket(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 	got, err := ServerFromEnv(func(k string) string { return map[string]string{"ENGRAM_SOCKET": sock}[k] }).Index(context.Background(), "/w/tally", 9500, 0)
-	if err != nil || !strings.Contains(got, "#1 [decision] CSV only") {
+	if err != nil || !strings.Contains(got, "#1 CSV only") {
 		t.Errorf("index = %q, %v", got, err)
 	}
 }

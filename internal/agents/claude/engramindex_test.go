@@ -35,7 +35,7 @@ func TestSessionStartAppendsTheEngramIndexOnEverySource(t *testing.T) {
 	for _, source := range []string{"startup", "resume", "clear", "compact"} {
 		got := runSessionStart(t, map[string]any{"cwd": repo, "source": source, "session_id": "s1"})
 		task, index := strings.Index(got, path), strings.Index(got, "Engram index for project demo")
-		if task < 0 || index < task || !strings.Contains(got, "#7 [decision] CSV only") {
+		if task < 0 || index < task || !strings.Contains(got, "#7 CSV only") {
 			t.Errorf("%s: context = %q", source, got)
 		}
 	}

@@ -88,10 +88,10 @@ func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Durati
 		return cmp.Or(strings.Compare(b.Created, a.Created), b.ID-a.ID)
 	})
 	more := func(n int) string { return fmt.Sprintf("%d more, use mem_search\n", n) }
-	out := fmt.Sprintf("Engram index for project %s: decision and architecture titles, newest first; mem_get_observation returns an entry in full.\n", current.Project)
+	out := fmt.Sprintf("Engram index for project %s, decisions and architecture, newest first:\n", current.Project)
 	shown := 0
 	for _, e := range entries {
-		next := out + fmt.Sprintf("#%d [%s] %s\n", e.ID, e.Type, strings.Join(strings.Fields(e.Title), " "))
+		next := out + fmt.Sprintf("#%d %s\n", e.ID, strings.Join(strings.Fields(e.Title), " "))
 		// Keep room for the overflow line while titles remain after this one.
 		if left := len(entries) - shown - 1; len(next) > max || left > 0 && len(next)+len(more(left)) > max {
 			break
