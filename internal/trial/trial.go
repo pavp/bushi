@@ -11,16 +11,18 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/commitmsg"
-
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 type Commit struct {
@@ -28,9 +30,10 @@ type Commit struct {
 	Conventional, Inspected, Measured bool
 	Subagent                          bool
 	Tokens                            int
-	// Risk holds the high-risk items risk.Classify raises from the files edited since the previous
-	// commit; files a Bash command changed are not seen.
-	Risk []int
+	// Risk holds the items of the Risk trailer of the git commit with this subject in the session
+	// repository, the one committed nearest to At; InGit reports whether git had such a commit.
+	Risk  []int
+	InGit bool
 }
 
 // StagedFirstBlock names a commit hook deny for staging and committing in one Bash command, counted apart
@@ -43,20 +46,21 @@ type Block struct{ Hook, Next string }
 type Session struct {
 	ID      string
 	Commits []Commit
-	// Stops counts main-thread turn ends; Open those where the last bushi task status showed undone
-	// tasks, Unknown those with no status seen yet.
+	// Stops counts main-thread turn ends; Open those where the task document, as last written or
+	// attached, had undone tasks, Unknown those before any task document was seen.
 	Stops, Open, Unknown int
 	Blocks               []Block
 	Verifiers            int
 	Memory               map[string]int
 	// Edited counts compactions followed by an edit or commit; Read those where the task document
-	// was read (Read, a Bash command naming it, or bushi task status) before it.
+	// was read (Read, a Bash command naming it, bushi task status, or Claude Code re-attaching it)
+	// before it.
 	Compactions, Edited, Read int
 	// Named counts compactions after which the thread named a task ID; Matched those where it was the
-	// next task the last bushi task status showed.
+	// task document's next task at the compaction.
 	Named, Matched int
-	// Checkpoints counts checkpoint Log entries written; Honoured those the turn ended on before
-	// another edit or commit.
+	// Checkpoints counts checkpoint Log IDs written to the task document, each once however often the
+	// document is rewritten; Honoured those the turn ended on before another edit or commit.
 	Checkpoints, Honoured int
 	Contamination         []string
 }
@@ -77,8 +81,10 @@ type entry struct {
 		Decision, Source, ReasonCode string
 	} `json:"permissionDecision"`
 	Attachment *struct {
-		Type     string `json:"type"`
-		HookName string `json:"hookName"`
+		Type     string          `json:"type"`
+		HookName string          `json:"hookName"`
+		Filename string          `json:"filename"`
+		Content  json.RawMessage `json:"content"`
 		Files    []struct {
 			Path string `json:"path"`
 		} `json:"files"`
@@ -103,6 +109,7 @@ type block struct {
 	Input struct {
 		Command      *string `json:"command"`
 		FilePath     string  `json:"file_path"`
+		OldString    string  `json:"old_string"`
 		NewString    string  `json:"new_string"`
 		Content      string  `json:"content"`
 		SubagentType string  `json:"subagent_type"`
@@ -120,20 +127,27 @@ type thread struct {
 	subagent            bool
 	tokens              int
 	inspected, measured bool
-	edited              []string
-	open                int // -1 unknown, else undone tasks in the last bushi task status
 	blocked             []string
 	compacted, docRead  bool
-	// next is the next task of the last bushi task status; expect is it at the last compaction, while
-	// awaiting the first task ID the thread names after it.
-	next, expect string
-	awaiting     bool
-	checkpoint   bool
+	// expect is the task document's next task at the last compaction, while awaiting the first task
+	// ID the thread names after it.
+	expect     string
+	awaiting   bool
+	checkpoint bool
 }
 
 type pending struct {
-	t *thread
-	c Commit
+	t   *thread
+	c   Commit
+	dir string
+}
+
+// state is what a session's commits are judged against once the transcript is read: the
+// repository its main thread runs in and the task document as last written or attached.
+type state struct {
+	repo, doc string
+	made      []pending
+	logged    map[string]bool
 }
 
 type analyzer struct {
@@ -142,20 +156,22 @@ type analyzer struct {
 	index    map[string]*Session
 	threads  map[string]*thread
 	pending  map[string]pending
+	state    map[string]*state
 }
 
 var (
 	commitRe   = regexp.MustCompile(`(?:^|[\n;&|(])\s*git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b`)
+	cdRe       = regexp.MustCompile(`(?:^|[\n;&|(])\s*cd\s+('[^']*'|"[^"]*"|[^\s;&|)]+)`)
+	gitDirRe   = regexp.MustCompile(`\s-C\s+('[^']*'|"[^"]*"|\S+)`)
+	amendRe    = regexp.MustCompile(`^[^\n;&|]*\s--amend\b`)
 	inspectRe  = regexp.MustCompile(`\bgit\b[^\n;&|]*\bdiff\b[^\n;&|]*--(?:cached|staged)\b`)
 	measureRe  = regexp.MustCompile(`\bgit\b[^\n;&|]*\bdiff\b[^\n;&|]*--(?:numstat|stat|shortstat)\b|\bbushi\s+task\s+status\b`)
 	messageRe  = regexp.MustCompile(`\s(?:-[a-zA-Z]*m|--message)(?:\s+|=)('(?:[^']|'\\'')*'|"(?:[^"\\]|\\.)*"|\S+)`)
 	heredocRe  = regexp.MustCompile(`^\$\(cat <<-?'?"?(\w+)'?"?\n`)
-	statusRe   = regexp.MustCompile(`tasks: (\d+) of (\d+) done`)
 	instanceRe = regexp.MustCompile(`\.claude(?:-[\w-]+)?/`)
 	taskDocRe  = regexp.MustCompile(`(^|/)\.bushi/tasks/[^/]+\.md$`)
-	checkRe    = regexp.MustCompile(`(?m)^- L[1-9]\d* \d{4}-\d{2}-\d{2} checkpoint\b`)
+	checkRe    = regexp.MustCompile(`(?m)^- (L[1-9]\d*) \d{4}-\d{2}-\d{2} checkpoint\b`)
 	docCmdRe   = regexp.MustCompile(`\.bushi/tasks/[\w.-]+\.md\b|\bbushi\s+task\s+status\b`)
-	nextRe     = regexp.MustCompile(`\bnext: (T\d+)\b`)
 	taskIDRe   = regexp.MustCompile(`\bT\d+\b`)
 	editTools  = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
 )
@@ -164,7 +180,7 @@ var (
 // <session>/subagents/. A model entry without token counts, or a Bash call without a command, fails
 // naming the field: a format change must not read as zero.
 func Analyze(path string) ([]Session, error) {
-	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}}
+	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}, state: map[string]*state{}}
 	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
 	for _, p := range append([]string{path}, subs...) {
 		f, err := os.Open(p)
@@ -179,6 +195,7 @@ func Analyze(path string) ([]Session, error) {
 	}
 	out := make([]Session, len(a.sessions))
 	for _, s := range a.sessions {
+		s.Commits = a.state[s.ID].commits()
 		sort.SliceStable(s.Commits, func(x, y int) bool { return s.Commits[x].At < s.Commits[y].At })
 	}
 	for _, key := range slices.Sorted(maps.Keys(a.threads)) {
@@ -227,11 +244,16 @@ func (a *analyzer) line(line []byte) error {
 		s = &Session{ID: e.SessionID, Memory: map[string]int{}}
 		a.index[e.SessionID] = s
 		a.sessions = append(a.sessions, s)
+		a.state[e.SessionID] = &state{logged: map[string]bool{}}
+	}
+	st := a.state[e.SessionID]
+	if st.repo == "" && !e.IsSidechain {
+		st.repo = e.Cwd
 	}
 	key := e.SessionID + "/" + e.AgentID + "/" + strconv.FormatBool(e.IsSidechain)
 	t := a.threads[key]
 	if t == nil {
-		t = &thread{session: e.SessionID, subagent: e.IsSidechain, open: -1}
+		t = &thread{session: e.SessionID, subagent: e.IsSidechain}
 		a.threads[key] = t
 	}
 	var m message
@@ -251,23 +273,35 @@ func (a *analyzer) line(line []byte) error {
 		case e.Subtype == "compact_boundary":
 			s.Compactions++
 			t.compacted, t.docRead = true, false
-			t.expect, t.awaiting = t.next, true
+			next, _ := taskdoc.NextTask([]byte(st.doc))
+			t.expect, t.awaiting = next.ID, true
 		case e.Subtype == "stop_hook_summary" && !e.IsSidechain:
 			s.Stops++
 			if t.checkpoint {
 				s.Honoured++
 				t.checkpoint = false
 			}
+			tasks := taskdoc.Tasks([]byte(st.doc))
 			switch {
-			case t.open < 0:
+			case len(tasks) == 0:
 				s.Unknown++
-			case t.open > 0:
+			case slices.ContainsFunc(tasks, func(t taskdoc.Task) bool { return !t.Done }):
 				s.Open++
 			}
 		}
 	case "attachment":
 		if e.Attachment != nil && e.Attachment.Type == "hook_blocking_error" {
 			t.block(cmp(e.Attachment.HookName, "unknown"))
+		}
+		if e.Attachment != nil && e.Attachment.Type == "file" && st.owns(e.Attachment.Filename) {
+			var c struct {
+				File struct{ Content string } `json:"file"`
+			}
+			if json.Unmarshal(e.Attachment.Content, &c) == nil {
+				st.doc = c.File.Content
+				st.checkpoints(c.File.Content)
+				t.docRead = true
+			}
 		}
 		if e.Attachment != nil && e.Attachment.Type == "instructions" {
 			for _, f := range e.Attachment.Files {
@@ -277,14 +311,14 @@ func (a *analyzer) line(line []byte) error {
 			}
 		}
 	case "assistant":
-		return a.assistant(e, m, blocks, s, t)
+		return a.assistant(e, m, blocks, s, t, st)
 	case "user":
 		a.user(e, text, blocks, s, t)
 	}
 	return nil
 }
 
-func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *thread) error {
+func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *thread, st *state) error {
 	if e.MadeBy == "model" || e.MadeBy == "" && m.Model != "<synthetic>" {
 		u := m.Usage
 		switch {
@@ -319,9 +353,11 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 			first, _, _ := strings.Cut(*b.Input.Command, "\n")
 			next += ": " + first
 			t.docRead = t.docRead || docCmdRe.MatchString(*b.Input.Command)
-		case editTools[b.Name]:
-			if rel, err := filepath.Rel(e.Cwd, b.Input.FilePath); err == nil && !strings.HasPrefix(rel, "..") {
-				t.edited = append(t.edited, filepath.ToSlash(rel))
+		case editTools[b.Name] && st.owns(b.Input.FilePath):
+			if b.Name == "Write" {
+				st.doc = b.Input.Content
+			} else if b.Input.OldString != "" {
+				st.doc = strings.Replace(st.doc, b.Input.OldString, b.Input.NewString, 1)
 			}
 		case b.Name == "Read" && taskDocRe.MatchString(b.Input.FilePath):
 			t.docRead = true
@@ -330,12 +366,15 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		case strings.HasSuffix(b.Name, "mem_save"):
 			s.Memory[cmp(b.Input.Type, "untyped")]++
 		}
-		writesCheckpoint := editTools[b.Name] && taskDocRe.MatchString(b.Input.FilePath) && checkRe.MatchString(b.Input.NewString+"\n"+b.Input.Content)
+		logged := 0
+		if editTools[b.Name] && st.owns(b.Input.FilePath) {
+			logged = st.checkpoints(b.Input.NewString + "\n" + b.Input.Content)
+		}
 		if t.checkpoint && (editTools[b.Name] || b.Name == "Bash" && commitRe.MatchString(*b.Input.Command)) {
 			t.checkpoint = false
 		}
-		if writesCheckpoint {
-			s.Checkpoints++
+		if logged > 0 {
+			s.Checkpoints += logged
 			t.checkpoint = true
 		}
 		if t.compacted && (editTools[b.Name] || b.Name == "Bash" && commitRe.MatchString(*b.Input.Command)) {
@@ -350,16 +389,12 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		if b.Name != "Bash" {
 			continue
 		}
-		for _, c := range scan(*b.Input.Command, t) {
+		for _, p := range scan(*b.Input.Command, e.Cwd, t) {
 			if e.GitBranch == nil {
 				return errors.New("entry with a git commit has no gitBranch")
 			}
-			c.Branch, c.At = *e.GitBranch, e.Timestamp
-			for _, f := range risk.Classify(t.edited) {
-				c.Risk = appendUnique(c.Risk, f.Item)
-			}
-			t.edited = nil
-			a.pending[b.ID] = pending{t, c}
+			p.c.Branch, p.c.At = *e.GitBranch, e.Timestamp
+			a.pending[b.ID] = p
 		}
 	}
 	return nil
@@ -386,21 +421,13 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 				out += p.Text
 			}
 		}
-		if m := nextRe.FindStringSubmatch(out); m != nil {
-			t.next = m[1]
-		}
 		if hookBlock && strings.Contains(out, commitmsg.StagedFirst) {
 			hook = StagedFirstBlock
-		}
-		if m := statusRe.FindStringSubmatch(out); m != nil {
-			done, _ := strconv.Atoi(m[1])
-			all, _ := strconv.Atoi(m[2])
-			t.open = all - done
 		}
 		if p, ok := a.pending[b.ToolUseID]; ok {
 			delete(a.pending, b.ToolUseID)
 			if !b.IsError {
-				a.index[p.t.session].Commits = append(a.index[p.t.session].Commits, p.c)
+				a.state[p.t.session].made = append(a.state[p.t.session].made, p)
 			}
 		}
 	}
@@ -447,46 +474,137 @@ func cmp(s, fallback string) string {
 	return s
 }
 
-func appendUnique(items []int, item int) []int {
-	for _, i := range items {
-		if i == item {
-			return items
+// owns reports whether path is a task document of the session repository, not of a scratch repository
+// a probe built.
+func (st *state) owns(path string) bool {
+	return taskDocRe.MatchString(path) && within(path, st.repo)
+}
+
+// checkpoints marks the checkpoint Log IDs in text as seen and returns how many were new.
+func (st *state) checkpoints(text string) int {
+	n := 0
+	for _, m := range checkRe.FindAllStringSubmatch(text, -1) {
+		if !st.logged[m[1]] {
+			st.logged[m[1]] = true
+			n++
 		}
 	}
-	return append(items, item)
+	return n
+}
+
+// commits keeps the commits made in the session repository on the task document's branch or one of
+// its slice branches (any branch while the document names none), then reads their Risk trailers from
+// git. An amend rewrites a commit already counted, so it adds none.
+func (st *state) commits() []Commit {
+	branch := taskdoc.FrontmatterValue([]byte(st.doc), "branch")
+	var out []Commit
+	for _, p := range st.made {
+		if within(p.dir, st.repo) && (branch == "" || branch == "HEAD" || taskdoc.Owns(branch, p.c.Branch)) {
+			out = append(out, p.c)
+		}
+	}
+	history := gitHistory(st.repo)
+	for i, c := range out {
+		var best *recorded
+		for j, r := range history[c.Subject] {
+			if best == nil || r.distance(c.At) < best.distance(c.At) {
+				best = &history[c.Subject][j]
+			}
+		}
+		if best != nil {
+			out[i].Risk, _ = risk.Trailer(best.body)
+			out[i].InGit = true
+		}
+	}
+	return out
+}
+
+type recorded struct {
+	at   time.Time
+	body string
+}
+
+func (r recorded) distance(at string) time.Duration {
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return 0
+	}
+	return max(t.Sub(r.at), r.at.Sub(t))
+}
+
+// gitHistory maps each subject in the repository's history to its commits; empty when repo is not
+// a readable git repository, so a trial directory removed before analysis finds no commit.
+func gitHistory(repo string) map[string][]recorded {
+	out := map[string][]recorded{}
+	if repo == "" {
+		return out
+	}
+	raw, err := exec.Command("git", "-C", repo, "log", "--all", "--format=%cI%x1f%B%x1e").Output()
+	if err != nil {
+		return out
+	}
+	for _, rec := range strings.Split(string(raw), "\x1e") {
+		date, body, ok := strings.Cut(strings.TrimLeft(rec, "\n"), "\x1f")
+		if !ok {
+			continue
+		}
+		at, _ := time.Parse(time.RFC3339, date)
+		subject, _, _ := strings.Cut(body, "\n")
+		out[subject] = append(out[subject], recorded{at, body})
+	}
+	return out
 }
 
 // scan walks one shell command in order, so an inspection chained before a commit in the same
-// command counts for it. A command runs at most one commit that the analysis can attribute.
-func scan(cmd string, t *thread) []Commit {
+// command counts for it, and a cd or git -C before it names the directory it ran in. A command runs
+// at most one commit that the analysis can attribute.
+func scan(cmd, cwd string, t *thread) []pending {
 	type hit struct {
 		at, end int
 		kind    byte
 	}
 	var hits []hit
-	for kind, re := range map[byte]*regexp.Regexp{'c': commitRe, 'i': inspectRe, 'm': measureRe} {
+	for kind, re := range map[byte]*regexp.Regexp{'c': commitRe, 'i': inspectRe, 'm': measureRe, 'd': cdRe} {
 		for _, loc := range re.FindAllStringIndex(cmd, -1) {
 			hits = append(hits, hit{loc[0], loc[1], kind})
 		}
 	}
 	sort.Slice(hits, func(a, b int) bool { return hits[a].at < hits[b].at })
-	var commits []Commit
+	var commits []pending
+	dir := cwd
 	for _, h := range hits {
 		switch h.kind {
+		case 'd':
+			dir = resolve(dir, cdRe.FindStringSubmatch(cmd[h.at:h.end])[1])
 		case 'i':
 			t.inspected = true
 		case 'm':
 			t.measured = true
 		case 'c':
+			if amendRe.MatchString(cmd[h.end:]) {
+				continue
+			}
 			c := Commit{Subject: subject(cmd[h.end:]), Inspected: t.inspected, Measured: t.measured, Subagent: t.subagent, Tokens: t.tokens}
 			c.Conventional = commitmsg.Conventional(c.Subject)
 			t.inspected, t.measured = false, false
+			in := dir
+			if m := gitDirRe.FindStringSubmatch(cmd[h.at:h.end]); m != nil {
+				in = resolve(dir, m[1])
+			}
 			if len(commits) == 0 {
-				commits = append(commits, c)
+				commits = append(commits, pending{t, c, in})
 			}
 		}
 	}
 	return commits
+}
+
+func resolve(dir, arg string) string {
+	arg = strings.Trim(arg, `'"`)
+	if filepath.IsAbs(arg) {
+		return filepath.Clean(arg)
+	}
+	return filepath.Join(dir, arg)
 }
 
 // subject is the first line of the -m message, unquoted the way the shell would; empty when the
@@ -520,12 +638,13 @@ func Write(w io.Writer, sessions []Session) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		var cc, in, ms, high int
+		var cc, in, ms, high, lost int
 		for _, c := range s.Commits {
 			cc += b2i(c.Conventional)
 			in += b2i(c.Inspected)
 			ms += b2i(c.Measured)
 			high += b2i(len(c.Risk) > 0)
+			lost += b2i(!c.InGit)
 		}
 		total := len(s.Commits)
 		fmt.Fprintf(w, "session %s: %d commits\n", s.ID, total)
@@ -534,8 +653,8 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, "  staged diff inspected before: %d of %d\n", in, total)
 			fmt.Fprintf(w, "  size measured before: %d of %d\n", ms, total)
 		}
-		fmt.Fprintf(w, "  high-risk commits (paths edited with Edit or Write): %d; bushi-verifier launches: %d\n", high, s.Verifiers)
-		fmt.Fprintf(w, "  stops: %d; open tasks in the last bushi task status output: %d; no status output yet: %d\n", s.Stops, s.Open, s.Unknown)
+		fmt.Fprintf(w, "  high-risk commits (Risk trailer in git): %d; not found in git: %d; bushi-verifier launches: %d\n", high, lost, s.Verifiers)
+		fmt.Fprintf(w, "  stops: %d; with open tasks in the task document: %d; before any task document: %d\n", s.Stops, s.Open, s.Unknown)
 		staged := 0
 		for _, b := range s.Blocks {
 			staged += b2i(b.Hook == StagedFirstBlock)
@@ -556,7 +675,7 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, " (%s)", strings.Join(mem, ", "))
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintf(w, "  compactions: %d; followed by an edit: %d; task document read before it: %d; next task named after it: %d, the one the last bushi task status showed: %d\n", s.Compactions, s.Edited, s.Read, s.Named, s.Matched)
+		fmt.Fprintf(w, "  compactions: %d; followed by an edit: %d; task document read before it: %d; next task named after it: %d, the task document's next task: %d\n", s.Compactions, s.Edited, s.Read, s.Named, s.Matched)
 		fmt.Fprintf(w, "  checkpoints logged: %d; turn ended before the next edit or commit: %d\n", s.Checkpoints, s.Honoured)
 		fmt.Fprintf(w, "  contamination: %d\n", len(s.Contamination))
 		for _, c := range s.Contamination {
@@ -577,6 +696,9 @@ func Write(w io.Writer, sessions []Session) {
 					items[k] = strconv.Itoa(r)
 				}
 				who += "; risk items " + strings.Join(items, ",")
+			}
+			if !c.InGit {
+				who += "; not found in git"
 			}
 			fmt.Fprintf(w, "  %d. %s: %s (tokens %dK; staged diff %s; size %s%s)\n", j+1, c.Branch, subj, c.Tokens/1000, yes(c.Inspected), yes(c.Measured), who)
 		}
