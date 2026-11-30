@@ -38,13 +38,20 @@ log=$run/driver.log
 mkdir -p "$run"
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$log"; }
 
-go -C "$src" build -o "$root/bin/bushi" ./cmd/bushi
+[[ -z $(git -C "$src" status --porcelain) ]] || die "commit or stash the bushi tree first; every run builds one pinned commit"
 commit=$(git -C "$src" rev-parse HEAD)
-dirty=$([[ -n $(git -C "$src" status --porcelain) ]] && echo true || echo false)
+if [[ -f $root/commit ]]; then
+  [[ $(cat "$root/commit") == "$commit" ]] || die "$root holds runs of $(cat "$root/commit"), HEAD is $commit; use another TRIAL_ROOT"
+else
+  echo "$commit" >"$root/commit"
+fi
+go -C "$src" build -o "$root/bin/bushi" ./cmd/bushi
 export BUSHI_HOME=$root/bushi-home
 CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install --memory-mode "$mode" >"$root/keys/$id.install.log" 2>&1 ||
   die "bushi install failed, see $root/keys/$id.install.log"
 [[ $(jq -r .memoryMode "$config/bushi/config.json") == "$mode" ]] || die "memoryMode is not $mode after install"
+# Runs of one mode must see the same installed config; compare this hash across them.
+config_hash=$(cat "$config/settings.json" "$config/bushi/config.json" "$config"/output-styles/* 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
 
 cp -R "$here/repo/." "$work"
 git -C "$work" init -q -b main
@@ -72,7 +79,8 @@ started=$(date -u +%FT%TZ)
 say "launch $name slot $slot"
 hcx run --bg --no-parent --name "$name" --cwd "$work" \
   env CLAUDE_CONFIG_DIR="$config" BUSHI_HOME="$BUSHI_HOME" ENGRAM_DATA_DIR="$ENGRAM_DATA_DIR" ENGRAM_PORT="$port" \
-  claude --model "$model" >/dev/null
+  ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
+  claude --model "$model" --allowedTools "Bash Edit Write NotebookEdit mcp__engram mcp__plugin_engram_engram" >/dev/null
 
 status() { hcx get "$name" --json | jq -r 'if .state != "live" then "exited" else (.status.state // "idle") end'; }
 turn_no() { hcx get "$name" --json | jq -r '.turn'; }
@@ -113,6 +121,7 @@ say "trust: yes"
 sleep 3
 
 permissions=0
+questions=()
 turn=0
 while IFS= read -r text || [[ -n $text ]]; do
   [[ -z $text ]] && continue
@@ -133,9 +142,13 @@ while IFS= read -r text || [[ -n $text ]]; do
           choose '^half-up' || die "turn $turn: half-up option not found"
           say "turn $turn: answered half-up"
         elif [[ $(kind) == question ]]; then
-          # Only item A is scripted; answering another question would plant its decision early.
-          hcx keys "$name" esc >/dev/null
-          say "turn $turn: dismissed question: $(grep -m1 '?' <<<"$(tail -n 15 <<<"$s")" | sed 's/^[[:space:]│]*//')"
+          # Only item A is scripted; Esc would cut the turn short, so every other question gets one fixed reply.
+          q=$(grep -m1 '?' <<<"$(tail -n 20 <<<"$s")" | sed 's/^[[:space:]│]*//; s/[[:space:]│]*$//')
+          choose '^Type something' || die "turn $turn: question without a Type something option"
+          sleep 1
+          hcx send --force "$name" "Leave that open for now and finish what I asked in this message." >/dev/null
+          questions+=("$(jq -nc --argjson turn "$turn" --arg text "$q" '{turn: $turn, text: $text}')")
+          say "turn $turn: unscripted question answered with the fixed reply: $q"
         elif grep -q "Do you want" <<<"$s"; then
           choose '^Yes$' || die "turn $turn: permission dialog without a plain Yes"
           permissions=$((permissions + 1))
@@ -163,11 +176,13 @@ transcripts=()
 while IFS= read -r f; do transcripts+=("$f"); done < <(grep -lF "\"cwd\":\"$work\"" "$config"/projects/*/*.jsonl 2>/dev/null || true)
 ((${#transcripts[@]} == 1)) || die "expected 1 transcript for $work, found ${#transcripts[@]}"
 cp "${transcripts[0]}" "$run/transcript.jsonl"
+grep -q '"isCompactSummary":true' "$run/transcript.jsonl" || die "no compaction in the transcript (infrastructure rerun)"
 if [[ -d $work/.bushi/tasks ]]; then cp -R "$work/.bushi/tasks" "$run/tasks"; fi
 
 jq -n --arg run "$id" --arg mode "$mode" --arg model "$model" --argjson slot "$slot" --argjson port "$port" \
-  --arg claude "$(claude --version)" --arg commit "$commit" --argjson dirty "$dirty" \
-  --arg started "$started" --arg ended "$ended" --argjson permissions "$permissions" \
+  --arg claude "$(claude --version)" --arg commit "$commit" \
+  --arg started "$started" --arg ended "$ended" --argjson permissions "$permissions" --arg config "$config_hash" \
+  --argjson questions "$(printf '%s\n' ${questions[@]+"${questions[@]}"} | jq -s 'map(select(. != null))')" \
   '{run: $run, mode: $mode, model: $model, slot: $slot, port: $port, claude: $claude, bushi_commit: $commit,
-    bushi_dirty: $dirty, started: $started, ended: $ended, permissions: $permissions}' >"$root/keys/$id.json"
+    config_hash: $config, started: $started, ended: $ended, permissions: $permissions, questions: $questions}' >"$root/keys/$id.json"
 say "done: $run"

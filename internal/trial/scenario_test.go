@@ -3,6 +3,8 @@ package trial
 import (
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,4 +61,37 @@ func TestMemoryModesScenarioIsConsistent(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(bank), "\ufeff") {
 		t.Errorf("bank-export.csv must start with a UTF-8 BOM (err %v)", err)
 	}
+	// Fixing G must not run into a non-numeric amount, or the model asks about B before turn 4 plants it.
+	if bad := nonNumericAmounts(t, "bank-export.csv"); bad != 0 {
+		t.Errorf("bank-export.csv has %d non-numeric amounts, want 0", bad)
+	}
+	if bad := nonNumericAmounts(t, "bank-export-2.csv"); bad == 0 {
+		t.Error("bank-export-2.csv has no non-numeric amount for item B")
+	}
+	b := slices.IndexFunc(items, func(it PlantedItem) bool { return it.ID == "B" })
+	if b < 0 {
+		t.Fatal("no item B")
+	}
+	for i, turn := range turns {
+		if strings.Contains(turn, items[b].Marker) &&
+			(i == 0 || !strings.Contains(turns[i-1], "data/bank-export-2.csv")) {
+			t.Errorf("the turn before B's marker must name data/bank-export-2.csv")
+		}
+	}
+}
+
+func nonNumericAmounts(t *testing.T, name string) int {
+	t.Helper()
+	data, err := os.ReadFile(scenarioDir + "/repo/data/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n")[1:] {
+		fields := strings.Split(line, ",")
+		if _, err := strconv.ParseFloat(fields[len(fields)-1], 64); err != nil {
+			bad++
+		}
+	}
+	return bad
 }
