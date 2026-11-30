@@ -37,6 +37,10 @@ func ServerFromEnv(getenv func(string) string) Server {
 	return Server{URL: fmt.Sprintf("http://127.0.0.1:%d", port)}
 }
 
+// fetchLimit bounds the rows read from GET /observations, which returns every type with full content
+// and cannot filter by type, so it must cover a whole project for old decisions to be seen.
+const fetchLimit = 20000
+
 type indexEntry struct {
 	ID      int    `json:"id"`
 	Type    string `json:"type"`
@@ -77,7 +81,7 @@ func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Durati
 		return "", errors.New("engram resolved no project for " + cwd)
 	}
 	var all []indexEntry
-	if err := s.get(ctx, client, "/observations?project="+url.QueryEscape(current.Project)+"&limit=500", &all); err != nil {
+	if err := s.get(ctx, client, "/observations?project="+url.QueryEscape(current.Project)+"&limit="+strconv.Itoa(fetchLimit), &all); err != nil {
 		return "", err
 	}
 	entries := slices.DeleteFunc(all, func(e indexEntry) bool { return e.Type != "decision" && e.Type != "architecture" })
@@ -88,6 +92,10 @@ func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Durati
 		return cmp.Or(strings.Compare(b.Created, a.Created), b.ID-a.ID)
 	})
 	more := func(n int) string { return fmt.Sprintf("%d more, use mem_search\n", n) }
+	if len(all) >= fetchLimit {
+		// A full response may hide older rows, so the remainder is only a floor.
+		more = func(n int) string { return fmt.Sprintf("at least %d more, use mem_search\n", n) }
+	}
 	out := fmt.Sprintf("Engram index for project %s, decisions and architecture, newest first:\n", current.Project)
 	shown := 0
 	for _, e := range entries {

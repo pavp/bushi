@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,11 +36,12 @@ func fakeEngram(t *testing.T, cwd, project string, obs []fakeObs) http.Handler {
 		json.NewEncoder(w).Encode(map[string]string{"project": project, "project_source": "git_root"})
 	})
 	mux.HandleFunc("GET /observations", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("project") != project || r.URL.Query().Get("limit") != "500" {
+		if r.URL.Query().Get("project") != project {
 			json.NewEncoder(w).Encode([]fakeObs{{ID: 99, Type: "decision", Title: "other project", Created: "2026-11-30 12:00:00"}})
 			return
 		}
-		json.NewEncoder(w).Encode(obs)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		json.NewEncoder(w).Encode(obs[:min(limit, len(obs))])
 	})
 	return mux
 }
@@ -105,6 +108,43 @@ func TestIndexCapsMultibyteTitlesInBytesAndOrdersTiesByID(t *testing.T) {
 	}
 	if !strings.HasPrefix(lines[1], "#600 ") || !strings.HasPrefix(lines[2], "#599 ") || !strings.HasPrefix(lines[3], "#598 ") {
 		t.Errorf("tied titles not in descending ID order: %q", lines[1:4])
+	}
+}
+
+func TestIndexSeesDecisionsOlderThan500Observations(t *testing.T) {
+	var obs []fakeObs
+	for i := 1; i <= 50; i++ {
+		obs = append(obs, fakeObs{i, "decision", fmt.Sprintf("old decision %d", i), fmt.Sprintf("2026-11-01 09:%02d:00", i)})
+	}
+	for i := 51; i <= 650; i++ {
+		obs = append(obs, fakeObs{i, "bugfix", "a fix", fmt.Sprintf("2026-11-29 %02d:%02d:00", 9+i/60, i%60)})
+	}
+	slices.Reverse(obs)
+	srv := httptest.NewServer(fakeEngram(t, "/w/tally", "tally", obs))
+	defer srv.Close()
+	got, err := Server{URL: srv.URL}.Index(context.Background(), "/w/tally", 9500, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(got, "old decision"); n != 50 || strings.Contains(got, "more, use mem_search") {
+		t.Errorf("index lists %d of 50 old decisions:\n%s", n, got)
+	}
+}
+
+func TestIndexSaysAtLeastWhenTheFetchIsFull(t *testing.T) {
+	var obs []fakeObs
+	for i := fetchLimit; i >= 1; i-- {
+		obs = append(obs, fakeObs{i, "decision", "a decision title of some length", "2026-11-29 09:00:00"})
+	}
+	srv := httptest.NewServer(fakeEngram(t, "/w/tally", "tally", obs))
+	defer srv.Close()
+	got, err := Server{URL: srv.URL}.Index(context.Background(), "/w/tally", 9500, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if !regexp.MustCompile(`^at least \d+ more, use mem_search$`).MatchString(lines[len(lines)-1]) {
+		t.Errorf("last line %q, want an at-least overflow line", lines[len(lines)-1])
 	}
 }
 
