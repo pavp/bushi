@@ -116,13 +116,16 @@ Commands:
                                 Experimental: print each analyze number summed over a transcript's
                                 sessions, for a and b, and the change from a to b (shares of
                                 commits in percentage points)
-  trial score <items.json> <run-dir>... [--rubric <file>]
+  trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]
                                 Experimental: score memory capture in trial runs; each run-dir holds
                                 transcript.jsonl and engram.json (engram export at session end).
                                 Prints, per planted item, whether an Engram observation holding its
                                 terms exists at session end and was saved before the next user
                                 prompt, saves in the control turn, and the shares over all runs;
-                                --rubric writes a sheet to grade each matched observation
+                                --rubric writes a sheet to grade each matched observation;
+                                --reassign reads the items a person assigned to observations,
+                                {"reassign": [{"run", "observation", "item"}]}, run being the
+                                run-dir's name and an empty item meaning none
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -378,13 +381,19 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-const trialScoreUsage = "bushi trial score: use trial score <items.json> <run-dir>... [--rubric <file>]"
+const trialScoreUsage = "bushi trial score: use trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]"
 
 func runTrialScore(args []string, stdout, stderr io.Writer) int {
-	var rubric string
+	var rubric, reassign string
 	var paths []string
 	for i := 0; i < len(args); i++ {
-		if args[i] != "--rubric" {
+		var target *string
+		switch args[i] {
+		case "--rubric":
+			target = &rubric
+		case "--reassign":
+			target = &reassign
+		default:
 			paths = append(paths, args[i])
 			continue
 		}
@@ -393,7 +402,7 @@ func runTrialScore(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		i++
-		rubric = args[i]
+		*target = args[i]
 	}
 	if len(paths) < 2 {
 		fmt.Fprintln(stderr, trialScoreUsage)
@@ -404,9 +413,16 @@ func runTrialScore(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bushi trial score: %s: %v\n", paths[0], err)
 		return 2
 	}
+	reassigned := map[string]map[int]string{}
+	if reassign != "" {
+		if reassigned, err = trial.LoadReassignments(reassign, items); err != nil {
+			fmt.Fprintf(stderr, "bushi trial score: %s: %v\n", reassign, err)
+			return 2
+		}
+	}
 	var runs []trial.RunScore
 	for _, dir := range paths[1:] {
-		r, err := trial.ScoreRun(items, dir)
+		r, err := trial.ScoreRun(items, dir, reassigned[filepath.Base(filepath.Clean(dir))])
 		if err != nil {
 			fmt.Fprintf(stderr, "bushi trial score: %s: %v\n", dir, err)
 			return 1

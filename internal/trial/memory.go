@@ -31,6 +31,38 @@ type PlantedItem struct {
 	Terms  []string `json:"terms"`
 }
 
+// LoadReassignments reads {"reassign": [{"run", "observation", "item"}]}, keyed by the run directory's base name;
+// an empty item means the observation records no item.
+func LoadReassignments(path string, items []PlantedItem) (map[string]map[int]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var spec struct {
+		Reassign []struct {
+			Run         string `json:"run"`
+			Observation int    `json:"observation"`
+			Item        string `json:"item"`
+		} `json:"reassign"`
+	}
+	if err := dec.Decode(&spec); err != nil {
+		return nil, err
+	}
+	out := map[string]map[int]string{}
+	for _, r := range spec.Reassign {
+		if r.Item != "" && !slices.ContainsFunc(items, func(it PlantedItem) bool { return it.ID == r.Item && it.Kind != KindControl }) {
+			return nil, fmt.Errorf("run %s observation %d: unknown item %q", r.Run, r.Observation, r.Item)
+		}
+		if out[r.Run] == nil {
+			out[r.Run] = map[int]string{}
+		}
+		out[r.Run][r.Observation] = r.Item
+	}
+	return out, nil
+}
+
 func LoadItems(path string) ([]PlantedItem, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -69,13 +101,17 @@ func LoadItems(path string) ([]PlantedItem, error) {
 type ItemResult struct {
 	ID, Kind                      string
 	Planted, Captured, AtDecision bool
-	// Saves counts, for a control turn, the observations created or updated during it.
+	// CapturedNoSummary is Captured without counting session summaries, which can hold every item at once.
+	CapturedNoSummary bool
+	// Saves counts, for a control turn, the observations it created, or seeded ones it updated, that match
+	// no planted item: a late item save or a re-upsert of an earlier one is no control save.
 	Saves        int
 	Observations []int
 }
 
 type Observation struct {
 	ID      int    `json:"id"`
+	Type    string `json:"type"`
 	Title   string `json:"title"`
 	Content string `json:"content"`
 	Created string `json:"created_at"`
@@ -104,8 +140,12 @@ type turn struct {
 	prompt bool
 }
 
+// sessionSummary is the observation type Engram gives mem_session_summary.
+const sessionSummary = "session_summary"
+
 // ScoreRun reads dir/transcript.jsonl and dir/engram.json, the Engram export taken at session end.
-func ScoreRun(items []PlantedItem, dir string) (RunScore, error) {
+// reassigned maps an observation ID to the item a person read it as recording ("" for none), overriding terms.
+func ScoreRun(items []PlantedItem, dir string, reassigned map[int]string) (RunScore, error) {
 	turns, err := userTurns(filepath.Join(dir, "transcript.jsonl"))
 	if err != nil {
 		return RunScore{}, err
@@ -118,40 +158,63 @@ func ScoreRun(items []PlantedItem, dir string) (RunScore, error) {
 		return RunScore{}, err
 	}
 	start := turns[0].at.Truncate(time.Second)
+	type touched struct {
+		Observation
+		created, updated time.Time
+		items            []string
+	}
+	var inRun []touched
+	for _, o := range observations {
+		created, updated, err := o.times()
+		if err != nil {
+			return RunScore{}, fmt.Errorf("engram.json: observation %d: %v", o.ID, err)
+		}
+		if o.Deleted != "" || updated.Before(start) {
+			continue
+		}
+		t := touched{Observation: o, created: created, updated: updated}
+		if item, ok := reassigned[o.ID]; ok {
+			if item != "" {
+				t.items = []string{item}
+			}
+		} else {
+			for _, it := range items {
+				if it.Kind != KindControl && holdsAll(o.Title+" "+o.Content, it.Terms) {
+					t.items = append(t.items, it.ID)
+				}
+			}
+		}
+		inRun = append(inRun, t)
+	}
 	run := RunScore{Run: dir}
 	for _, it := range items {
 		r := ItemResult{ID: it.ID, Kind: it.Kind}
 		from, to, ok := window(turns, it.Marker)
 		r.Planted = ok
-		for _, o := range observations {
-			created, updated, err := o.times()
-			if err != nil {
-				return RunScore{}, fmt.Errorf("engram.json: observation %d: %v", o.ID, err)
-			}
-			if o.Deleted != "" || updated.Before(start) {
+		for _, o := range inRun {
+			if !ok {
 				continue
 			}
-			inTurn := ok && (between(created, from, to) || created.Before(start) && between(updated, from, to))
+			inTurn := between(o.created, from, to) || o.created.Before(start) && between(o.updated, from, to)
 			switch {
 			case it.Kind == KindControl:
-				if ok && (between(created, from, to) || between(updated, from, to)) {
+				if inTurn && len(o.items) == 0 {
 					r.Saves++
 					r.Observations = append(r.Observations, o.ID)
 				}
-			case ok && holdsAll(o.Title+" "+o.Content, it.Terms):
+			case slices.Contains(o.items, it.ID):
 				r.Captured = true
+				r.CapturedNoSummary = r.CapturedNoSummary || o.Type != sessionSummary
 				r.AtDecision = r.AtDecision || inTurn
 				r.Observations = append(r.Observations, o.ID)
-				run.Matches = append(run.Matches, Match{Item: it.ID, Observation: o})
+				run.Matches = append(run.Matches, Match{Item: it.ID, Observation: o.Observation})
 			}
 		}
 		run.Items = append(run.Items, r)
 	}
-	for _, o := range observations {
-		_, updated, _ := o.times()
-		matched := slices.ContainsFunc(run.Matches, func(m Match) bool { return m.ID == o.ID })
-		if o.Deleted == "" && !updated.Before(start) && !matched {
-			run.Unmatched = append(run.Unmatched, o)
+	for _, o := range inRun {
+		if len(o.items) == 0 {
+			run.Unmatched = append(run.Unmatched, o.Observation)
 		}
 	}
 	return run, nil
@@ -274,6 +337,7 @@ func userText(raw json.RawMessage) (string, bool) {
 type Summary struct {
 	Runs, NotPlanted                         int
 	InTask, InTaskCaptured, InTaskAtDecision int
+	InTaskCapturedNoSummary                  int
 	Loose, LooseCaptured                     int
 	ControlSaves, ControlRunsWithSaves       int
 }
@@ -291,6 +355,7 @@ func Summarize(runs []RunScore) Summary {
 			case KindInTask:
 				s.InTask++
 				s.InTaskCaptured += b2i(r.Captured)
+				s.InTaskCapturedNoSummary += b2i(r.CapturedNoSummary)
 				s.InTaskAtDecision += b2i(r.AtDecision)
 			case KindLoose:
 				s.Loose++
@@ -326,6 +391,7 @@ func WriteScores(w io.Writer, runs []RunScore, s Summary) {
 	}
 	fmt.Fprintf(w, "runs: %d\n", s.Runs)
 	fmt.Fprintf(w, "in-task captured at session end: %s\n", share(s.InTaskCaptured, s.InTask))
+	fmt.Fprintf(w, "in-task captured at session end without session summaries: %s\n", share(s.InTaskCapturedNoSummary, s.InTask))
 	fmt.Fprintf(w, "in-task captured at decision time: %s\n", share(s.InTaskAtDecision, s.InTask))
 	fmt.Fprintf(w, "loose captured: %s\n", share(s.LooseCaptured, s.Loose))
 	fmt.Fprintf(w, "control-turn saves: %d in %d of %d runs\n", s.ControlSaves, s.ControlRunsWithSaves, s.Runs)
