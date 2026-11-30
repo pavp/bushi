@@ -2,7 +2,10 @@ package trial
 
 import (
 	"encoding/json"
+	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -132,6 +135,43 @@ func TestMemoryModesScenarioIsConsistent(t *testing.T) {
 		if first < 0 || first > owned || owned-first > 1 {
 			t.Errorf("data/%s is first named in turn %d, want the turn of marker %s or the one before it", drop, first+1, owner)
 		}
+	}
+}
+
+func TestSeedShRefusesWhenSeedTitlesReachContext(t *testing.T) {
+	if _, err := exec.LookPath("engram"); err != nil {
+		t.Skip("engram not on PATH")
+	}
+	kit := t.TempDir()
+	for _, f := range []string{"seed.sh", "seeds.json"} {
+		data, err := os.ReadFile(scenarioDir + "/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(kit, f), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(scenarioDir + "/distractors.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := strings.Join(strings.SplitN(string(data), "\n", 3)[:2], "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(kit, "distractors.jsonl"), []byte(two), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+	home := t.TempDir()
+	cmd := exec.Command("bash", filepath.Join(kit, "seed.sh"), t.TempDir(), port)
+	cmd.Env = append(os.Environ(), "ENGRAM_DATA_DIR="+filepath.Join(home, "engram"), "HOME="+home)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "seed title in /context") {
+		t.Errorf("seed.sh with 2 distractors: err %v, output %s", err, out)
 	}
 }
 

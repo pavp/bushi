@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,30 @@ func TestIndexCapsWithAnOverflowLine(t *testing.T) {
 	}
 	if !strings.HasPrefix(lines[1], "#50 ") {
 		t.Errorf("first title %q, want the newest (#50)", lines[1])
+	}
+}
+
+func TestIndexCapsMultibyteTitlesInBytesAndOrdersTiesByID(t *testing.T) {
+	var obs []fakeObs
+	for i := 1; i <= 600; i++ {
+		created := fmt.Sprintf("2026-11-29 %02d:%02d:00", 9+i/60, i%60)
+		if i >= 598 {
+			created = "2026-11-29 20:00:00"
+		}
+		obs = append(obs, fakeObs{i, "decision", strings.Repeat("é", 40), created})
+	}
+	srv := httptest.NewServer(fakeEngram(t, "/w/tally", "tally", obs))
+	defer srv.Close()
+	got, err := Server{URL: srv.URL}.Index(context.Background(), "/w/tally", 9500, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(got) > 9500 || !regexp.MustCompile(`^\d+ more, use mem_search$`).MatchString(lines[len(lines)-1]) {
+		t.Errorf("index is %d bytes, ends %q", len(got), lines[len(lines)-1])
+	}
+	if !strings.HasPrefix(lines[1], "#600 ") || !strings.HasPrefix(lines[2], "#599 ") || !strings.HasPrefix(lines[3], "#598 ") {
+		t.Errorf("tied titles not in descending ID order: %q", lines[1:4])
 	}
 }
 
