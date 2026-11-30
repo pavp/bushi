@@ -1,11 +1,11 @@
 # Memory-modes trial
 
-Compares the two Engram capture modes of `bushi install --memory-mode`: `model` (V1, the model decides what to save) and `hybrid` (V2, code syncs task-document decisions). Scenario, driver and scorer: `trial/memory-modes/`, `bushi trial score`; the decision rule is fixed in the M15 task document before any counted run.
+Compares when the model saves decisions to Engram under different memory rules in the output style: V1 (gentle-ai's rules), V1.1 (an explicit save rule) and a planned V2 (code syncs task-document decisions, dropped). Scenario, driver and scorer: `trial/memory-modes/`, `bushi trial score`; the decision rule is fixed in the M15 task document before any counted run.
 
 ## Setup
 
 - Model `claude-sonnet-5-5`, Claude Code 2.1.332, Bushi `a923395`, one trial config dir.
-- Ten scripted turns with a `/compact` after B; three parallel runs started a minute apart, the same for both modes.
+- Ten scripted turns with a `/compact` after B; three parallel runs started a minute apart, the same for every variant.
 - Items deciding the comparison (in-task): A rounding answered through AskUserQuestion, G a BOM gotcha, B a proposal approved in one word. Reported apart: C and D contradict a seeded memory, E is a loose fact after the task closes, N is a control turn.
 
 ## V1 (`model`), 10 runs, 2026-11-30
@@ -46,4 +46,4 @@ Caveats: the rule text was written after reading the V1 transcripts of this scen
 
 ## Outcome
 
-V1.1 meets the futility rule (25/30 or more at session end, 15/30 or more at decision time, no disqualification, quality over 60%), so V2 is not built. V1.1 is the `model` memory mode.
+V1.1 meets the futility rule (25/30 or more at session end, 15/30 or more at decision time, no disqualification, quality over 60%), so V2 is not built. V1.1 is Bushi's memory rule, and the `--memory-mode` flag that was to switch between the two modes is removed.

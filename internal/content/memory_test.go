@@ -24,30 +24,28 @@ func TestOutputStyleCarriesTheMemoryRulesUnlessOptedOut(t *testing.T) {
 	}
 }
 
-func TestModelMemoryModeCarriesTheGentleRules(t *testing.T) {
-	for _, mode := range []string{"", MemoryModeModel} {
-		style, err := OutputStyle(DefaultThresholds, Features{MemoryMode: mode})
-		if err != nil {
-			t.Fatal(err)
+func TestOutputStyleCarriesTheGentleMemoryRules(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"call `mem_save` for it then",
+		"Before a save, `mem_search` the topic",
+		"`mem_update` by ID keeping its `topic_key`",
+		"never claim a save that was not confirmed",
+		"`mem_context`, then `mem_search`, then `mem_get_observation`",
+		"Before saying done, call `mem_session_summary`",
+		"bookkeeping, never the reply",
+		"deliver the answer anyway",
+		"Memory never overrides the task document",
+	} {
+		if !strings.Contains(style, want) {
+			t.Errorf("style lacks %q", want)
 		}
-		for _, want := range []string{
-			"call `mem_save` for it then",
-			"Before a save, `mem_search` the topic",
-			"`mem_update` by ID keeping its `topic_key`",
-			"never claim a save that was not confirmed",
-			"`mem_context`, then `mem_search`, then `mem_get_observation`",
-			"Before saying done, call `mem_session_summary`",
-			"bookkeeping, never the reply",
-			"deliver the answer anyway",
-			"Memory never overrides the task document",
-		} {
-			if !strings.Contains(style, want) {
-				t.Errorf("mode %q: style lacks %q", mode, want)
-			}
-		}
-		if strings.Contains(style, "when a tracked task closes") {
-			t.Errorf("mode %q: style keeps the task-close-only summary line", mode)
-		}
+	}
+	if strings.Contains(style, "when a tracked task closes") {
+		t.Error("style keeps the task-close-only summary line")
 	}
 }
 

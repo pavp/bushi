@@ -15,14 +15,4 @@ func DocsServer() DocsLookup { return context7 }
 type Features struct {
 	NoDocsLookup bool
 	NoMemory     bool
-	// MemoryMode is MemoryModeModel or MemoryModeHybrid; empty means MemoryModeModel.
-	MemoryMode string
 }
-
-const (
-	MemoryModeModel  = "model"
-	MemoryModeHybrid = "hybrid"
-)
-
-// MemoryModes are the values bushi install --memory-mode takes.
-var MemoryModes = []string{MemoryModeModel, MemoryModeHybrid}

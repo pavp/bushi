@@ -76,7 +76,6 @@ func TestCommandsCallTheirOperation(t *testing.T) {
 	}{
 		{[]string{"install", "--no-engram", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, NoEngram: true}}, 0},
 		{[]string{"install", "--no-context7"}, call{op: "install", opts: install.Options{NoContext7: true}}, 0},
-		{[]string{"install", "--memory-mode", "hybrid"}, call{op: "install", opts: install.Options{MemoryMode: "hybrid"}}, 0},
 		{[]string{"uninstall", "--yes", "--remove-engram"}, call{op: "uninstall", opts: install.Options{RemoveEngram: true}}, 0},
 		{[]string{"uninstall", "--dry-run"}, call{op: "uninstall", opts: install.Options{DryRun: true}}, 0},
 		{[]string{"doctor", "--offline"}, call{op: "doctor", offline: true}, 0},
@@ -99,7 +98,7 @@ func TestCommandsCallTheirOperation(t *testing.T) {
 		got := f.calls[0]
 		if got.op != tt.want.op || got.offline != tt.want.offline || got.opts.DryRun != tt.want.opts.DryRun ||
 			got.opts.NoEngram != tt.want.opts.NoEngram || got.opts.NoContext7 != tt.want.opts.NoContext7 ||
-			got.opts.RemoveEngram != tt.want.opts.RemoveEngram || got.opts.MemoryMode != tt.want.opts.MemoryMode || (got.op == "install" || got.op == "uninstall") != (got.opts.Out == &stdout) {
+			got.opts.RemoveEngram != tt.want.opts.RemoveEngram || (got.op == "install" || got.op == "uninstall") != (got.opts.Out == &stdout) {
 			t.Errorf("%v: called %s %+v offline=%v, want %s %+v offline=%v", tt.args, got.op, got.opts, got.offline, tt.want.op, tt.want.opts, tt.want.offline)
 		}
 		if (got.opts.Agent == nil) != (tt.want.opts.Agent == nil) || (got.opts.Agent != nil && *got.opts.Agent != *tt.want.opts.Agent) {

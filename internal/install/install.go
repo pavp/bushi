@@ -56,8 +56,6 @@ type Options struct {
 	NoEngram bool
 	// PermissionMode sets the runtime's default permission mode; empty keeps the mode an earlier run set, if any.
 	PermissionMode string
-	// MemoryMode selects how Engram memory is captured; empty keeps the mode an earlier run set.
-	MemoryMode string
 	// RecordDir holds the global record and lock; empty leaves the record untouched.
 	RecordDir string
 	// RecordLocked means the caller (bushi upgrade) already holds the global lock for the whole run.
@@ -104,9 +102,6 @@ func Install(opts Options) (err error) {
 		if err := cfg.SetOptOut(name, true); err != nil {
 			return err
 		}
-	}
-	if opts.MemoryMode != "" && opts.MemoryMode != cfg.MemoryMode {
-		cfg.MemoryMode, saveConfig = opts.MemoryMode, true
 	}
 	if opts.Agent != nil {
 		if len(m.Artifacts) == 0 {
@@ -181,7 +176,7 @@ func Install(opts Options) (err error) {
 }
 
 func desiredFor(a Adapter, bushiPath string, cfg *config.Config, m *manifest.Manifest, mode string) ([]plan.Desired, error) {
-	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7), NoMemory: cfg.OptedOut(config.OptOutEngram), MemoryMode: cfg.MemoryMode})
+	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7), NoMemory: cfg.OptedOut(config.OptOutEngram)})
 	if err != nil {
 		return nil, err
 	}
