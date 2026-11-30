@@ -114,7 +114,8 @@ Commands:
                                 commits in percentage points)
   trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]
                                 Experimental: score memory capture in trial runs; each run-dir holds
-                                transcript.jsonl and engram.json (engram export at session end).
+                                transcript.jsonl and engram.json (engram export at session end);
+                                a run-dir without transcript.jsonl is skipped, named on stderr.
                                 Prints, per planted item, whether an Engram observation holding its
                                 terms exists at session end and was saved before the next user
                                 prompt, saves in the control turn, and the shares over all runs;
@@ -420,12 +421,21 @@ func runTrialScore(args []string, stdout, stderr io.Writer) int {
 	}
 	var runs []trial.RunScore
 	for _, dir := range paths[1:] {
+		// A run the driver aborted (an unmatched dialog, a timeout) leaves no transcript and is rerun, not counted.
+		if _, err := os.Stat(filepath.Join(dir, "transcript.jsonl")); errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(stderr, "bushi trial score: skipped %s: no transcript.jsonl\n", dir)
+			continue
+		}
 		r, err := trial.ScoreRun(items, dir, reassigned[filepath.Base(filepath.Clean(dir))])
 		if err != nil {
 			fmt.Fprintf(stderr, "bushi trial score: %s: %v\n", dir, err)
 			return 1
 		}
 		runs = append(runs, r)
+	}
+	if len(runs) == 0 {
+		fmt.Fprintln(stderr, "bushi trial score: no run directory holds transcript.jsonl")
+		return 1
 	}
 	trial.WriteScores(stdout, runs, trial.Summarize(runs))
 	if rubric == "" {
