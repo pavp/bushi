@@ -112,6 +112,16 @@ Commands:
                                 Experimental: print each analyze number summed over a transcript's
                                 sessions, for a and b, and the change from a to b (shares of
                                 commits in percentage points)
+  trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]
+                                Experimental: score memory capture in trial runs; each run-dir holds
+                                transcript.jsonl and engram.json (engram export at session end).
+                                Prints, per planted item, whether an Engram observation holding its
+                                terms exists at session end and was saved before the next user
+                                prompt, saves in the control turn, and the shares over all runs;
+                                --rubric writes a sheet to grade each matched observation;
+                                --reassign reads the items a person assigned to observations,
+                                {"reassign": [{"run", "observation", "item"}]}, run being the
+                                run-dir's name and an empty item meaning none
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -332,8 +342,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 }
 
 func runTrial(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "score" {
+		return runTrialScore(args[1:], stdout, stderr)
+	}
 	if !(len(args) == 2 && args[0] == "analyze" || len(args) == 3 && args[0] == "compare") {
-		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl> or trial compare <a.jsonl> <b.jsonl>")
+		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>, trial compare <a.jsonl> <b.jsonl> or trial score <items.json> <run-dir>... [--rubric <file>]")
 		return 2
 	}
 	var all [][]trial.Session
@@ -353,6 +366,75 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 		trial.Write(stdout, all[0])
 	} else {
 		trial.Compare(stdout, trial.Metrics(all[0]), trial.Metrics(all[1]))
+	}
+	return 0
+}
+
+const trialScoreUsage = "bushi trial score: use trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]"
+
+func runTrialScore(args []string, stdout, stderr io.Writer) int {
+	var rubric, reassign string
+	var paths []string
+	for i := 0; i < len(args); i++ {
+		var target *string
+		switch args[i] {
+		case "--rubric":
+			target = &rubric
+		case "--reassign":
+			target = &reassign
+		default:
+			paths = append(paths, args[i])
+			continue
+		}
+		if i+1 == len(args) {
+			fmt.Fprintln(stderr, trialScoreUsage)
+			return 2
+		}
+		i++
+		*target = args[i]
+	}
+	if len(paths) < 2 {
+		fmt.Fprintln(stderr, trialScoreUsage)
+		return 2
+	}
+	items, err := trial.LoadItems(paths[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi trial score: %s: %v\n", paths[0], err)
+		return 2
+	}
+	reassigned := map[string]map[int]string{}
+	if reassign != "" {
+		if reassigned, err = trial.LoadReassignments(reassign, items); err != nil {
+			fmt.Fprintf(stderr, "bushi trial score: %s: %v\n", reassign, err)
+			return 2
+		}
+	}
+	for name := range reassigned {
+		if !slices.ContainsFunc(paths[1:], func(dir string) bool { return filepath.Base(filepath.Clean(dir)) == name }) {
+			fmt.Fprintf(stderr, "bushi trial score: %s: run %q is none of the run directories\n", reassign, name)
+			return 2
+		}
+	}
+	var runs []trial.RunScore
+	for _, dir := range paths[1:] {
+		r, err := trial.ScoreRun(items, dir, reassigned[filepath.Base(filepath.Clean(dir))])
+		if err != nil {
+			fmt.Fprintf(stderr, "bushi trial score: %s: %v\n", dir, err)
+			return 1
+		}
+		runs = append(runs, r)
+	}
+	trial.WriteScores(stdout, runs, trial.Summarize(runs))
+	if rubric == "" {
+		return 0
+	}
+	var b bytes.Buffer
+	if err := trial.WriteRubric(&b, runs); err == nil {
+		err = os.WriteFile(rubric, b.Bytes(), 0o644)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi trial score: %v\n", err)
+		return 1
 	}
 	return 0
 }

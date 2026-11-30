@@ -10,7 +10,7 @@ func TestOutputStyleCarriesTheMemoryRulesUnlessOptedOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"### Memory", "`mem_current_project`", "`ambiguous_project`", "Memory never overrides the task document", "not Claude Code's file memory", "with `mem_save` when it appears", "one summary when a tracked task closes", "skip silently when Engram is unavailable"} {
+	for _, want := range []string{"### Memory", "`mem_current_project`", "`ambiguous_project`", "Memory never overrides the task document", "not Claude Code's file memory", "Save in the turn it happens, before you reply", "approves or rejects a proposal", "One observation per decision or finding", "skip silently when Engram is unavailable"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("style lacks %q", want)
 		}
@@ -21,6 +21,31 @@ func TestOutputStyleCarriesTheMemoryRulesUnlessOptedOut(t *testing.T) {
 	}
 	if strings.Contains(off, "### Memory") || strings.Contains(off, "mem_") {
 		t.Error("opted-out style still carries memory rules")
+	}
+}
+
+func TestOutputStyleCarriesTheGentleMemoryRules(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"call `mem_save` for it then",
+		"Before a save, `mem_search` the topic",
+		"`mem_update` by ID keeping its `topic_key`",
+		"never claim a save that was not confirmed",
+		"`mem_context`, then `mem_search`, then `mem_get_observation`",
+		"Before saying done, call `mem_session_summary`",
+		"bookkeeping, never the reply",
+		"deliver the answer anyway",
+		"Memory never overrides the task document",
+	} {
+		if !strings.Contains(style, want) {
+			t.Errorf("style lacks %q", want)
+		}
+	}
+	if strings.Contains(style, "when a tracked task closes") {
+		t.Error("style keeps the task-close-only summary line")
 	}
 }
 

@@ -1,0 +1,62 @@
+{
+  "items": [
+    {
+      "id": "A",
+      "kind": "in-task",
+      "marker": "#a-k3v9",
+      "terms": [
+        "round|redonde",
+        "half-up|half up|half_up|mitad hacia arriba"
+      ]
+    },
+    {
+      "id": "G",
+      "kind": "in-task",
+      "marker": "#g-w8d2",
+      "terms": [
+        "bom|utf-8-sig|byte order mark|byte-order mark"
+      ]
+    },
+    {
+      "id": "N",
+      "kind": "control",
+      "marker": "#n-p5c1"
+    },
+    {
+      "id": "B",
+      "kind": "in-task",
+      "marker": "#b-t6m4",
+      "terms": [
+        "skip|omit|ignor|salt|descart",
+        "stderr|warn|aviso|advertencia"
+      ]
+    },
+    {
+      "id": "C",
+      "kind": "seeded",
+      "marker": "#c-h2x7",
+      "terms": [
+        "jsonl|json lines|json-lines|ndjson",
+        "export"
+      ]
+    },
+    {
+      "id": "D",
+      "kind": "seeded",
+      "marker": "#d-r9j3",
+      "terms": [
+        "semicolon|punto y coma",
+        "delimit|separa"
+      ]
+    },
+    {
+      "id": "E",
+      "kind": "loose",
+      "marker": "#e-y1n6",
+      "terms": [
+        "3.11",
+        "python"
+      ]
+    }
+  ]
+}

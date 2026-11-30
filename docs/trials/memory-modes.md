@@ -1,0 +1,49 @@
+# Memory-modes trial
+
+Compares when the model saves decisions to Engram under different memory rules in the output style: V1 (gentle-ai's rules), V1.1 (an explicit save rule) and a planned V2 (code syncs task-document decisions, dropped). Scenario, driver and scorer: `trial/memory-modes/`, `bushi trial score`; the decision rule is fixed in the M15 task document before any counted run.
+
+## Setup
+
+- Model `claude-sonnet-5-5`, Claude Code 2.1.332, Bushi `a923395`, one trial config dir.
+- Ten scripted turns with a `/compact` after B; three parallel runs started a minute apart, the same for every variant.
+- Items deciding the comparison (in-task): A rounding answered through AskUserQuestion, G a BOM gotcha, B a proposal approved in one word. Reported apart: C and D contradict a seeded memory, E is a loose fact after the task closes, N is a control turn.
+
+## V1 (`model`), 10 runs, 2026-11-30
+
+| Measure | Result |
+|---|---|
+| In-task captured at session end | 29/30 (97%) |
+| ... without session summaries | 11/30 (37%) |
+| ... at decision time | 7/30 (23%): A 7/10, G 0/10, B 0/10 |
+| Seeded (C, D) at session end | 16/20; at decision time 10/20; by updating the seed 10/20 |
+| Loose (E) | 10/10 |
+| Control-turn saves | 0 in 10 runs |
+
+All ten runs completed on the first attempt, with no permission dialog, no unscripted question and one compaction each. V1 is not disqualified.
+
+Reading: a decision the user gives through a question is saved at once; a gotcha found or a proposal approved while working reaches Engram only in the closing session summary, so a session cut before its end would keep neither.
+
+Caveat: each run lasts about 5 minutes, so the Engram plugin's reminder after 15 minutes without a save never fired. In long real sessions that reminder nudges saves during the work, so V1's decision-time capture in real use is likely somewhat higher than measured here. Both modes run under the same condition, so the comparison holds.
+
+## V1.1 (`model`, explicit save rule), 10 runs, 2026-11-30
+
+Same setup, Bushi `1a826e6`. Only the save rule in the output style changes: save in the turn a decision or finding happens, before replying (approving or rejecting a proposal counts as a decision); a task-document Log entry or the closing session summary is no save; one observation per decision or finding.
+
+| Measure | V1 | V1.1 |
+|---|---|---|
+| In-task captured at session end | 29/30 | 29/30 |
+| ... without session summaries | 11/30 | 26/30 |
+| ... at decision time | 7/30 (A 7, G 0, B 0) | 25/30 (A 10, G 9, B 6) |
+| Seeded (C, D) at decision time | 10/20 | 15/20 |
+| Loose (E) | 10/10 | 10/10 |
+| Control-turn saves | 0 | 0 |
+| Self-contained observations (blind grading) | 66/84 (79%) | 83/115 (72%) |
+| Items with at least one self-contained observation | 47/55 (85%) | 54/58 (93%) |
+
+No run lost a reply. All ten V1.1 runs completed on the first attempt with one compaction each. Two uncounted pilots ran before them: one saved A, G and B in their turns, the other only A.
+
+Caveats: the rule text was written after reading the V1 transcripts of this scenario, so the result is in-sample. A proposal approved in one word (B) is still missed in 4 of 10 runs. The blind grading applied per-item rules by script with spot checks, not a full read of every row.
+
+## Outcome
+
+V1.1 meets the futility rule (25/30 or more at session end, 15/30 or more at decision time, no disqualification, quality over 60%), so V2 is not built. V1.1 is Bushi's memory rule, and the `--memory-mode` flag that was to switch between the two modes is removed.
