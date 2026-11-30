@@ -49,7 +49,7 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 
 	write("a.go", "package a\n")
 	got := stop("Fixed it.", nil)
-	if got.Decision != "" || got.HookSpecificOutput != nil || !strings.HasPrefix(got.SystemMessage, "bushi dev: the branch changed") || !strings.Contains(got.SystemMessage, "no Risk line") {
+	if got.Decision != "" || got.HookSpecificOutput != nil || !strings.HasPrefix(got.SystemMessage, "bushi dev: the branch has 1 uncommitted paths") || !strings.Contains(got.SystemMessage, "no Risk line") {
 		t.Errorf("changed code without a Risk line: want a user-only systemMessage, got %+v", got)
 	}
 	write("b.go", "package a\n")
@@ -114,6 +114,32 @@ func TestStopAcceptsTheBranchRiskTrailers(t *testing.T) {
 		commitFile(t, repo, "a.go", "package a\n", "feat: add a\n\nRisk: none")
 		if got := stop(repo, "Committed a."); got.Decision != "" || got.SystemMessage != "" {
 			t.Errorf("the commit trailer is a declaration: %+v", got)
+		}
+	})
+	t.Run("a trailer does not cover uncommitted work", func(t *testing.T) {
+		withBushiConfig(t)
+		repo := repoOnBranch(t, "feat/x")
+		runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+		commitFile(t, repo, "go.mod", "module x\n", "feat: add the module\n\nRisk: item 5 (go.mod)")
+		if err := os.WriteFile(filepath.Join(repo, "go.sum"), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := stop(repo, "Added the sums.")
+		if got.Decision != "block" || !strings.Contains(got.Reason, "uncommitted") || !strings.Contains(got.Reason, "go.sum") || strings.Contains(got.Reason, "go.mod") {
+			t.Errorf("an old trailer covered an uncommitted go.sum: %+v", got)
+		}
+	})
+	t.Run("uncommitted work after a commit needs the reply's Risk line", func(t *testing.T) {
+		withBushiConfig(t)
+		repo := repoOnBranch(t, "feat/x")
+		runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+		commitFile(t, repo, "a.go", "package a\n", "feat: add a\n\nRisk: none")
+		if err := os.WriteFile(filepath.Join(repo, "b.go"), []byte("package a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := stop(repo, "Started b.")
+		if got.Decision != "" || !strings.Contains(got.SystemMessage, "the branch has 1 uncommitted paths") || !strings.Contains(got.SystemMessage, "no Risk line") {
+			t.Errorf("a committed trailer silenced the notice for uncommitted work: %+v", got)
 		}
 	})
 	t.Run("a trailer not naming the raised item", func(t *testing.T) {

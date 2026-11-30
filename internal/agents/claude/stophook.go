@@ -20,8 +20,8 @@ type stopInput struct {
 	BackgroundTasks      []any  `json:"background_tasks"`
 }
 
-// Stop checks the final message's Risk line, with the Risk trailers of the branch's commits, when the work
-// changed since the last check. It blocks when the changed paths raise an item neither declares, and once
+// Stop checks the final message's Risk line, with the Risk trailers of the branch's commits for committed
+// work, when the work changed since the last check. It blocks when the changed paths raise an item nobody declares, and once
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
 // a bushi-verifier started on HEAD still runs in the background; a missing declaration only tells the user,
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
@@ -54,30 +54,48 @@ func Stop(in io.Reader, out io.Writer) error {
 	return nil
 }
 
-// riskLine returns the block reason for raised items that neither the Risk line nor the branch's Risk
-// trailers declare, or the notice when neither exists, when the work changed since the last check.
+// riskLine returns the block reason for raised items nobody declares, or the notice when nothing declares the
+// work, when the work changed since the last check. A commit's Risk trailer declares committed work only, so
+// uncommitted paths answer to the reply's Risk line alone.
 func riskLine(root string, input stopInput) (block, notice string, err error) {
 	base := risk.Base(root)
 	changed, err := workChanged(root, base, input.SessionID)
 	if err != nil || !changed {
 		return "", "", err
 	}
-	paths, err := risk.ChangedPaths(root, base)
-	if err != nil || len(paths) == 0 {
+	uncommitted, err := risk.ChangedPaths(root, "HEAD")
+	if err != nil {
 		return "", "", err
 	}
-	declared, found := risk.Declared(input.LastAssistantMessage)
-	if items, ok := branchTrailers(root, base); ok {
-		declared, found = append(declared, items...), true
+	out, err := gitOutput(root, "diff", "--name-only", base, "HEAD")
+	if err != nil {
+		return "", "", err
 	}
-	raised := risk.Classify(paths)
-	if missing := risk.Missing(raised, declared); len(missing) > 0 {
-		return missingReason(raised, missing), "", nil
-	}
-	if found {
+	committed := strings.Fields(out)
+	if len(uncommitted) == 0 && len(committed) == 0 {
 		return "", "", nil
 	}
-	return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply or the branch's commits.", len(paths), base), nil
+	replyItems, replyFound := risk.Declared(input.LastAssistantMessage)
+	trailerItems, trailerFound := branchTrailers(root, base)
+	var reasons []string
+	if raised := risk.Classify(uncommitted); len(risk.Missing(raised, replyItems)) > 0 {
+		reasons = append(reasons, missingReason("the uncommitted paths raise high-risk items the Risk line omits", raised, risk.Missing(raised, replyItems)))
+	}
+	declared := append(slices.Clone(replyItems), trailerItems...)
+	if raised := risk.Classify(committed); len(risk.Missing(raised, declared)) > 0 {
+		reasons = append(reasons, missingReason("the branch's commits raise high-risk items neither the Risk line nor their trailers declare", raised, risk.Missing(raised, declared)))
+	}
+	switch {
+	case len(reasons) > 0:
+		return limit(stamp("%s", strings.Join(reasons, ""))), "", nil
+	case replyFound:
+		return "", "", nil
+	case len(uncommitted) > 0:
+		return "", stamp("the branch has %d uncommitted paths; none raises a high-risk item, and the reply has no Risk line.", len(uncommitted)), nil
+	case !trailerFound:
+		return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply or the branch's commits.", len(committed), base), nil
+	}
+	return "", "", nil
 }
 
 // branchTrailers returns the items the Risk trailers of the branch's own commits since base declare, and
@@ -125,7 +143,7 @@ func seedFingerprint(root, session string) {
 	}
 }
 
-func missingReason(raised []risk.Finding, missing []int) string {
+func missingReason(header string, raised []risk.Finding, missing []int) string {
 	byItem := map[int][]string{}
 	for _, f := range raised {
 		if slices.Contains(missing, f.Item) {
@@ -133,9 +151,9 @@ func missingReason(raised []risk.Finding, missing []int) string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString(stamp("the changed paths raise high-risk items neither the Risk line nor the branch's Risk trailers declare; add them to the Risk line before finishing:\n"))
+	b.WriteString(header + "; add them to the Risk line before finishing:\n")
 	for _, item := range slices.Sorted(maps.Keys(byItem)) {
 		fmt.Fprintf(&b, "Risk: item %d (%s)\n", item, strings.Join(byItem[item], ", "))
 	}
-	return limit(b.String())
+	return b.String()
 }
