@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,11 +13,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/pavp/bushi/internal/backstop"
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -142,6 +145,9 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			announcement += s + "\n"
 		}
 	}
+	if input.Cwd != "" {
+		announcement += engramIndex(input.Cwd, fieldLimit-len(announcement))
+	}
 	if announcement != "" {
 		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
 	}
@@ -149,6 +155,16 @@ func SessionStart(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	return json.NewEncoder(out).Encode(o)
+}
+
+// engramIndex lists the project's Engram decisions within max bytes, or nothing when Engram cannot answer.
+var engramIndex = defaultEngramIndex
+
+func defaultEngramIndex(cwd string, max int) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	index, _ := engram.ServerFromEnv(os.Getenv).Index(ctx, cwd, max, 2*time.Second)
+	return index
 }
 
 func sessionWarnings(cwd string) string {

@@ -1,0 +1,59 @@
+package claude
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestMain keeps the package's SessionStart tests off any Engram server running on this machine.
+func TestMain(m *testing.M) {
+	engramIndex = func(string, int) string { return "" }
+	os.Exit(m.Run())
+}
+
+func TestSessionStartAppendsTheEngramIndexOnEverySource(t *testing.T) {
+	saved := engramIndex
+	t.Cleanup(func() { engramIndex = saved })
+	engramIndex = defaultEngramIndex
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	path := putDoc(t, repo, "demo", hookDoc)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /project/current", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]string{"project": "demo"})
+	})
+	mux.HandleFunc("GET /observations", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode([]map[string]any{{"id": 7, "type": "decision", "title": "CSV only", "created_at": "2026-11-29 09:00:00"}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	t.Setenv("ENGRAM_URL", srv.URL)
+	for _, source := range []string{"startup", "resume", "clear", "compact"} {
+		got := runSessionStart(t, map[string]any{"cwd": repo, "source": source, "session_id": "s1"})
+		task, index := strings.Index(got, path), strings.Index(got, "Engram index for project demo")
+		if task < 0 || index < task || !strings.Contains(got, "#7 [decision] CSV only") {
+			t.Errorf("%s: context = %q", source, got)
+		}
+	}
+	if got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup", "agent_type": "bushi-writer"}); got != "" {
+		t.Errorf("agent context = %q, want none", got)
+	}
+}
+
+func TestSessionStartGivesTheIndexWhatTheAnnouncementLeaves(t *testing.T) {
+	saved := engramIndex
+	t.Cleanup(func() { engramIndex = saved })
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", hookDoc)
+	var gotMax int
+	engramIndex = func(_ string, max int) string { gotMax = max; return "" }
+	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"})
+	if got == "" || gotMax != fieldLimit-len(got) {
+		t.Errorf("index budget %d, want %d - %d", gotMax, fieldLimit, len(got))
+	}
+}
