@@ -1,0 +1,260 @@
+package trial
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Planted item kinds: in-task items decide the memory-mode comparison, loose ones are reported only, and a
+// control turn holds nothing worth saving.
+const (
+	KindInTask  = "in-task"
+	KindLoose   = "loose"
+	KindControl = "control"
+)
+
+// PlantedItem is one thing a trial scenario plants: Marker is a phrase of the user turn that plants it, Terms
+// are the words every observation that records it must hold, compared without case.
+type PlantedItem struct {
+	ID     string   `json:"id"`
+	Kind   string   `json:"kind"`
+	Marker string   `json:"marker"`
+	Terms  []string `json:"terms"`
+}
+
+func LoadItems(path string) ([]PlantedItem, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var spec struct {
+		Items []PlantedItem `json:"items"`
+	}
+	if err := dec.Decode(&spec); err != nil {
+		return nil, err
+	}
+	if len(spec.Items) == 0 {
+		return nil, errors.New("no items")
+	}
+	seen := map[string]bool{}
+	for _, it := range spec.Items {
+		switch {
+		case it.ID == "" || seen[it.ID]:
+			return nil, fmt.Errorf("duplicate id or empty id %q", it.ID)
+		case !slices.Contains([]string{KindInTask, KindLoose, KindControl}, it.Kind):
+			return nil, fmt.Errorf("item %s: unknown kind %q", it.ID, it.Kind)
+		case it.Marker == "":
+			return nil, fmt.Errorf("item %s: no marker", it.ID)
+		case it.Kind != KindControl && len(it.Terms) == 0:
+			return nil, fmt.Errorf("item %s: no terms", it.ID)
+		}
+		seen[it.ID] = true
+	}
+	return spec.Items, nil
+}
+
+// ItemResult is one planted item in one run. Planted is false when no user turn held its marker; AtDecision
+// means a matching observation was created, or a seeded one updated, before the next user prompt.
+type ItemResult struct {
+	ID, Kind                      string
+	Planted, Captured, AtDecision bool
+	// Saves counts, for a control turn, the observations created or updated during it.
+	Saves        int
+	Observations []int
+}
+
+type Observation struct {
+	ID      int    `json:"id"`
+	Title   string `json:"title"`
+	Content string `json:"content"`
+	Created string `json:"created_at"`
+	Updated string `json:"updated_at"`
+	Deleted string `json:"deleted_at"`
+}
+
+// Match is an observation that recorded a planted item.
+type Match struct {
+	Item string
+	Observation
+}
+
+type RunScore struct {
+	Run     string
+	Items   []ItemResult
+	Matches []Match
+}
+
+type turn struct {
+	at     time.Time
+	text   string
+	prompt bool
+}
+
+// ScoreRun reads dir/transcript.jsonl and dir/engram.json, the Engram export taken at session end.
+func ScoreRun(items []PlantedItem, dir string) (RunScore, error) {
+	turns, err := userTurns(filepath.Join(dir, "transcript.jsonl"))
+	if err != nil {
+		return RunScore{}, err
+	}
+	if len(turns) == 0 {
+		return RunScore{}, errors.New("transcript.jsonl has no user turn")
+	}
+	observations, err := readExport(filepath.Join(dir, "engram.json"))
+	if err != nil {
+		return RunScore{}, err
+	}
+	start := turns[0].at.Truncate(time.Second)
+	run := RunScore{Run: dir}
+	for _, it := range items {
+		r := ItemResult{ID: it.ID, Kind: it.Kind}
+		from, to, ok := window(turns, it.Marker)
+		r.Planted = ok
+		for _, o := range observations {
+			created, updated, err := o.times()
+			if err != nil {
+				return RunScore{}, fmt.Errorf("engram.json: observation %d: %v", o.ID, err)
+			}
+			if o.Deleted != "" || updated.Before(start) {
+				continue
+			}
+			inTurn := ok && (between(created, from, to) || created.Before(start) && between(updated, from, to))
+			switch {
+			case it.Kind == KindControl:
+				if ok && (between(created, from, to) || between(updated, from, to)) {
+					r.Saves++
+					r.Observations = append(r.Observations, o.ID)
+				}
+			case ok && holdsAll(o.Title+" "+o.Content, it.Terms):
+				r.Captured = true
+				r.AtDecision = r.AtDecision || inTurn
+				r.Observations = append(r.Observations, o.ID)
+				run.Matches = append(run.Matches, Match{Item: it.ID, Observation: o})
+			}
+		}
+		run.Items = append(run.Items, r)
+	}
+	return run, nil
+}
+
+// window is the planting turn: from the first user turn holding marker to the next user prompt, a
+// tool result being no prompt; the end is open when no prompt follows.
+func window(turns []turn, marker string) (from, to time.Time, ok bool) {
+	for i, t := range turns {
+		if !strings.Contains(strings.ToLower(t.text), strings.ToLower(marker)) {
+			continue
+		}
+		for _, next := range turns[i+1:] {
+			if next.prompt {
+				return t.at.Truncate(time.Second), next.at, true
+			}
+		}
+		return t.at.Truncate(time.Second), time.Time{}, true
+	}
+	return time.Time{}, time.Time{}, false
+}
+
+func between(at, from, to time.Time) bool {
+	return !at.Before(from) && (to.IsZero() || at.Before(to))
+}
+
+func holdsAll(text string, terms []string) bool {
+	text = strings.ToLower(text)
+	for _, t := range terms {
+		if !strings.Contains(text, strings.ToLower(t)) {
+			return false
+		}
+	}
+	return true
+}
+
+// engramTime is how an Engram export writes times: UTC, with or without fractional seconds.
+const engramTime = "2006-01-02 15:04:05"
+
+func (o Observation) times() (created, updated time.Time, err error) {
+	if created, err = time.Parse(engramTime, strings.SplitN(o.Created, ".", 2)[0]); err != nil {
+		return
+	}
+	updated, err = time.Parse(engramTime, strings.SplitN(cmp(o.Updated, o.Created), ".", 2)[0])
+	return
+}
+
+func readExport(path string) ([]Observation, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var export struct {
+		Observations []Observation `json:"observations"`
+	}
+	if err := json.Unmarshal(data, &export); err != nil {
+		return nil, fmt.Errorf("%s: %v", path, err)
+	}
+	return export.Observations, nil
+}
+
+func userTurns(path string) ([]turn, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var turns []turn
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for n := 1; sc.Scan(); n++ {
+		var e entry
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			return nil, fmt.Errorf("%s: line %d: %v", path, n, err)
+		}
+		if e.Type != "user" || e.IsSidechain || e.IsMeta {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+		if err != nil {
+			return nil, fmt.Errorf("%s: line %d: timestamp: %v", path, n, err)
+		}
+		var m message
+		if err := json.Unmarshal(e.Message, &m); err != nil {
+			return nil, fmt.Errorf("%s: line %d: message: %v", path, n, err)
+		}
+		text, prompt := userText(m.Content)
+		turns = append(turns, turn{at: at, text: text, prompt: prompt})
+	}
+	return turns, sc.Err()
+}
+
+// userText joins a user message's text and tool results; prompt is false when it holds only tool results,
+// so an answer given through a tool (AskUserQuestion) plants an item without starting a new turn.
+func userText(raw json.RawMessage) (string, bool) {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s, true
+	}
+	var blocks []block
+	if json.Unmarshal(raw, &blocks) != nil {
+		return "", false
+	}
+	var parts []string
+	prompt := false
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			parts, prompt = append(parts, b.Text), true
+		case "tool_result":
+			if t, _ := userText(b.Content); t != "" {
+				parts = append(parts, t)
+			}
+		}
+	}
+	return strings.Join(parts, "\n"), prompt
+}
