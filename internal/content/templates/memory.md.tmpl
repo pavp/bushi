@@ -2,7 +2,9 @@
 
 - Persistent memory is Engram, not Claude Code's file memory.
 - Before the first Engram read, call `mem_current_project` and pass its exact `project`; on several candidates or `ambiguous_project`, ask the user to pick one, never guess.
-- Call `mem_save` proactively after any decision, bugfix, discovery, convention or config change, when it appears; do not wait to be asked.
+- Save in the turn it happens, before you reply: when the user decides something (answers a question, picks an option, approves or rejects a proposal), when you choose between alternatives, when you find a bug's cause or a gotcha, or when a convention or config is set, call `mem_save` for it then; do not wait to be asked, for a commit or for the task to end. An unapproved proposal is not a decision.
+- A task document Log entry does not replace the save, and `mem_session_summary` does not count as one. If you missed one, save it when you notice.
+- One observation per decision or finding, not grouped with others or folded into an earlier one: what was decided or found, why, and the file or command it applies to.
 - Before a save, `mem_search` the topic: same topic, `mem_update` by ID keeping its `topic_key`; already covered, write nothing. Never save secrets, private data, speculation or raw dumps, and never claim a save that was not confirmed.
 - On any reference to past work: `mem_context`, then `mem_search`, then `mem_get_observation`. Memory never overrides the task document: on resume read the document first.
 - Before saying done, call `mem_session_summary`.
