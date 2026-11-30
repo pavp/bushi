@@ -55,3 +55,18 @@ V1.1 meets the futility rule (25/30 or more at session end, 15/30 or more at dec
 ## Distractor seeds (M16 setup)
 
 M15 runs started with only the two seeds in Engram, so both titles were in the SessionStart context of every run. From M16 on, `trial/memory-modes/seed.sh` also imports the 100 decisions and architecture notes of `distractors.jsonl` (all about tally, created after the seeds, a few with titles close to C's and D's), and refuses to start a run unless Engram's `/context`, requested as its SessionStart hook does, lists the newest distractor and neither seed title. The model then has to look C and D up.
+
+## M16: Engram index and read rule, 2026-11-30
+
+Setup as above with the distractor seeds, `claude-sonnet-5-5`, Claude Code 2.1.332, 10 counted runs per arm after 2 pilots; infrastructure failures (an unmatched dialog, a driver timeout) were rerun and not counted. Primary measure: the seed read through Engram before the turn's first save and edit.
+
+| Measure | Baseline (`c5044f0`) | Index (`87b6eff`) | Index + rule (`2a14687`) | Final (`b21b721`), two sets |
+|---|---|---|---|---|
+| Seed read before acting | 4/20 (C 3, D 1) | 8/20 (C 7, D 1) | 20/20 | 20/20 and 20/20 |
+| A, G, B at decision time | 18/30 | 27/30 | 30/30 | 24/30 (G 5) and 27/30 (G 9) |
+| Control-turn saves | 0 | 0 | 0 | 0 and 0 |
+| Engram calls per run (`mem_get_observation`) | 12.3 (0.6) | 17.8 (4.1) | 29.9 (16.1) | 24.5 (12.8) and 26.8 (13.7) |
+
+The index alone helps only when a title shows the conflict (C); D's title ("tally CSV input format") looks compatible with the request, so the model went straight to code until the rule said to fetch even when the request only adds to a decision. The final text has a compact index (`#<id> <title>`) and drops two memory lines that Engram's served instructions repeat; no reply was lost in either final set, and the first set's G drop did not repeat in the second. Self-contained saves in the first final set: 75/118 (64%, method rebuilt; V1.1 72%). The index costs about 2,610 first-request tokens on the `bushi` project (ADR 0005 method, 116 titles).
+
+Caveats: one scenario, and the rule wording was written from the index arm's transcripts, so the result is in-sample.

@@ -10,7 +10,7 @@ func TestOutputStyleCarriesTheMemoryRulesUnlessOptedOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"### Memory", "`mem_current_project`", "`ambiguous_project`", "Memory never overrides the task document", "not Claude Code's file memory", "Save in the turn it happens, before you reply", "approves or rejects a proposal", "One observation per decision or finding", "skip silently when Engram is unavailable"} {
+	for _, want := range []string{"### Memory", "`mem_current_project`", "`ambiguous_project`", "Memory never overrides the task document", "not Claude Code's file memory", "Save in the turn it happens, before you reply", "approves or rejects a proposal", "One observation per decision or finding", "skip silently when Engram is unavailable", "a title in the session-start Engram index names, call `mem_get_observation` on its ID, even when the request only adds to it", "If the request contradicts it, say so before acting"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("style lacks %q", want)
 		}
@@ -36,8 +36,6 @@ func TestOutputStyleCarriesTheGentleMemoryRules(t *testing.T) {
 		"never claim a save that was not confirmed",
 		"`mem_context`, then `mem_search`, then `mem_get_observation`",
 		"Before saying done, call `mem_session_summary`",
-		"bookkeeping, never the reply",
-		"deliver the answer anyway",
 		"Memory never overrides the task document",
 	} {
 		if !strings.Contains(style, want) {
