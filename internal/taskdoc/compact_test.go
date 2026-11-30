@@ -143,11 +143,12 @@ func TestCompactKeepsAnOpenCheckpoint(t *testing.T) {
 	}{
 		{"open checkpoint older than the last ten", "- L4 2026-11-28 note: entry 4\n", "- L4 2026-11-28 checkpoint: stop after T1\n", 2, "- L4 2026-11-28 checkpoint: stop after T1"},
 		{"open checkpoint right after L1", "- L2 2026-11-28 note: entry 2\n", "- L2 2026-11-28 checkpoint: stop here\n", 0, "- L2 2026-11-28 checkpoint: stop here"},
-		{"closed checkpoint", "- L4 2026-11-28 note: entry 4\n", "- L4 2026-11-28 checkpoint: stop\n- L5 2026-11-28 user: go on\n", 4, ""},
+		{"closed checkpoint", "- L4 2026-11-28 note: entry 4\n", "- L4 2026-11-28 checkpoint: stop\n- L5 2026-11-28 user: go on; closes L4\n", 4, ""},
+		{"checkpoint an unrelated user entry follows", "- L4 2026-11-28 note: entry 4\n", "- L4 2026-11-28 checkpoint: stop\n- L5 2026-11-28 user: unrelated answer\n", 2, "- L4 2026-11-28 checkpoint: stop"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			src := strings.Replace(string(sizedDoc(15, 0)), tt.from, tt.to, 1)
-			if tt.name == "closed checkpoint" {
+			if strings.Contains(tt.to, "L5") {
 				src = strings.Replace(src, "- L5 2026-11-28 note: entry 5\n", "", 1)
 			}
 			if err := os.WriteFile(path, []byte(src), 0o644); err != nil {

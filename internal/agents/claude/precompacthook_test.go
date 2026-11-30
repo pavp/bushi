@@ -69,7 +69,7 @@ func TestPreCompactFollowsSliceOrderAndAClosedCheckpoint(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")
 	doc := strings.Replace(strings.Replace(hookDoc, "- [ ] T1 S1 demo: do it. Route: inline.", "- [x] T1 S1 demo: do it. Route: inline. Commit abcdef1.\n- [ ] T2 S1 second: b. Route: inline.\n- [ ] T3 S1 third: c. Route: inline.", 1), "slices:\n", "slices:\n  - 1 a T1\n  - 2 c T3\n  - 3 b T2\n", 1)
-	putDoc(t, repo, "demo", strings.TrimRight(doc, "\n")+"\n- L2 2026-11-29 checkpoint: stop\n- L3 2026-11-29 user: go on\n")
+	putDoc(t, repo, "demo", strings.TrimRight(doc, "\n")+"\n- L2 2026-11-29 checkpoint: stop\n- L3 2026-11-29 user: go on; closes L2\n")
 	got := runPreCompact(t, map[string]any{"cwd": repo})
 	if !strings.Contains(got, "T3 third") || !strings.Contains(got, "no open checkpoint") {
 		t.Errorf("output:\n%s", got)

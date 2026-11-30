@@ -3,6 +3,7 @@ package taskdoc
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -11,10 +12,18 @@ var (
 	taskShaped    = regexp.MustCompile(`^- \[.\] T[1-9]\d* `)
 	logShaped     = regexp.MustCompile(`^- L[1-9]\d* \(?\d{4}-\d{2}-\d{2}`)
 	archiveMarker = regexp.MustCompile(`^\s+L2-L(\d+) are archived in \.bushi/tasks/archive/`)
+	closesEntry   = regexp.MustCompile(`(?i)\bclos(?:e|es|ed|ing)\s+L[1-9]\d*(?:\s*(?:,|and)\s*L[1-9]\d*)*\b`)
+	entryID       = regexp.MustCompile(`(?i)\bL[1-9]\d*\b`)
 	logKinds      = map[string]bool{"user": true, "decision": true, "evidence": true, "change": true, "blocker": true, "checkpoint": true, "note": true}
 )
 
 func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
+	type outlived struct {
+		line     int
+		cp, user string
+	}
+	var open []string
+	var pending []outlived
 	prevNum, prevDate := 0, ""
 	first, second, archivedTo := true, false, 0
 	for _, l := range lines {
@@ -55,14 +64,44 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 				r.errorf(l.n, "%s references %s, which the document does not define", id, ref)
 			}
 		}
+		_, rest, _ := strings.Cut(l.text, ": ")
+		closed := closedBy(rest)
+		open = slices.DeleteFunc(open, closed)
+		pending = slices.DeleteFunc(pending, func(o outlived) bool { return closed(o.cp) })
+		if kind == "user" {
+			for _, cp := range open {
+				if !slices.ContainsFunc(pending, func(o outlived) bool { return o.cp == cp }) {
+					pending = append(pending, outlived{l.n, cp, id})
+				}
+			}
+		}
+		if kind == "checkpoint" {
+			open = append(open, id)
+		}
 		second = first
 		prevNum, prevDate, first = num, date, false
 	}
+	for _, o := range pending {
+		r.warnf(o.line, "checkpoint %s is still open after user entry %s; if the stop was honoured or the user continued, append an entry saying \"closes %s\"", o.cp, o.user, o.cp)
+	}
 }
 
-// OpenCheckpoint returns the last checkpoint entry of the Log when no user entry follows it: a stop
-// the user asked for stays open until the user speaks again.
+// OpenCheckpoint returns the last open checkpoint of the Log; see openCheckpoints.
 func OpenCheckpoint(src []byte) (id, text string, open bool) {
+	cps := openCheckpoints(src)
+	if len(cps) == 0 {
+		return "", "", false
+	}
+	return cps[len(cps)-1].id, cps[len(cps)-1].text, true
+}
+
+type checkpoint struct{ id, text string }
+
+// openCheckpoints lists, in Log order, the checkpoint entries no later entry closes by saying
+// "closes L<n>": a stop the user asked for stays open until it was honoured or the user explicitly
+// continued, so an unrelated user answer in between leaves it open.
+func openCheckpoints(src []byte) []checkpoint {
+	var open []checkpoint
 	inLog, fenced := false, false
 	for _, l := range strings.Split(string(src), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(l), "```") {
@@ -77,15 +116,26 @@ func OpenCheckpoint(src []byte) (id, text string, open bool) {
 		if !inLog || fenced || m == nil {
 			continue
 		}
-		switch m[3] {
-		case "checkpoint":
-			_, rest, _ := strings.Cut(l, ": ")
-			id, text, open = m[1], strings.TrimSpace(rest), true
-		case "user":
-			id, text, open = "", "", false
+		_, rest, _ := strings.Cut(l, ": ")
+		closed := closedBy(rest)
+		open = slices.DeleteFunc(open, func(cp checkpoint) bool { return closed(cp.id) })
+		if m[3] == "checkpoint" {
+			open = append(open, checkpoint{m[1], strings.TrimSpace(rest)})
 		}
 	}
-	return id, text, open
+	return open
+}
+
+// closedBy reports whether an entry text closes a given Log ID with "closes L<n>" (also close, closed,
+// closing, and a list such as "closes L2, L5").
+func closedBy(text string) func(id string) bool {
+	var ids []string
+	for _, phrase := range closesEntry.FindAllString(text, -1) {
+		ids = append(ids, entryID.FindAllString(phrase, -1)...)
+	}
+	return func(id string) bool {
+		return slices.ContainsFunc(ids, func(c string) bool { return strings.EqualFold(c, id) })
+	}
 }
 
 func checkMisplaced(r *Result, body map[string][]bodyLine) {

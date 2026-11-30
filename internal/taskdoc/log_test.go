@@ -54,7 +54,12 @@ func TestOpenCheckpoint(t *testing.T) {
 	}{
 		{"none", doc("- L1 2026-11-29 user: build it"), "", "", false},
 		{"open", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint [T1]: stop after T1 so I can review", "- L3 2026-11-29 evidence [T1]: go test ok"), "L2", "stop after T1 so I can review", true},
-		{"closed by a later user entry", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-30 user: \"go on\""), "", "", false},
+		{"an unrelated user entry does not close it", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-30 user: \"the incident is fine\""), "L2", "stop after T1", true},
+		{"closed when honoured", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-30 note [T1]: stopped after T1 as asked; closes L2"), "", "", false},
+		{"closed by an explicit continue", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-30 user: \"sigue\"; closes L2"), "", "", false},
+		{"closing another entry leaves it open", doc("- L1 2026-11-29 user: build it", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-30 note: closes L20"), "L2", "stop after T1", true},
+		{"closed and listed forms", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: first", "- L3 2026-11-29 checkpoint: second", "- L4 2026-11-29 checkpoint: third", "- L5 2026-11-29 note: Closed L4", "- L6 2026-11-29 note: closing L2, L3"), "", "", false},
+		{"an older open one shows when the later one closed", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: first", "- L3 2026-11-29 checkpoint: second", "- L4 2026-11-29 note: closes L3"), "L2", "first", true},
 		{"the last one counts", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: first", "- L3 2026-11-29 user: ok", "- L4 2026-11-29 checkpoint: second"), "L4", "second", true},
 		{"a fenced checkpoint", doc("- L1 2026-11-29 user: a", "```", "- L9 2026-11-29 checkpoint: example only", "```"), "", "", false},
 		{"a fenced user entry does not close it", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop here", "  ```", "- L3 2026-11-29 user: quoted", "  ```"), "L2", "stop here", true},
@@ -67,5 +72,32 @@ func TestOpenCheckpoint(t *testing.T) {
 				t.Errorf("OpenCheckpoint = %q, %q, %v; want %q, %q, %v", id, text, open, tt.id, tt.text, tt.open)
 			}
 		})
+	}
+}
+
+func TestCheckWarnsWhenACheckpointOutlivesAUserEntry(t *testing.T) {
+	doc := func(entries ...string) []byte {
+		return []byte("---\ntask: x\n---\n\n## Tasks\n\n- [ ] T1 S1 a: a. Route: inline.\n\n## Log\n\n" + strings.Join(entries, "\n") + "\n")
+	}
+	want := `checkpoint L2 is still open after user entry L3; if the stop was honoured or the user continued, append an entry saying "closes L2"`
+	warned := func(src []byte) bool {
+		for _, w := range Check("x", src).Warnings {
+			if strings.Contains(w.Text, want) {
+				return true
+			}
+		}
+		return false
+	}
+	if !warned(doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 user: \"sigue\"")) {
+		t.Errorf("no warning for a checkpoint a user entry follows: %v", Check("x", doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 user: \"sigue\"")).Warnings)
+	}
+	if warned(doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 user: \"sigue\"; closes L2")) {
+		t.Error("warned about a checkpoint the user entry closes")
+	}
+	if warned(doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 user: \"sigue\"", "- L4 2026-11-29 decision: the user continued; closed L2")) {
+		t.Error("warned about a checkpoint a later entry closes")
+	}
+	if warned(doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 note: T1 tests pass")) {
+		t.Error("warned without a later user entry")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/atomicfile"
@@ -32,7 +33,7 @@ func Compact(repo, path string) (int, string, error) {
 	lines := strings.SplitAfter(string(src), "\n")
 	type span struct{ start, end int }
 	var entries []span
-	checkpoint := -1
+	var ids []string
 	inLog, fenced := false, false
 	for i, l := range lines {
 		text := strings.TrimRight(l, "\n")
@@ -51,20 +52,17 @@ func Compact(repo, path string) (int, string, error) {
 		case strings.HasPrefix(text, "## "):
 			inLog = text == "## Log"
 		case inLog && logLine.MatchString(text):
-			switch logLine.FindStringSubmatch(text)[3] {
-			case "checkpoint":
-				checkpoint = len(entries)
-			case "user":
-				checkpoint = -1
-			}
+			ids = append(ids, logLine.FindStringSubmatch(text)[1])
 			entries = append(entries, span{i, i + 1})
 		case inLog && len(entries) > 0 && entries[len(entries)-1].end == i && (strings.HasPrefix(text, " ") || strings.HasPrefix(text, "\t")):
 			entries[len(entries)-1].end = i + 1
 		}
 	}
 	keepFrom := len(entries) - keepEntries
-	if checkpoint >= 0 {
-		keepFrom = min(keepFrom, checkpoint)
+	if open := openCheckpoints(src); len(open) > 0 {
+		if i := slices.Index(ids, open[0].id); i >= 0 {
+			keepFrom = min(keepFrom, i)
+		}
 	}
 	if keepFrom <= 1 {
 		return 0, archive, nil
