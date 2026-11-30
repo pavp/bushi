@@ -214,6 +214,10 @@ func TestPreToolUseBashDeniesTheDefaultBranchWhileADocumentOwnsOpenWork(t *testi
 			t.Errorf("reason lacks %q: %q", want, got)
 		}
 	}
+	putDoc(t, repo, "demo", strings.Replace(hookDoc, "- [ ] T1", "- [?] T1", 1))
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "default branch main") {
+		t.Errorf("a document whose only open task is parked still owns its branch: %q", got)
+	}
 	putDoc(t, repo, "demo", strings.Replace(hookDoc, "- [ ] T1", "- [x] T1", 1))
 	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
 		t.Errorf("a document with no open task: %q", got)

@@ -6,6 +6,7 @@
 - Never store status, progress or next steps anywhere: status is the checkboxes, history is the Log.
 - `## Specs` quote the user's exact strings, error messages, commands and examples verbatim, in the user's language. Never summarize or reword them, never add requirements the user did not ask for, and mark assumptions as assumptions.
 - Mark a task `[x]` only after its outcome and checks were observed, with its commit; a dropped task stays `[ ]` with a Log entry saying so. Record failed, skipped or pending checks as they are.
+- A task waiting on the user's answer is `[?]`, with a Log entry holding the question: ask that question once, as a question at the next stop, not again in every report, and set the task back to `[ ]` when the user answers. Work on the other tasks meanwhile.
 - The Log is append-only: L1 is the user's original request verbatim; append user corrections verbatim, decisions with their reason, and evidence as the observed result (command, exit code, counts), never pasted output.
 - A requirement change appends its verbatim Log entry, rewrites only the affected S#, and reopens only its task; completed and unrelated work stays. Findings alone never widen the scope, and a business scope change needs the user's approval.
 - When you add or change a command, option or message, update its help text and docs in the same task.

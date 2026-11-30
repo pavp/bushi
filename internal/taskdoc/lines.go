@@ -48,8 +48,8 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) map[string]b
 			continue
 		}
 		status, id, refs, rest := m[1], m[2], m[3], m[5]
-		if status != " " && status != "x" {
-			r.errorf(l.n, "%s has status [%s]; a task is [ ] or [x] (a dropped task stays [ ] with a Log entry saying so)", id, status)
+		if status != " " && status != "x" && status != "?" {
+			r.errorf(l.n, "%s has status [%s]; a task is [ ] or [x], or [?] while it waits on the user's answer (a dropped task stays [ ] with a Log entry saying so)", id, status)
 		}
 		if seen[id] {
 			r.errorf(l.n, "%s is defined more than once; give each task its own number", id)
@@ -72,8 +72,8 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) map[string]b
 
 // specRefs expands "S1,S3-S5" into S1, S3, S4, S5.
 type Task struct {
-	ID, Name string
-	Done     bool
+	ID, Name     string
+	Done, Parked bool
 }
 
 // Tasks returns the task lines in document order.
@@ -81,19 +81,19 @@ func Tasks(src []byte) []Task {
 	var out []Task
 	for _, l := range strings.Split(string(src), "\n") {
 		if m := taskLine.FindStringSubmatch(l); m != nil {
-			out = append(out, Task{ID: m[2], Name: m[4], Done: m[1] == "x"})
+			out = append(out, Task{ID: m[2], Name: m[4], Done: m[1] == "x", Parked: m[1] == "?"})
 		}
 	}
 	return out
 }
 
-// NextTask is the first undone task in slice order, since a chain can deliver tasks out of document
-// order; tasks no slice lists follow in document order.
+// NextTask is the first undone, unparked task in slice order, since a chain can deliver tasks out of
+// document order; tasks no slice lists follow in document order.
 func NextTask(src []byte) (Task, bool) {
 	tasks := Tasks(src)
 	for _, id := range append(SliceTaskOrder(src), "") {
 		for _, t := range tasks {
-			if !t.Done && (t.ID == id || id == "") {
+			if !t.Done && !t.Parked && (t.ID == id || id == "") {
 				return t, true
 			}
 		}

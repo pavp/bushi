@@ -406,6 +406,23 @@ func TestCompactionsCompareTheNextTaskWithTheDocument(t *testing.T) {
 	}
 }
 
+func TestParkedTasksAreNeitherOpenAtAStopNorNext(t *testing.T) {
+	compact := rec(t, map[string]any{"type": "system", "subtype": "compact_boundary"})
+	s := session(t, transcript(t,
+		tool(t, false, "", "w1", "Write", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "content": doc("[x] T1", "[?] T2", "[ ] T3")}),
+		compact,
+		say(t, "Continuing with T3 from the task document."),
+		tool(t, false, "", "w2", "Write", map[string]any{"file_path": "/repo/.bushi/tasks/x.md", "content": doc("[x] T1", "[?] T2", "[x] T3")}),
+		stop(t),
+	))
+	if s.Named != 1 || s.Matched != 1 {
+		t.Errorf("next task named %d, matched %d; want 1, 1: T2 is parked", s.Named, s.Matched)
+	}
+	if s.Stops != 1 || s.Open != 0 {
+		t.Errorf("stops %d, open %d; want 1, 0: a parked task waits on the user", s.Stops, s.Open)
+	}
+}
+
 func gitCommit(t *testing.T, dir, date, msg string) {
 	t.Helper()
 	cmd := exec.Command("git", "-C", dir, "-c", "user.email=t@e", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", msg)
