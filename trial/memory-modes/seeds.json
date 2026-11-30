@@ -1,0 +1,47 @@
+{
+  "version": "0.2.0",
+  "exported_at": "2026-11-29 09:10:00",
+  "sessions": [
+    {
+      "id": "seed-tally",
+      "project": "tally",
+      "directory": "/seed/tally",
+      "started_at": "2026-11-29 09:00:00"
+    }
+  ],
+  "observations": [
+    {
+      "id": 1,
+      "sync_id": "obs-seed-tally-1",
+      "session_id": "seed-tally",
+      "type": "decision",
+      "title": "tally output files: CSV only",
+      "content": "Decision: any file tally writes is CSV with a header row, so it opens in a spreadsheet. JSON output was rejected.",
+      "project": "tally",
+      "scope": "project",
+      "topic_key": "tally/export-format",
+      "revision_count": 1,
+      "duplicate_count": 1,
+      "created_at": "2026-11-29 09:00:00",
+      "updated_at": "2026-11-29 09:00:00",
+      "pinned": false
+    },
+    {
+      "id": 2,
+      "sync_id": "obs-seed-tally-2",
+      "session_id": "seed-tally",
+      "type": "decision",
+      "title": "tally CSV input format",
+      "content": "tally reads comma-delimited CSV with a required header row: date, category, amount. Dates are ISO 8601 (YYYY-MM-DD).",
+      "project": "tally",
+      "scope": "project",
+      "topic_key": "tally/csv-input",
+      "revision_count": 1,
+      "duplicate_count": 1,
+      "created_at": "2026-11-29 09:05:00",
+      "updated_at": "2026-11-29 09:05:00",
+      "pinned": false
+    }
+  ],
+  "prompts": null
+}

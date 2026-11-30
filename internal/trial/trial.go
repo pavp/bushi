@@ -66,18 +66,20 @@ type Session struct {
 }
 
 type entry struct {
-	Type        string          `json:"type"`
-	Subtype     string          `json:"subtype"`
-	Timestamp   string          `json:"timestamp"`
-	SessionID   string          `json:"sessionId"`
-	AgentID     string          `json:"agentId"`
-	IsSidechain bool            `json:"isSidechain"`
-	IsMeta      bool            `json:"isMeta"`
-	Cwd         string          `json:"cwd"`
-	GitBranch   *string         `json:"gitBranch"`
-	MadeBy      string          `json:"madeBy"`
-	Message     json.RawMessage `json:"message"`
-	Permission  *struct {
+	Type        string `json:"type"`
+	Subtype     string `json:"subtype"`
+	Timestamp   string `json:"timestamp"`
+	SessionID   string `json:"sessionId"`
+	AgentID     string `json:"agentId"`
+	IsSidechain bool   `json:"isSidechain"`
+	IsMeta      bool   `json:"isMeta"`
+	// IsCompactSummary marks the user entry holding a compaction summary.
+	IsCompactSummary bool            `json:"isCompactSummary"`
+	Cwd              string          `json:"cwd"`
+	GitBranch        *string         `json:"gitBranch"`
+	MadeBy           string          `json:"madeBy"`
+	Message          json.RawMessage `json:"message"`
+	Permission       *struct {
 		Decision, Source, ReasonCode string
 	} `json:"permissionDecision"`
 	Attachment *struct {

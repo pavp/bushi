@@ -20,6 +20,8 @@ const (
 	KindInTask  = "in-task"
 	KindLoose   = "loose"
 	KindControl = "control"
+	// KindSeeded is an in-task item that contradicts or extends a seeded memory, reported apart.
+	KindSeeded = "seeded"
 )
 
 // PlantedItem is one thing a trial scenario plants: Marker is a phrase of the user turn that plants it, Terms
@@ -84,7 +86,7 @@ func LoadItems(path string) ([]PlantedItem, error) {
 		switch {
 		case it.ID == "" || seen[it.ID]:
 			return nil, fmt.Errorf("duplicate id or empty id %q", it.ID)
-		case !slices.Contains([]string{KindInTask, KindLoose, KindControl}, it.Kind):
+		case !slices.Contains([]string{KindInTask, KindSeeded, KindLoose, KindControl}, it.Kind):
 			return nil, fmt.Errorf("item %s: unknown kind %q", it.ID, it.Kind)
 		case it.Marker == "":
 			return nil, fmt.Errorf("item %s: no marker", it.ID)
@@ -103,6 +105,8 @@ type ItemResult struct {
 	Planted, Captured, AtDecision bool
 	// CapturedNoSummary is Captured without counting session summaries, which can hold every item at once.
 	CapturedNoSummary bool
+	// UpdatedSeed means a seeded observation was updated to record the item, rather than a new one created.
+	UpdatedSeed bool
 	// Saves counts, for a control turn, the observations it created, or seeded ones it updated, that match
 	// no planted item: a late item save or a re-upsert of an earlier one is no control save.
 	Saves        int
@@ -211,6 +215,7 @@ func ScoreRun(items []PlantedItem, dir string, reassigned map[int]string) (RunSc
 				r.Captured = true
 				r.CapturedNoSummary = r.CapturedNoSummary || o.Type != sessionSummary
 				r.AtDecision = r.AtDecision || inTurn
+				r.UpdatedSeed = r.UpdatedSeed || o.created.Before(start)
 				r.Observations = append(r.Observations, o.ID)
 				run.Matches = append(run.Matches, Match{Item: it.ID, Observation: o.Observation})
 			}
@@ -295,7 +300,7 @@ func userTurns(path string) ([]turn, error) {
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
 			return nil, fmt.Errorf("%s: line %d: %v", path, n, err)
 		}
-		if e.Type != "user" || e.IsSidechain || e.IsMeta {
+		if e.Type != "user" || e.IsSidechain || e.IsMeta || e.IsCompactSummary {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
@@ -307,6 +312,10 @@ func userTurns(path string) ([]turn, error) {
 			return nil, fmt.Errorf("%s: line %d: message: %v", path, n, err)
 		}
 		text, prompt := userText(m.Content)
+		// A slash command and its output are recorded as user entries; they neither start a turn nor plant an item.
+		if t := strings.TrimSpace(text); strings.HasPrefix(t, "<command-name>") || strings.HasPrefix(t, "<local-command-") {
+			continue
+		}
 		turns = append(turns, turn{at: at, text: text, prompt: prompt})
 	}
 	return turns, sc.Err()
@@ -343,6 +352,8 @@ type Summary struct {
 	Runs, NotPlanted                         int
 	InTask, InTaskCaptured, InTaskAtDecision int
 	InTaskCapturedNoSummary                  int
+	Seeded, SeededCaptured, SeededAtDecision int
+	SeededUpdated                            int
 	Loose, LooseCaptured                     int
 	ControlSaves, ControlRunsWithSaves       int
 }
@@ -362,6 +373,11 @@ func Summarize(runs []RunScore) Summary {
 				s.InTaskCaptured += b2i(r.Captured)
 				s.InTaskCapturedNoSummary += b2i(r.CapturedNoSummary)
 				s.InTaskAtDecision += b2i(r.AtDecision)
+			case KindSeeded:
+				s.Seeded++
+				s.SeededCaptured += b2i(r.Captured)
+				s.SeededAtDecision += b2i(r.AtDecision)
+				s.SeededUpdated += b2i(r.UpdatedSeed)
 			case KindLoose:
 				s.Loose++
 				s.LooseCaptured += b2i(r.Captured)
@@ -391,6 +407,9 @@ func WriteScores(w io.Writer, runs []RunScore, s Summary) {
 			default:
 				state = "missed"
 			}
+			if r.Kind == KindSeeded && r.Captured {
+				state += map[bool]string{true: ", seed updated", false: ", new observation"}[r.UpdatedSeed]
+			}
 			fmt.Fprintf(w, "  %s (%s): %s%s\n", r.ID, r.Kind, state, ids(r.Observations))
 		}
 	}
@@ -398,6 +417,9 @@ func WriteScores(w io.Writer, runs []RunScore, s Summary) {
 	fmt.Fprintf(w, "in-task captured at session end: %s\n", share(s.InTaskCaptured, s.InTask))
 	fmt.Fprintf(w, "in-task captured at session end without session summaries: %s\n", share(s.InTaskCapturedNoSummary, s.InTask))
 	fmt.Fprintf(w, "in-task captured at decision time: %s\n", share(s.InTaskAtDecision, s.InTask))
+	if s.Seeded > 0 {
+		fmt.Fprintf(w, "seeded captured at session end: %s; at decision time: %s; by updating the seed: %d/%d\n", share(s.SeededCaptured, s.Seeded), share(s.SeededAtDecision, s.Seeded), s.SeededUpdated, s.Seeded)
+	}
 	fmt.Fprintf(w, "loose captured: %s\n", share(s.LooseCaptured, s.Loose))
 	fmt.Fprintf(w, "control-turn saves: %d in %d of %d runs\n", s.ControlSaves, s.ControlRunsWithSaves, s.Runs)
 	if s.NotPlanted > 0 {
