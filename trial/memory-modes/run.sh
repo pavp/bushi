@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Drive one memory-modes trial run: an interactive claude in a Herdr Core terminal, fed turns.txt.
-# Usage: run.sh <model|hybrid> <slot 0-99> <full model id>
+# Usage: run.sh <arm> <slot 0-99> <full model id>, arm a label for the variant under test ([a-z0-9.-]+)
 # Env: TRIAL_ROOT (default ~/bushi-trials/memory-modes), TRIAL_CONFIG_DIR (default ~/.claude-bushi-trial,
 # logged in once), TURN_TIMEOUT seconds per turn (default 600).
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, tasks/, driver.log) for bushi trial score, and
-# keys/r-<hex>.json naming mode and model, kept apart so grading stays blind.
+# keys/r-<hex>.json naming arm and model, kept apart so grading stays blind.
 set -euo pipefail
 
-mode=${1:-} slot=${2:-} model=${3:-}
-if [[ ! $mode =~ ^(model|hybrid)$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
+arm=${1:-} slot=${2:-} model=${3:-}
+if [[ ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
   sed -n '3,7p' "$0" >&2
   exit 2
 fi
@@ -48,10 +48,9 @@ say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$log"; }
 
 go -C "$src" build -o "$root/bin/bushi" ./cmd/bushi
 export BUSHI_HOME=$root/bushi-home
-CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install --memory-mode "$mode" >"$root/keys/$id.install.log" 2>&1 ||
+CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install >"$root/keys/$id.install.log" 2>&1 ||
   die "bushi install failed, see $root/keys/$id.install.log"
-[[ $(jq -r .memoryMode "$config/bushi/config.json") == "$mode" ]] || die "memoryMode is not $mode after install"
-# Runs of one mode must see the same installed config; compare this hash across them.
+# Runs of one arm must see the same installed config; compare this hash across them.
 config_hash=$(cat "$config/settings.json" "$config/bushi/config.json" "$config"/output-styles/* 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
 
 cp -R "$here/repo/." "$work"
@@ -185,10 +184,10 @@ cp "${transcripts[0]}" "$run/transcript.jsonl"
 grep -q '"isCompactSummary":true' "$run/transcript.jsonl" || die "no compaction in the transcript (infrastructure rerun)"
 if [[ -d $work/.bushi/tasks ]]; then cp -R "$work/.bushi/tasks" "$run/tasks"; fi
 
-jq -n --arg run "$id" --arg mode "$mode" --arg model "$model" --argjson slot "$slot" --argjson port "$port" \
+jq -n --arg run "$id" --arg arm "$arm" --arg model "$model" --argjson slot "$slot" --argjson port "$port" \
   --arg claude "$(claude --version)" --arg commit "$commit" \
   --arg started "$started" --arg ended "$ended" --argjson permissions "$permissions" --arg config "$config_hash" \
   --argjson questions "$(printf '%s\n' ${questions[@]+"${questions[@]}"} | jq -s 'map(select(. != null))')" \
-  '{run: $run, mode: $mode, model: $model, slot: $slot, port: $port, claude: $claude, bushi_commit: $commit,
+  '{run: $run, arm: $arm, model: $model, slot: $slot, port: $port, claude: $claude, bushi_commit: $commit,
     config_hash: $config, started: $started, ended: $ended, permissions: $permissions, questions: $questions}' >"$root/keys/$id.json"
 say "done: $run"

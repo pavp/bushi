@@ -23,7 +23,6 @@ import (
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/config"
-	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/execrun"
@@ -64,15 +63,12 @@ Run bushi with no command in a terminal to open the menu.
 
 Commands:
   install [--dry-run] [--no-context7] [--no-engram] [--permission-mode <mode>]
-          [--memory-mode model|hybrid]
                                 Install or converge Bushi in the Claude Code config directory;
                                 --no-context7 skips the Context7 docs server and --no-engram
                                 skips Engram memory, and each choice is kept; --permission-mode
                                 sets permissions.defaultMode (default, acceptEdits, plan, auto,
                                 dontAsk or bypassPermissions), kept by later installs and restored
-                                by uninstall; without it install leaves the mode as it is;
-                                --memory-mode picks how memory is captured (model, the default,
-                                or hybrid), kept by later installs
+                                by uninstall; without it install leaves the mode as it is
   uninstall [--dry-run] [--yes] [--remove-engram]
                                 Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given;
@@ -233,32 +229,25 @@ func logHookError(event, msg string) {
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
-	var mode, memoryMode string
+	var mode string
 	var rest []string
 	for i := 0; i < len(args); i++ {
-		var target *string
-		var allowed []string
-		switch args[i] {
-		case "--permission-mode":
-			target, allowed = &mode, claude.PermissionModes
-		case "--memory-mode":
-			target, allowed = &memoryMode, content.MemoryModes
-		default:
+		if args[i] != "--permission-mode" {
 			rest = append(rest, args[i])
 			continue
 		}
-		if i+1 == len(args) || !slices.Contains(allowed, args[i+1]) {
-			fmt.Fprintf(stderr, "bushi install: %s takes one of %s\n", args[i], strings.Join(allowed, ", "))
+		if i+1 == len(args) || !slices.Contains(claude.PermissionModes, args[i+1]) {
+			fmt.Fprintf(stderr, "bushi install: --permission-mode takes one of %s\n", strings.Join(claude.PermissionModes, ", "))
 			return 2
 		}
 		i++
-		*target = args[i]
+		mode = args[i]
 	}
 	flags, ok := parseFlags("install", rest, stderr, "--dry-run", "--no-context7", "--no-engram")
 	if !ok {
 		return 2
 	}
-	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], PermissionMode: mode, MemoryMode: memoryMode}, stdout, stderr)
+	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], PermissionMode: mode}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
