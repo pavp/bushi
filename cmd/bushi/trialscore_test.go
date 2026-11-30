@@ -52,9 +52,44 @@ func TestTrialScore(t *testing.T) {
 	}
 }
 
+func TestTrialScoreAppliesReassignments(t *testing.T) {
+	dir := t.TempDir()
+	runDir := filepath.Join(dir, "r01")
+	files := map[string]string{
+		filepath.Join(dir, "items.json"):    `{"items": [{"id": "G", "kind": "in-task", "marker": "clock is UTC", "terms": ["utc"]}]}`,
+		filepath.Join(dir, "reassign.json"): `{"reassign": [{"run": "r01", "observation": 9, "item": "G"}]}`,
+		filepath.Join(runDir, "transcript.jsonl"): `{"type":"user","sessionId":"s1","timestamp":"2026-11-30T10:00:00Z","message":{"content":"note: the clock is UTC"}}
+`,
+		filepath.Join(runDir, "engram.json"): `{"observations": [{"id": 9, "title": "Zona horaria", "content": "hora universal", "created_at": "2026-11-30 10:00:20", "updated_at": "2026-11-30 10:00:20"}]}`,
+	}
+	for path, data := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "score", filepath.Join(dir, "items.json"), runDir + "/", "--reassign", filepath.Join(dir, "reassign.json")}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "G (in-task): captured at decision time [observation 9]") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if err := os.WriteFile(filepath.Join(dir, "typo.json"), []byte(`{"reassign": [{"run": "r1", "observation": 9, "item": "G"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := run([]string{"trial", "score", filepath.Join(dir, "items.json"), runDir, "--reassign", filepath.Join(dir, "typo.json")}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), `run "r1" is none of the run directories`) {
+		t.Errorf("unknown run name: exit %d, stderr %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"trial", "score", filepath.Join(dir, "items.json"), runDir, "--reassign"}, &stdout, &stderr); code != 2 {
+		t.Errorf("--reassign without a file: exit %d", code)
+	}
+}
+
 func TestUsageDocumentsTrialScore(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"help"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "trial score <items.json> <run-dir>... [--rubric <file>]") {
+	if code := run([]string{"help"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]") {
 		t.Errorf("usage does not document trial score:\n%s", stdout.String())
 	}
 }
