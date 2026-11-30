@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestMain keeps the package's SessionStart tests off any Engram server running on this machine.
@@ -69,6 +71,32 @@ func TestSessionStartSkipsTheEngramIndexWhenEngramIsOptedOut(t *testing.T) {
 	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"})
 	if strings.Contains(got, "Engram index") || requests.Load() != 0 {
 		t.Errorf("opted out: %d requests, context = %q", requests.Load(), got)
+	}
+}
+
+func TestSessionStartOptedOutDoesNotWaitForAMissingEngram(t *testing.T) {
+	saved := engramIndex
+	t.Cleanup(func() { engramIndex = saved })
+	engramIndex = defaultEngramIndex
+	config := withBushiConfig(t)
+	if err := os.MkdirAll(filepath.Join(config, "bushi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "bushi", "config.json"), []byte(`{"schema": 1, "optOuts": ["engram"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENGRAM_URL", "http://"+l.Addr().String())
+	l.Close()
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", hookDoc)
+	start := time.Now()
+	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"})
+	if elapsed := time.Since(start); elapsed > time.Second || strings.Contains(got, "Engram index") {
+		t.Errorf("opted out, no server: took %v, context = %q", elapsed, got)
 	}
 }
 
