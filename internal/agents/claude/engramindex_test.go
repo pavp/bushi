@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -41,6 +43,32 @@ func TestSessionStartAppendsTheEngramIndexOnEverySource(t *testing.T) {
 	}
 	if got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup", "agent_type": "bushi-writer"}); got != "" {
 		t.Errorf("agent context = %q, want none", got)
+	}
+}
+
+func TestSessionStartSkipsTheEngramIndexWhenEngramIsOptedOut(t *testing.T) {
+	saved := engramIndex
+	t.Cleanup(func() { engramIndex = saved })
+	engramIndex = defaultEngramIndex
+	config := withBushiConfig(t)
+	if err := os.MkdirAll(filepath.Join(config, "bushi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "bushi", "config.json"), []byte(`{"schema": 1, "optOuts": ["engram"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", hookDoc)
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		json.NewEncoder(w).Encode(map[string]string{"project": "demo"})
+	}))
+	defer srv.Close()
+	t.Setenv("ENGRAM_URL", srv.URL)
+	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"})
+	if strings.Contains(got, "Engram index") || requests.Load() != 0 {
+		t.Errorf("opted out: %d requests, context = %q", requests.Load(), got)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 
 	"github.com/pavp/bushi/internal/backstop"
 	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/manifest"
@@ -145,7 +146,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			announcement += s + "\n"
 		}
 	}
-	if input.Cwd != "" {
+	if input.Cwd != "" && !engramOptedOut() {
 		announcement += engramIndex(input.Cwd, fieldLimit-len(announcement))
 	}
 	if announcement != "" {
@@ -159,6 +160,16 @@ func SessionStart(in io.Reader, out io.Writer) error {
 
 // engramIndex lists the project's Engram decisions within max bytes, or nothing when Engram cannot answer.
 var engramIndex = defaultEngramIndex
+
+// engramOptedOut reads the --no-engram opt-out; an unreadable config falls back to the defaults, as other hooks do.
+func engramOptedOut() bool {
+	dir, err := configDir()
+	if err != nil {
+		return false
+	}
+	cfg, err := config.Load(dir)
+	return err == nil && cfg.OptedOut(config.OptOutEngram)
+}
 
 func defaultEngramIndex(cwd string, max int) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
