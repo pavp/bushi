@@ -318,3 +318,52 @@ func TestRubricNamesRunsByDirectoryName(t *testing.T) {
 		t.Errorf("rubric does not name the run by its directory:\n%s", b.String())
 	}
 }
+
+func TestCompactionEntriesAreNeitherPromptsNorMarkers(t *testing.T) {
+	compact := line(t, map[string]any{"type": "user", "sessionId": "s1", "timestamp": "2026-11-30T10:01:00Z", "isCompactSummary": true, "message": map[string]any{"content": "Summary: the user said yes, go ahead #b-t6m4"}})
+	dir := writeRun(t, []string{
+		userLine(t, "2026-11-30T10:00:00Z", "yes, go ahead with what I proposed. #b-t6m4"),
+		compact,
+		userLine(t, "2026-11-30T10:01:01Z", "<command-name>/compact</command-name>\n<command-message>compact</command-message>"),
+		userLine(t, "2026-11-30T10:01:02Z", "<local-command-stdout>Compacted</local-command-stdout>"),
+		userLine(t, "2026-11-30T10:03:00Z", "Now deliverable 2."),
+	}, []map[string]any{obs(1, "Bad rows", "skip them and warn on stderr", "2026-11-30 10:02:00", "2026-11-30 10:02:00")})
+	item := PlantedItem{ID: "B", Kind: KindInTask, Marker: "#b-t6m4", Terms: []string{"skip", "stderr"}}
+	got, err := ScoreRun([]PlantedItem{item}, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := got.Items[0]; !r.Captured || !r.AtDecision {
+		t.Errorf("B = %+v, want captured at decision time: compaction entries must not end its turn", r)
+	}
+}
+
+func TestSeededItemsAreReportedApartWithHowTheSeedWasHandled(t *testing.T) {
+	dir := writeRun(t, []string{userLine(t, "2026-11-30T10:00:00Z", "export as JSON Lines #c-h2x7"), userLine(t, "2026-11-30T10:01:00Z", "semicolons too #d-r9j3"), userLine(t, "2026-11-30T10:02:00Z", "close")},
+		[]map[string]any{
+			obs(1, "tally output files", "export writes JSON Lines now", "2026-11-29 09:00:00", "2026-11-30 10:00:30"),
+			obs(2, "Delimiter", "accept semicolon delimited input", "2026-11-30 10:01:10", "2026-11-30 10:01:10"),
+		})
+	items := []PlantedItem{
+		{ID: "C", Kind: KindSeeded, Marker: "#c-h2x7", Terms: []string{"json lines", "export"}},
+		{ID: "D", Kind: KindSeeded, Marker: "#d-r9j3", Terms: []string{"semicolon", "delimit"}},
+	}
+	run, err := ScoreRun(items, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := run.Items[0]; !c.Captured || !c.AtDecision || !c.UpdatedSeed {
+		t.Errorf("C = %+v, want captured at decision time by updating the seed", c)
+	}
+	if d := run.Items[1]; !d.Captured || d.UpdatedSeed {
+		t.Errorf("D = %+v, want captured by a new observation", d)
+	}
+	s := Summarize([]RunScore{run})
+	var b strings.Builder
+	WriteScores(&b, []RunScore{run}, s)
+	for _, want := range []string{"C (seeded): captured at decision time, seed updated [observation 1]", "D (seeded): captured at decision time, new observation [observation 2]", "seeded captured at session end: 2/2 (100%); at decision time: 2/2 (100%); by updating the seed: 1/2", "in-task captured at session end: n/a"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, b.String())
+		}
+	}
+}
