@@ -83,7 +83,7 @@ func recordZone(dir string, cfg *config.Config, input hookInput, u usage, now ti
 		files = append([]string{filepath.Join(project, ".claude", "settings.local.json"), filepath.Join(project, ".claude", "settings.json")}, files...)
 	}
 	window := zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: u.model, FallbackTokens: cfg.AutoCompactWindowTokens()})
-	zone := zones.Classify(u.tokens, window.Tokens)
+	zone := zones.Classify(u.tokens, zones.Limits{Window: window.Tokens, Backstop: cfg.Resolve(nil).ContextBackstopTokensK * 1000})
 	_, err := zones.Record(dir, zones.Observation{Time: now, Session: input.SessionID, Used: u.tokens, Window: window, Zone: zone})
 	return zone, err
 }

@@ -102,7 +102,7 @@ func TestClassifyTakesTheWorseOfRatioAndAbsolute(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Classify(tt.used, tt.window); got != tt.want {
+			if got := Classify(tt.used, Limits{Window: tt.window, Backstop: 150_000}); got != tt.want {
 				t.Errorf("Classify(%d, %d) = %s, want %s", tt.used, tt.window, got, tt.want)
 			}
 		})
@@ -123,8 +123,26 @@ func TestClassifyIntegerBoundaries(t *testing.T) {
 		{773_599, 967_000, High},
 		{773_600, 967_000, Critical},
 	} {
-		if got := Classify(tt.used, tt.window); got != tt.want {
+		if got := Classify(tt.used, Limits{Window: tt.window, Backstop: 150_000}); got != tt.want {
 			t.Errorf("Classify(%d, %d) = %s, want %s", tt.used, tt.window, got, tt.want)
+		}
+	}
+}
+
+func TestClassifyAbsoluteFloorsFollowTheBackstop(t *testing.T) {
+	for _, tt := range []struct {
+		used, backstop int
+		want           Zone
+	}{
+		{150_000, 400_000, Normal},
+		{266_666, 400_000, Elevated},
+		{399_999, 400_000, Elevated},
+		{400_000, 400_000, High},
+		{66_666, 100_000, Elevated},
+		{100_000, 100_000, High},
+	} {
+		if got := Classify(tt.used, Limits{Window: 1_000_000, Backstop: tt.backstop}); got != tt.want {
+			t.Errorf("Classify(%d, backstop %d) = %s, want %s", tt.used, tt.backstop, got, tt.want)
 		}
 	}
 }
