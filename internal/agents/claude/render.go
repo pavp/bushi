@@ -80,6 +80,7 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		"hooks": []map[string]any{
 			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(git *)"},
 			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(gh pr create*)"},
+			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(gh pr merge*)"},
 			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(env *)"},
 			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(command *)"},
 			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(bash *)"},

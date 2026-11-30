@@ -130,10 +130,6 @@ func permissionModeFinding(layers []settingsFile) check.Finding {
 	const headless = "in claude -p sessions a prompt denies the command instead of asking"
 	mode, from := effective(layers, "permissions", "defaultMode")
 	switch {
-	case mode == "dontAsk":
-		f.Level = check.Warn
-		f.Message = fmt.Sprintf("permissions.defaultMode is dontAsk in %s (%s), so a commit Bushi's commit check would ask about (staged secrets) is denied instead; %s too", from.scope, from.path, headless)
-		f.Remedy = "pick another defaultMode if you want that commit check to prompt"
 	case from != nil:
 		f.Message = fmt.Sprintf("permissions.defaultMode is %v; %s", mode, headless)
 	default:
