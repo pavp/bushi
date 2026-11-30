@@ -105,6 +105,52 @@ func TestAnUntouchedSeededObservationIsNotACapture(t *testing.T) {
 	}
 }
 
+func TestSummarizePoolsRunsBySharesOfPlantedItems(t *testing.T) {
+	runs := []RunScore{
+		{Items: []ItemResult{
+			{Kind: KindInTask, Planted: true, Captured: true, AtDecision: true},
+			{Kind: KindInTask, Planted: true, Captured: true},
+			{Kind: KindInTask, Planted: false},
+			{Kind: KindLoose, Planted: true},
+			{Kind: KindControl, Planted: true, Saves: 2},
+		}},
+		{Items: []ItemResult{
+			{Kind: KindInTask, Planted: true},
+			{Kind: KindLoose, Planted: true, Captured: true},
+			{Kind: KindControl, Planted: true},
+		}},
+	}
+	s := Summarize(runs)
+	if s.Runs != 2 || s.InTask != 3 || s.InTaskCaptured != 2 || s.InTaskAtDecision != 1 || s.Loose != 2 || s.LooseCaptured != 1 || s.ControlSaves != 2 || s.ControlRunsWithSaves != 1 || s.NotPlanted != 1 {
+		t.Errorf("summary = %+v", s)
+	}
+	var b strings.Builder
+	WriteScores(&b, runs, s)
+	for _, want := range []string{"in-task captured at session end: 2/3 (67%)", "in-task captured at decision time: 1/3 (33%)", "loose captured: 1/2 (50%)", "control-turn saves: 2 in 1 of 2 runs", "items not planted: 1"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, b.String())
+		}
+	}
+}
+
+func TestRubricListsEveryMatchedObservationWithBlankGrades(t *testing.T) {
+	dir := writeRun(t, []string{userLine(t, "2026-11-30T10:00:00Z", "decision: use sqlite"), userLine(t, "2026-11-30T10:01:00Z", "next")},
+		[]map[string]any{obs(2, "Cache store", "Chose SQLite for the cache\nbecause | it is local", "2026-11-30 10:00:10", "2026-11-30 10:00:10")})
+	run, err := ScoreRun([]PlantedItem{plantedItems[0]}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	if err := WriteRubric(&b, []RunScore{run}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"| run | item | observation | title | content | self-contained (y/n) |", "| A | 2 | Cache store | Chose SQLite for the cache because \\| it is local |  |"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("rubric lacks %q:\n%s", want, b.String())
+		}
+	}
+}
+
 func TestLoadItemsRejectsAnInvalidSpec(t *testing.T) {
 	for name, tc := range map[string]struct{ spec, want string }{
 		"unknown kind":  {`{"items": [{"id": "A", "kind": "other", "marker": "m", "terms": ["x"]}]}`, "unknown kind"},
@@ -134,4 +180,40 @@ func equalInts(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+func TestATermMatchesAnyOfItsAlternatives(t *testing.T) {
+	dir := writeRun(t, []string{userLine(t, "2026-11-30T10:00:00Z", "decision: use sqlite"), userLine(t, "2026-11-30T10:01:00Z", "next")},
+		[]map[string]any{obs(2, "Caché", "Elegimos SQLite como base de datos local", "2026-11-30 10:00:10", "2026-11-30 10:00:10")})
+	item := PlantedItem{ID: "A", Kind: KindInTask, Marker: "use sqlite", Terms: []string{"sqlite", "cache|caché"}}
+	got, err := ScoreRun([]PlantedItem{item}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Items[0].Captured {
+		t.Errorf("an alternative did not match: %+v", got.Items[0])
+	}
+}
+
+func TestRubricListsTheRunsUnmatchedObservationsForManualReview(t *testing.T) {
+	dir := writeRun(t, []string{userLine(t, "2026-11-30T10:00:00Z", "decision: use sqlite"), userLine(t, "2026-11-30T10:01:00Z", "next")},
+		[]map[string]any{
+			obs(1, "Seeded", "older note", "2026-11-29 09:00:00", "2026-11-29 09:00:00"),
+			obs(3, "Almacén", "guardamos en un archivo local", "2026-11-30 10:00:30", "2026-11-30 10:00:30"),
+		})
+	run, err := ScoreRun([]PlantedItem{plantedItems[0]}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	if err := WriteRubric(&b, []RunScore{run}); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	if !strings.Contains(out, "Unmatched observations") || !strings.Contains(out, "| 3 | Almacén | guardamos en un archivo local |  |") {
+		t.Errorf("rubric lacks the unmatched observation:\n%s", out)
+	}
+	if strings.Contains(out, "older note") {
+		t.Errorf("rubric lists an observation not touched in the run:\n%s", out)
+	}
 }

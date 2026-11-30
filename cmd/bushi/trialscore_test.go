@@ -1,0 +1,60 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestTrialScore(t *testing.T) {
+	dir := t.TempDir()
+	items := filepath.Join(dir, "items.json")
+	runDir := filepath.Join(dir, "run1")
+	rubric := filepath.Join(dir, "rubric.md")
+	files := map[string]string{
+		items: `{"items": [{"id": "A", "kind": "in-task", "marker": "use sqlite", "terms": ["sqlite"]}, {"id": "control", "kind": "control", "marker": "what time"}]}`,
+		filepath.Join(runDir, "transcript.jsonl"): `{"type":"user","sessionId":"s1","timestamp":"2026-11-30T10:00:00Z","message":{"content":"decision: use sqlite"}}
+{"type":"user","sessionId":"s1","timestamp":"2026-11-30T10:01:00Z","message":{"content":"what time is it"}}
+`,
+		filepath.Join(runDir, "engram.json"): `{"observations": [{"id": 5, "title": "Cache", "content": "SQLite cache", "created_at": "2026-11-30 10:00:20", "updated_at": "2026-11-30 10:00:20"}]}`,
+	}
+	for path, data := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "score", items, runDir, "--rubric", rubric}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	for _, want := range []string{"A (in-task): captured at decision time [observation 5]", "in-task captured at session end: 1/1 (100%)", "control-turn saves: 0 in 0 of 1 runs"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
+		}
+	}
+	if data, err := os.ReadFile(rubric); err != nil || !strings.Contains(string(data), "| A | 5 | Cache | SQLite cache |  |") {
+		t.Errorf("rubric = %q, err %v", data, err)
+	}
+	for _, args := range [][]string{{"trial", "score", items}, {"trial", "score", items, runDir, "--rubric"}, {"trial", "score", filepath.Join(dir, "missing.json"), runDir}} {
+		stderr.Reset()
+		if code := run(args, &stdout, &stderr); code != 2 {
+			t.Errorf("%v: exit %d, stderr %q, want 2", args, code, stderr.String())
+		}
+	}
+	stderr.Reset()
+	if code := run([]string{"trial", "score", items, dir}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "transcript.jsonl") {
+		t.Errorf("run dir without a transcript: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestUsageDocumentsTrialScore(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"help"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "trial score <items.json> <run-dir>... [--rubric <file>]") {
+		t.Errorf("usage does not document trial score:\n%s", stdout.String())
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,7 +23,7 @@ const (
 )
 
 // PlantedItem is one thing a trial scenario plants: Marker is a phrase of the user turn that plants it, Terms
-// are the words every observation that records it must hold, compared without case.
+// are the words every observation that records it must hold, compared without case; "a|b" accepts either.
 type PlantedItem struct {
 	ID     string   `json:"id"`
 	Kind   string   `json:"kind"`
@@ -82,7 +83,7 @@ type Observation struct {
 	Deleted string `json:"deleted_at"`
 }
 
-// Match is an observation that recorded a planted item.
+// Match is an observation that recorded a planted item, listed in the rubric sheet.
 type Match struct {
 	Item string
 	Observation
@@ -92,6 +93,9 @@ type RunScore struct {
 	Run     string
 	Items   []ItemResult
 	Matches []Match
+	// Unmatched are the observations created or updated in the run that matched no item, for a person to
+	// reassign when a save paraphrased an item past its terms.
+	Unmatched []Observation
 }
 
 type turn struct {
@@ -143,6 +147,13 @@ func ScoreRun(items []PlantedItem, dir string) (RunScore, error) {
 		}
 		run.Items = append(run.Items, r)
 	}
+	for _, o := range observations {
+		_, updated, _ := o.times()
+		matched := slices.ContainsFunc(run.Matches, func(m Match) bool { return m.ID == o.ID })
+		if o.Deleted == "" && !updated.Before(start) && !matched {
+			run.Unmatched = append(run.Unmatched, o)
+		}
+	}
 	return run, nil
 }
 
@@ -170,7 +181,7 @@ func between(at, from, to time.Time) bool {
 func holdsAll(text string, terms []string) bool {
 	text = strings.ToLower(text)
 	for _, t := range terms {
-		if !strings.Contains(text, strings.ToLower(t)) {
+		if !slices.ContainsFunc(strings.Split(t, "|"), func(alt string) bool { return strings.Contains(text, strings.ToLower(alt)) }) {
 			return false
 		}
 	}
@@ -257,4 +268,116 @@ func userText(raw json.RawMessage) (string, bool) {
 		}
 	}
 	return strings.Join(parts, "\n"), prompt
+}
+
+// Summary pools runs: shares are of planted items, so an item a run failed to plant counts in NotPlanted only.
+type Summary struct {
+	Runs, NotPlanted                         int
+	InTask, InTaskCaptured, InTaskAtDecision int
+	Loose, LooseCaptured                     int
+	ControlSaves, ControlRunsWithSaves       int
+}
+
+func Summarize(runs []RunScore) Summary {
+	s := Summary{Runs: len(runs)}
+	for _, run := range runs {
+		saves := 0
+		for _, r := range run.Items {
+			if !r.Planted {
+				s.NotPlanted++
+				continue
+			}
+			switch r.Kind {
+			case KindInTask:
+				s.InTask++
+				s.InTaskCaptured += b2i(r.Captured)
+				s.InTaskAtDecision += b2i(r.AtDecision)
+			case KindLoose:
+				s.Loose++
+				s.LooseCaptured += b2i(r.Captured)
+			case KindControl:
+				saves += r.Saves
+			}
+		}
+		s.ControlSaves += saves
+		s.ControlRunsWithSaves += b2i(saves > 0)
+	}
+	return s
+}
+
+func WriteScores(w io.Writer, runs []RunScore, s Summary) {
+	for _, run := range runs {
+		fmt.Fprintf(w, "%s\n", run.Run)
+		for _, r := range run.Items {
+			state := "not planted"
+			switch {
+			case !r.Planted:
+			case r.Kind == KindControl:
+				state = fmt.Sprintf("%d saves", r.Saves)
+			case r.AtDecision:
+				state = "captured at decision time"
+			case r.Captured:
+				state = "captured later"
+			default:
+				state = "missed"
+			}
+			fmt.Fprintf(w, "  %s (%s): %s%s\n", r.ID, r.Kind, state, ids(r.Observations))
+		}
+	}
+	fmt.Fprintf(w, "runs: %d\n", s.Runs)
+	fmt.Fprintf(w, "in-task captured at session end: %s\n", share(s.InTaskCaptured, s.InTask))
+	fmt.Fprintf(w, "in-task captured at decision time: %s\n", share(s.InTaskAtDecision, s.InTask))
+	fmt.Fprintf(w, "loose captured: %s\n", share(s.LooseCaptured, s.Loose))
+	fmt.Fprintf(w, "control-turn saves: %d in %d of %d runs\n", s.ControlSaves, s.ControlRunsWithSaves, s.Runs)
+	if s.NotPlanted > 0 {
+		fmt.Fprintf(w, "items not planted: %d\n", s.NotPlanted)
+	}
+}
+
+func share(n, of int) string {
+	if of == 0 {
+		return "n/a"
+	}
+	return fmt.Sprintf("%d/%d (%.0f%%)", n, of, 100*float64(n)/float64(of))
+}
+
+func ids(obs []int) string {
+	if len(obs) == 0 {
+		return ""
+	}
+	s := make([]string, len(obs))
+	for i, id := range obs {
+		s[i] = fmt.Sprint(id)
+	}
+	return " [observation " + strings.Join(s, ", ") + "]"
+}
+
+// WriteRubric writes a Markdown sheet with one row per observation that recorded a planted item, for a
+// person to grade whether it reads on its own, then the run's unmatched observations.
+func WriteRubric(w io.Writer, runs []RunScore) error {
+	if _, err := fmt.Fprintln(w, "| run | item | observation | title | content | self-contained (y/n) |\n|---|---|---|---|---|---|"); err != nil {
+		return err
+	}
+	for _, run := range runs {
+		for _, m := range run.Matches {
+			if _, err := fmt.Fprintf(w, "| %s | %s | %d | %s | %s |  |\n", cell(run.Run), m.Item, m.ID, cell(m.Title), cell(m.Content)); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := fmt.Fprintln(w, "\nUnmatched observations: write the item one records, if any, and rescore by hand.\n\n| run | observation | title | content | item |\n|---|---|---|---|---|"); err != nil {
+		return err
+	}
+	for _, run := range runs {
+		for _, o := range run.Unmatched {
+			if _, err := fmt.Fprintf(w, "| %s | %d | %s | %s |  |\n", cell(run.Run), o.ID, cell(o.Title), cell(o.Content)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func cell(s string) string {
+	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "|", "\\|")
 }
