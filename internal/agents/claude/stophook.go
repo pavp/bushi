@@ -11,6 +11,7 @@ import (
 
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/sessionstate"
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 type stopInput struct {
@@ -98,10 +99,10 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 	return "", "", nil
 }
 
-// branchTrailers returns the items the Risk trailers of the branch's own commits since base declare, and
+// branchTrailers returns the items the Risk trailers of the branch's own commits since base (see ownCommits) declare, and
 // whether any commit has one.
 func branchTrailers(root, base string) ([]int, bool) {
-	out, err := gitOutput(root, "log", "--first-parent", "--no-merges", "--format=%B%x00", base+"..HEAD")
+	out, err := gitOutput(root, append([]string{"log", "--format=%B%x00"}, ownCommits(root, base, "HEAD")...)...)
 	if err != nil {
 		return nil, false
 	}
@@ -117,6 +118,19 @@ func branchTrailers(root, base string) ([]int, bool) {
 
 // workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
 // session with none stored (no SessionStart seed) records it and stays silent.
+// ownCommits are the git log arguments for the commits in from..to that the default branch does not hold.
+// It walks every parent, not the first only, because a chain tracker holds its slices' commits only through merges.
+func ownCommits(root, from, to string) []string {
+	args := []string{"--no-merges", from + ".." + to}
+	def := taskdoc.DefaultBranch(root)
+	for _, ref := range []string{"refs/heads/" + def, "refs/remotes/origin/" + def} {
+		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err == nil {
+			args = append(args, "^"+ref)
+		}
+	}
+	return args
+}
+
 func workChanged(root, base, session string) (bool, error) {
 	dir, err := configDir()
 	if err != nil {

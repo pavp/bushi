@@ -254,3 +254,14 @@ func TestStopBlocksOnceOnADetachedHEAD(t *testing.T) {
 		t.Errorf("detached HEAD blocked twice: %q", got)
 	}
 }
+
+func TestCommitsMergedIntoATrackerCount(t *testing.T) {
+	withBushiConfig(t)
+	repo := trackerWithSlice(t, [2]string{"go.mod", "feat: add the module"}, [2]string{"go.sum", "feat: add the sums"}, [2]string{"internal/auth/a.go", "feat: add auth"})
+	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") || !strings.Contains(got, "feat: add auth (item 2)") {
+		t.Errorf("high-risk commits merged into the tracker: reason = %q", got)
+	}
+	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, "3 high-risk work-unit commits since the last passing bushi-verifier verdict") {
+		t.Errorf("publishing the tracker: problem = %q", got)
+	}
+}

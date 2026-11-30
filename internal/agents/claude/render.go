@@ -15,7 +15,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 10
+	RenderVersion = 11
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
