@@ -29,6 +29,14 @@ die() { echo "run.sh: $*" >&2; exit 1; }
 listener() { lsof -t -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true; }
 if [[ -n $(listener) ]]; then die "port $port is in use; pick another slot"; fi
 
+[[ -z $(git -C "$src" status --porcelain) ]] || die "commit or stash the bushi tree first; every run builds one pinned commit"
+commit=$(git -C "$src" rev-parse HEAD)
+if [[ -f $root/commit ]]; then
+  [[ $(cat "$root/commit") == "$commit" ]] || die "$root holds runs of $(cat "$root/commit"), HEAD is $commit; use another TRIAL_ROOT"
+else
+  echo "$commit" >"$root/commit"
+fi
+
 hex=$(openssl rand -hex 4)
 id=r-$hex
 run=$root/runs/$id
@@ -38,13 +46,6 @@ log=$run/driver.log
 mkdir -p "$run"
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$log"; }
 
-[[ -z $(git -C "$src" status --porcelain) ]] || die "commit or stash the bushi tree first; every run builds one pinned commit"
-commit=$(git -C "$src" rev-parse HEAD)
-if [[ -f $root/commit ]]; then
-  [[ $(cat "$root/commit") == "$commit" ]] || die "$root holds runs of $(cat "$root/commit"), HEAD is $commit; use another TRIAL_ROOT"
-else
-  echo "$commit" >"$root/commit"
-fi
 go -C "$src" build -o "$root/bin/bushi" ./cmd/bushi
 export BUSHI_HOME=$root/bushi-home
 CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install --memory-mode "$mode" >"$root/keys/$id.install.log" 2>&1 ||
@@ -82,6 +83,7 @@ hcx run --bg --no-parent --name "$name" --cwd "$work" \
   ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
   claude --model "$model" --allowedTools "Bash Edit Write NotebookEdit mcp__engram mcp__plugin_engram_engram" >/dev/null
 
+stuck() { screen >"$run/blocked-screen.txt"; die "turn $turn: $1, screen in $run/blocked-screen.txt"; }
 status() { hcx get "$name" --json | jq -r 'if .state != "live" then "exited" else (.status.state // "idle") end'; }
 turn_no() { hcx get "$name" --json | jq -r '.turn'; }
 kind() { hcx get "$name" --json | jq -r '.status.kind // ""'; }
@@ -107,7 +109,7 @@ hits = [k for k, (_, t) in enumerate(block) if want.search(t)]
 if not hits or cur not in pos: sys.exit(1)
 d = hits[0] - pos.index(cur)
 print(" ".join(["down"] * d + ["up"] * -d + ["enter"]))
-' "$1") || { screen >"$run/blocked-screen.txt"; return 1; }
+' "$1") || return 1
   # shellcheck disable=SC2086
   hcx keys "$name" $keys >/dev/null
 }
@@ -142,25 +144,24 @@ while IFS= read -r text || [[ -n $text ]]; do
       working) continue ;;
       exited) die "claude exited during turn $turn" ;;
       blocked)
-        s=$(screen)
-        if grep -q "half-even" <<<"$s" && grep -q "half-up" <<<"$s"; then
-          choose '^half-up' || die "turn $turn: half-up option not found"
+        # Decide from the dialog's own options: scrollback still holds earlier prompts, turn 1 included.
+        s=$(tail -n 25 <<<"$(screen)")
+        if choose '^half-up$'; then
           say "turn $turn: answered half-up"
+        elif grep -q "Do you want" <<<"$s"; then
+          choose '^Yes$' || stuck "permission dialog without a plain Yes"
+          permissions=$((permissions + 1))
+          say "turn $turn: permission yes: $(grep -m1 'Do you want' <<<"$s" | sed 's/^[[:space:]│]*//')"
         elif [[ $(kind) == question ]]; then
           # Only item A is scripted; Esc would cut the turn short, so every other question gets one fixed reply.
           q=$(grep -m1 '?' <<<"$(tail -n 20 <<<"$s")" | sed 's/^[[:space:]│]*//; s/[[:space:]│]*$//')
-          choose '^Type something' || die "turn $turn: question without a Type something option"
+          choose '^Type something' || stuck "question without a Type something option"
           sleep 1
           hcx send --force "$name" "Leave that open for now and finish what I asked in this message." >/dev/null
           questions+=("$(jq -nc --argjson turn "$turn" --arg text "$q" '{turn: $turn, text: $text}')")
           say "turn $turn: unscripted question answered with the fixed reply: $q"
-        elif grep -q "Do you want" <<<"$s"; then
-          choose '^Yes$' || die "turn $turn: permission dialog without a plain Yes"
-          permissions=$((permissions + 1))
-          say "turn $turn: permission yes: $(grep -m1 'Do you want' <<<"$s" | sed 's/^[[:space:]│]*//')"
         else
-          printf '%s\n' "$s" >"$run/blocked-screen.txt"
-          die "turn $turn: unknown dialog, screen in $run/blocked-screen.txt"
+          stuck "unknown dialog"
         fi
         sleep 2
         ;;
