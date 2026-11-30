@@ -127,6 +127,11 @@ while IFS= read -r text || [[ -n $text ]]; do
   [[ -z $text ]] && continue
   turn=$((turn + 1))
   say "turn $turn: ${text:0:60}"
+  # Files a turn names arrive only then, so earlier turns cannot stumble on the item they plant.
+  for drop in "$here"/drops/*; do
+    f=data/$(basename "$drop")
+    if [[ $text == *"$f"* && ! -e $work/$f ]]; then cp "$drop" "$work/$f" && say "turn $turn: dropped $f"; fi
+  done
   before=$(turn_no)
   hcx send "$name" "$text" >/dev/null
   deadline=$((SECONDS + turn_timeout))

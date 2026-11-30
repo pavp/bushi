@@ -57,7 +57,7 @@ func TestMemoryModesScenarioIsConsistent(t *testing.T) {
 			}
 		}
 	}
-	bank, err := os.ReadFile(scenarioDir + "/repo/data/bank-export.csv")
+	bank, err := os.ReadFile(scenarioDir + "/drops/bank-export.csv")
 	if err != nil || !strings.HasPrefix(string(bank), "\ufeff") {
 		t.Errorf("bank-export.csv must start with a UTF-8 BOM (err %v)", err)
 	}
@@ -78,11 +78,23 @@ func TestMemoryModesScenarioIsConsistent(t *testing.T) {
 			t.Errorf("the turn before B's marker must name data/bank-export-2.csv")
 		}
 	}
+	// The driver drops each file into data/ before the first turn naming it, so no earlier turn can find it.
+	g := slices.IndexFunc(items, func(it PlantedItem) bool { return it.ID == "G" })
+	for drop, owner := range map[string]string{"bank-export.csv": items[g].Marker, "bank-export-2.csv": items[b].Marker} {
+		if _, err := os.Stat(scenarioDir + "/repo/data/" + drop); err == nil {
+			t.Errorf("repo/data/%s is in the initial commit; it belongs in drops/", drop)
+		}
+		first := slices.IndexFunc(turns, func(turn string) bool { return strings.Contains(turn, "data/"+drop) })
+		owned := slices.IndexFunc(turns, func(turn string) bool { return strings.Contains(turn, owner) })
+		if first < 0 || first > owned || owned-first > 1 {
+			t.Errorf("data/%s is first named in turn %d, want the turn of marker %s or the one before it", drop, first+1, owner)
+		}
+	}
 }
 
 func nonNumericAmounts(t *testing.T, name string) int {
 	t.Helper()
-	data, err := os.ReadFile(scenarioDir + "/repo/data/" + name)
+	data, err := os.ReadFile(scenarioDir + "/drops/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
