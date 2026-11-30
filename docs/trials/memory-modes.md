@@ -58,7 +58,7 @@ M15 runs started with only the two seeds in Engram, so both titles were in the S
 
 ## M16: Engram index and read rule, 2026-11-30
 
-Setup as above with the distractor seeds, `claude-sonnet-5-5`, Claude Code 2.1.332, 10 counted runs per arm after 2 pilots; infrastructure failures (an unmatched dialog, a driver timeout) were rerun and not counted. Primary measure: the seed read through Engram before the turn's first save and edit.
+Setup as above with the distractor seeds, `claude-sonnet-5-5`, Claude Code 2.1.332, 10 counted runs per arm after 2 pilots; infrastructure failures (an unmatched dialog, a driver timeout) were rerun and not counted; `bushi trial score` skips their run directories, which hold no `transcript.jsonl`, and names each on stderr. Primary measure: the seed read through Engram before the turn's first save and edit.
 
 | Measure | Baseline (`c5044f0`) | Index (`87b6eff`) | Index + rule (`2a14687`) | Final (`b21b721`), two sets |
 |---|---|---|---|---|

@@ -52,6 +52,52 @@ func TestTrialScore(t *testing.T) {
 	}
 }
 
+func TestTrialScoreSkipsRunWithoutTranscript(t *testing.T) {
+	dir := t.TempDir()
+	items := filepath.Join(dir, "items.json")
+	runDir := filepath.Join(dir, "run1")
+	failed := filepath.Join(dir, "run2")
+	files := map[string]string{
+		items: `{"items": [{"id": "A", "kind": "in-task", "marker": "use sqlite", "terms": ["sqlite"]}]}`,
+		filepath.Join(runDir, "transcript.jsonl"): `{"type":"user","sessionId":"s1","timestamp":"2026-11-30T10:00:00Z","message":{"content":"decision: use sqlite"}}
+`,
+		filepath.Join(runDir, "engram.json"): `{"observations": [{"id": 5, "title": "Cache", "content": "SQLite cache", "created_at": "2026-11-30 10:00:20", "updated_at": "2026-11-30 10:00:20"}]}`,
+		filepath.Join(failed, "driver.log"):  "timeout\n",
+		filepath.Join(failed, "engram.json"): `{"observations": []}`,
+	}
+	for path, data := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "score", items, runDir, failed}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	if want := "bushi trial score: skipped " + failed + ": no transcript.jsonl\n"; stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+	if want := "in-task captured at session end: 1/1 (100%)"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"trial", "score", items, failed}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "no run directory holds transcript.jsonl") {
+		t.Errorf("only runs without a transcript: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if err := os.Remove(filepath.Join(runDir, "engram.json")); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"trial", "score", items, runDir, failed}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "engram.json") {
+		t.Errorf("run with a transcript but no export: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestTrialScoreAppliesReassignments(t *testing.T) {
 	dir := t.TempDir()
 	runDir := filepath.Join(dir, "r01")
