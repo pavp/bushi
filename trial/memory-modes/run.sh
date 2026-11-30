@@ -88,24 +88,7 @@ screen() { hcx read "$name"; }
 # choose moves a dialog's cursor (❯) to the first option matching $1 and presses enter.
 choose() {
   local keys
-  keys=$(screen | python3 -c '
-import re, sys
-want = re.compile(sys.argv[1])
-lines = [re.sub(r"^[\s│]+|[\s│]+$", "", l) for l in sys.stdin]
-cur = max((i for i, l in enumerate(lines) if l.startswith("❯")), default=None)
-if cur is None: sys.exit(1)
-lo = hi = cur
-while lo > 0 and lines[lo - 1]: lo -= 1
-while hi + 1 < len(lines) and lines[hi + 1]: hi += 1
-block = [(i, re.sub(r"^❯\s*", "", lines[i])) for i in range(lo, hi + 1)]
-if any(re.match(r"\d+\.\s", t) for _, t in block):
-    block = [(i, re.sub(r"^\d+\.\s+", "", t)) for i, t in block if re.match(r"\d+\.\s", t)]
-pos = [i for i, _ in block]
-hits = [k for k, (_, t) in enumerate(block) if want.search(t)]
-if not hits or cur not in pos: sys.exit(1)
-d = hits[0] - pos.index(cur)
-print(" ".join(["down"] * d + ["up"] * -d + ["enter"]))
-' "$1") || return 1
+  keys=$(screen | python3 "$here/choose.py" "$1") || return 1
   # shellcheck disable=SC2086
   hcx keys "$name" $keys >/dev/null
 }
@@ -136,6 +119,12 @@ while IFS= read -r text || [[ -n $text ]]; do
   while :; do
     ((SECONDS < deadline)) || die "turn $turn timed out after ${turn_timeout}s (infrastructure rerun)"
     hcx wait "$name" --timeout 30 >/dev/null 2>&1 || true
+    # This dialog leaves the status done without ending the turn; the check on choose skips its scrollback copy.
+    if grep -q "Teach auto mode about your environment?" <<<"$(tail -n 25 <<<"$(screen)")" && choose "^Don't show again"; then
+      say "turn $turn: auto mode dialog: don't show again"
+      sleep 2
+      continue
+    fi
     case $(status) in
       working) continue ;;
       exited) die "claude exited during turn $turn" ;;
