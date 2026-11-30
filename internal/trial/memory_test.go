@@ -2,6 +2,7 @@ package trial
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -295,5 +296,25 @@ func TestLoadReassignmentsKeysByRunName(t *testing.T) {
 	}
 	if _, err := LoadReassignments(path, plantedItems); err == nil || !strings.Contains(err.Error(), "unknown item \"Z\"") {
 		t.Errorf("unknown item: err = %v", err)
+	}
+}
+
+func TestAReassignmentToAnObservationOutsideTheRunFails(t *testing.T) {
+	dir := writeRun(t, []string{userLine(t, "2026-11-30T10:00:00Z", "decision: use sqlite")},
+		[]map[string]any{obs(1, "Seeded", "old", "2026-11-29 09:00:00", "2026-11-29 09:00:00")})
+	for _, id := range []int{1, 99} {
+		if _, err := ScoreRun([]PlantedItem{plantedItems[0]}, dir, map[int]string{id: "A"}); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("observation %d", id)) {
+			t.Errorf("reassigned observation %d: err = %v", id, err)
+		}
+	}
+}
+
+func TestRubricNamesRunsByDirectoryName(t *testing.T) {
+	var b strings.Builder
+	if err := WriteRubric(&b, []RunScore{{Run: "/tmp/x/r07", Matches: []Match{{Item: "A", Observation: Observation{ID: 2, Title: "t", Content: "c"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "| r07 | A | 2 | t | c |  |") {
+		t.Errorf("rubric does not name the run by its directory:\n%s", b.String())
 	}
 }

@@ -420,6 +420,12 @@ func runTrialScore(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+	for name := range reassigned {
+		if !slices.ContainsFunc(paths[1:], func(dir string) bool { return filepath.Base(filepath.Clean(dir)) == name }) {
+			fmt.Fprintf(stderr, "bushi trial score: %s: run %q is none of the run directories\n", reassign, name)
+			return 2
+		}
+	}
 	var runs []trial.RunScore
 	for _, dir := range paths[1:] {
 		r, err := trial.ScoreRun(items, dir, reassigned[filepath.Base(filepath.Clean(dir))])

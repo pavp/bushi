@@ -74,6 +74,13 @@ func TestTrialScoreAppliesReassignments(t *testing.T) {
 	if code := run([]string{"trial", "score", filepath.Join(dir, "items.json"), runDir + "/", "--reassign", filepath.Join(dir, "reassign.json")}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "G (in-task): captured at decision time [observation 9]") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
+	if err := os.WriteFile(filepath.Join(dir, "typo.json"), []byte(`{"reassign": [{"run": "r1", "observation": 9, "item": "G"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := run([]string{"trial", "score", filepath.Join(dir, "items.json"), runDir, "--reassign", filepath.Join(dir, "typo.json")}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), `run "r1" is none of the run directories`) {
+		t.Errorf("unknown run name: exit %d, stderr %q", code, stderr.String())
+	}
 	stderr.Reset()
 	if code := run([]string{"trial", "score", filepath.Join(dir, "items.json"), runDir, "--reassign"}, &stdout, &stderr); code != 2 {
 		t.Errorf("--reassign without a file: exit %d", code)

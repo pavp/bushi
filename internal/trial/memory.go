@@ -186,6 +186,11 @@ func ScoreRun(items []PlantedItem, dir string, reassigned map[int]string) (RunSc
 		}
 		inRun = append(inRun, t)
 	}
+	for id := range reassigned {
+		if !slices.ContainsFunc(inRun, func(t touched) bool { return t.ID == id }) {
+			return RunScore{}, fmt.Errorf("reassigned observation %d was not created or updated in this run", id)
+		}
+	}
 	run := RunScore{Run: dir}
 	for _, it := range items {
 		r := ItemResult{ID: it.ID, Kind: it.Kind}
@@ -426,7 +431,7 @@ func WriteRubric(w io.Writer, runs []RunScore) error {
 	}
 	for _, run := range runs {
 		for _, m := range run.Matches {
-			if _, err := fmt.Fprintf(w, "| %s | %s | %d | %s | %s |  |\n", cell(run.Run), m.Item, m.ID, cell(m.Title), cell(m.Content)); err != nil {
+			if _, err := fmt.Fprintf(w, "| %s | %s | %d | %s | %s |  |\n", cell(filepath.Base(run.Run)), m.Item, m.ID, cell(m.Title), cell(m.Content)); err != nil {
 				return err
 			}
 		}
@@ -436,7 +441,7 @@ func WriteRubric(w io.Writer, runs []RunScore) error {
 	}
 	for _, run := range runs {
 		for _, o := range run.Unmatched {
-			if _, err := fmt.Fprintf(w, "| %s | %d | %s | %s |  |\n", cell(run.Run), o.ID, cell(o.Title), cell(o.Content)); err != nil {
+			if _, err := fmt.Fprintf(w, "| %s | %d | %s | %s |  |\n", cell(filepath.Base(run.Run)), o.ID, cell(o.Title), cell(o.Content)); err != nil {
 				return err
 			}
 		}
