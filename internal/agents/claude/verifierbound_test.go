@@ -185,6 +185,35 @@ func verifierRan(t *testing.T, repo, id string) {
 	verifierAgentCall(t, repo, id, true)
 }
 
+func TestStopChecksTheVerifierBoundWithBackgroundTasksPending(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "x\n", "feat: "+name)
+	}
+	background := map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Risk: item 2 (auth), item 5 (go.mod)", "background_tasks": []any{map[string]any{"id": "b1"}}}
+	if got := runStop(t, background); got.Decision != "block" || !strings.Contains(got.Reason, "3 high-risk work-unit commits") {
+		t.Errorf("a background task that is no verifier hid the bound: %+v", got)
+	}
+}
+
+func TestStopWaitsForAVerifierRunningOnHead(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "x\n", "feat: "+name)
+	}
+	verifierAgentCall(t, repo, "agent_1", false)
+	background := map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Risk: item 2 (auth), item 5 (go.mod)", "background_tasks": []any{map[string]any{"id": "agent_1"}}}
+	if got := runStop(t, background); got.Decision != "" {
+		t.Errorf("asked for a verifier while one runs on HEAD: %+v", got)
+	}
+	subagentCall(t, SubagentStop, map[string]any{"cwd": repo, "session_id": "s1", "agent_id": "agent_1", "agent_type": "bushi-verifier", "last_assistant_message": "S1: unmet\n\nVerdict: blocked"})
+	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") {
+		t.Errorf("a blocked verdict after the wait: reason = %q", got)
+	}
+}
+
 func TestAVerifierLaunchThatNeverRanLeavesTheCount(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
