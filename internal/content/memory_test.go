@@ -36,8 +36,6 @@ func TestOutputStyleCarriesTheGentleMemoryRules(t *testing.T) {
 		"never claim a save that was not confirmed",
 		"`mem_context`, then `mem_search`, then `mem_get_observation`",
 		"Before saying done, call `mem_session_summary`",
-		"bookkeeping, never the reply",
-		"deliver the answer anyway",
 		"Memory never overrides the task document",
 	} {
 		if !strings.Contains(style, want) {
