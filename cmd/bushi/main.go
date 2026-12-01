@@ -135,7 +135,9 @@ Commands:
   evidence isolation <transcript.jsonl> [--repo <dir>]
                                 Report whether a walk's transcript read the implementation: files
                                 the repository tracks (Markdown docs aside), searches inside it, or
-                                diffs; exits 1, listing each read, when it did, 0 when it did not
+                                diffs; a diff or search whose recorded result names nothing the
+                                repository tracks is not counted; exits 1, listing each read, when
+                                it did, 0 when it did not
   evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]
                                 List the evidence folders under <git common dir>/bushi/evidence
                                 that may be pruned, each with its reason and what would go, and

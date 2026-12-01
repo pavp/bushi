@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,6 +107,46 @@ func TestIsolationPassesSearchesAndDiffsOutsideTheRepository(t *testing.T) {
 		r, err := Isolation(transcript(t, [2]any{"Bash", map[string]any{"command": command}}), repo)
 		if err != nil || !r.Isolated() {
 			t.Errorf("%s: report %+v, err %v", command, r, err)
+		}
+	}
+}
+
+// transcriptWithResults writes one tool call per entry, run from cwd, each followed by its recorded result.
+func transcriptWithResults(t *testing.T, cwd string, calls ...[3]any) string {
+	t.Helper()
+	var b strings.Builder
+	for i, c := range calls {
+		id := fmt.Sprintf("t%d", i)
+		use, _ := json.Marshal(map[string]any{"type": "assistant", "cwd": cwd, "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": id, "name": c[0], "input": c[1]}}}})
+		res, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": c[2]}}}})
+		b.Write(use)
+		b.WriteString("\n")
+		b.Write(res)
+		b.WriteString("\n")
+	}
+	p := filepath.Join(t.TempDir(), "agent.jsonl")
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestIsolationReadsWhatADiffOrSearchReturned(t *testing.T) {
+	repo := isoRepo(t)
+	parts := []any{map[string]any{"type": "text", "text": "./cmd/app/main.go"}}
+	for _, c := range []struct {
+		call     [3]any
+		isolated bool
+	}{
+		{[3]any{"Bash", map[string]any{"command": "cd /tmp/fx && git diff main HEAD"}, "diff --git a/greet.sh b/greet.sh\n-echo Hello\n+echo Hello, $1"}, true},
+		{[3]any{"REPL", map[string]any{"code": "await $`find . -name '*.txt'`"}, "./a.txt\n./skills/greeter/SKILL.md"}, true},
+		{[3]any{"Bash", map[string]any{"command": "git diff HEAD~1"}, "diff --git a/cmd/app/main.go b/cmd/app/main.go"}, false},
+		{[3]any{"Bash", map[string]any{"command": "find . -type d"}, ".\n./cmd\n./docs"}, false},
+		{[3]any{"Bash", map[string]any{"command": "find . -name '*.go'"}, parts}, false},
+	} {
+		r, err := Isolation(transcriptWithResults(t, repo, c.call), repo)
+		if err != nil || r.Isolated() != c.isolated || r.Calls != 1 {
+			t.Errorf("%v: report %+v, err %v, want isolated %v", c.call[1], r, err, c.isolated)
 		}
 	}
 }

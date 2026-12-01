@@ -21,6 +21,8 @@ type Leak struct {
 	Target string
 	Tool   string
 	Call   int
+	// inferred marks a diff or search the scan judged by its command alone, so its result can clear it.
+	inferred bool
 }
 
 // Report is what a walk's transcript shows about its isolation.
@@ -75,6 +77,7 @@ func Isolation(transcript, repo string) (Report, error) {
 	}
 	defer f.Close()
 	var r Report
+	pending, cleared := map[string]int{}, map[int]bool{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -88,20 +91,34 @@ func Isolation(transcript, repo string) (Report, error) {
 			continue
 		}
 		var parts []struct {
-			Type  string         `json:"type"`
-			Name  string         `json:"name"`
-			Input map[string]any `json:"input"`
+			Type      string          `json:"type"`
+			ID        string          `json:"id"`
+			Name      string          `json:"name"`
+			Input     map[string]any  `json:"input"`
+			ToolUseID string          `json:"tool_use_id"`
+			Content   json.RawMessage `json:"content"`
 		}
 		if json.Unmarshal(entry.Message.Content, &parts) != nil {
 			continue
 		}
 		for _, p := range parts {
+			if p.Type == "tool_result" {
+				// A diff or search run elsewhere (a fixture repository, a cd the scan cannot follow) returns
+				// nothing this repository tracks; its recorded result clears it. No result keeps the leak.
+				if i, ok := pending[p.ToolUseID]; ok && !namesTracked(resultText(p.Content), code, dirs) {
+					cleared[i] = true
+				}
+				continue
+			}
 			if p.Type != "tool_use" {
 				continue
 			}
 			r.Calls++
 			if l, ok := leakOf(p.Name, p.Input, entry.Cwd, roots, code, dirs); ok {
 				l.Tool, l.Call = p.Name, r.Calls
+				if l.inferred && p.ID != "" {
+					pending[p.ID] = len(r.Leaks)
+				}
 				r.Leaks = append(r.Leaks, l)
 			}
 		}
@@ -112,6 +129,13 @@ func Isolation(transcript, repo string) (Report, error) {
 	if r.Calls == 0 {
 		return Report{}, fmt.Errorf("%s is not a transcript: it records no tool call", transcript)
 	}
+	kept := r.Leaks[:0]
+	for i, l := range r.Leaks {
+		if !cleared[i] {
+			kept = append(kept, l)
+		}
+	}
+	r.Leaks = kept
 	return r, nil
 }
 
@@ -130,7 +154,7 @@ func leakOf(tool string, input map[string]any, cwd string, roots, code []string,
 	case "Bash", "REPL":
 		text := str("command") + str("code")
 		if m := diffCommand.FindString(text); m != "" {
-			return Leak{Kind: "diff", Target: lineOf(text, m)}, true
+			return Leak{Kind: "diff", Target: lineOf(text, m), inferred: true}, true
 		}
 		if reader.MatchString(text) {
 			for _, c := range code {
@@ -140,7 +164,7 @@ func leakOf(tool string, input map[string]any, cwd string, roots, code []string,
 			}
 		}
 		if rel, ok := searchInside(text, cwd, roots, code, dirs); ok {
-			return Leak{Kind: kindOf(rel), Target: rel}, true
+			return Leak{Kind: kindOf(rel), Target: rel, inferred: true}, true
 		}
 	}
 	return Leak{}, false
@@ -231,4 +255,38 @@ func lineOf(text, match string) string {
 func gitOut(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
 	return strings.TrimSpace(string(out)), err
+}
+
+// resultText returns a tool result's text, recorded either as a string or as text parts.
+func resultText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(raw, &parts)
+	var b strings.Builder
+	for _, p := range parts {
+		b.WriteString(p.Text)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// namesTracked reports whether a result names a file the scan treats as code or, as a whole word, a
+// folder the repository tracks, the way a diff header or a listing of the repository would.
+func namesTracked(text string, code []string, dirs map[string]bool) bool {
+	for _, c := range code {
+		if strings.Contains(text, c) {
+			return true
+		}
+	}
+	for _, w := range strings.Fields(text) {
+		if dirs[strings.TrimSuffix(strings.TrimPrefix(w, "./"), "/")] {
+			return true
+		}
+	}
+	return false
 }
