@@ -99,7 +99,7 @@ func renderText(name, body string, th Thresholds) (string, error) {
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.Execute(&b, templateData{Thresholds: th, Sections: Sections}); err != nil {
+	if err := t.Execute(&b, templateData{Thresholds: th, Sections: Sections, SubstackSlices: SubstackSlices}); err != nil {
 		return "", err
 	}
 	return b.String(), nil

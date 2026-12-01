@@ -4,6 +4,7 @@ package content
 import (
 	"bytes"
 	"embed"
+	"fmt"
 	"io/fs"
 	"strings"
 	"text/template"
@@ -76,7 +77,7 @@ var TaskFrontmatter = []TaskField{
 	{"budget-source", "<default or user>"},
 	{"forecast", "<low-high changed lines>"},
 	{"delivery", "<stacked or chain; empty until the user wants to deliver>"},
-	{"substacks", "<empty until answered; none, or the slices each substack ends after, ascending, as 2,4; answered once the plan has more than 5 slices>"},
+	{"substacks", fmt.Sprintf("<empty until answered; none, or the slices each substack ends after, ascending, as 2,4; answered once the plan has more than %d slices>", SubstackSlices)},
 	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\", without the start sha until the slice starts>"},
 }
 
@@ -93,6 +94,8 @@ type templateData struct {
 	HighRisk   []RiskItem
 	DocsLookup bool
 	Memory     bool
+	// SubstackSlices is the slice count that makes a plan answer substacks.
+	SubstackSlices int
 }
 
 func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error) {
@@ -101,7 +104,7 @@ func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, templateData{Thresholds: th, Sections: Sections, HighRisk: HighRiskItems, DocsLookup: !f.NoDocsLookup, Memory: !f.NoMemory}); err != nil {
+	if err := t.ExecuteTemplate(&b, name, templateData{Thresholds: th, Sections: Sections, HighRisk: HighRiskItems, DocsLookup: !f.NoDocsLookup, Memory: !f.NoMemory, SubstackSlices: SubstackSlices}); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil

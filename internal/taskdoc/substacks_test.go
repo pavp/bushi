@@ -70,6 +70,13 @@ func TestLongPlanWithoutASubstackAnswerWarns(t *testing.T) {
 	}
 }
 
+func TestScaffoldExplainsSubstacks(t *testing.T) {
+	src := Scaffold{Name: "demo"}.Render()
+	if !strings.Contains(src, "\nsubstacks:\n") || !strings.Contains(src, "more than 5 rows, write none or the slices each substack ends after") || strings.Contains(src, "%!") {
+		t.Errorf("scaffold does not explain substacks:\n%s", src)
+	}
+}
+
 func TestSubstacksSitsBetweenDeliveryAndSlices(t *testing.T) {
 	src := strings.Replace(string(planWith(2, "none")), "delivery: chain\nsubstacks: none\n", "substacks: none\ndelivery: chain\n", 1)
 	r := Check("demo", []byte(src))

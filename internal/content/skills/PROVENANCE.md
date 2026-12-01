@@ -1,6 +1,6 @@
 # Skill provenance
 
-Upstream sources of Bushi's skills. Generic improvements go upstream first, then are pulled here by hand; Bushi-only behavior stays in bounded sections. The frontmatter descriptions are Bushi's own, shortened to fit the start-up budget; keep them when pulling.
+Upstream sources of Bushi's skills. Generic improvements go upstream first, then are pulled here by hand; Bushi-only behavior stays in bounded sections. Exception: substacks and milestone roadmaps in the bushi-slice-plan and bushi-slice-diff Bushi sections were built here first (user decision, 2026-12-01); take them upstream after real use. The frontmatter descriptions are Bushi's own, shortened to fit the start-up budget; keep them when pulling.
 
 | Skill | Upstream repository | Upstream path | Version | Commit |
 |---|---|---|---|---|
