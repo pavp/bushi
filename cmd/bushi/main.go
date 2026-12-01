@@ -136,17 +136,21 @@ Commands:
                                 Report whether a walk's transcript read the implementation: files
                                 the repository tracks (Markdown docs aside), searches inside it, or
                                 diffs; exits 1, listing each read, when it did, 0 when it did not
-  evidence prune [--yes] [--all] [--older-than <days>] [--repo <dir>]
+  evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]
                                 List the evidence folders under <git common dir>/bushi/evidence
                                 that may be pruned, each with its reason and what would go, and
-                                the total: a branch merged into the default branch, or a branch
-                                no local or remote-tracking ref has whose folder is older than
-                                --older-than days (30). The current branch, a branch checked out
-                                in a worktree, an unmerged branch and anything undetermined are
-                                kept; symlinks are refused, never followed. --yes deletes their
-                                media (png, jpg, jpeg, webm, mp4, gif) and scratch/ folders and
-                                keeps pr-block.md, evidence.md and other text; --all deletes the
-                                whole folders instead. Deletes nothing without --yes; exits 2 on
+                                the total: a branch whose pull request gh reports merged (squash
+                                merges included), a branch merged into the default branch, or a
+                                branch no local or remote-tracking ref has whose folder is older
+                                than --older-than days (30). A branch whose pull request was
+                                closed without merging goes only with --closed. A branch with an
+                                open pull request, the current branch, a branch checked out in a
+                                worktree, an unmerged branch and anything undetermined are kept;
+                                without gh, or when it fails, git and age decide alone, as the
+                                output says; symlinks are refused, never followed. --yes deletes
+                                their media (png, jpg, jpeg, webm, mp4, gif) and scratch/ folders
+                                and keeps pr-block.md, evidence.md and other text; --all deletes
+                                the whole folders instead. Deletes nothing without --yes; exits 2 on
                                 usage or I/O errors
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
@@ -651,7 +655,7 @@ func bushiConfig(stderr io.Writer) *config.Config {
 
 const (
 	evidenceUsage = "bushi evidence isolation <transcript.jsonl> [--repo <dir>]"
-	pruneUsage    = "bushi evidence prune [--yes] [--all] [--older-than <days>] [--repo <dir>]"
+	pruneUsage    = "bushi evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]"
 )
 
 func runEvidence(args []string, stdout, stderr io.Writer) int {
@@ -692,13 +696,15 @@ func runEvidence(args []string, stdout, stderr io.Writer) int {
 }
 
 func runEvidencePrune(args []string, repo string, stdout, stderr io.Writer) int {
-	yes, all, days := false, false, 30
+	yes, all, closed, days := false, false, false, 30
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--yes":
 			yes = true
 		case args[i] == "--all":
 			all = true
+		case args[i] == "--closed":
+			closed = true
 		case args[i] == "--older-than" && i+1 < len(args):
 			n, err := strconv.Atoi(args[i+1])
 			if err != nil || n < 0 {
@@ -712,7 +718,7 @@ func runEvidencePrune(args []string, repo string, stdout, stderr io.Writer) int 
 			return 2
 		}
 	}
-	r, err := evidence.PlanPrune(repo, days, all, time.Now())
+	r, err := evidence.PlanPrune(repo, days, all, closed, time.Now())
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi evidence prune: %v\n", err)
 		return 2
@@ -722,6 +728,7 @@ func runEvidencePrune(args []string, repo string, stdout, stderr io.Writer) int 
 		return 0
 	}
 	fmt.Fprintf(stdout, "Evidence folders under %s:\n", r.Root)
+	fmt.Fprintf(stdout, "Pull request states: %s.\n", r.Forge)
 	count, total := 0, int64(0)
 	for _, e := range r.Entries {
 		action := "keep"

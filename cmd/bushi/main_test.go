@@ -277,6 +277,48 @@ func TestEvidencePrune(t *testing.T) {
 	}
 }
 
+func TestEvidencePruneClosed(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "base"},
+		{"remote", "add", "origin", "https://example.invalid/r.git"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	shot := filepath.Join(dir, ".git", "bushi", "evidence", "feat-dropped", "abc1234", "shot.png")
+	if err := os.MkdirAll(filepath.Dir(shot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shot, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A fake gh on PATH, so the test never reaches a forge.
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s' '[{\"number\":9,\"state\":\"CLOSED\",\"headRefName\":\"feat/dropped\",\"headRefOid\":\"abc\",\"isCrossRepository\":false}]'\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"evidence", "prune", "--repo", dir}, "keep feat-dropped (3 B): PR #9 closed without merging; --closed removes it\n"},
+		{[]string{"evidence", "prune", "--closed", "--repo", dir}, "prune feat-dropped (3 B): PR #9 closed without merging\n"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(c.args, &stdout, &stderr)
+		if out := stdout.String(); code != 0 || !strings.Contains(out, c.want) || !strings.Contains(out, "Pull request states: read from gh, 1 pull requests.\n") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", c.args, code, out, stderr.String())
+		}
+	}
+	if _, err := os.Stat(shot); err != nil {
+		t.Errorf("a dry run deleted %s: %v", shot, err)
+	}
+}
+
 func TestTaskCheckWarnsBelowTheCheckKindFloor(t *testing.T) {
 	dir := t.TempDir()
 	gitIn := func(args ...string) string {

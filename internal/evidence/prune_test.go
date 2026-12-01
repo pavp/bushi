@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,7 +100,7 @@ func TestPruneRemovesOnlyMergedAndOldGoneFolders(t *testing.T) {
 	}
 	age(t, folders["gone-young"], 5)
 
-	r, err := PlanPrune(repo, 30, false, time.Now())
+	r, err := PlanPrune(repo, 30, false, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func TestPruneRemovesOnlyMergedAndOldGoneFolders(t *testing.T) {
 			}
 		}
 	}
-	again, err := PlanPrune(repo, 30, false, time.Now())
+	again, err := PlanPrune(repo, 30, false, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestPruneRemovesOnlyMergedAndOldGoneFolders(t *testing.T) {
 func TestPruneAllRemovesWholeFolders(t *testing.T) {
 	repo := pruneRepo(t)
 	done, open := pack(t, repo, "feat-done"), pack(t, repo, "feat-open")
-	r, err := PlanPrune(repo, 30, true, time.Now())
+	r, err := PlanPrune(repo, 30, true, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,10 +176,10 @@ func TestPruneKeepsAGoneFolderUntilTheLimit(t *testing.T) {
 	repo := pruneRepo(t)
 	dir := pack(t, repo, "gone")
 	age(t, dir, 10)
-	if r, err := PlanPrune(repo, 30, false, time.Now()); err != nil || entry(t, r, "gone").Remove {
+	if r, err := PlanPrune(repo, 30, false, false, time.Now()); err != nil || entry(t, r, "gone").Remove {
 		t.Fatalf("10 days with a 30-day limit: %+v %v", r, err)
 	}
-	r, err := PlanPrune(repo, 7, false, time.Now())
+	r, err := PlanPrune(repo, 7, false, false, time.Now())
 	if err != nil || !entry(t, r, "gone").Remove {
 		t.Fatalf("10 days with a 7-day limit: %+v %v", r, err)
 	}
@@ -191,7 +192,7 @@ func TestPruneKeepsTheDefaultBranchAndBranchesOnlyOnTheRemote(t *testing.T) {
 	for _, f := range []string{"main", "feat-remote", "feat-done"} {
 		age(t, pack(t, repo, f), 400)
 	}
-	r, err := PlanPrune(repo, 30, false, time.Now())
+	r, err := PlanPrune(repo, 30, false, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +217,7 @@ func TestPruneRefusesSymlinks(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "gone-link")); err != nil {
 		t.Fatal(err)
 	}
-	r, err := PlanPrune(repo, 0, true, time.Now().Add(time.Hour))
+	r, err := PlanPrune(repo, 0, true, false, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,14 +243,188 @@ func TestPruneRefusesASymlinkedEvidenceRoot(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(repo, ".git", "bushi", "evidence")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanPrune(repo, 30, false, time.Now()); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if _, err := PlanPrune(repo, 30, false, false, time.Now()); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Errorf("err %v", err)
 	}
 }
 
 func TestPruneWithoutAnEvidenceFolderListsNothing(t *testing.T) {
-	r, err := PlanPrune(pruneRepo(t), 30, false, time.Now())
+	r, err := PlanPrune(pruneRepo(t), 30, false, false, time.Now())
 	if err != nil || len(r.Entries) != 0 {
 		t.Errorf("%+v %v", r, err)
+	}
+}
+
+func TestPruneKeepsABranchWithNoCommitsBehindTheDefaultTip(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	git(t, repo, "branch", "feat/new")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "main moves on")
+	git(t, repo, "checkout", "-q", "-b", "w")
+	dir := pack(t, repo, "feat-new")
+	r, err := PlanPrune(repo, 30, false, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := entry(t, r, "feat-new"); e.Remove || !strings.Contains(e.Reason, "no commits beyond main") {
+		t.Errorf("feat-new: %+v", e)
+	}
+	if err := r.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "abc1234", "shot.png")) {
+		t.Error("feat-new lost its media")
+	}
+}
+
+func TestPruneKeepsAFolderTwoBranchesShareWhileOneIsUnmerged(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	git(t, repo, "checkout", "-q", "-b", "feat/a")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "a")
+	git(t, repo, "checkout", "-q", "main")
+	git(t, repo, "merge", "-q", "--no-ff", "-m", "merge feat/a", "feat/a")
+	git(t, repo, "checkout", "-q", "-b", "feat-a")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "own")
+	git(t, repo, "checkout", "-q", "main")
+	age(t, pack(t, repo, "feat-a"), 40)
+	r, err := PlanPrune(repo, 30, false, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := entry(t, r, "feat-a"); e.Remove {
+		t.Errorf("feat-a removable: %s", e.Reason)
+	}
+}
+
+func TestPruneUnresolvableDefaultKeepsMergedBranch(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "develop")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	git(t, repo, "checkout", "-q", "-b", "feat/m")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "m")
+	git(t, repo, "checkout", "-q", "develop")
+	git(t, repo, "merge", "-q", "--no-ff", "-m", "merge feat/m", "feat/m")
+	age(t, pack(t, repo, "feat-m"), 40)
+	r, err := PlanPrune(repo, 30, false, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := entry(t, r, "feat-m"); e.Remove || !strings.Contains(e.Reason, "merge state unknown") {
+		t.Errorf("feat-m: %+v", e)
+	}
+}
+
+func TestPruneRefusesSymlinkedMediaFile(t *testing.T) {
+	repo := pruneRepo(t)
+	target := filepath.Join(t.TempDir(), "real.png")
+	if err := os.WriteFile(target, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shot := filepath.Join(pack(t, repo, "feat-done"), "abc1234", "shot.png")
+	if err := os.Remove(shot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, shot); err != nil {
+		t.Fatal(err)
+	}
+	r, err := PlanPrune(repo, 30, true, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := entry(t, r, "feat-done"); e.Remove || !e.Refused {
+		t.Errorf("feat-done: %+v", e)
+	}
+	if err := r.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(target) || !exists(shot) {
+		t.Error("the symlinked media or its target was removed")
+	}
+}
+
+// withForge replaces the forge call for one test.
+func withForge(t *testing.T, prs []pullRequest, err error) {
+	t.Helper()
+	old := forgePRs
+	forgePRs = func(string) ([]pullRequest, error) { return prs, err }
+	t.Cleanup(func() { forgePRs = old })
+}
+
+func sha(t *testing.T, repo, ref string) string {
+	t.Helper()
+	out, err := gitOut(repo, "rev-parse", ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestPruneUsesTheForgeStateOfEachBranch(t *testing.T) {
+	repo := pruneRepo(t)
+	git(t, repo, "branch", "feat/squash", "feat/open")
+	for _, f := range []string{"feat-squash", "feat-x", "feat-done", "feat-open", "feat-x-2-y", "gone-open", "gone-closed"} {
+		age(t, pack(t, repo, f), 40)
+	}
+	prs := []pullRequest{
+		{Number: 1, State: "MERGED", HeadRefName: "feat/squash", HeadRefOid: sha(t, repo, "feat/squash")},
+		{Number: 2, State: "CLOSED", HeadRefName: "feat/x", HeadRefOid: sha(t, repo, "feat/x")},
+		{Number: 3, State: "OPEN", HeadRefName: "feat/done", HeadRefOid: sha(t, repo, "feat/done")},
+		{Number: 4, State: "MERGED", HeadRefName: "feat/open", HeadRefOid: sha(t, repo, "main")},
+		{Number: 5, State: "MERGED", HeadRefName: "feat/x-2-y", HeadRefOid: sha(t, repo, "feat/x-2-y"), IsCrossRepository: true},
+		{Number: 6, State: "OPEN", HeadRefName: "gone-open"},
+		{Number: 7, State: "CLOSED", HeadRefName: "gone/closed"},
+	}
+	withForge(t, prs, nil)
+	for _, closed := range []bool{false, true} {
+		r, err := PlanPrune(repo, 30, false, closed, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(r.Forge, "7 pull requests") {
+			t.Errorf("forge line %q", r.Forge)
+		}
+		for f, want := range map[string]string{
+			"feat-squash": "+PR #1 merged",
+			"feat-x":      map[bool]string{false: "-PR #2 closed without merging; --closed removes it", true: "+PR #2 closed without merging"}[closed],
+			"feat-done":   "-PR #3 open",
+			"feat-open":   "-feat/open is not at the head of PR #4",
+			"feat-x-2-y":  "-feat/x-2-y not merged into main",
+			"gone-open":   "-PR #6 open",
+			"gone-closed": map[bool]string{false: "-PR #7 closed without merging; --closed removes it", true: "+PR #7 closed without merging"}[closed],
+		} {
+			if e := entry(t, r, f); e.Remove != (want[0] == '+') || e.Reason != want[1:] {
+				t.Errorf("closed=%v %s: remove %v, reason %q; want %q", closed, f, e.Remove, e.Reason, want)
+			}
+		}
+	}
+}
+
+func TestPruneWithoutTheForgeKeepsTheGitAndAgeTiers(t *testing.T) {
+	repo := pruneRepo(t)
+	git(t, repo, "branch", "feat/squash", "feat/open")
+	for _, f := range []string{"feat-squash", "feat-done", "gone-old"} {
+		age(t, pack(t, repo, f), 40)
+	}
+	withForge(t, nil, errors.New("gh: timed out"))
+	r, err := PlanPrune(repo, 30, false, true, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Forge, "gh: timed out") {
+		t.Errorf("forge line %q", r.Forge)
+	}
+	for f, want := range map[string]bool{"feat-squash": false, "feat-done": true, "gone-old": true} {
+		if e := entry(t, r, f); e.Remove != want {
+			t.Errorf("%s: remove %v, want %v (%s)", f, e.Remove, want, e.Reason)
+		}
+	}
+}
+
+func TestTheForgeIsNotAskedWithoutAGitRemote(t *testing.T) {
+	if _, err := ghPRs(pruneRepo(t)); err == nil || !strings.Contains(err.Error(), "no git remote") {
+		t.Errorf("err %v", err)
 	}
 }
