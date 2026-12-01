@@ -143,9 +143,9 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 		}
 	}
 	for name, want := range map[string][]string{
-		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`", fmt.Sprintf("A slice plan of more than %d slices MUST carry one substack line", SubstackSlices), "the count only raises the question, it never places or sizes a cut", "where a part of the work is complete", "its Risk line", "Complete code that nothing calls yet may land", "word for word", "`one landing`", "`substacks`", "`.bushi/roadmaps/<name>.md`", "re-forecast", "Substacks: after slice <n>", "Substacks: one landing", "the next substack continues on the same tracker", "set `base-commit` to the base's new tip"},
-		"bushi-slice-diff":        {"## Bushi task documents", "budget: exception", "plan only", "`delivery`", fmt.Sprintf("a re-cut of more than %d slices also answers `substacks`", SubstackSlices)},
-		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command"},
+		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`", fmt.Sprintf("A slice plan of more than %d slices MUST carry one substack line", SubstackSlices), "the count only raises the question, it never places or sizes a cut", "where a part of the work is complete", "its Risk line", "Complete code that nothing calls yet may land", "word for word", "`one landing`", "`substacks`", "`.bushi/roadmaps/<name>.md`", "re-forecast", "Substacks: after slice <n>", "Substacks: one landing", "the next substack continues on the same tracker", "set `base-commit` to the base's new tip", "`publish` is empty, meaning `end`, and never asked", "under `publish: slice` ask for the strategy once"},
+		"bushi-slice-diff":        {"## Bushi task documents", "budget: exception", "plan only", "`delivery`", "under `publish: slice`, once the first slice is ready to go out", fmt.Sprintf("a re-cut of more than %d slices also answers `substacks`", SubstackSlices)},
+		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command", "Never weaken or delete an existing assertion", "Never use credentials found in the repository or `.env`", "never a skill, agent, model or workflow"},
 	} {
 		text := skillText(skillByName(t, skills, name))
 		for _, w := range want {

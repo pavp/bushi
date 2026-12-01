@@ -60,7 +60,7 @@ type TaskField struct {
 }
 
 // OptionalTaskKeys may be absent: documents written before them stay valid.
-var OptionalTaskKeys = map[string]bool{"substacks": true}
+var OptionalTaskKeys = map[string]bool{"publish": true, "substacks": true}
 
 // SubstackSlices is the slice count above which a plan must answer substacks.
 const SubstackSlices = 5
@@ -77,6 +77,7 @@ var TaskFrontmatter = []TaskField{
 	{"budget-source", "<default or user>"},
 	{"forecast", "<low-high changed lines>"},
 	{"delivery", "<stacked or chain; empty until the user wants to deliver>"},
+	{"publish", "<empty or end, PRs open when the user delivers; slice, each PR opens as its slice passes, only from the user's own words quoted in ## Log>"},
 	{"substacks", fmt.Sprintf("<empty until answered; none, or the slices each substack ends after, ascending, as 2,4; answered once the plan has more than %d slices>", SubstackSlices)},
 	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\", without the start sha until the slice starts>"},
 }
