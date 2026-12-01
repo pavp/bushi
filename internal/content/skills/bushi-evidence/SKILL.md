@@ -119,5 +119,6 @@ Reply opening with each criterion's result in plain words, never "done" ahead of
 
 ## References
 
+- `references/capture-web.md`: capturing web screens with the project's Playwright, the contact sheet, and the pixel comparison.
 - `references/same.md`: capturing both sides of a `same` criterion, masks, markers against a vacuous pass, calibration, and the comparator's exit codes.
 - `references/walking.md`: the walk prompt and its rules, edge-case probes, what a probe may touch, and the rationalizations that signal a broken rule.

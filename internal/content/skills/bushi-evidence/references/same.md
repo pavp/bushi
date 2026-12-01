@@ -15,7 +15,7 @@ Capture both sides with the same input, from the same starting state, into two f
 - Screens: an accessibility-tree snapshot (`.aria.txt`) and the sorted list of requests it made (`.requests.txt`) are the primary signals; a viewport screenshot (`.png`) is the third, compared under a threshold.
 - Freeze what moves: a fixed clock, a seeded random source, the same account and data, animations off. Use the project's end-to-end flows and their login when it has them.
 
-The capture scripts are yours to write per project; keep them beside the task document under `.bushi/` so a restack can run them again.
+For a web surface, `scripts/capture-web.mjs` captures both sides (see `capture-web.md`). Other capture scripts are yours to write per project; keep them beside the task document under `.bushi/` so a restack can run them again.
 
 ## Compare
 
@@ -26,7 +26,7 @@ sh <skill folder>/scripts/same-compare.sh <base folder> <branch folder> [--masks
 - `--masks`: one `sed -E` expression per line, applied to every text file on both sides before comparing; use it for what legitimately differs between runs (a generated id, a timestamp, the name of the record each run creates). Name every mask in the record.
 - `--present`: lines `<relative path><TAB><text>`; each text must appear in that file on both sides. One marker per screen guards against a vacuous pass: two login pages are identical too.
 - Exit 0: every text file identical after masks. Exit 1: some differ; they are listed. Exit 2: the comparison is not valid: a side is empty, the two sides hold different files, a marker is missing, or a file could not be read.
-- Images are listed as not compared until a pixel comparison runs on them.
+- Images are listed as not compared; compare them with `scripts/same-pixels.mjs` (see `capture-web.md`).
 
 ## Before trusting a comparison
 

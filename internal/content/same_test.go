@@ -50,6 +50,47 @@ func writeIn(t *testing.T, dir, name, body string) {
 	}
 }
 
+// evidenceScript writes one rendered bushi-evidence script into a temp folder and returns its path.
+func evidenceScript(t *testing.T, name string) string {
+	t.Helper()
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), filepath.Base(name))
+	for _, f := range skillByName(t, skills, "bushi-evidence").Files {
+		if f.Path == name {
+			if err := os.WriteFile(p, []byte(f.Content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+	}
+	t.Fatalf("bushi-evidence has no %s", name)
+	return ""
+}
+
+func TestWebScriptsParseAndStopWithoutTheProjectTools(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not on PATH")
+	}
+	for _, c := range []struct{ script, args, want string }{
+		{"scripts/capture-web.mjs", "flows.json out", "playwright is not installed in this project"},
+		{"scripts/same-pixels.mjs", "base branch", "no pixel comparator in this project"},
+	} {
+		p := evidenceScript(t, c.script)
+		if out, err := exec.Command("node", "--check", p).CombinedOutput(); err != nil {
+			t.Errorf("%s does not parse: %v %s", c.script, err, out)
+		}
+		cmd := exec.Command("node", append([]string{p}, strings.Fields(c.args)...)...)
+		cmd.Dir = t.TempDir()
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != 3 || !strings.Contains(string(out), c.want) {
+			t.Errorf("%s without the project tools: exit %d, output %q", c.script, cmd.ProcessState.ExitCode(), out)
+		}
+	}
+}
+
 func TestSameCompareFindsIdenticalSides(t *testing.T) {
 	side := map[string]string{"teams/list.aria.txt": "list\n", "cli/help.txt": "usage\n--- exit 0\n", "teams/list.png": "png"}
 	out, code := sameCompare(t, side, side)

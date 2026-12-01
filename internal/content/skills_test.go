@@ -163,7 +163,7 @@ func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
 	}
 	s := skillByName(t, skills, "bushi-evidence")
 	for path, want := range map[string][]string{
-		"SKILL.md":              {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "Evidence names the commit it was observed on", "never lower one without the user", "Checked from the ticket alone, by a run that had not read the change.", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`bushi evidence isolation <transcript>`", "`scripts/same-compare.sh`", "`references/same.md`"},
+		"SKILL.md":              {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "Evidence names the commit it was observed on", "never lower one without the user", "Checked from the ticket alone, by a run that had not read the change.", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`bushi evidence isolation <transcript>`", "`scripts/same-compare.sh`", "`references/same.md`", "`references/capture-web.md`"},
 		"references/walking.md": {"You prepare everything before the launch", "Never the repository path, a copy of the tree, a worktree, a diff", "The diff checks are yours", "every file it read and every command it ran", "The walker loads no skill"},
 	} {
 		var text string
