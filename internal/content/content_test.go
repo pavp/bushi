@@ -15,7 +15,7 @@ import (
 // Raised by 183 for the bushi-evidence and bushi-pr-description descriptions, provisionally until the start-up
 // measurement replaces the instance CLAUDE.md snippet and skill links they move out of (pr-evidence, 2026-12-01).
 // Raised by 87 for the trigger line that loads them, provisionally on the same terms (pr-evidence, 2026-12-01).
-const startupBudgetEstimate = 6170
+const startupBudgetEstimate = 6177
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -57,6 +57,16 @@ func assertEachRuleOnce(t *testing.T, name, text string) {
 			t.Errorf("%s states a line twice: %q", name, line)
 		}
 		seen[line] = true
+	}
+}
+
+func TestThePlanAnnouncementNamesCheckKinds(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "say in one line which document you created, with each spec's check kind, and continue") {
+		t.Error("the one-line plan announcement does not name each spec's check kind")
 	}
 }
 
