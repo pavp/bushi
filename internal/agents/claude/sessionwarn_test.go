@@ -101,10 +101,13 @@ func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
 	}
 
 	folder("gone-50")
-	for _, source := range []string{"resume", "compact"} {
+	for _, source := range []string{"resume", "compact", "clear"} {
 		if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": source, "session_id": "s1"}); got.SystemMessage != "" || offersPrune(got) {
 			t.Errorf("%s warned: %+v", source, got)
 		}
+	}
+	if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1", "agent_type": "bushi-writer"}); offersPrune(got) {
+		t.Errorf("a subagent's startup offered pruning: %+v", got)
 	}
 	got := sessionStartOutput(t, startup)
 	want := `Bushi: 100 MB of check evidence in this repository; 51 of 52 branch folders have no local branch. Run "bushi evidence prune" to list what can go; it deletes nothing without --yes.`

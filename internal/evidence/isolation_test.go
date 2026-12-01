@@ -2,10 +2,10 @@ package evidence
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -111,14 +111,15 @@ func TestIsolationPassesSearchesAndDiffsOutsideTheRepository(t *testing.T) {
 	}
 }
 
-// transcriptWithResults writes one tool call per entry, run from cwd, each followed by its recorded result.
-func transcriptWithResults(t *testing.T, cwd string, calls ...[3]any) string {
+// transcriptIn writes one tool call per entry, each recorded as run from cwd and followed by a result
+// that names no path, as a dispatched call or a file's contents would.
+func transcriptIn(t *testing.T, cwd string, calls ...[2]any) string {
 	t.Helper()
 	var b strings.Builder
 	for i, c := range calls {
-		id := fmt.Sprintf("t%d", i)
+		id := "t" + strconv.Itoa(i)
 		use, _ := json.Marshal(map[string]any{"type": "assistant", "cwd": cwd, "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "id": id, "name": c[0], "input": c[1]}}}})
-		res, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": c[2]}}}})
+		res, _ := json.Marshal(map[string]any{"type": "user", "cwd": cwd, "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": "func Secret() int { return 42 }"}}}})
 		b.Write(use)
 		b.WriteString("\n")
 		b.Write(res)
@@ -131,22 +132,41 @@ func transcriptWithResults(t *testing.T, cwd string, calls ...[3]any) string {
 	return p
 }
 
-func TestIsolationReadsWhatADiffOrSearchReturned(t *testing.T) {
+func TestIsolationIgnoresCommandsRunOutsideTheRepository(t *testing.T) {
 	repo := isoRepo(t)
-	parts := []any{map[string]any{"type": "text", "text": "./cmd/app/main.go"}}
+	fx := t.TempDir()
 	for _, c := range []struct {
-		call     [3]any
-		isolated bool
+		cwd     string
+		command string
 	}{
-		{[3]any{"Bash", map[string]any{"command": "cd /tmp/fx && git diff main HEAD"}, "diff --git a/greet.sh b/greet.sh\n-echo Hello\n+echo Hello, $1"}, true},
-		{[3]any{"REPL", map[string]any{"code": "await $`find . -name '*.txt'`"}, "./a.txt\n./skills/greeter/SKILL.md"}, true},
-		{[3]any{"Bash", map[string]any{"command": "git diff HEAD~1"}, "diff --git a/cmd/app/main.go b/cmd/app/main.go"}, false},
-		{[3]any{"Bash", map[string]any{"command": "find . -type d"}, ".\n./cmd\n./docs"}, false},
-		{[3]any{"Bash", map[string]any{"command": "find . -name '*.go'"}, parts}, false},
+		{repo, "cd " + fx + " && git diff main HEAD"},
+		{repo, "git -C " + fx + " diff --stat"},
+		{repo, "cd '" + fx + "' && find . -name '*.go'"},
+		{fx, "cat cmd/app/main.go"},
+		{fx, "git diff main...HEAD"},
 	} {
-		r, err := Isolation(transcriptWithResults(t, repo, c.call), repo)
-		if err != nil || r.Isolated() != c.isolated || r.Calls != 1 {
-			t.Errorf("%v: report %+v, err %v, want isolated %v", c.call[1], r, err, c.isolated)
+		r, err := Isolation(transcriptIn(t, c.cwd, [2]any{"Bash", map[string]any{"command": c.command}}), repo)
+		if err != nil || !r.Isolated() {
+			t.Errorf("%s from %s: report %+v, err %v", c.command, c.cwd, r, err)
+		}
+	}
+}
+
+func TestIsolationKeepsInRepoReadsWhoseResultNamesNoPath(t *testing.T) {
+	repo := isoRepo(t)
+	fx := t.TempDir()
+	for _, c := range []struct {
+		tool, key, text string
+	}{
+		{"REPL", "code", "await $`git diff`.text()"},
+		{"Bash", "command", "git show HEAD:cmd/app/main.go"},
+		{"Bash", "command", "grep -rh Secret ."},
+		{"Bash", "command", "cd ${FX} && git diff"},
+		{"Bash", "command", "cd " + fx + " && cat " + filepath.Join(repo, "cmd/app/main.go")},
+	} {
+		r, err := Isolation(transcriptIn(t, repo, [2]any{c.tool, map[string]any{c.key: c.text}}), repo)
+		if err != nil || r.Isolated() {
+			t.Errorf("%s: report %+v, err %v", c.text, r, err)
 		}
 	}
 }
