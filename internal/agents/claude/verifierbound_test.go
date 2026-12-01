@@ -90,6 +90,37 @@ func TestStopBlocksAtTheFirstCommitNamingItemOneOrTwo(t *testing.T) {
 	}
 }
 
+func TestAMigrationPathAsksAtOnce(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "db/migrations/0001.sql", "x\n", "feat: migrate\n\nRisk: item 1 (migration)")
+	if got := stopReason(t, repo); !strings.Contains(got, "1 high-risk work-unit commit since") || !strings.Contains(got, "(item 1)") {
+		t.Errorf("reason = %q", got)
+	}
+}
+
+func TestTheEarlyAskCountsEveryUnverifiedCommit(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "go.mod", "module x\n", "feat: mod")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat: auth")
+	if got := stopReason(t, repo); !strings.Contains(got, "2 high-risk work-unit commits since") || !strings.Contains(got, "item 1 or 2 is due") {
+		t.Errorf("reason = %q", got)
+	}
+}
+
+func TestAnItemTwoCommitAsksAgainAfterAPass(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat: first auth")
+	stopReason(t, repo)
+	verifierRan(t, repo, "toolu_1")
+	commitFile(t, repo, "internal/auth/b.go", "package auth\n", "feat: second auth")
+	if got := stopReason(t, repo); !strings.Contains(got, "feat: second auth (item 2)") || strings.Contains(got, "first auth") {
+		t.Errorf("reason = %q", got)
+	}
+}
+
 func TestItemsThreeToSixWaitForTheBound(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
