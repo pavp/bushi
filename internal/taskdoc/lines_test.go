@@ -54,6 +54,42 @@ func TestTaskLinesThatPass(t *testing.T) {
 	}
 }
 
+const ranLog = "- L1 2026-11-28 user: \"the user's words\"\n- L2 2026-11-28 evidence [T1]: 10 runs at 87b6eff, 10/10 pass.\n"
+
+func runOnly(task, log string) string {
+	src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", task, 1)
+	return strings.Replace(src, "- L1 2026-11-28 user: \"the user's words\"\n", log, 1)
+}
+
+func TestRunOnlyTasksCloseWithAnEvidenceEntry(t *testing.T) {
+	const done = "- [x] T1 S1 runs: run the trial. Route: inline. "
+	for _, tt := range []struct{ name, task, log string }{
+		{"evidence entry tagged with the task", done + "No commit: evidence L2.", ranLog},
+		{"several entries", done + "No commit: evidence L2, L3.", ranLog + "- L3 2026-11-29 evidence [T1,S1]: 2 more runs.\n"},
+		{"an archived entry", done + "No commit: evidence L3.", "- L1 2026-11-28 user: \"the user's words\"\n  L2-L5 are archived in .bushi/tasks/archive/demo.md\n- L6 2026-11-29 note: after.\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if r := Check("demo", []byte(runOnly(tt.task, tt.log))); len(r.Errors) != 0 {
+				t.Fatalf("errors %v", r.Errors)
+			}
+		})
+	}
+	for _, tt := range []struct{ name, task, log, want string }{
+		{"neither form", done, ranLog, "(never another task's), or No commit: evidence L<n>. when it only ran something and changed no file"},
+		{"a user entry", done + "No commit: evidence L1.", ranLog, "T1 cites L1, which is not an evidence entry tagged [T1]"},
+		{"an entry of another task", done + "No commit: evidence L2.", strings.Replace(ranLog, "[T1]", "[S1]", 1), "T1 cites L2, which is not an evidence entry tagged [T1]"},
+		{"a missing entry", done + "No commit: evidence L9.", ranLog, "T1 cites L9, which is not an evidence entry tagged [T1]"},
+		{"both forms", done + "Commit 87b6eff. No commit: evidence L2.", ranLog, "T1 has both Commit and No commit"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := Check("demo", []byte(runOnly(tt.task, tt.log)))
+			if !strings.Contains(texts(r.Errors), tt.want) {
+				t.Errorf("errors %q lack %q", texts(r.Errors), tt.want)
+			}
+		})
+	}
+}
+
 func TestMultiLineSpecsPass(t *testing.T) {
 	src := strings.Replace(validFrontmatter+validBody, "- S1: \"the user's words\"", "- S1: the user wrote:\n  \"first line\n  second line\"\n```\nverbatim block\n```", 1)
 	if r := Check("demo", []byte(src)); len(r.Errors) != 0 {

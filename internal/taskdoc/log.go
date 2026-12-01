@@ -17,7 +17,16 @@ var (
 	logKinds      = map[string]bool{"user": true, "decision": true, "evidence": true, "change": true, "blocker": true, "checkpoint": true, "note": true}
 )
 
-func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
+type logEntry struct{ kind, refs string }
+
+// logIndex holds the Log's entries by ID and the last ID bushi task compact archived.
+type logIndex struct {
+	entries    map[string]logEntry
+	archivedTo int
+}
+
+func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) logIndex {
+	index := logIndex{entries: map[string]logEntry{}}
 	type outlived struct {
 		line     int
 		cp, user string
@@ -39,6 +48,7 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 			continue
 		}
 		id, date, kind, refs := m[1], m[2], m[3], m[4]
+		index.entries[id] = logEntry{kind, refs}
 		var num int
 		fmt.Sscanf(id, "L%d", &num)
 		if !logKinds[kind] {
@@ -84,6 +94,8 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) {
 	for _, o := range pending {
 		r.warnf(o.line, "checkpoint %s is still open after user entry %s; if the stop was honoured or the user continued, append an entry saying \"closes %s\"", o.cp, o.user, o.cp)
 	}
+	index.archivedTo = archivedTo
+	return index
 }
 
 // OpenCheckpoint returns the last open checkpoint of the Log; see openCheckpoints.
