@@ -40,6 +40,16 @@
     "Content": ""
   },
   {
+    "ID": "skill.bushi-evidence/references/same.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/references/same.md",
+    "Match": "",
+    "Hash": "13e9097b042665dda464df0e84a4f493b1f0dc5cb651f6afab54b7c96475df95",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "skill.bushi-evidence/references/walking.md",
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/walking.md",
@@ -50,11 +60,21 @@
     "Content": ""
   },
   {
+    "ID": "skill.bushi-evidence/scripts/same-compare.sh",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/scripts/same-compare.sh",
+    "Match": "",
+    "Hash": "88efb7770adfb424ad1a62290ec8451497ba131247f353cfdf41568080dc31d7",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "skill.bushi-evidence/SKILL.md",
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/SKILL.md",
     "Match": "",
-    "Hash": "3f20ce92f73ec3f2bbaf7de8908be64cc2fccae894073dc9fb0c6420c85ad608",
+    "Hash": "fc12086b91d218b0c27b48262c04ff45619549a98b3d5689290b1c491a76ce0e",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
