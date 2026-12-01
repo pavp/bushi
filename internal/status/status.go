@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -32,6 +33,7 @@ func Write(w io.Writer, in Input) {
 	}
 	fmt.Fprintln(w)
 	writeSlice(w, in)
+	writeSubstacks(w, in.Src)
 	fmt.Fprintf(w, "backup: %s\n", taskdoc.BackupState(in.Repo, in.Path, in.Src))
 	writeCheck(w, in.Result)
 }
@@ -53,6 +55,24 @@ func writeSlice(w io.Writer, in Input) {
 		return
 	}
 	fmt.Fprintf(w, "slice: %d %s since %s: %d of %s committed changed lines\n", row.Number, row.Name, row.Start, lines, budget)
+}
+
+// writeSubstacks prints the slice ranges that land together; an unanswered key prints nothing, since the check line already warns.
+func writeSubstacks(w io.Writer, src []byte) {
+	switch v := taskdoc.FrontmatterValue(src, "substacks"); v {
+	case "":
+	case "none":
+		fmt.Fprintln(w, "substacks: one landing")
+	default:
+		var ranges []string
+		first := 1
+		for _, cut := range append(strings.Split(v, ","), strconv.Itoa(len(taskdoc.SliceRows(src)))) {
+			ranges = append(ranges, fmt.Sprintf("%d-%s", first, cut))
+			n, _ := strconv.Atoi(cut)
+			first = n + 1
+		}
+		fmt.Fprintf(w, "substacks: %s\n", strings.Join(ranges, ", "))
+	}
 }
 
 func writeCheck(w io.Writer, r taskdoc.Result) {
