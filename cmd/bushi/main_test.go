@@ -586,3 +586,61 @@ func TestHelpAfterACommandPrintsUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidencePruneFallsBackWhenGhFails(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "base"},
+		{"remote", "add", "origin", "https://example.invalid/r.git"},
+		{"checkout", "-q", "-b", "feat/squash"}, {"commit", "-q", "--allow-empty", "-m", "squash"},
+		{"checkout", "-q", "main"}, {"merge", "-q", "--squash", "feat/squash"}, {"commit", "-q", "--allow-empty", "-m", "squashed"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	root := filepath.Join(dir, ".git", "bushi", "evidence")
+	old := time.Now().Add(-40 * 24 * time.Hour)
+	for _, f := range []string{"feat-squash", "gone-old"} {
+		shot := filepath.Join(root, f, "abc1234", "shot.png")
+		if err := os.MkdirAll(filepath.Dir(shot), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(shot, []byte("png"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{shot, filepath.Dir(shot), filepath.Join(root, f)} {
+			if err := os.Chtimes(p, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, script := range map[string]string{
+		"exits 1":  "#!/bin/sh\nexit 1\n",
+		"not json": "#!/bin/sh\necho 'not json'\n",
+	} {
+		// A fake gh on PATH, so the test never reaches a forge.
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"evidence", "prune", "--repo", dir}, &stdout, &stderr)
+		out := stdout.String()
+		for _, want := range []string{
+			"Pull request states: not read (", "git and age decide",
+			"keep feat-squash (3 B): feat/squash not merged into main\n",
+			"prune gone-old (3 B): branch gone, last written 40 days ago (older than 30 days)\n",
+		} {
+			if code != 0 || !strings.Contains(out, want) {
+				t.Errorf("gh %s: exit %d, stdout %q lacks %q, stderr %q", name, code, out, want, stderr.String())
+			}
+		}
+	}
+	for _, f := range []string{"feat-squash", "gone-old"} {
+		if _, err := os.Stat(filepath.Join(root, f, "abc1234", "shot.png")); err != nil {
+			t.Errorf("a dry run deleted %s: %v", f, err)
+		}
+	}
+}

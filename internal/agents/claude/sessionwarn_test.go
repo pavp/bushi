@@ -131,3 +131,63 @@ func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionStartEvidenceWarningIsWeeklyAndReadOnly(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	root := filepath.Join(repo, ".git", "bushi", "evidence")
+	for i := 0; i <= 50; i++ {
+		p := filepath.Join(root, fmt.Sprintf("gone-%d", i), "abc1234", "evidence.md")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(fmt.Sprintf("# evidence %d\n", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := func() map[string]string {
+		files := map[string]string{}
+		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				var body []byte
+				body, err = os.ReadFile(p)
+				files[p] = string(body)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	before := snapshot()
+	startup, _ := json.Marshal(map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"})
+	var out bytes.Buffer
+	if err := SessionStart(bytes.NewReader(startup), &out); err != nil {
+		t.Fatal(err)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(out.Bytes(), &keys); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := keys["systemMessage"]; !ok || len(keys) != 1 {
+		t.Errorf("output %s, want systemMessage alone", out.String())
+	}
+
+	days6 := time.Now().Add(-6 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(repo, ".git", "bushi", "evidence-warned"), days6, days6); err != nil {
+		t.Fatal(err)
+	}
+	if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"}); got.SystemMessage != "" {
+		t.Errorf("warned again 6 days later: %q", got.SystemMessage)
+	}
+	after := snapshot()
+	if len(after) != len(before) {
+		t.Errorf("%d evidence files before, %d after", len(before), len(after))
+	}
+	for p, body := range before {
+		if after[p] != body {
+			t.Errorf("%s changed: %q, was %q", p, after[p], body)
+		}
+	}
+}

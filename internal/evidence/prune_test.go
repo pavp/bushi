@@ -428,3 +428,58 @@ func TestTheForgeIsNotAskedWithoutAGitRemote(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+func TestPruneKeepsAReusedBranchNameAtTheDefaultTip(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	git(t, repo, "checkout", "-q", "-b", "feat/n")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "n")
+	merged := sha(t, repo, "feat/n")
+	git(t, repo, "checkout", "-q", "main")
+	git(t, repo, "merge", "-q", "--no-ff", "-m", "merge feat/n", "feat/n")
+	git(t, repo, "branch", "-D", "feat/n")
+	git(t, repo, "branch", "feat/n", "main")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "main moves on")
+	dir := pack(t, repo, "feat-n")
+	withForge(t, []pullRequest{{Number: 1, State: "MERGED", HeadRefName: "feat/n", HeadRefOid: merged}}, nil)
+	r, err := PlanPrune(repo, 30, false, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := entry(t, r, "feat-n"); e.Remove || e.Reason != "feat/n is not at the head of PR #1" {
+		t.Errorf("feat-n: %+v", e)
+	}
+	if err := r.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(dir, "abc1234", "shot.png")) {
+		t.Error("feat-n lost its media")
+	}
+}
+
+func TestPruneKeepsAStaleRemoteTrackingRef(t *testing.T) {
+	origin := t.TempDir()
+	git(t, origin, "init", "-q", "--bare", "-b", "main")
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	git(t, repo, "remote", "add", "origin", origin)
+	git(t, repo, "checkout", "-q", "-b", "feat/t")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "pushed")
+	git(t, repo, "push", "-q", "origin", "main", "feat/t")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "local only")
+	git(t, repo, "checkout", "-q", "main")
+	if sha(t, repo, "feat/t") == sha(t, repo, "refs/remotes/origin/feat/t") {
+		t.Fatal("origin/feat/t is not stale")
+	}
+	age(t, pack(t, repo, "feat-t"), 40)
+	withForge(t, []pullRequest{{Number: 1, State: "MERGED", HeadRefName: "feat/t", HeadRefOid: sha(t, repo, "feat/t")}}, nil)
+	r, err := PlanPrune(repo, 30, false, false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := entry(t, r, "feat-t"); e.Remove || e.Reason != "feat/t is not at the head of PR #1" {
+		t.Errorf("feat-t: %+v", e)
+	}
+}
