@@ -43,17 +43,23 @@ func (z Zone) rank() int {
 // AtLeast reports whether z is as bad as other or worse.
 func (z Zone) AtLeast(other Zone) bool { return z.rank() >= other.rank() }
 
-// Defaults to calibrate with the analyzer: shares of the window and absolute used tokens.
-var (
-	percentFloors  = map[Zone]int{Elevated: 35, High: 55, Critical: 80}
-	absoluteFloors = map[Zone]int{Elevated: 100_000, High: 150_000}
-)
+// Defaults to calibrate with the analyzer: shares of the window.
+var percentFloors = map[Zone]int{Elevated: 35, High: 55, Critical: 80}
+
+// Limits are what Classify measures used tokens against.
+type Limits struct {
+	Window int
+	// Backstop is the context backstop in tokens. It is zone high's absolute floor and, at two thirds, zone
+	// elevated's, because both tell the session to stop editing: a raised backstop must move the zone too.
+	Backstop int
+}
 
 // Classify returns the worse of the zone by used/window and the zone by absolute used tokens.
-func Classify(used, window int) Zone {
+func Classify(used int, l Limits) Zone {
+	absoluteFloors := map[Zone]int{Elevated: l.Backstop * 2 / 3, High: l.Backstop}
 	worst := Normal
 	for _, z := range order[1:] {
-		byRatio := window > 0 && used*100 >= percentFloors[z]*window
+		byRatio := l.Window > 0 && used*100 >= percentFloors[z]*l.Window
 		byAbsolute := absoluteFloors[z] > 0 && used >= absoluteFloors[z]
 		if byRatio || byAbsolute {
 			worst = z

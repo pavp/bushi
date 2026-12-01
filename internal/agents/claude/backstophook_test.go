@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/zones"
 )
 
 func transcript(t *testing.T, entries ...string) string {
@@ -153,5 +155,28 @@ func TestBackstopIgnoresAZeroReading(t *testing.T) {
 	}
 	if got, _ := runBatch(t, in(over)); got != "" {
 		t.Errorf("a 0 reading re-armed the backstop: %q", got)
+	}
+}
+
+func TestZonesFollowARaisedBackstop(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
+	if err := os.MkdirAll(filepath.Join(dir, "bushi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bushi", "config.json"), []byte(`{"schema":3,"thresholds":{"contextBackstopTokensK":400}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		read int
+		want zones.Zone
+	}{{200_000, zones.Normal}, {300_000, zones.Elevated}, {410_000, zones.High}} {
+		if _, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": transcript(t, assistant(0, 0, tt.read))}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := zones.Current(dir, "s1"); got != tt.want {
+			t.Errorf("%dK used with a 400K backstop: zone %s, want %s", tt.read/1000, got, tt.want)
+		}
 	}
 }
