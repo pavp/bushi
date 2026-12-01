@@ -69,4 +69,10 @@ Setup as above with the distractor seeds, `claude-sonnet-5-5`, Claude Code 2.1.3
 
 The index alone helps only when a title shows the conflict (C); D's title ("tally CSV input format") looks compatible with the request, so the model went straight to code until the rule said to fetch even when the request only adds to a decision. The final text has a compact index (`#<id> <title>`) and drops two memory lines that Engram's served instructions repeat; no reply was lost in either final set, and the first set's G drop did not repeat in the second. Self-contained saves in the first final set: 75/118 (64%, method rebuilt; V1.1 72%). The index costs about 2,610 first-request tokens on the `bushi` project (ADR 0005 method, 116 titles).
 
-Caveats: one scenario, and the rule wording was written from the index arm's transcripts, so the result is in-sample.
+Caveats:
+
+- One scenario, and the rule wording was written from the index arm's transcripts, so the result is in-sample.
+- Best case: the compact hook re-injects the index one turn before C, as the decision rule's results caveat states; this measures finding rank-old decisions, not decay over a long session.
+- The decision rule was amended after the baseline and before any index run (after a Fable review the user approved): the A, G, B guard went from 22/30 to at least 14/30 (the baseline's 18/30 minus 4), as a flag for a transcript read rather than a fail; an arm ships at 14/20 or more and is killed under 8/20, and 8-13/20 means running the index-rule arm; C and D are reported apart. Every index arm also passes the original 22/30.
+- Infrastructure reruns, not counted: baseline 1, index 0, index + rule 9 run directories without a transcript (6 runs that timed out on a new Claude Code dialog, 3 in flight when that batch was aborted), first final set 1 (its run directory was later deleted), second final set 0.
+- The trial config changed within the index + rule arm: after its first 3 counted runs, that dialog ("Teach auto mode about your environment?") was dismissed with "Don't show again" in the trial config; every arm ran with permission mode auto.
