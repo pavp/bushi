@@ -41,6 +41,9 @@ func ServerFromEnv(getenv func(string) string) Server {
 // and cannot filter by type, so it must cover a whole project for old decisions to be seen.
 const fetchLimit = 20000
 
+// responseBudget bounds both index requests once the server answers; a healthy one takes about 30 ms.
+var responseBudget = time.Second
+
 type indexEntry struct {
 	ID      int    `json:"id"`
 	Type    string `json:"type"`
@@ -51,8 +54,9 @@ type indexEntry struct {
 // Index lists the decision and architecture titles of the project Engram resolves for cwd, newest
 // first, in at most max bytes, ending with an overflow line when titles do not fit. It retries for up
 // to wait while the server refuses connections: Engram's own SessionStart hook may still be starting it.
+// Once the server accepts, both requests share responseBudget, so a hung server costs that, not wait.
 func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Duration) (string, error) {
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{}
 	if s.Socket != "" {
 		client.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", s.Socket)
@@ -63,10 +67,14 @@ func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Durati
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		err := s.get(ctx, client, "/project/current?cwd="+url.QueryEscape(cwd), &current)
+		reqCtx, cancel := context.WithTimeout(ctx, responseBudget)
+		err := s.get(reqCtx, client, "/project/current?cwd="+url.QueryEscape(cwd), &current)
 		if err == nil {
+			defer cancel()
+			ctx = reqCtx
 			break
 		}
+		cancel()
 		var op *net.OpError
 		if !errors.As(err, &op) || !time.Now().Before(deadline) {
 			return "", err
