@@ -67,7 +67,7 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) logInde
 			r.errorf(l.n, "%s is dated %s after an entry dated %s; dates never decrease, entries are append-only", id, date, prevDate)
 		}
 		if kind == "change" && !strings.Contains(refs, "S") {
-			r.errorf(l.n, "%s: a change entry references the spec it changes, as [S#]", id)
+			r.errorf(l.n, "%s: a change entry references the spec it changes, as [S#]; when no spec's wording changes, log it as decision [T#] instead", id)
 		}
 		for _, ref := range strings.Split(refs, ",") {
 			if ref != "" && !specs[ref] && !tasks[ref] {

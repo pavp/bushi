@@ -16,6 +16,7 @@ func TestLogLines(t *testing.T) {
 		{"numbers skip", "user: \"the user's words\"\n", "user: \"the user's words\"\n- L3 2026-11-28 note: later\n", "L3 follows L1"},
 		{"dates go back", "user: \"the user's words\"\n", "user: \"the user's words\"\n- L2 2026-11-27 note: earlier\n", "dates never decrease"},
 		{"change without spec", "user: \"the user's words\"\n", "user: \"the user's words\"\n- L2 2026-11-28 change [T1]: scope moved\n", "change entry references the spec"},
+		{"change without spec points to decision", "user: \"the user's words\"\n", "user: \"the user's words\"\n- L2 2026-11-28 change [T1]: scope moved\n", "when no spec's wording changes, log it as decision [T#]"},
 		{"unknown reference", "user: \"the user's words\"\n", "user: \"the user's words\"\n- L2 2026-11-28 decision [T7]: why\n", "T7, which the document does not define"},
 		{"task line outside tasks", "- free notes", "- [ ] T2 S1 stray: stray. Route: inline.", "task line outside ## Tasks"},
 		{"log line outside log", "- free notes", "- L9 2026-11-28 note: stray", "Log entry outside ## Log"},
