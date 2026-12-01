@@ -30,8 +30,12 @@ type Report struct {
 
 // Start returns the commit the current slice starts at: the slice branch's own row, else where it
 // forked from the previous slice branch (the feature branch for slice 1), else the last started
-// row, else base-commit.
+// row, else base-commit. A chain tracker has none: its slices arrive through merges, each measured
+// on its own branch.
 func Start(repo string, doc []byte, branch string) string {
+	if taskdoc.FrontmatterValue(doc, "delivery") == "chain" && branch == taskdoc.FrontmatterValue(doc, "branch") {
+		return ""
+	}
 	if r, ok := Current(repo, doc, branch); ok {
 		return r.Start
 	}

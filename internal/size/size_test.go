@@ -117,6 +117,18 @@ func TestStart(t *testing.T) {
 	}
 }
 
+func TestStartOnAChainTrackerIsNoSlice(t *testing.T) {
+	chain := func(rows ...string) []byte {
+		return []byte(strings.Replace(string(doc("400", rows...)), "delivery:\n", "delivery: chain\n", 1))
+	}
+	if got := Start(t.TempDir(), chain("1 a T1", "2 b T2"), "feat/x"); got != "" {
+		t.Errorf("Start on the chain tracker = %q, want none: its slices arrive through merges", got)
+	}
+	if got := Start(t.TempDir(), chain("1 a T1 aaaaaaa", "2 b T2 bbbbbbb"), "feat/x-2-b"); got != "bbbbbbb" {
+		t.Errorf("Start on a chain slice branch = %q, want its own row bbbbbbb", got)
+	}
+}
+
 func TestStartInfersAnUnstartedSliceFromThePreviousSliceBranch(t *testing.T) {
 	dir, git := repo(t)
 	git("switch", "-q", "-c", "feat/x")
