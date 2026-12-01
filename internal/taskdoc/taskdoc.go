@@ -118,7 +118,7 @@ func checkFrontmatter(r *Result, name string, lines []string, first int) {
 		order = append(order, key)
 	}
 	for _, k := range known {
-		if _, ok := values[k]; !ok {
+		if _, ok := values[k]; !ok && !content.OptionalTaskKeys[k] {
 			r.errorf(first-1, "the frontmatter lacks key %q; %s", k, frontmatterForm())
 		}
 	}
@@ -136,6 +136,39 @@ func checkFrontmatter(r *Result, name string, lines []string, first int) {
 	}
 	checkValues(r, name, values, lineOf)
 	checkSlices(r, lines, first, sliceRows, values)
+	checkSubstacks(r, values, lineOf, len(sliceRows))
+}
+
+// checkSubstacks validates the slices each substack ends after, and asks a long plan to answer.
+func checkSubstacks(r *Result, v map[string]string, line map[string]int, slices int) {
+	val := v["substacks"]
+	if val == "" {
+		if slices > content.SubstackSlices {
+			r.warnf(line["slices"], "this slice plan has more than %d slices and no substacks answer; load bushi-slice-plan and answer by its substack rule; write substacks: with the slices each substack ends after (for example 2,4) or none, and the reason as a decision line in ## Log", content.SubstackSlices)
+		}
+		return
+	}
+	if val == "none" {
+		return
+	}
+	if _, ok := SubstackCuts(val, slices); !ok {
+		r.errorf(line["substacks"], "substacks: %q is invalid; write none, or the slices each substack ends after as ascending numbers below the last slice (%d), for example 2,4", val, slices)
+	}
+}
+
+// SubstackCuts parses a substacks list into the slices each substack ends after; ok is false
+// unless they are ascending numbers below the last slice.
+func SubstackCuts(val string, slices int) (cuts []int, ok bool) {
+	prev := 0
+	for _, f := range strings.Split(val, ",") {
+		n, err := strconv.Atoi(f)
+		if err != nil || n <= prev || n >= slices {
+			return nil, false
+		}
+		cuts = append(cuts, n)
+		prev = n
+	}
+	return cuts, true
 }
 
 func checkValues(r *Result, name string, v map[string]string, line map[string]int) {

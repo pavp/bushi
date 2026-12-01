@@ -81,3 +81,32 @@ func TestWriteWithoutSlicesOrOpenTasks(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteNamesTheSubstacks(t *testing.T) {
+	doc := func(substacks, rows string) []byte {
+		return []byte("---\ntask: x\nbranch: feat/x\nbase-commit:\nbudget: 400\nsubstacks: " + substacks + "\nslices:\n" + rows + "---\n\n## Tasks\n\n- [ ] T1 S1 a: next. Route: inline.\n")
+	}
+	rows := "  - 1 a T1\n  - 2 b T1\n  - 3 c T1\n  - 4 d T1\n  - 5 e T1\n  - 6 f T1\n"
+	for _, c := range []struct{ substacks, want string }{
+		{"2,4", "substacks: 1-2, 3-4, 5-6\n"},
+		{"none", "substacks: one landing\n"},
+	} {
+		var out bytes.Buffer
+		Write(&out, Input{Repo: t.TempDir(), Path: "x.md", Branch: "feat/x", Src: doc(c.substacks, rows)})
+		if !strings.Contains(out.String(), "slice: none started\n"+c.want) {
+			t.Errorf("substacks %s: status =\n%s\nwant a line %q after the slice line", c.substacks, out.String(), c.want)
+		}
+	}
+	var out bytes.Buffer
+	Write(&out, Input{Repo: t.TempDir(), Path: "x.md", Branch: "feat/x", Src: doc("", rows)})
+	if strings.Contains(out.String(), "substacks:") {
+		t.Errorf("an unanswered substacks key printed a line:\n%s", out.String())
+	}
+	for _, invalid := range []string{"banana", "4,2", "2,6", "0"} {
+		var out bytes.Buffer
+		Write(&out, Input{Repo: t.TempDir(), Path: "x.md", Branch: "feat/x", Src: doc(invalid, rows)})
+		if strings.Contains(out.String(), "substacks:") {
+			t.Errorf("an invalid substacks value %q printed a line:\n%s", invalid, out.String())
+		}
+	}
+}

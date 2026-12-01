@@ -4,6 +4,7 @@ package content
 import (
 	"bytes"
 	"embed"
+	"fmt"
 	"io/fs"
 	"strings"
 	"text/template"
@@ -58,6 +59,12 @@ type TaskField struct {
 	Key, Value string
 }
 
+// OptionalTaskKeys may be absent: documents written before them stay valid.
+var OptionalTaskKeys = map[string]bool{"substacks": true}
+
+// SubstackSlices is the slice count above which a plan must answer substacks.
+const SubstackSlices = 5
+
 // TaskFrontmatter is the one grammar of a task document's frontmatter; the scaffold, the validator and the skills share it.
 var TaskFrontmatter = []TaskField{
 	{"task", "<name, as in the file name>"},
@@ -70,6 +77,7 @@ var TaskFrontmatter = []TaskField{
 	{"budget-source", "<default or user>"},
 	{"forecast", "<low-high changed lines>"},
 	{"delivery", "<stacked or chain; empty until the user wants to deliver>"},
+	{"substacks", fmt.Sprintf("<empty until answered; none, or the slices each substack ends after, ascending, as 2,4; answered once the plan has more than %d slices>", SubstackSlices)},
 	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\", without the start sha until the slice starts>"},
 }
 
@@ -86,6 +94,8 @@ type templateData struct {
 	HighRisk   []RiskItem
 	DocsLookup bool
 	Memory     bool
+	// SubstackSlices is the slice count that makes a plan answer substacks.
+	SubstackSlices int
 }
 
 func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error) {
@@ -94,7 +104,7 @@ func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, templateData{Thresholds: th, Sections: Sections, HighRisk: HighRiskItems, DocsLookup: !f.NoDocsLookup, Memory: !f.NoMemory}); err != nil {
+	if err := t.ExecuteTemplate(&b, name, templateData{Thresholds: th, Sections: Sections, HighRisk: HighRiskItems, DocsLookup: !f.NoDocsLookup, Memory: !f.NoMemory, SubstackSlices: SubstackSlices}); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil
