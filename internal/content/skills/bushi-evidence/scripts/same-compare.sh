@@ -29,8 +29,10 @@ normalize() {
 	if [ -n "$masks" ]; then sed -E -f "$masks" "$1"; else cat "$1"; fi
 }
 if [ -n "$present" ]; then
+	[ -f "$present" ] && [ -r "$present" ] || { echo "not valid: cannot read the markers file $present" >&2; exit 2; }
 	while IFS='	' read -r path text; do
 		[ -n "$path" ] || continue
+		[ -n "$text" ] || { echo "not valid: empty marker for $path" >&2; exit 2; }
 		for side in "$base" "$branch"; do
 			grep -qF -- "$text" "$side/$path" 2>/dev/null || { echo "not valid: marker \"$text\" missing from $side/$path" >&2; exit 2; }
 		done

@@ -115,6 +115,77 @@ func TestSameCompareAppliesMasks(t *testing.T) {
 	}
 }
 
+func TestSameCompareRefusesAnUnusableMarkersFile(t *testing.T) {
+	dir := t.TempDir()
+	writeIn(t, dir, "empty", "login.aria.txt\t\n")
+	side := map[string]string{"login.aria.txt": "Sign in"}
+	for name, c := range map[string]struct{ present, want string }{
+		"missing file": {filepath.Join(dir, "absent"), "not valid: cannot read the markers file"},
+		"empty marker": {filepath.Join(dir, "empty"), "not valid: empty marker for login.aria.txt"},
+	} {
+		out, code := sameCompare(t, side, side, "--present", c.present)
+		if code != 2 || !strings.Contains(out, c.want) {
+			t.Errorf("%s: exit %d, output %q", name, code, out)
+		}
+	}
+}
+
+// pixelProject returns a project folder whose stub pixelmatch counts no differences and whose stub pngjs
+// reads a 1x1 image from any bytes that start with the PNG signature and throws on anything else.
+func pixelProject(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"node_modules/pixelmatch/index.js": "module.exports = () => 0;\n",
+		"node_modules/pngjs/index.js": "const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47]);\n" +
+			"exports.PNG = { sync: { read(b) { if (!b.subarray(0, 4).equals(sig)) throw new Error(\"Invalid file signature\"); return { width: 1, height: 1, data: Buffer.alloc(4) }; } } };\n",
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeIn(t, filepath.Dir(p), filepath.Base(p), body)
+	}
+	return dir
+}
+
+func TestSamePixelsRefusesWhatItCannotCompare(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not on PATH")
+	}
+	script := evidenceScript(t, "scripts/same-pixels.mjs")
+	png := "\x89PNG\r\n\x1a\n"
+	for name, c := range map[string]struct {
+		base, branch map[string]string
+		args         []string
+		code         int
+		want         string
+	}{
+		"missing branch folder": {map[string]string{"a.png": png}, nil, []string{"base", "branch"}, 2, "not valid:"},
+		"corrupt png":           {map[string]string{"a.png": png}, map[string]string{"a.png": "junk"}, []string{"base", "branch"}, 2, "not valid:"},
+		"threshold first":       {map[string]string{"a.png": png}, map[string]string{"a.png": png}, []string{"--threshold", "5", "base", "branch"}, 0, "compared 1 images: 1 under 5%"},
+	} {
+		dir := pixelProject(t)
+		for side, files := range map[string]map[string]string{"base": c.base, "branch": c.branch} {
+			if files == nil {
+				continue
+			}
+			if err := os.MkdirAll(filepath.Join(dir, side), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for f, body := range files {
+				writeIn(t, filepath.Join(dir, side), f, body)
+			}
+		}
+		cmd := exec.Command("node", append([]string{script}, c.args...)...)
+		cmd.Dir = dir
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != c.code || !strings.Contains(string(out), c.want) {
+			t.Errorf("%s: exit %d, output %q", name, cmd.ProcessState.ExitCode(), out)
+		}
+	}
+}
+
 func TestSameCompareRefusesAVacuousComparison(t *testing.T) {
 	dir := t.TempDir()
 	writeIn(t, dir, "present", "login.aria.txt\tSign in\n")

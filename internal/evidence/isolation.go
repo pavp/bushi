@@ -32,8 +32,12 @@ type Report struct {
 func (r Report) Isolated() bool { return len(r.Leaks) == 0 }
 
 var (
-	diffCommand = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?(?:diff|show)\b|\bgit\s+(?:-C\s+\S+\s+)?log\b[^\n]*\s-p\b|\bdiff\s+(?:-\w*r\w*|--recursive)\b`)
+	// gitOpts matches the global options git takes before its subcommand, such as -C <dir>, -P or --no-pager.
+	gitOpts     = `\bgit(?:\s+(?:-[Cc]\s+\S+|-\S+))*\s+`
+	diffCommand = regexp.MustCompile(gitOpts + `(?:diff|show)\b|` + gitOpts + `log\b[^\n]*\s(?:-p|--patch)\b|\bdiff(?:\s+-\S+)*\s+(?:-\w*r\w*|--recursive)\b`)
 	reader      = regexp.MustCompile(`\b(?:cat|sed|head|tail|less|more|rg|grep|awk|nl|bat)\b`)
+	searcher    = regexp.MustCompile(`^(?:rg|grep|egrep|fgrep|ag|ack|find)$`)
+	separator   = regexp.MustCompile("[|;&\n`()]+")
 	testPath    = regexp.MustCompile(`(?:_test\.|\.test\.|\.spec\.)|(?:^|/)(?:tests?|__tests__)/`)
 )
 
@@ -50,9 +54,14 @@ func Isolation(transcript, repo string) (Report, error) {
 		return Report{}, err
 	}
 	var code []string
+	dirs := map[string]bool{}
 	for _, f := range strings.Split(files, "\n") {
-		if f != "" && (!strings.HasSuffix(f, ".md") || risk.IsInstructionText(f)) {
-			code = append(code, f)
+		if f == "" || strings.HasSuffix(f, ".md") && !risk.IsInstructionText(f) {
+			continue
+		}
+		code = append(code, f)
+		for d := filepath.Dir(f); d != "."; d = filepath.Dir(d) {
+			dirs[d] = true
 		}
 	}
 	sort.Slice(code, func(i, j int) bool { return len(code[i]) > len(code[j]) })
@@ -70,6 +79,7 @@ func Isolation(transcript, repo string) (Report, error) {
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
 		var entry struct {
+			Cwd     string `json:"cwd"`
 			Message struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
@@ -90,16 +100,22 @@ func Isolation(transcript, repo string) (Report, error) {
 				continue
 			}
 			r.Calls++
-			if l, ok := leakOf(p.Name, p.Input, roots, code); ok {
+			if l, ok := leakOf(p.Name, p.Input, entry.Cwd, roots, code, dirs); ok {
 				l.Tool, l.Call = p.Name, r.Calls
 				r.Leaks = append(r.Leaks, l)
 			}
 		}
 	}
-	return r, sc.Err()
+	if err := sc.Err(); err != nil {
+		return Report{}, err
+	}
+	if r.Calls == 0 {
+		return Report{}, fmt.Errorf("%s is not a transcript: it records no tool call", transcript)
+	}
+	return r, nil
 }
 
-func leakOf(tool string, input map[string]any, roots []string, code []string) (Leak, bool) {
+func leakOf(tool string, input map[string]any, cwd string, roots, code []string, dirs map[string]bool) (Leak, bool) {
 	str := func(k string) string { s, _ := input[k].(string); return s }
 	switch tool {
 	case "Read":
@@ -123,8 +139,50 @@ func leakOf(tool string, input map[string]any, roots []string, code []string) (L
 				}
 			}
 		}
+		if rel, ok := searchInside(text, cwd, roots, code, dirs); ok {
+			return Leak{Kind: kindOf(rel), Target: rel}, true
+		}
 	}
 	return Leak{}, false
+}
+
+// searchInside returns the first path operand of a search command that names the repository, one of
+// its tracked folders or one of the files it scans: an absolute path, or a relative one resolved from the
+// call's working directory, or, with no working directory recorded, taken from the repository root.
+func searchInside(text, cwd string, roots, code []string, dirs map[string]bool) (string, bool) {
+	for _, segment := range separator.Split(text, -1) {
+		args := strings.Fields(segment)
+		if len(args) == 0 || !searcher.MatchString(filepath.Base(args[0])) {
+			continue
+		}
+		// A search's pattern is not a path: the first operand, or the one after -e or -f.
+		pattern := filepath.Base(args[0]) != "find"
+		for _, a := range args[1:] {
+			a = strings.Trim(a, `'"`)
+			switch {
+			case a == "-e" || a == "-f" || a == "--regexp" || a == "--file":
+				pattern = true
+				continue
+			case a == "" || strings.HasPrefix(a, "-"):
+				continue
+			case pattern:
+				pattern = false
+				continue
+			}
+			rel, ok := filepath.ToSlash(filepath.Clean(a)), cwd != ""
+			if filepath.IsAbs(a) || cwd != "" {
+				p := a
+				if !filepath.IsAbs(p) {
+					p = filepath.Join(cwd, p)
+				}
+				rel, ok = inside(roots, p)
+			}
+			if (ok && rel == ".") || dirs[rel] || contains(code, rel) {
+				return rel, true
+			}
+		}
+	}
+	return "", false
 }
 
 // inside returns p relative to the repository when p is its root or below it; roots holds the root as git

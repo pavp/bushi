@@ -16,7 +16,7 @@ Walks read the implementation when their launch prompt invites it: setup that to
 6. For a criterion about text an agent follows, the installed text is what is under test: the walker may read only the installed files the prompt names.
 7. When something is missing or broken, the walker reports BLOCKED; it never looks at the code or fixes anything.
 8. The walker's report ends with every file it read and every command it ran.
-9. The walker loads no skill and reads no reference; its prompt is all it gets.
+9. The walker loads no skill; besides its prompt it may read only this walking reference.
 
 Report format to ask for: per criterion, PRESENT and ABSENT named first, what was observed on each side, runs n of n, the capture paths, what could not be reached, then the files read and commands run.
 

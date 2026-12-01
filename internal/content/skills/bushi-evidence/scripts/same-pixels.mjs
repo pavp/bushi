@@ -4,9 +4,9 @@ import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 
 const args = process.argv.slice(2);
-const [base, branch] = args;
 const at = args.indexOf("--threshold");
 const threshold = at >= 0 ? Number(args[at + 1]) : 1;
+const [base, branch] = at >= 0 ? [...args.slice(0, at), ...args.slice(at + 2)] : args;
 if (!base || !branch || Number.isNaN(threshold)) {
   console.error("usage: node same-pixels.mjs <base> <branch> [--threshold <percent>]");
   process.exit(2);
@@ -33,19 +33,30 @@ const pngs = (dir) => {
   walk(dir);
   return found.sort();
 };
-const a = pngs(base), b = pngs(branch);
-if (a.join("\n") !== b.join("\n") || a.length === 0) {
-  console.error("not valid: the two sides hold different or no images");
+const invalid = (message) => {
+  console.error("not valid: " + message);
   process.exit(2);
+};
+let a, b;
+try {
+  a = pngs(base);
+  b = pngs(branch);
+} catch (e) {
+  invalid("cannot read a side: " + e.message);
 }
+if (a.join("\n") !== b.join("\n") || a.length === 0) invalid("the two sides hold different or no images");
+const read = (dir, f) => {
+  try {
+    return PNG.sync.read(readFileSync(join(dir, f)));
+  } catch (e) {
+    invalid("cannot read " + join(dir, f) + " as a PNG: " + e.message);
+  }
+};
 let over = 0;
 for (const f of a) {
-  const x = PNG.sync.read(readFileSync(join(base, f)));
-  const y = PNG.sync.read(readFileSync(join(branch, f)));
-  if (x.width !== y.width || x.height !== y.height) {
-    console.error("not valid: " + f + " has different sizes");
-    process.exit(2);
-  }
+  const x = read(base, f);
+  const y = read(branch, f);
+  if (x.width !== y.width || x.height !== y.height) invalid(f + " has different sizes");
   const diff = pixelmatch(x.data, y.data, null, x.width, x.height, { threshold: 0.1 });
   const percent = (diff / (x.width * x.height)) * 1e2;
   if (percent > threshold) {

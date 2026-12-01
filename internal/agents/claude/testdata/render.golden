@@ -64,7 +64,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/walking.md",
     "Match": "",
-    "Hash": "56611c8b33b10f0da6a6f8d50f2f8aedb5c05b6e1d2990dc7973f7a36e5b3b2c",
+    "Hash": "14ceccc99ebeef77cb03f266b6c091983e061c3d1f3a7f9d7327a22059a41f36",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -84,7 +84,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/scripts/same-compare.sh",
     "Match": "",
-    "Hash": "88efb7770adfb424ad1a62290ec8451497ba131247f353cfdf41568080dc31d7",
+    "Hash": "67b9029ab6a1d544f36e89b7317f0927ddb2867738a8fd7993a7e367c0327686",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -94,7 +94,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/scripts/same-pixels.mjs",
     "Match": "",
-    "Hash": "79557b27324cdf168176bd06c2fc602d4d171bbeda5bf2ff9765a7b528722397",
+    "Hash": "40c3b5b1b0c2b596d5435c50bfa0df8936720373381c6031dd4729b36d91730e",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

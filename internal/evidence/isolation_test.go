@@ -79,6 +79,47 @@ func TestReadsOfTheImplementationAreLeaks(t *testing.T) {
 	}
 }
 
+func TestIsolationFlagsSearchesAndDiffsInAnyForm(t *testing.T) {
+	repo := isoRepo(t)
+	for _, c := range []struct {
+		call [2]any
+		kind string
+	}{
+		{[2]any{"Bash", map[string]any{"command": "grep -rn FloorWarnings " + repo}}, "source ."},
+		{[2]any{"Bash", map[string]any{"command": "rg X " + filepath.Join(repo, "cmd")}}, "source cmd"},
+		{[2]any{"Bash", map[string]any{"command": "rg X cmd/app"}}, "source cmd/app"},
+		{[2]any{"Bash", map[string]any{"command": "git --no-pager diff HEAD~1"}}, "diff"},
+		{[2]any{"Bash", map[string]any{"command": "git -P show HEAD"}}, "diff"},
+		{[2]any{"Bash", map[string]any{"command": "git log --patch -1"}}, "diff"},
+		{[2]any{"Bash", map[string]any{"command": "diff -u -r a b"}}, "diff"},
+	} {
+		r, err := Isolation(transcript(t, c.call), repo)
+		if err != nil || r.Isolated() || len(r.Leaks) != 1 || !strings.HasPrefix(r.Leaks[0].Kind+" "+r.Leaks[0].Target, c.kind) {
+			t.Errorf("%v: report %+v, err %v", c.call, r, err)
+		}
+	}
+}
+
+func TestIsolationPassesSearchesAndDiffsOutsideTheRepository(t *testing.T) {
+	repo := isoRepo(t)
+	for _, command := range []string{"rg Sign /tmp/scratch/out", "grep -rn cmd /tmp/scratch", "diff -u /tmp/a /tmp/b", "git log -1 --oneline"} {
+		r, err := Isolation(transcript(t, [2]any{"Bash", map[string]any{"command": command}}), repo)
+		if err != nil || !r.Isolated() {
+			t.Errorf("%s: report %+v, err %v", command, r, err)
+		}
+	}
+}
+
+func TestIsolationRefusesAFileWithNoToolCalls(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "agent.jsonl")
+	if err := os.WriteFile(p, []byte("{\"agentType\":\"x\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Isolation(p, isoRepo(t)); err == nil {
+		t.Error("a file with no tool calls gave no error")
+	}
+}
+
 func TestAnUnreadableTranscriptIsAnError(t *testing.T) {
 	if _, err := Isolation(filepath.Join(t.TempDir(), "missing.jsonl"), isoRepo(t)); err == nil {
 		t.Error("missing transcript gave no error")
