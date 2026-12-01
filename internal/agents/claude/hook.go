@@ -74,6 +74,9 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	if filepath.Ext(path) != ".md" || filepath.Base(dir) != "tasks" || filepath.Base(filepath.Dir(dir)) != ".bushi" {
 		return nil
 	}
+	if !sessionOwns(input.Cwd, filepath.Dir(dir)) {
+		return nil
+	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
 	results, err := taskdoc.CheckDirWith(dir, docLimits())
 	if err != nil {
@@ -136,7 +139,8 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
 		}
 	}
-	announcement, err := announce(input)
+	line := instanceLine()
+	announcement, err := announce(input, len(line))
 	if err != nil {
 		return err
 	}
@@ -152,15 +156,25 @@ func SessionStart(in io.Reader, out io.Writer) error {
 		if input.Source == "compact" {
 			wait = 0
 		}
-		announcement += engramIndex(input.Cwd, fieldLimit-len(announcement), wait)
+		announcement += engramIndex(input.Cwd, fieldLimit-len(announcement)-len(line), wait)
 	}
 	if announcement != "" {
+		announcement = line + announcement
 		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
 	}
 	if o.SystemMessage == "" && o.HookSpecificOutput == nil {
 		return nil
 	}
 	return json.NewEncoder(out).Encode(o)
+}
+
+// instanceLine names this instance's config directory, since instances sharing an Engram store see each other's prompts.
+func instanceLine() string {
+	dir, err := configDir()
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("This instance's Claude Code config directory is %s; recent prompts that memory tools show may belong to another instance.\n", dir)
 }
 
 // engramIndex lists the project's Engram decisions within max bytes, or nothing when Engram cannot answer.
@@ -198,7 +212,8 @@ func sessionWarnings(cwd string) string {
 	return limit(strings.TrimSuffix(b.String(), "\n"))
 }
 
-func announce(input hookInput) (string, error) {
+// announce reports the branch's task documents within the field limit less reserve bytes.
+func announce(input hookInput, reserve int) (string, error) {
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", nil
@@ -237,11 +252,8 @@ func announce(input hookInput) (string, error) {
 	}
 	if b.Len() > 0 {
 		_ = taskdoc.EnsureExcluded(root)
-		if dir, err := configDir(); err == nil {
-			fmt.Fprintf(&b, "This instance's Claude Code config directory is %s; recent prompts that memory tools show may belong to another instance.\n", dir)
-		}
 	}
-	return limit(b.String()), nil
+	return limitTo(b.String(), fieldLimit-reserve), nil
 }
 
 // PostToolUseBash reports a commit that skipped the commit checks, in every agent, and, in the main
@@ -342,16 +354,42 @@ func ownedBy(path, branch string) ([]byte, bool) {
 	return src, err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch)
 }
 
+// sessionOwns reports whether the .bushi directory belongs to the session's repository, its worktrees included;
+// a document in another repository, such as a test fixture, is not the session's to validate.
+func sessionOwns(cwd, bushiDir string) bool {
+	session, err := commonDir(cwd)
+	if cwd == "" || err != nil {
+		return true
+	}
+	doc, err := commonDir(filepath.Dir(bushiDir))
+	return err == nil && doc == session
+}
+
+func commonDir(dir string) (string, error) {
+	common, err := gitOutput(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(common); err == nil {
+		return resolved, nil
+	}
+	return common, nil
+}
+
 func gitOutput(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
 	return strings.TrimSpace(string(out)), err
 }
 
 func limit(s string) string {
-	if len(s) <= fieldLimit {
+	return limitTo(s, fieldLimit)
+}
+
+func limitTo(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
-	cut := fieldLimit
+	cut := n
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}

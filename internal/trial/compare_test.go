@@ -8,7 +8,7 @@ import (
 func TestCompare(t *testing.T) {
 	before := []Session{{
 		Commits: []Commit{{Conventional: true, Inspected: true}, {Conventional: true}, {Conventional: true, Risk: []int{5}}, {}},
-		Stops:   5, Open: 3, Blocks: []Block{{"Stop", "Read"}}, Memory: map[string]int{"decision": 2},
+		Stops:   5, Open: 3, Blocks: []Block{{"Stop", "Read"}}, Firings: map[string]int{"Stop": 2}, Memory: map[string]int{"decision": 2},
 		Compactions: 1, Contamination: []string{"prompt names .claude"},
 	}}
 	after := []Session{
@@ -28,6 +28,7 @@ stops                                5    2     -3
 stops with open tasks                3    0     -3
 hook blocks                          1    0     -1
 commits denied for staging           0    0     +0
+blocking hook firings                2    0     -2
 mem_save calls                       2    2     +0
 compactions                          1    1     +0
 task document read after compaction  n/a  100%  n/a

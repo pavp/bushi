@@ -512,3 +512,30 @@ func attached(t *testing.T, path, content string) string {
 	return rec(t, map[string]any{"type": "attachment", "attachment": map[string]any{"type": "file", "filename": path,
 		"content": map[string]any{"type": "text", "file": map[string]any{"filePath": path, "content": content}}}})
 }
+
+func TestBlockingHookFiringsCountEveryBlockByHookAndThread(t *testing.T) {
+	sub := rec(t, map[string]any{"type": "attachment", "isSidechain": true, "agentId": "a1", "attachment": map[string]any{"type": "hook_blocking_error", "hookName": "PostToolUse:Write", "hookEvent": "PostToolUse", "blockingError": map[string]any{"blockingError": "fix it"}}})
+	s := session(t, transcript(t,
+		blocking(t, "PostToolUse:Write"), blocking(t, "PostToolUse:Write"), blocking(t, "PostToolUse:Write"),
+		tool(t, false, "", "n1", "Bash", map[string]any{"command": "git status"}),
+		sub,
+		tool(t, false, "", "c1", "Bash", map[string]any{"command": "git commit -m 'wip'"}),
+		toolResult(t, false, "c1", "bushi dev: this commit was not run", map[string]any{"permissionDecision": map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}}),
+		stop(t),
+	))
+	if len(s.Blocks) != 3 {
+		t.Errorf("blocks %v, want 3: consecutive blocks of one hook still collapse", s.Blocks)
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	if line := "  blocking hook firings: 5 (main 4, subagents 1): PostToolUse:Write 4, PreToolUse 1\n"; !strings.Contains(out.String(), line) {
+		t.Errorf("output lacks %q:\n%s", line, out.String())
+	}
+	m := map[string]float64{}
+	for _, x := range Metrics([]Session{s}) {
+		m[x.Name] = x.Value
+	}
+	if m["blocking hook firings"] != 5 || m["hook blocks"] != 3 {
+		t.Errorf("metrics %v", m)
+	}
+}

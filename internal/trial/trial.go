@@ -50,8 +50,11 @@ type Session struct {
 	// attached, had undone tasks, Unknown those before any task document was seen.
 	Stops, Open, Unknown int
 	Blocks               []Block
-	Verifiers            int
-	Memory               map[string]int
+	// Firings counts every blocking hook decision by hook, without collapsing repeats; FiringsSub those in subagents.
+	Firings    map[string]int
+	FiringsSub int
+	Verifiers  int
+	Memory     map[string]int
 	// Edited counts compactions followed by an edit or commit; Read those where the task document
 	// was read (Read, a Bash command naming it, bushi task status, or Claude Code re-attaching it)
 	// before it.
@@ -130,6 +133,7 @@ type thread struct {
 	tokens              int
 	inspected, measured bool
 	blocked             []string
+	stopFired           bool // a Stop attachment already counted the firing its feedback message repeats
 	compacted, docRead  bool
 	// expect is the task document's next task at the last compaction, while awaiting the first task
 	// ID the thread names after it.
@@ -294,6 +298,8 @@ func (a *analyzer) line(line []byte) error {
 	case "attachment":
 		if e.Attachment != nil && e.Attachment.Type == "hook_blocking_error" {
 			t.block(cmp(e.Attachment.HookName, "unknown"))
+			s.fire(cmp(e.Attachment.HookName, "unknown"), e.IsSidechain)
+			t.stopFired = t.stopFired || e.Attachment.HookName == "Stop"
 		}
 		if e.Attachment != nil && e.Attachment.Type == "file" && st.owns(e.Attachment.Filename) {
 			var c struct {
@@ -387,7 +393,7 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		for _, h := range t.blocked {
 			s.Blocks = append(s.Blocks, Block{h, next})
 		}
-		t.blocked = nil
+		t.blocked, t.stopFired = nil, false
 		if b.Name != "Bash" {
 			continue
 		}
@@ -435,10 +441,15 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 	}
 	if hookBlock {
 		t.blocked = append(t.blocked, hook)
+		s.fire(strings.TrimPrefix(cmp(e.Permission.ReasonCode, "hook:unknown"), "hook:"), e.IsSidechain)
 	}
 	switch {
 	case strings.HasPrefix(text, "Stop hook feedback:"):
 		t.block("Stop")
+		if !t.stopFired {
+			s.fire("Stop", e.IsSidechain)
+		}
+		t.stopFired = false
 	case text != "" && !e.IsMeta:
 		own := filepath.Base(a.config) + "/"
 		for _, m := range instanceRe.FindAllString(text, -1) {
@@ -451,6 +462,14 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 }
 
 // block records a hook block; Claude Code may log one block twice (an attachment and a feedback prompt).
+func (s *Session) fire(hook string, subagent bool) {
+	if s.Firings == nil {
+		s.Firings = map[string]int{}
+	}
+	s.Firings[hook]++
+	s.FiringsSub += b2i(subagent)
+}
+
 func (t *thread) block(hook string) {
 	if n := len(t.blocked); n == 0 || t.blocked[n-1] != hook {
 		t.blocked = append(t.blocked, hook)
@@ -665,6 +684,16 @@ func Write(w io.Writer, sessions []Session) {
 		for _, b := range s.Blocks {
 			fmt.Fprintf(w, "    %s, then %s\n", b.Hook, b.Next)
 		}
+		if n := firings(s); n > 0 {
+			hooks := slices.SortedFunc(maps.Keys(s.Firings), func(a, b string) int {
+				return cmpInt(s.Firings[b], s.Firings[a], a, b)
+			})
+			var parts []string
+			for _, h := range hooks {
+				parts = append(parts, fmt.Sprintf("%s %d", h, s.Firings[h]))
+			}
+			fmt.Fprintf(w, "  blocking hook firings: %d (main %d, subagents %d): %s\n", n, n-s.FiringsSub, s.FiringsSub, strings.Join(parts, ", "))
+		}
 		kinds := slices.Sorted(maps.Keys(s.Memory))
 		var mem []string
 		saves := 0
@@ -719,4 +748,20 @@ func yes(b bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+func firings(s Session) int {
+	n := 0
+	for _, c := range s.Firings {
+		n += c
+	}
+	return n
+}
+
+// cmpInt orders by count, highest first, then by name.
+func cmpInt(x, y int, a, b string) int {
+	if x != y {
+		return x - y
+	}
+	return strings.Compare(a, b)
 }

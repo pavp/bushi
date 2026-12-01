@@ -136,3 +136,45 @@ func TestPostToolUseKeepsEachFieldUnderTheLimit(t *testing.T) {
 		t.Errorf("reason has %d characters", n)
 	}
 }
+
+func invalidDocAt(t *testing.T, root string) string {
+	t.Helper()
+	path := filepath.Join(root, ".bushi", "tasks", "demo.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(hookDoc, " Route: inline.", "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestPostToolUseSkipsADocumentOutsideTheSessionRepository(t *testing.T) {
+	session := t.TempDir()
+	gitIn(t, session, "init", "-q")
+	fixture := t.TempDir()
+	gitIn(t, fixture, "init", "-q")
+	for name, root := range map[string]string{"another repository": fixture, "no repository": t.TempDir()} {
+		path := invalidDocAt(t, root)
+		if got, raw := runPostToolUse(t, map[string]any{"cwd": session, "agent_type": "bushi-writer", "tool_name": "Write", "tool_input": map[string]any{"file_path": path}}); got != nil {
+			t.Errorf("%s: output %s, want none", name, raw)
+		}
+	}
+}
+
+func TestPostToolUseValidatesTheSessionRepositoryInEveryAgentAndWorktree(t *testing.T) {
+	session := t.TempDir()
+	gitIn(t, session, "init", "-q")
+	gitIn(t, session, "commit", "-q", "--allow-empty", "-m", "chore: root")
+	worktree := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, session, "worktree", "add", "-q", worktree)
+	for _, root := range []string{session, worktree} {
+		for _, agent := range []string{"", "general-purpose"} {
+			path := invalidDocAt(t, root)
+			got, _ := runPostToolUse(t, map[string]any{"cwd": session, "agent_type": agent, "tool_name": "Write", "tool_input": map[string]any{"file_path": path}})
+			if got["decision"] != "block" {
+				t.Errorf("%s, agent %q: decision = %v, want block", root, agent, got["decision"])
+			}
+		}
+	}
+}

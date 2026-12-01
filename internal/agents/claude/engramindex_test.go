@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 // TestMain keeps the package's SessionStart tests off any Engram server running on this machine.
 func TestMain(m *testing.M) {
 	engramIndex = func(string, int, time.Duration) string { return "" }
+	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
 	os.Exit(m.Run())
 }
 
@@ -139,5 +141,17 @@ func TestSessionStartWaitsForEngramOnlyWhereItsHookStartsIt(t *testing.T) {
 		if gotWait != want {
 			t.Errorf("%s: wait %v, want %v", source, gotWait, want)
 		}
+	}
+}
+
+func TestSessionStartNamesTheInstanceWithTheEngramIndexWithoutATaskDocument(t *testing.T) {
+	saved := engramIndex
+	t.Cleanup(func() { engramIndex = saved })
+	engramIndex = func(string, int, time.Duration) string { return "Engram index for project demo:\n#7 CSV only\n" }
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"})
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); !strings.Contains(got, "#7 CSV only") || !strings.Contains(got, filepath.Base(dir)+"; recent prompts that memory tools show may belong to another instance") {
+		t.Errorf("context = %q", got)
 	}
 }
