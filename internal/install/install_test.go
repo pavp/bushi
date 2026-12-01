@@ -59,6 +59,8 @@ var wantIDs = []string{
 	"skill.bushi-evidence/scripts/capture-web.mjs",
 	"skill.bushi-evidence/scripts/same-compare.sh",
 	"skill.bushi-evidence/scripts/same-pixels.mjs",
+	"skill.bushi-pr-description/SKILL.md",
+	"skill.bushi-pr-description/assets/pr-template.md",
 	"skill.bushi-slice-diff/SKILL.md",
 	"skill.bushi-slice-diff/references/slicing-details.md",
 	"skill.bushi-slice-plan/SKILL.md",

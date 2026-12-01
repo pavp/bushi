@@ -12,9 +12,9 @@ import (
 
 // startupBudgetEstimate is the user's 7,500 measured start-up tokens (output style, agent and skill descriptions) divided by 1.27,
 // rounded up from the measured/estimated ratios 1.235 (2026-11-27) and 1.264 (2026-11-28, skill listing overhead included).
-// Raised by 90 for the bushi-evidence description, provisionally until the start-up measurement replaces the
-// instance CLAUDE.md snippet it moves out of (pr-evidence, 2026-12-01).
-const startupBudgetEstimate = 5990
+// Raised by 183 for the bushi-evidence and bushi-pr-description descriptions, provisionally until the start-up
+// measurement replaces the instance CLAUDE.md snippet and skill links they move out of (pr-evidence, 2026-12-01).
+const startupBudgetEstimate = 6083
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})

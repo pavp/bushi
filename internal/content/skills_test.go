@@ -163,7 +163,7 @@ func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
 	}
 	s := skillByName(t, skills, "bushi-evidence")
 	for path, want := range map[string][]string{
-		"SKILL.md":              {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "Evidence names the commit it was observed on", "never lower one without the user", "Checked from the ticket alone, by a run that had not read the change.", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`bushi evidence isolation <transcript>`", "`scripts/same-compare.sh`", "`references/same.md`", "`references/capture-web.md`"},
+		"SKILL.md":              {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "Evidence names the commit it was observed on", "never lower one without the user", "Checked from the ticket alone, by a run that had not read the change.", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`bushi evidence isolation <session dir>/subagents/agent-<agentId>.jsonl`", "`scripts/same-compare.sh`", "`references/same.md`", "`references/capture-web.md`"},
 		"references/walking.md": {"You prepare everything before the launch", "Never the repository path, a copy of the tree, a worktree, a diff", "The diff checks are yours", "every file it read and every command it ran", "The walker loads no skill"},
 	} {
 		var text string
@@ -176,6 +176,19 @@ func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
 			if !strings.Contains(text, w) {
 				t.Errorf("bushi-evidence %s lacks %q", path, w)
 			}
+		}
+	}
+}
+
+func TestPRDescriptionKeepsTheRepoTemplateRule(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-pr-description"))
+	for _, w := range []string{"A repo template wins", "never merge them", "`assets/pr-template.md`", ".github/PULL_REQUEST_TEMPLATE/", "`bushi-evidence`", "$(git rev-parse --git-common-dir)/bushi/evidence/<branch>", "## Bushi task documents", "Never add a verdict word"} {
+		if !strings.Contains(text, w) {
+			t.Errorf("bushi-pr-description lacks %q", w)
 		}
 	}
 }
