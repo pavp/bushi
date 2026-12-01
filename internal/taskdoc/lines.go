@@ -9,12 +9,15 @@ import (
 )
 
 var (
-	specLine   = regexp.MustCompile(`^- (S[1-9]\d*): \S`)
+	specLine   = regexp.MustCompile(`^- (S[1-9]\d*)(?: \[([^\]]*)\])?: \S`)
 	taskLine   = regexp.MustCompile(`^- \[(.)\] (T[1-9]\d*) (S[1-9]\d*(?:-S[1-9]\d*)?(?:,S[1-9]\d*(?:-S[1-9]\d*)?)*) ([^\s:]+): (.+)$`)
 	routeField = regexp.MustCompile(`\bRoute: (inline|delegated)\b`)
 	commitList = regexp.MustCompile(`\bCommits? [0-9a-f]{7,40}(?:, ?[0-9a-f]{7,40})*\b`)
 	noCommit   = regexp.MustCompile(`\bNo commit: evidence (L[1-9]\d*(?:, ?L[1-9]\d*)*)`)
 )
+
+// checkKinds say how a spec's criterion is checked; same, demo and walk need an evidence entry.
+var checkKinds = map[string]bool{"none": true, "test": true, "same": true, "demo": true, "walk": true}
 
 const taskForm = "write each task as \"- [ ] T1 S1,S2 <name>: <what>. Route: inline.\" (or Route: delegated.), one line per task"
 
@@ -31,6 +34,9 @@ func checkSpecs(r *Result, lines []bodyLine) map[string]bool {
 		}
 		if specs[m[1]] {
 			r.errorf(l.n, "%s is defined more than once; give each spec its own number", m[1])
+		}
+		if m[2] != "" && !checkKinds[m[2]] {
+			r.errorf(l.n, "%s has check kind [%s]; write one of none, test, same, demo or walk before the colon, as \"- %s [test]: ...\"", m[1], m[2], m[1])
 		}
 		specs[m[1]] = true
 	}

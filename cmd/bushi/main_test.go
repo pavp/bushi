@@ -169,7 +169,7 @@ func TestTaskCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	valid := "---\ntask: good\nbranch: feat/good\nbase: main\nbase-commit: b850a76\ntest: go test ./...\ncreated: 2026-11-28\nbudget: 400\nbudget-source: default\nforecast:\ndelivery:\nslices:\n---\n\nGoal.\n\n## Specs\n\n- S1: words\n\n## Scope\n\n- In: S1.\n\n## Tasks\n\n- [ ] T1 S1 good: do it. Route: inline.\n\n## Notes\n\n## Log\n\n- L1 2026-11-28 user: words\n"
+	valid := "---\ntask: good\nbranch: feat/good\nbase: main\nbase-commit: b850a76\ntest: go test ./...\ncreated: 2026-11-28\nbudget: 400\nbudget-source: default\nforecast:\ndelivery:\nslices:\n---\n\nGoal.\n\n## Specs\n\n- S1 [test]: words\n\n## Scope\n\n- In: S1.\n\n## Tasks\n\n- [ ] T1 S1 good: do it. Route: inline.\n\n## Notes\n\n## Log\n\n- L1 2026-11-28 user: words\n"
 	if err := os.WriteFile(filepath.Join(tasks, "good.md"), []byte(valid), 0o644); err != nil {
 		t.Fatal(err)
 	}

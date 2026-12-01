@@ -17,6 +17,8 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 		}
 	}
 	referenced := map[string]bool{}
+	// lastDone names the last done task citing a spec while every task citing it is done.
+	lastDone, open := map[string]string{}, map[string]bool{}
 	tasks, done := 0, 0
 	for _, l := range body["Tasks"] {
 		if m := taskLine.FindStringSubmatch(l.text); m != nil {
@@ -26,7 +28,32 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			}
 			for _, s := range specRefs(m[3]) {
 				referenced[s] = true
+				if m[1] == "x" {
+					lastDone[s] = m[2]
+				} else {
+					open[s] = true
+				}
 			}
+		}
+	}
+	evidenced := map[string]bool{}
+	for _, l := range body["Log"] {
+		if m := logLine.FindStringSubmatch(l.text); m != nil && m[3] == "evidence" {
+			for _, ref := range strings.Split(m[4], ",") {
+				evidenced[ref] = true
+			}
+		}
+	}
+	for _, l := range body["Specs"] {
+		m := specLine.FindStringSubmatch(l.text)
+		if m == nil || l.fenced {
+			continue
+		}
+		switch kind := m[2]; {
+		case kind == "" && tasks > done:
+			r.warnf(l.n, "%s has no check kind; tag it as \"- %s [test]: ...\" with none, test, same, demo or walk by how its criterion is checked (bushi-slice-plan), raising it freely and lowering it only on the user's word", m[1], m[1])
+		case (kind == "same" || kind == "demo" || kind == "walk") && lastDone[m[1]] != "" && !open[m[1]] && !evidenced[m[1]]:
+			r.warnf(l.n, "%s is [%s] and %s, its last task, is done, but no evidence entry is tagged [%s]; append \"- L<n> <date> evidence [%s]: <what was checked and the result>\"", m[1], kind, lastDone[m[1]], m[1], m[1])
 		}
 	}
 	if tasks > 0 {
@@ -90,7 +117,7 @@ slices:
 
 ## Specs
 
-<!-- - S1: <the user's exact words, verbatim, never summarized>; indent continuation lines. -->
+<!-- - S1 [test]: <the user's exact words, verbatim, never summarized>; indent continuation lines. The check kind in brackets is none, test, same, demo or walk (bushi-slice-plan). -->
 
 ## Scope
 

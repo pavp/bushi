@@ -43,7 +43,7 @@ func TestWriterNeverUsesRepositoryCredentials(t *testing.T) {
 
 func TestVerifierLeavesLaterSlicesNotYetDue(t *testing.T) {
 	body := agentByName(t, "bushi-verifier").Body
-	for _, want := range []string{"`not yet due`", "slices that have no start sha, or whose start sha is the HEAD you recorded", "every spec item that is due is met", "judged only on what those earlier tasks build"} {
+	for _, want := range []string{"`not yet due`", "slices that have no start sha, or whose start sha is the HEAD you recorded", "every spec item that is due is met", "judged only on what those earlier tasks build", "For a `test` spec, name the test that asserts it"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("verifier body lacks %q", want)
 		}

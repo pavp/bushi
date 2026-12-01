@@ -24,7 +24,7 @@ func TestSessionStartContextOfAValidDocumentStaysUnderTheCeiling(t *testing.T) {
 		fmt.Fprintf(&notes, "- note %d %s\n", i, strings.Repeat("x", 400))
 	}
 	doc := strings.Replace(hookDoc, "## Notes\n", "## Notes\n\n"+notes.String(), 1)
-	doc = strings.Replace(doc, "- S1: words\n", "- S1: words\n- S2: unreferenced\n", 1) + log.String()
+	doc = strings.Replace(doc, "- S1 [test]: words\n", "- S1 [test]: words\n- S2 [test]: unreferenced\n", 1) + log.String()
 	putDoc(t, repo, "demo", doc)
 	gone := filepath.Join(repo, taskdoc.Dir, "old.md")
 	if err := taskdoc.Backup(repo, gone, []byte(strings.Replace(hookDoc, "task: demo", "task: old", 1))); err != nil {

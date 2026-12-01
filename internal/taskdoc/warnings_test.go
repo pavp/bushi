@@ -16,7 +16,7 @@ func TestScaffoldPassesUnfilled(t *testing.T) {
 	if len(r.Warnings) == 0 {
 		t.Error("an unfilled scaffold should warn about its empty sections")
 	}
-	for _, want := range []string{"- S1: ", "- [ ] T1 S1 <name>: <what>. Route: inline.", "Commit <sha>.", "- L1 <YYYY-MM-DD> user: "} {
+	for _, want := range []string{"- S1 [test]: ", "- [ ] T1 S1 <name>: <what>. Route: inline.", "Commit <sha>.", "- L1 <YYYY-MM-DD> user: "} {
 		if !strings.Contains(src, want) {
 			t.Errorf("scaffold lacks %q", want)
 		}
@@ -65,7 +65,7 @@ func TestWarnings(t *testing.T) {
 		want           string
 	}{
 		{"status subsection in notes", "### Forecast basis", "### Progress 2026-11-28", "record it as a Log entry"},
-		{"spec no task references", "- S1: \"the user's words\"", "- S1: \"the user's words\"\n- S2: \"more words\"", "S2 is not referenced by any task"},
+		{"spec no task references", "- S1 [test]: \"the user's words\"", "- S1 [test]: \"the user's words\"\n- S2 [test]: \"more words\"", "S2 is not referenced by any task"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
