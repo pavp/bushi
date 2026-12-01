@@ -107,8 +107,8 @@ type usage struct {
 	model  string
 }
 
-// lastUsage sums the context tokens of the last main-thread assistant entry. A short transcript with
-// no assistant entry yet is not an error: the transcript is written asynchronously.
+// lastUsage sums the context tokens of the last main-thread assistant entry. A transcript read whole with
+// no assistant entry yet is not an error: it is written asynchronously, after a start-up context that can pass the first read.
 func lastUsage(path string) (usage, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -135,7 +135,7 @@ func lastUsage(path string) (usage, bool, error) {
 		return usage{}, false, err
 	case compacted:
 		return usage{}, false, nil
-	case last == nil && size > tailSize:
+	case last == nil && size > window:
 		return usage{}, false, fmt.Errorf("no assistant entry in the last %d KiB of %s", min(size, window)>>10, path)
 	case last == nil:
 		return usage{}, false, nil
