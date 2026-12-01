@@ -3,6 +3,7 @@ package taskdoc
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -12,6 +13,7 @@ var (
 	taskLine   = regexp.MustCompile(`^- \[(.)\] (T[1-9]\d*) (S[1-9]\d*(?:-S[1-9]\d*)?(?:,S[1-9]\d*(?:-S[1-9]\d*)?)*) ([^\s:]+): (.+)$`)
 	routeField = regexp.MustCompile(`\bRoute: (inline|delegated)\b`)
 	commitList = regexp.MustCompile(`\bCommits? [0-9a-f]{7,40}(?:, ?[0-9a-f]{7,40})*\b`)
+	noCommit   = regexp.MustCompile(`\bNo commit: evidence (L[1-9]\d*(?:, ?L[1-9]\d*)*)`)
 )
 
 const taskForm = "write each task as \"- [ ] T1 S1,S2 <name>: <what>. Route: inline.\" (or Route: delegated.), one line per task"
@@ -35,8 +37,16 @@ func checkSpecs(r *Result, lines []bodyLine) map[string]bool {
 	return specs
 }
 
-func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) map[string]bool {
+// citation is a run-only task's reference to the evidence entries that close it.
+type citation struct {
+	line    int
+	task    string
+	entries []string
+}
+
+func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) (map[string]bool, []citation) {
 	seen := map[string]bool{}
+	var cited []citation
 	for _, l := range lines {
 		if strings.HasPrefix(l.text, " ") || strings.HasPrefix(l.text, "\t") {
 			r.errorf(l.n, "%q: task lines take no sub-bullets or continuation lines; put what the task must achieve in its specs and what happened in ## Log", l.text)
@@ -63,11 +73,34 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) map[string]b
 		if !routeField.MatchString(rest) {
 			r.errorf(l.n, "%s has no route; end the line with Route: inline. or Route: delegated.", id)
 		}
-		if status == "x" && !commitList.MatchString(rest) {
-			r.errorf(l.n, "%s is [x] without a commit; append Commit <sha>. once its outcome and checks were observed, or set it back to [ ]", id)
+		commit, ran := commitList.MatchString(rest), noCommit.FindStringSubmatch(rest)
+		switch {
+		case commit && ran != nil:
+			r.errorf(l.n, "%s has both Commit and No commit; keep Commit <sha>. when it changed files, else No commit: evidence L<n>.", id)
+		case status == "x" && !commit && ran == nil:
+			r.errorf(l.n, "%s is [x] without a commit; append Commit <sha>. for the commit that holds its changes (never another task's), or No commit: evidence L<n>. when it only ran something and changed no file, once its outcome and checks were observed, or set it back to [ ]", id)
+		case ran != nil:
+			cited = append(cited, citation{l.n, id, entryID.FindAllString(ran[1], -1)})
 		}
 	}
-	return seen
+	return seen, cited
+}
+
+// checkCitations requires each entry a run-only task cites to be an evidence entry tagged with that
+// task; an entry bushi task compact archived is accepted unread.
+func checkCitations(r *Result, cited []citation, log logIndex) {
+	for _, c := range cited {
+		for _, id := range c.entries {
+			var num int
+			fmt.Sscanf(id, "L%d", &num)
+			if num >= 2 && num <= log.archivedTo {
+				continue
+			}
+			if e, ok := log.entries[id]; !ok || e.kind != "evidence" || !slices.Contains(strings.Split(e.refs, ","), c.task) {
+				r.errorf(c.line, "%s cites %s, which is not an evidence entry tagged [%s]; record the observed result (command, the commit it ran from, counts) as \"- L<n> <date> evidence [%s]: ...\" and cite that entry", c.task, id, c.task, c.task)
+			}
+		}
+	}
 }
 
 // specRefs expands "S1,S3-S5" into S1, S3, S4, S5.
