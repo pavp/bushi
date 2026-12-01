@@ -52,6 +52,8 @@ var wantIDs = []string{
 	"settings.hooks.SubagentStop",
 	"settings.hooks.UserPromptSubmit",
 	"settings.outputStyle",
+	"skill.bushi-evidence/SKILL.md",
+	"skill.bushi-evidence/references/walking.md",
 	"skill.bushi-slice-diff/SKILL.md",
 	"skill.bushi-slice-diff/references/slicing-details.md",
 	"skill.bushi-slice-plan/SKILL.md",

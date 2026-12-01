@@ -40,6 +40,26 @@
     "Content": ""
   },
   {
+    "ID": "skill.bushi-evidence/references/walking.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/references/walking.md",
+    "Match": "",
+    "Hash": "56611c8b33b10f0da6a6f8d50f2f8aedb5c05b6e1d2990dc7973f7a36e5b3b2c",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/SKILL.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/SKILL.md",
+    "Match": "",
+    "Hash": "cdb4849f03adf2b78455300dabcf73726363087468fb79237886c2dbab2a4597",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "skill.bushi-slice-diff/references/slicing-details.md",
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/references/slicing-details.md",
