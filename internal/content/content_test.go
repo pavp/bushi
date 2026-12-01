@@ -185,7 +185,7 @@ func TestOutputStyleTimesTheVerifierByRisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "at the close of a slice naming item 1 or 2, else once for a feature's other high-risk deliveries"; !strings.Contains(got, want) {
+	if want := "Run it at the close of a slice naming item 1 or 2; other high-risk deliveries share one, at the feature's end or when the hook asks"; !strings.Contains(got, want) {
 		t.Errorf("output style lacks %q", want)
 	}
 }
