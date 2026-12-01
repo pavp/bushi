@@ -225,6 +225,8 @@ func TestPreToolUseAgentDeniesAPromptThatContradictsTheAgentDefinition(t *testin
 		{"verifier asked for worktrees and cleanup", "bushi-verifier", "Verify T4. Build base and change with worktree add/remove under a mktemp -d directory. Remove every scratch directory and worktree you create.",
 			[]string{"bushi-verifier launch", "\"worktree add\"", "git archive", "\"Remove every scratch directory\"", "never deletes"}},
 		{"verifier asked for a checkout", "bushi-verifier", "Verify T4: git checkout 7fa1b32 and run the suite.", []string{"\"git checkout\""}},
+		{"writer asked to add a worktree", "bushi-writer", completePrompt + "Create the worktree with git worktree add ../wt main.\n", []string{"\"git worktree\""}},
+		{"command after a determiner", "bushi-writer", completePrompt + "Run the git worktree add ../wt command, then the git checkout -b x step.\n", []string{"\"git worktree\"", "\"git checkout\""}},
 		{"several commands in one clause", "bushi-verifier", "Verify T4: git stash, then git switch main, then git checkout -b x", []string{"\"git stash\"", "\"git switch\"", "\"git checkout\""}},
 		{"writer asked for worktrees and cleanup", "bushi-writer", completePrompt + "Use git worktree under a mktemp -d dir; delete the scratch dirs before finishing.\n",
 			[]string{"bushi-writer launch", "\"git worktree\"", "the parent owns git", "\"delete the scratch dirs\"", "never deletes"}},
@@ -246,6 +248,8 @@ func TestPreToolUseAgentAllowsAPromptThatRestatesTheDefinition(t *testing.T) {
 		{"bushi-verifier", "Verify T4 against 7fa1b32. Never use git worktree or git checkout; do not delete scratch directories, report them."},
 		{"bushi-writer", completePrompt + "Do not run git worktree; never remove scratch paths, report them.\n"},
 		{"Explore", "Find where git worktree add is called and remove every scratch directory."},
+		{"bushi-writer", completePrompt + "Work in the git worktree /tmp/wt-index (branch feat/x, baseline commit 2dfccea).\n"},
+		{"bushi-verifier", "Verify T4 in the git checkout at /tmp/wt-index."},
 	} {
 		if got := launchDecision(t, repo, tt.agent, tt.prompt); got != "" {
 			t.Errorf("%s launch denied: %s", tt.agent, got)
