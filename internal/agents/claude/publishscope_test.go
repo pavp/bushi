@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -151,6 +153,43 @@ func TestGitCleanOfIgnoredFilesIsDeniedWhileBushiHoldsTaskDocuments(t *testing.T
 	for _, cmd := range []string{"git clean -fd", "git clean -ndx", "git clean --dry-run -x", "git clean -fdx -e .bushi", "git clean -fdx --exclude=.bushi/"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s with .bushi/: %q", cmd, got)
+		}
+	}
+}
+
+func TestGhPrMergeWithANumberIsCheckedOnThePullRequestHead(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	short := shortHead(t, repo)
+	full, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := prHead
+	t.Cleanup(func() { prHead = saved })
+	var asked []string
+	prHead = func(dir, target, repoFlag string) (string, error) {
+		asked = append(asked, target+" "+repoFlag)
+		return strings.TrimSpace(string(full)), nil
+	}
+	if got := runPreToolUseBash(t, repo, "gh pr merge 206 --merge -R o/r", ""); !strings.Contains(got, "1 high-risk work-unit commit") || !strings.Contains(got, short) {
+		t.Errorf("a number resolving to an unverified head: %q", got)
+	}
+	if len(asked) != 1 || asked[0] != "206 o/r" {
+		t.Errorf("asked gh for %q, want the number with its -R repository", asked)
+	}
+	verifierReported(t, repo, "agent_1", "S1: met\n\nVerdict: pass")
+	if got := runPreToolUseBash(t, repo, "gh pr merge https://github.com/o/r/pull/206 --merge", ""); got != "" {
+		t.Errorf("a pull request whose head was verified: %q", got)
+	}
+	for name, fake := range map[string]func(string, string, string) (string, error){
+		"gh fails":         func(string, string, string) (string, error) { return "", errors.New("offline") },
+		"head not fetched": func(string, string, string) (string, error) { return strings.Repeat("a", 40), nil },
+	} {
+		prHead = fake
+		if got := runPreToolUseBash(t, repo, "gh pr merge 206 --merge", ""); !strings.Contains(got, "check out the pull request's branch") {
+			t.Errorf("%s: %q", name, got)
 		}
 	}
 }

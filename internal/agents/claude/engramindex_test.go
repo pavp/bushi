@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 // TestMain keeps the package's SessionStart tests off any Engram server running on this machine.
 func TestMain(m *testing.M) {
 	engramIndex = func(string, int, time.Duration) string { return "" }
+	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
 	os.Exit(m.Run())
 }
 

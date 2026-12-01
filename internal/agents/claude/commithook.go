@@ -1,10 +1,12 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -586,18 +588,35 @@ func forcePushProblem(def string) string {
 	return fmt.Sprintf("the push force-pushes the default branch %s, which rewrites shared history: push to a feature branch instead, or leave it to the user", def)
 }
 
+// prHead asks gh for a pull request's head commit, within the probe timeout so the hook stays under its own.
+var prHead = func(dir, target, repoFlag string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	args := []string{"pr", "view", target, "--json", "headRefOid", "-q", ".headRefOid"}
+	if repoFlag != "" {
+		args = append(args, "-R", repoFlag)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
 // ghMergeValueFlags are the gh pr merge options that take the next word as their value.
 var ghMergeValueFlags = map[string]bool{"-b": true, "--body": true, "-F": true, "--body-file": true, "-t": true, "--subject": true, "--match-head-commit": true, "-A": true, "--author-email": true, "-R": true, "--repo": true}
 
 // mergeProblem checks gh pr merge on the branch it merges: the current one without an argument, else the
-// named local branch. A number or URL cannot be resolved without the network, so it is denied.
+// named local branch, else the head commit gh reports for a number or URL; a lookup that fails is denied.
 func mergeProblem(dir string, args []string) string {
-	target := ""
+	target, repoFlag := "", ""
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "-h" || a == "--help":
 			return ""
 		case ghMergeValueFlags[a]:
+			if (a == "-R" || a == "--repo") && i+1 < len(args) {
+				repoFlag = args[i+1]
+			}
 			i++
 		case strings.HasPrefix(a, "-"):
 		case target == "":
@@ -612,7 +631,14 @@ func mergeProblem(dir string, args []string) string {
 	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); target != "" && target != branch {
 		ref = "refs/heads/" + target
 		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err != nil {
-			return fmt.Sprintf("gh pr merge %s names a pull request this check cannot resolve to a local branch: check out the pull request's branch, then run gh pr merge with no number", target)
+			oid, err := prHead(root, target, repoFlag)
+			if err != nil || oid == "" {
+				return fmt.Sprintf("gh pr merge %s names a pull request this check could not look up: check out the pull request's branch, then run gh pr merge with no number", target)
+			}
+			if _, err := gitOutput(root, "cat-file", "-e", oid+"^{commit}"); err != nil {
+				return fmt.Sprintf("gh pr merge %s: the pull request's head %s is not in this repository: fetch it, or check out the pull request's branch, then run gh pr merge with no number", target, oid)
+			}
+			ref = oid
 		}
 	}
 	return unverifiedProblem(dir, ref)
