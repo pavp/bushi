@@ -79,6 +79,7 @@ budget: %s
 budget-source: %s
 forecast:
 delivery:
+substacks:
 slices:
 ---
 
@@ -102,5 +103,6 @@ slices:
 
 <!-- - L1 <YYYY-MM-DD> user: <the original request, verbatim>. Kinds: user, decision, evidence, change, blocker, checkpoint (a stop the user asked for, open until a later entry says "closes L<n>"), note; optional [T#,S#] before the colon. Append-only. -->
 <!-- Slices rows, under slices: in the frontmatter: "  - <number> <name> <tasks as T1,T2> <start sha>"; omit the start sha until the slice starts. -->
+<!-- substacks: empty until answered; once slices has more than 5 rows, write none or the slices each substack ends after, ascending (2,4), with the reason as a decision line in ## Log. -->
 `, s.Name, s.Branch, s.Base, s.BaseCommit, s.Test, s.Created, s.Budget, s.BudgetSource)
 }
