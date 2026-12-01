@@ -14,7 +14,8 @@ import (
 // rounded up from the measured/estimated ratios 1.235 (2026-11-27) and 1.264 (2026-11-28, skill listing overhead included).
 // Raised by 183 for the bushi-evidence and bushi-pr-description descriptions, provisionally until the start-up
 // measurement replaces the instance CLAUDE.md snippet and skill links they move out of (pr-evidence, 2026-12-01).
-const startupBudgetEstimate = 6083
+// Raised by 87 for the trigger line that loads them, provisionally on the same terms (pr-evidence, 2026-12-01).
+const startupBudgetEstimate = 6170
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -280,6 +281,19 @@ func TestOverBudgetPlanStopsEvenWhenTheWholeChangeWasAsked(t *testing.T) {
 	}
 	if !strings.Contains(style, "A request for the whole change at once never authorizes building a large task over the slice budget") {
 		t.Error("routing must say a request for the whole change does not lift the over-budget stop")
+	}
+}
+
+func TestOutputStyleLoadsTheEvidenceSkillsBeforeDoneAndThePR(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery := section(t, style, "### Delivery and slicing")
+	evidence := strings.Index(delivery, "Before you call a change done, close a slice, report a review round addressed or open a pull request, call the Skill tool with `bushi-evidence`, even with tests green")
+	description := strings.Index(delivery, "Then, before you open a pull request or write or update its description, call it with `bushi-pr-description`.")
+	if evidence < 0 || description < evidence {
+		t.Error("delivery section must call bushi-evidence before done or a PR, then bushi-pr-description before a PR or its description")
 	}
 }
 
