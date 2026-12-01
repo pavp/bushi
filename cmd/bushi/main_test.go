@@ -384,3 +384,12 @@ func TestTrialAnalyze(t *testing.T) {
 		t.Errorf("no subcommand: exit %d, stderr %q", code, stderr.String())
 	}
 }
+
+func TestHelpAfterACommandPrintsUsage(t *testing.T) {
+	for _, args := range [][]string{{"task", "--help"}, {"task", "new", "-h"}, {"config", "--help"}, {"trial", "analyze", "--help"}, {"doctor", "--help"}, {"install", "-h"}, {"upgrade", "--help"}, {"risk", "--help"}} {
+		var stdout, stderr strings.Builder
+		if code := run(args, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "Usage: bushi") || stderr.Len() != 0 {
+			t.Errorf("%v: exit %d, stdout %.40q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}

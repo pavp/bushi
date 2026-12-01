@@ -151,6 +151,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
+	if args[0] != "hook" && slices.ContainsFunc(args[1:], func(a string) bool { return a == "-h" || a == "--help" }) {
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
 	switch args[0] {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
