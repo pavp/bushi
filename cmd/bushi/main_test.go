@@ -162,6 +162,42 @@ func TestUninstallConfirmsOnATerminal(t *testing.T) {
 	}
 }
 
+func TestTaskCheckWarnsBelowTheCheckKindFloor(t *testing.T) {
+	dir := t.TempDir()
+	gitIn := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitIn("init", "-q", "-b", "main")
+	gitIn("commit", "-q", "--allow-empty", "-m", "base")
+	base := gitIn("rev-parse", "--short", "HEAD")
+	gitIn("switch", "-q", "-c", "feat/good")
+	if err := os.MkdirAll(filepath.Join(dir, "skills", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "skills", "x", "SKILL.md"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn("add", "skills")
+	gitIn("commit", "-q", "-m", "feat: skill")
+	tasks := filepath.Join(dir, ".bushi", "tasks")
+	if err := os.MkdirAll(tasks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := "---\ntask: good\nbranch: feat/good\nbase: main\nbase-commit: " + base + "\ntest: go test ./...\ncreated: 2026-11-28\nbudget: 400\nbudget-source: default\nforecast:\ndelivery:\nslices:\n---\n\nGoal.\n\n## Specs\n\n- S1 [test]: words\n\n## Scope\n\n- In: S1.\n\n## Tasks\n\n- [ ] T1 S1 good: do it. Route: inline.\n\n## Notes\n\n## Log\n\n- L1 2026-11-28 user: words\n"
+	if err := os.WriteFile(filepath.Join(tasks, "good.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "check"}, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "changes instruction text (skills/x/SKILL.md) but no spec is [walk]") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestTaskCheck(t *testing.T) {
 	dir := t.TempDir()
 	tasks := filepath.Join(dir, ".bushi", "tasks")

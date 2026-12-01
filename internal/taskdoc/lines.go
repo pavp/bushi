@@ -109,6 +109,17 @@ func checkCitations(r *Result, cited []citation, log logIndex) {
 	}
 }
 
+// SpecKinds returns each spec's check kind, "" when it has none.
+func SpecKinds(src []byte) map[string]string {
+	out := map[string]string{}
+	for _, l := range strings.Split(string(src), "\n") {
+		if m := specLine.FindStringSubmatch(l); m != nil {
+			out[m[1]] = m[2]
+		}
+	}
+	return out
+}
+
 // specRefs expands "S1,S3-S5" into S1, S3, S4, S5.
 type Task struct {
 	ID, Name     string

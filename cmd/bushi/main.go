@@ -83,7 +83,9 @@ Commands:
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git
   task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
-                                exits 1 when a document has errors
+                                exits 1 when a document has errors; warns when a spec's check kind
+                                sits below what the branch changed (instruction text needs walk,
+                                UI files same or above)
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task, the current slice's committed size
                                 against its budget, the slices that land together (substacks), and
@@ -478,7 +480,7 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 2 {
 		results, err = checkOne(args[1], taskLimits(stderr))
 	} else {
-		results, err = taskdoc.CheckDirWith(filepath.Join(repoRoot(), taskdoc.Dir), taskLimits(stderr))
+		results, err = risk.CheckDir(filepath.Join(repoRoot(), taskdoc.Dir), taskLimits(stderr))
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task check: %v\n", err)
@@ -633,7 +635,7 @@ func checkOne(path string, limits taskdoc.Limits) (map[string]taskdoc.Result, er
 	if err != nil {
 		return nil, err
 	}
-	all, err := taskdoc.CheckDirWith(filepath.Dir(path), limits)
+	all, err := risk.CheckDir(filepath.Dir(path), limits)
 	if err != nil {
 		return nil, err
 	}

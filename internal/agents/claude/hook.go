@@ -22,6 +22,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/manifest"
+	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"github.com/pavp/bushi/internal/zones"
@@ -78,7 +79,7 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
-	results, err := taskdoc.CheckDirWith(dir, docLimits())
+	results, err := risk.CheckDir(dir, docLimits())
 	if err != nil {
 		return err
 	}

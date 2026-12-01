@@ -19,6 +19,16 @@ var (
 
 type logEntry struct{ kind, refs string }
 
+// DecisionMentions reports whether a decision entry of the Log contains text.
+func DecisionMentions(src []byte, word string) bool {
+	for _, l := range strings.Split(string(src), "\n") {
+		if m := logLine.FindStringSubmatch(l); m != nil && m[3] == "decision" && strings.Contains(l, word) {
+			return true
+		}
+	}
+	return false
+}
+
 // logIndex holds the Log's entries by ID and the last ID bushi task compact archived.
 type logIndex struct {
 	entries    map[string]logEntry
