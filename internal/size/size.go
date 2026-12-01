@@ -30,12 +30,8 @@ type Report struct {
 
 // Start returns the commit the current slice starts at: the slice branch's own row, else where it
 // forked from the previous slice branch (the feature branch for slice 1), else the last started
-// row, else base-commit. A chain tracker has none: its slices arrive through merges, each measured
-// on its own branch.
+// row, else base-commit.
 func Start(repo string, doc []byte, branch string) string {
-	if taskdoc.FrontmatterValue(doc, "delivery") == "chain" && branch == taskdoc.FrontmatterValue(doc, "branch") {
-		return ""
-	}
 	if r, ok := Current(repo, doc, branch); ok {
 		return r.Start
 	}
@@ -82,6 +78,48 @@ func Current(repo string, doc []byte, branch string) (taskdoc.SliceRow, bool) {
 // linguist-generated paths and .bushi/, as the slicing skills count.
 func Measure(repo, start string) (int, error) {
 	return measure(repo, start+"..HEAD")
+}
+
+// Slice returns where the current slice starts and its changed lines, adding what next would commit
+// when it is given. On the tracker of a delivery: chain the slices arrive through merges, each measured
+// on its own branch, so its slice is only the work committed on it directly since base-commit.
+func Slice(repo string, doc []byte, branch string, next *Next) (string, int, error) {
+	if taskdoc.FrontmatterValue(doc, "delivery") != "chain" || branch != taskdoc.FrontmatterValue(doc, "branch") {
+		start := Start(repo, doc, branch)
+		if start == "" {
+			return "", 0, nil
+		}
+		if next == nil {
+			lines, err := Measure(repo, start)
+			return start, lines, err
+		}
+		lines, err := MeasureNext(repo, start, *next)
+		return start, lines, err
+	}
+	start := taskdoc.FrontmatterValue(doc, "base-commit")
+	if start == "" {
+		return "", 0, nil
+	}
+	commits, err := git(repo, "rev-list", "--first-parent", "--no-merges", start+"..HEAD")
+	if err != nil {
+		return "", 0, err
+	}
+	total := 0
+	for _, c := range strings.Fields(commits) {
+		n, err := measure(repo, c+"^!")
+		if err != nil {
+			return "", 0, err
+		}
+		total += n
+	}
+	if next != nil {
+		n, err := MeasureNext(repo, "HEAD", *next)
+		if err != nil {
+			return "", 0, err
+		}
+		total += n
+	}
+	return start, total, nil
 }
 
 // Next is what the next commit takes: the index, the tracked working tree (commit -a), or HEAD with the
@@ -225,12 +263,11 @@ func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 
 func over(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
 	budget, err := strconv.Atoi(taskdoc.FrontmatterValue(doc, "budget"))
-	start := Start(repo, doc, branch)
-	if err != nil || budget < 1 || start == "" {
+	if err != nil || budget < 1 {
 		return Report{}, false, nil
 	}
-	lines, err := Measure(repo, start)
-	if err != nil {
+	start, lines, err := Slice(repo, doc, branch, nil)
+	if err != nil || start == "" {
 		return Report{}, false, err
 	}
 	r := Report{Start: start, Lines: lines, Budget: budget}
