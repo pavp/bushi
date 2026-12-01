@@ -25,6 +25,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/engram"
+	"github.com/pavp/bushi/internal/evidence"
 	"github.com/pavp/bushi/internal/execrun"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/hooklog"
@@ -131,6 +132,10 @@ Commands:
                                 --reassign reads the items a person assigned to observations,
                                 {"reassign": [{"run", "observation", "item"}]}, run being the
                                 run-dir's name and an empty item meaning none
+  evidence isolation <transcript.jsonl> [--repo <dir>]
+                                Report whether a walk's transcript read the implementation: files
+                                the repository tracks (Markdown docs aside), searches inside it, or
+                                diffs; exits 1, listing each read, when it did, 0 when it did not
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -183,6 +188,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runUpgrade(args[1:], stdout, stderr)
 	case "trial":
 		return runTrial(args[1:], stdout, stderr)
+	case "evidence":
+		return runEvidence(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdout)
 	default:
@@ -628,6 +635,46 @@ func bushiConfig(stderr io.Writer) *config.Config {
 		return &config.Config{}
 	}
 	return cfg
+}
+
+const evidenceUsage = "bushi evidence isolation <transcript.jsonl> [--repo <dir>]"
+
+func runEvidence(args []string, stdout, stderr io.Writer) int {
+	repo := "."
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--repo" && i+1 < len(args) {
+			repo = args[i+1]
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	if len(rest) != 2 || rest[0] != "isolation" {
+		fmt.Fprintf(stderr, "usage: %s\n", evidenceUsage)
+		return 2
+	}
+	r, err := evidence.Isolation(rest[1], repo)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi evidence isolation: %v\n", err)
+		return 2
+	}
+	if r.Isolated() {
+		fmt.Fprintf(stdout, "%s: isolated (%d tool call%s)\n", rest[1], r.Calls, plural(r.Calls))
+		return 0
+	}
+	fmt.Fprintf(stdout, "%s: NOT isolated: %d read%s of the implementation, tests or diffs\n", rest[1], len(r.Leaks), plural(len(r.Leaks)))
+	for _, l := range r.Leaks {
+		fmt.Fprintf(stdout, "  - %s %s (%s, call %d)\n", l.Kind, l.Target, l.Tool, l.Call)
+	}
+	return 1
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
 
 func checkOne(path string, limits taskdoc.Limits) (map[string]taskdoc.Result, error) {

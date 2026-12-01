@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +160,39 @@ func TestUninstallConfirmsOnATerminal(t *testing.T) {
 				t.Errorf("output style removed = %v, want %v", removed, tt.wantRemoved)
 			}
 		})
+	}
+}
+
+func TestEvidenceIsolation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "base"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write := func(name, command string) string {
+		p := filepath.Join(t.TempDir(), name)
+		line := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":` + strconv.Quote(command) + `}}]}}`
+		if err := os.WriteFile(p, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"evidence", "isolation", write("clean.jsonl", "./app --help")}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "isolated (1 tool call)") {
+		t.Errorf("clean: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"evidence", "isolation", write("leak.jsonl", "cat main.go")}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "NOT isolated: 1 read of the implementation, tests or diffs") || !strings.Contains(stdout.String(), "source main.go") {
+		t.Errorf("leak: exit %d, stdout %q", code, stdout.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"evidence", "isolation"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bushi evidence isolation <transcript.jsonl>") {
+		t.Errorf("usage: exit %d, stderr %q", code, stderr.String())
 	}
 }
 

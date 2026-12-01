@@ -44,7 +44,7 @@ func FloorWarnings(root string, src []byte) []taskdoc.Finding {
 	var instr, ui []string
 	for _, p := range strings.Fields(string(out)) {
 		switch {
-		case instructionText.MatchString(p):
+		case IsInstructionText(p):
 			instr = append(instr, p)
 		case uiFile.MatchString(p):
 			ui = append(ui, p)
@@ -64,6 +64,9 @@ func FloorWarnings(root string, src []byte) []taskdoc.Finding {
 	}
 	return found
 }
+
+// IsInstructionText reports whether path holds text an agent follows.
+func IsInstructionText(path string) bool { return instructionText.MatchString(path) }
 
 // CheckDir validates the task documents in dir like taskdoc.CheckDirWith and adds each one's FloorWarnings.
 func CheckDir(dir string, lim taskdoc.Limits) (map[string]taskdoc.Result, error) {

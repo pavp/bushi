@@ -1,0 +1,86 @@
+package evidence
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// isoRepo returns a repository that tracks a source file, its test and a doc.
+func isoRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range map[string]string{"cmd/app/main.go": "package main\n", "cmd/app/main_test.go": "package main\n", "docs/usage.md": "usage\n"} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "base"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	return dir
+}
+
+// transcript writes a JSONL transcript with one assistant tool call per entry and returns its path.
+func transcript(t *testing.T, calls ...[2]any) string {
+	t.Helper()
+	var b strings.Builder
+	for _, c := range calls {
+		line, _ := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "name": c[0], "input": c[1]}}}})
+		b.Write(line)
+		b.WriteString("\n")
+	}
+	p := filepath.Join(t.TempDir(), "agent.jsonl")
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestAWalkThatOnlyRunsTheArtifactIsIsolated(t *testing.T) {
+	repo := isoRepo(t)
+	tr := transcript(t,
+		[2]any{"Bash", map[string]any{"command": "/tmp/scratch/app --help"}},
+		[2]any{"Read", map[string]any{"file_path": "/tmp/scratch/out.txt"}},
+		[2]any{"Read", map[string]any{"file_path": filepath.Join(repo, "docs/usage.md")}},
+	)
+	r, err := Isolation(tr, repo)
+	if err != nil || !r.Isolated() || r.Calls != 3 {
+		t.Errorf("report %+v, err %v", r, err)
+	}
+}
+
+func TestReadsOfTheImplementationAreLeaks(t *testing.T) {
+	repo := isoRepo(t)
+	for _, c := range []struct {
+		call [2]any
+		kind string
+	}{
+		{[2]any{"Read", map[string]any{"file_path": filepath.Join(repo, "cmd/app/main.go")}}, "source cmd/app/main.go"},
+		{[2]any{"Bash", map[string]any{"command": "cat cmd/app/main_test.go"}}, "test cmd/app/main_test.go"},
+		{[2]any{"Bash", map[string]any{"command": "git diff HEAD~1 -- cmd"}}, "diff"},
+		{[2]any{"Bash", map[string]any{"command": "diff -r /tmp/base /tmp/head"}}, "diff"},
+		{[2]any{"REPL", map[string]any{"code": "await $`sed -n 1,5p cmd/app/main.go`"}}, "source cmd/app/main.go"},
+		{[2]any{"Grep", map[string]any{"pattern": "func", "path": filepath.Join(repo, "cmd")}}, "source cmd"},
+	} {
+		r, err := Isolation(transcript(t, c.call), repo)
+		if err != nil || r.Isolated() || len(r.Leaks) != 1 || !strings.HasPrefix(r.Leaks[0].Kind+" "+r.Leaks[0].Target, c.kind) {
+			t.Errorf("%v: report %+v, err %v", c.call, r, err)
+		}
+	}
+}
+
+func TestAnUnreadableTranscriptIsAnError(t *testing.T) {
+	if _, err := Isolation(filepath.Join(t.TempDir(), "missing.jsonl"), isoRepo(t)); err == nil {
+		t.Error("missing transcript gave no error")
+	}
+}
