@@ -140,6 +140,11 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
 		}
 	}
+	if input.Source == "startup" {
+		if s := evidenceWarning(input.Cwd, time.Now()); s != "" {
+			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+		}
+	}
 	line := instanceLine()
 	announcement, err := announce(input, len(line))
 	if err != nil {

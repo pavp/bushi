@@ -3,10 +3,12 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sessionStartOutput(t *testing.T, input map[string]any) hookOutput {
@@ -58,6 +60,74 @@ func TestSessionStartWarnsTheUser(t *testing.T) {
 	} {
 		if got := sessionStartOutput(t, in); got.SystemMessage != "" {
 			t.Errorf("%v warned: %q", in, got.SystemMessage)
+		}
+	}
+}
+
+func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	root := filepath.Join(repo, ".git", "bushi", "evidence")
+	folder := func(name string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	big := filepath.Join(folder("feat-x"), "shot.png")
+	grow := func(size int64) {
+		f, err := os.OpenFile(big, os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			err = f.Truncate(size)
+			f.Close()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	grow(100 << 20)
+	for i := 0; i < 50; i++ {
+		folder(fmt.Sprintf("gone-%d", i))
+	}
+	startup := map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"}
+	if got := sessionStartOutput(t, startup); got.SystemMessage != "" {
+		t.Errorf("100 MB and 50 branchless folders warned: %q", got.SystemMessage)
+	}
+
+	folder("gone-50")
+	for _, source := range []string{"resume", "compact"} {
+		if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": source, "session_id": "s1"}); got.SystemMessage != "" {
+			t.Errorf("%s warned: %q", source, got.SystemMessage)
+		}
+	}
+	got := sessionStartOutput(t, startup)
+	want := `Bushi: 100 MB of check evidence in this repository; 51 of 52 branch folders have no local branch. Run "bushi evidence prune" to list what can go; it deletes nothing without --yes.`
+	if got.SystemMessage != want || got.HookSpecificOutput != nil {
+		t.Errorf("51 branchless folders: %+v, want %q", got, want)
+	}
+	if strings.Contains(got.SystemMessage, "gone-") || strings.Contains(got.SystemMessage, "feat-x") {
+		t.Errorf("the message lists folders: %q", got.SystemMessage)
+	}
+	if got := sessionStartOutput(t, startup); got.SystemMessage != "" {
+		t.Errorf("warned twice within a week: %q", got.SystemMessage)
+	}
+
+	if err := os.Remove(filepath.Join(root, "gone-50")); err != nil {
+		t.Fatal(err)
+	}
+	grow(100<<20 + 1)
+	week := time.Now().Add(-8 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(repo, ".git", "bushi", "evidence-warned"), week, week); err != nil {
+		t.Fatal(err)
+	}
+	want = `Bushi: 100 MB of check evidence in this repository; 50 of 51 branch folders have no local branch. Run "bushi evidence prune" to list what can go; it deletes nothing without --yes.`
+	if got := sessionStartOutput(t, startup); got.SystemMessage != want {
+		t.Errorf("over 100 MB a week later: %q, want %q", got.SystemMessage, want)
+	}
+	for _, name := range []string{"feat-x", "gone-0"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Errorf("the hook removed %s: %v", name, err)
 		}
 	}
 }
