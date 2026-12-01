@@ -137,12 +137,11 @@ func sizeProblem(root string, c commitCall) string {
 			continue
 		}
 		budget, err := strconv.Atoi(taskdoc.FrontmatterValue(src, "budget"))
-		start := size.Start(root, src, branch)
-		if err != nil || budget < 1 || start == "" {
+		if err != nil || budget < 1 {
 			return ""
 		}
-		lines, err := size.MeasureNext(root, start, size.Next{Worktree: c.all, Paths: c.paths})
-		if err != nil || lines <= budget {
+		start, lines, err := size.Slice(root, src, branch, &size.Next{Worktree: c.all, Paths: c.paths})
+		if err != nil || start == "" || lines <= budget {
 			return ""
 		}
 		return fmt.Sprintf("with this commit the current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped): split it with bushi-slice-diff, or, if the user accepts the overrun, set budget: exception in the document and record the user's words in its Log", path, lines, start, budget)

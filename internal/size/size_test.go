@@ -117,15 +117,39 @@ func TestStart(t *testing.T) {
 	}
 }
 
-func TestStartOnAChainTrackerIsNoSlice(t *testing.T) {
-	chain := func(rows ...string) []byte {
-		return []byte(strings.Replace(string(doc("400", rows...)), "delivery:\n", "delivery: chain\n", 1))
+func TestSliceOnAChainTrackerCountsOnlyItsOwnCommits(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "--short", "HEAD")
+	chain := []byte(strings.Replace(strings.Replace(string(doc("5", "1 a T1 "+base)), "delivery:\n", "delivery: chain\n", 1), "BASE", base, 1))
+	git("switch", "-q", "-c", "feat/x")
+	git("switch", "-q", "-c", "feat/x-1-a")
+	writeFile(t, dir, "a.txt", lines(300))
+	git("add", "-A")
+	git("commit", "-q", "-m", "slice 1")
+	if _, n, err := Slice(dir, chain, "feat/x-1-a", nil); err != nil || n != 300 {
+		t.Errorf("slice branch measured %d, %v; want 300", n, err)
 	}
-	if got := Start(t.TempDir(), chain("1 a T1", "2 b T2"), "feat/x"); got != "" {
-		t.Errorf("Start on the chain tracker = %q, want none: its slices arrive through merges", got)
+	git("switch", "-q", "feat/x")
+	git("merge", "-q", "--no-ff", "-m", "merge slice 1", "feat/x-1-a")
+	if start, n, err := Slice(dir, chain, "feat/x", nil); err != nil || n != 0 || start != base {
+		t.Errorf("tracker after a merge = %q, %d, %v; want %q, 0: merged slices are measured on their branches", start, n, err, base)
 	}
-	if got := Start(t.TempDir(), chain("1 a T1 aaaaaaa", "2 b T2 bbbbbbb"), "feat/x-2-b"); got != "bbbbbbb" {
-		t.Errorf("Start on a chain slice branch = %q, want its own row bbbbbbb", got)
+	if _, ok, err := Observe(dir, chain, "feat/x"); err != nil || ok {
+		t.Errorf("reported the merged chain on the tracker: %v, %v", ok, err)
+	}
+	writeFile(t, dir, "b.txt", lines(7))
+	git("add", "-A")
+	git("commit", "-q", "-m", "direct")
+	if _, n, err := Slice(dir, chain, "feat/x", nil); err != nil || n != 7 {
+		t.Errorf("tracker with a direct commit measured %d, %v; want 7", n, err)
+	}
+	if r, ok, err := Observe(dir, chain, "feat/x"); err != nil || !ok || r.Lines != 7 || r.Start != base {
+		t.Errorf("direct tracker work over budget not reported: %+v, %v, %v", r, ok, err)
+	}
+	writeFile(t, dir, "c.txt", lines(2))
+	git("add", "c.txt")
+	if _, n, err := Slice(dir, chain, "feat/x", &Next{}); err != nil || n != 9 {
+		t.Errorf("tracker with a staged commit measured %d, %v; want 9", n, err)
 	}
 }
 
