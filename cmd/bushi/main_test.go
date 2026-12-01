@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -443,6 +444,55 @@ func TestTaskStatus(t *testing.T) {
 	stdout.Reset()
 	if code := run([]string{"task", "status", filepath.Join(".bushi", "tasks", "x.md")}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "1 error (run bushi task check)") {
 		t.Errorf("invalid document: exit %d, stdout %q", code, stdout.String())
+	}
+}
+
+func TestTaskStatusCountsTheWarningsTaskCheckReports(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	git("switch", "-q", "-c", "feat/x")
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	doc := filepath.Join(dir, ".bushi", "tasks", "x.md")
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = []byte(strings.Replace(strings.Replace(string(src), "## Specs\n", "## Specs\n\n- S1 [test]: \"greet\"\n", 1), "## Tasks\n", "## Tasks\n\n- [ ] T1 S1 greet: greet. Route: inline.\n", 1))
+	if err := os.WriteFile(doc, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "skills", "greeter"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "skills", "greeter", "SKILL.md"), []byte("Say hello.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "skills")
+	git("commit", "-q", "-m", "feat: greeter skill")
+	stdout.Reset()
+	stderr.Reset()
+	run([]string{"task", "check"}, &stdout, &stderr)
+	check := stdout.String() + stderr.String()
+	n := strings.Count(check, "warning: ")
+	if !strings.Contains(check, "no spec is [walk]") {
+		t.Fatalf("task check lacks the floor warning: %q", check)
+	}
+	stdout.Reset()
+	if code := run([]string{"task", "status"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), fmt.Sprintf("check: ok, %d warnings", n)) {
+		t.Errorf("task status: exit %d, stdout %q, want %d warnings as task check reports", code, stdout.String(), n)
 	}
 }
 

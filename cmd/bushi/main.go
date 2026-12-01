@@ -579,7 +579,8 @@ func branchDocument(args []string, stderr io.Writer) (root, branch, path string,
 		results, err = checkOne(args[0], taskLimits(stderr))
 		return root, branch, args[0], results, err
 	}
-	results, err = taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), taskLimits(stderr))
+	// risk.CheckDir adds the path-floor warnings, so status counts what task check reports.
+	results, err = risk.CheckDir(filepath.Join(root, taskdoc.Dir), taskLimits(stderr))
 	for _, p := range slices.Sorted(maps.Keys(results)) {
 		src, _ := os.ReadFile(p)
 		if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
