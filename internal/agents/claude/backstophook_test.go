@@ -79,11 +79,12 @@ func TestBackstopReadsPastALineLongerThanTheTail(t *testing.T) {
 
 func TestBackstopReportsAnUnreadableTranscript(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	big := strings.Repeat(`{"type":"user","message":{"content":"`+strings.Repeat("x", 1000)+`"}}`+"\n", 400)
+	line := `{"type":"user","message":{"content":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
+	beyond := strings.Repeat(line, maxTail/len(line)+64)
 	for name, path := range map[string]string{
-		"missing file":                            filepath.Join(t.TempDir(), "none.jsonl"),
-		"usage in an unknown shape":               transcript(t, `{"type":"assistant","message":{"tokens":5}}`),
-		"no assistant entry in a long transcript": transcript(t, big),
+		"missing file":                                filepath.Join(t.TempDir(), "none.jsonl"),
+		"usage in an unknown shape":                   transcript(t, `{"type":"assistant","message":{"tokens":5}}`),
+		"no assistant entry in the longest tail read": transcript(t, beyond),
 	} {
 		if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path}); got != "" || err == nil {
 			t.Errorf("%s: %q, %v; want an error for the hook log", name, got, err)
@@ -91,6 +92,9 @@ func TestBackstopReportsAnUnreadableTranscript(t *testing.T) {
 	}
 	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": transcript(t, `{"type":"user"}`)}); got != "" || err != nil {
 		t.Errorf("a short transcript without an assistant entry yet: %q, %v", got, err)
+	}
+	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": transcript(t, strings.Repeat(line, 400))}); got != "" || err != nil {
+		t.Errorf("a 400 KiB start-up transcript without an assistant entry yet: %q, %v", got, err)
 	}
 }
 
