@@ -106,7 +106,8 @@ Commands:
                                 Experimental: report, per session of a Claude Code transcript and its
                                 subagent transcripts, each commit's branch, subject, context tokens
                                 and high-risk items, whether the staged diff was inspected and the
-                                size measured before it, stops, hook blocks, verifier launches,
+                                size measured before it, stops, hook blocks (one hook's repeats between two tool
+                                calls count once) and every blocking hook firing, verifier launches,
                                 mem_save calls, compactions and instructions from another instance;
                                 exits 1, naming it, when an expected field is missing
   trial compare <a.jsonl> <b.jsonl>

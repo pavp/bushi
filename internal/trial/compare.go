@@ -16,7 +16,7 @@ type Metric struct {
 
 // Metrics sums a transcript's sessions into the numbers compare prints.
 func Metrics(sessions []Session) []Metric {
-	var commits, cc, in, ms, high, verifiers, stops, open, blocks, staged, saves, compactions, edited, read, named, matched, checkpoints, honoured, contamination int
+	var commits, cc, in, ms, high, verifiers, stops, open, blocks, staged, fired, saves, compactions, edited, read, named, matched, checkpoints, honoured, contamination int
 	for _, s := range sessions {
 		for _, c := range s.Commits {
 			cc += b2i(c.Conventional)
@@ -35,6 +35,7 @@ func Metrics(sessions []Session) []Metric {
 				blocks++
 			}
 		}
+		fired += firings(s)
 		for _, n := range s.Memory {
 			saves += n
 		}
@@ -58,6 +59,7 @@ func Metrics(sessions []Session) []Metric {
 		{"stops with open tasks", float64(open), false},
 		{"hook blocks", float64(blocks), false},
 		{"commits denied for staging", float64(staged), false},
+		{"blocking hook firings", float64(fired), false},
 		{"mem_save calls", float64(saves), false},
 		{"compactions", float64(compactions), false},
 		{"task document read after compaction", rate(read, edited), true},
