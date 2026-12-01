@@ -191,8 +191,89 @@ func TestEvidenceIsolation(t *testing.T) {
 		t.Errorf("leak: exit %d, stdout %q", code, stdout.String())
 	}
 	stderr.Reset()
-	if code := run([]string{"evidence", "isolation"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bushi evidence isolation <transcript.jsonl>") {
+	if code := run([]string{"evidence", "isolation"}, &stdout, &stderr); code != 2 || stderr.String() != "usage: bushi evidence isolation <transcript.jsonl> [--repo <dir>]\n" {
 		t.Errorf("usage: exit %d, stderr %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"evidence"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bushi evidence isolation <transcript.jsonl>") || !strings.Contains(stderr.String(), "bushi evidence prune [--yes]") {
+		t.Errorf("no subcommand: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestEvidencePrune(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "base"},
+		{"checkout", "-q", "-b", "feat/done"}, {"commit", "-q", "--allow-empty", "-m", "done"},
+		{"checkout", "-q", "main"}, {"merge", "-q", "--no-ff", "-m", "merge", "feat/done"},
+		{"checkout", "-q", "-b", "feat/cur"}, {"commit", "-q", "--allow-empty", "-m", "cur"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	root := filepath.Join(dir, ".git", "bushi", "evidence")
+	done := filepath.Join(root, "feat-done", "abc1234")
+	for f, body := range map[string]string{
+		"feat-done/abc1234/evidence.md": "# evidence\n", "feat-done/abc1234/pr-block.md": "block\n",
+		"feat-done/abc1234/shot.png": strings.Repeat("x", 100), "feat-done/abc1234/scratch/out.bin": "bin\n",
+		"feat-cur/def5678/evidence.md": "# evidence\n", "feat-cur/def5678/shot.png": "png",
+	} {
+		p := filepath.Join(root, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"evidence", "prune"}, &stdout, &stderr)
+	out := stdout.String()
+	for _, want := range []string{
+		"prune feat-done (121 B): feat/done merged into main\n      104 B: 1 media file and 1 scratch folder; keeps 17 B of text\n",
+		"keep feat-cur (14 B): current branch feat/cur\n",
+		"Would delete the media and scratch of 1 folder, 104 B; run with --yes to delete.\n",
+	} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("dry run: exit %d, stdout %q lacks %q, stderr %q", code, out, want, stderr.String())
+		}
+	}
+	if !exists(filepath.Join(done, "shot.png")) || !exists(filepath.Join(done, "scratch")) {
+		t.Error("dry run deleted media or scratch")
+	}
+	stdout.Reset()
+	if code := run([]string{"evidence", "prune", "--yes", "--older-than", "7"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Deleted the media and scratch of 1 folder, 104 B.") {
+		t.Errorf("--yes: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if exists(filepath.Join(done, "shot.png")) || exists(filepath.Join(done, "scratch")) || !exists(filepath.Join(done, "evidence.md")) || !exists(filepath.Join(done, "pr-block.md")) {
+		t.Error("--yes must delete feat-done's media and scratch and keep its evidence.md and pr-block.md")
+	}
+	if !exists(filepath.Join(root, "feat-cur", "def5678", "shot.png")) {
+		t.Error("--yes touched feat-cur")
+	}
+	stdout.Reset()
+	if code := run([]string{"evidence", "prune", "--all"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "remove feat-done (17 B): feat/done merged into main\n") || !strings.Contains(stdout.String(), "Would delete 1 whole folder, 17 B; run with --yes to delete.") || !exists(done) {
+		t.Errorf("--all dry run: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"evidence", "prune", "--all", "--yes"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Deleted 1 whole folder, 17 B.") {
+		t.Errorf("--all --yes: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if exists(filepath.Join(root, "feat-done")) || !exists(filepath.Join(root, "feat-cur", "def5678", "shot.png")) {
+		t.Error("--all --yes must remove feat-done whole and leave feat-cur")
+	}
+	for _, args := range [][]string{{"evidence", "prune", "--older-than", "soon"}, {"evidence", "prune", "--older-than"}, {"evidence", "prune", "extra"}} {
+		stderr.Reset()
+		if code := run(args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bushi evidence prune [--yes] [--all] [--older-than <days>]") {
+			t.Errorf("%v: exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
+	stderr.Reset()
+	if code := run([]string{"evidence", "prune", "--repo", t.TempDir()}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "not in a git repository") {
+		t.Errorf("outside a repository: exit %d, stderr %q", code, stderr.String())
 	}
 }
 

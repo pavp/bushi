@@ -136,6 +136,18 @@ Commands:
                                 Report whether a walk's transcript read the implementation: files
                                 the repository tracks (Markdown docs aside), searches inside it, or
                                 diffs; exits 1, listing each read, when it did, 0 when it did not
+  evidence prune [--yes] [--all] [--older-than <days>] [--repo <dir>]
+                                List the evidence folders under <git common dir>/bushi/evidence
+                                that may be pruned, each with its reason and what would go, and
+                                the total: a branch merged into the default branch, or a branch
+                                no local or remote-tracking ref has whose folder is older than
+                                --older-than days (30). The current branch, a branch checked out
+                                in a worktree, an unmerged branch and anything undetermined are
+                                kept; symlinks are refused, never followed. --yes deletes their
+                                media (png, jpg, jpeg, webm, mp4, gif) and scratch/ folders and
+                                keeps pr-block.md, evidence.md and other text; --all deletes the
+                                whole folders instead. Deletes nothing without --yes; exits 2 on
+                                usage or I/O errors
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -637,7 +649,10 @@ func bushiConfig(stderr io.Writer) *config.Config {
 	return cfg
 }
 
-const evidenceUsage = "bushi evidence isolation <transcript.jsonl> [--repo <dir>]"
+const (
+	evidenceUsage = "bushi evidence isolation <transcript.jsonl> [--repo <dir>]"
+	pruneUsage    = "bushi evidence prune [--yes] [--all] [--older-than <days>] [--repo <dir>]"
+)
 
 func runEvidence(args []string, stdout, stderr io.Writer) int {
 	repo := "."
@@ -650,8 +665,14 @@ func runEvidence(args []string, stdout, stderr io.Writer) int {
 		}
 		rest = append(rest, args[i])
 	}
+	if len(rest) > 0 && rest[0] == "prune" {
+		return runEvidencePrune(rest[1:], repo, stdout, stderr)
+	}
 	if len(rest) != 2 || rest[0] != "isolation" {
 		fmt.Fprintf(stderr, "usage: %s\n", evidenceUsage)
+		if len(rest) == 0 || rest[0] != "isolation" {
+			fmt.Fprintf(stderr, "       %s\n", pruneUsage)
+		}
 		return 2
 	}
 	r, err := evidence.Isolation(rest[1], repo)
@@ -668,6 +689,86 @@ func runEvidence(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  - %s %s (%s, call %d)\n", l.Kind, l.Target, l.Tool, l.Call)
 	}
 	return 1
+}
+
+func runEvidencePrune(args []string, repo string, stdout, stderr io.Writer) int {
+	yes, all, days := false, false, 30
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--yes":
+			yes = true
+		case args[i] == "--all":
+			all = true
+		case args[i] == "--older-than" && i+1 < len(args):
+			n, err := strconv.Atoi(args[i+1])
+			if err != nil || n < 0 {
+				fmt.Fprintf(stderr, "bushi evidence prune: --older-than takes a whole number of days, not %q\nusage: %s\n", args[i+1], pruneUsage)
+				return 2
+			}
+			days = n
+			i++
+		default:
+			fmt.Fprintf(stderr, "usage: %s\n", pruneUsage)
+			return 2
+		}
+	}
+	r, err := evidence.PlanPrune(repo, days, all, time.Now())
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi evidence prune: %v\n", err)
+		return 2
+	}
+	if len(r.Entries) == 0 {
+		fmt.Fprintf(stdout, "No evidence folders under %s.\n", r.Root)
+		return 0
+	}
+	fmt.Fprintf(stdout, "Evidence folders under %s:\n", r.Root)
+	count, total := 0, int64(0)
+	for _, e := range r.Entries {
+		action := "keep"
+		switch {
+		case e.Refused:
+			action = "refused"
+		case e.Remove:
+			action = "prune"
+			if all {
+				action = "remove"
+			}
+			count++
+			total += e.Freed
+		}
+		fmt.Fprintf(stdout, "  %s %s (%s): %s\n", action, e.Name, byteSize(e.Size), e.Reason)
+		if e.Remove && !all {
+			fmt.Fprintf(stdout, "      %s: %d media file%s and %d scratch folder%s; keeps %s of text\n", byteSize(e.Freed), e.Media, plural(e.Media), e.Scratch, plural(e.Scratch), byteSize(e.Size-e.Freed))
+		}
+	}
+	what := fmt.Sprintf("the media and scratch of %d folder%s, %s", count, plural(count), byteSize(total))
+	if all {
+		what = fmt.Sprintf("%d whole folder%s, %s", count, plural(count), byteSize(total))
+	}
+	if !yes {
+		fmt.Fprintf(stdout, "Would delete %s; run with --yes to delete.\n", what)
+		return 0
+	}
+	if err := r.Delete(); err != nil {
+		fmt.Fprintf(stderr, "bushi evidence prune: %v\n", err)
+		return 2
+	}
+	fmt.Fprintf(stdout, "Deleted %s.\n", what)
+	return 0
+}
+
+func byteSize(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	v, unit := float64(n)/1024, "KB"
+	for _, u := range []string{"MB", "GB", "TB"} {
+		if v < 1024 {
+			break
+		}
+		v, unit = v/1024, u
+	}
+	return fmt.Sprintf("%.1f %s", v, unit)
 }
 
 func plural(n int) string {
