@@ -24,7 +24,7 @@ var (
 	scratchRemoval  = regexp.MustCompile(`(?i)\b(?:remove|delete|clean\s+up|rm\s+-\w*r\w*)\b[^.;\n]*?\b(?:scratch(?:\s+(?:dir\w*|paths?))?|temp(?:orary)?\s+dir\w*|worktrees?)\b`)
 	negation        = regexp.MustCompile(`(?i)\b(?:never|not|don't|no)\b`)
 	determiner      = regexp.MustCompile(`(?i)\b(?:the|this|that|its|your|their|a|an|each)\s+$`)
-	gitArgument     = regexp.MustCompile(`(?i)^\s+(?:-|add|remove|prune|move|lock|unlock|repair|pop|apply|drop|push)`)
+	placeFollows    = regexp.MustCompile(`(?i)^(?:\s*$|\s*[(,:]|\s+(?:[/~]|\.\.?/|(?:at|in|of|for|on|under|with|where)\b))`)
 	clauseEnd       = regexp.MustCompile(`[.;\n]`)
 )
 
@@ -96,7 +96,8 @@ func promptProblems(prompt, doc string) []string {
 
 // contradictions names each clause of the prompt that asks the agent for what its definition forbids;
 // a clause that negates the request before it ("never use git worktree") restates the rule instead, and
-// a git command after a determiner ("work in the git worktree /path") names a place, not a request.
+// a git command after a determiner and before a path, preposition or the clause end ("work in the git
+// worktree /path") names a place, not a request.
 func contradictions(agent, prompt string) []string {
 	rules := definitionRules[agent]
 	var problems []string
@@ -104,7 +105,7 @@ func contradictions(agent, prompt string) []string {
 		for i, re := range []*regexp.Regexp{gitStateUse, scratchRemoval} {
 			for _, loc := range re.FindAllStringIndex(clause, -1) {
 				before := clause[:loc[0]]
-				if negation.MatchString(before) || (re == gitStateUse && determiner.MatchString(before) && !gitArgument.MatchString(clause[loc[1]:])) {
+				if negation.MatchString(before) || (re == gitStateUse && determiner.MatchString(before) && placeFollows.MatchString(clause[loc[1]:])) {
 					continue
 				}
 				problems = append(problems, fmt.Sprintf("drop %q: %s", clause[loc[0]:loc[1]], rules[i]))
