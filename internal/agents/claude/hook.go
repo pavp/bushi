@@ -147,7 +147,12 @@ func SessionStart(in io.Reader, out io.Writer) error {
 		}
 	}
 	if input.Cwd != "" && !engramOptedOut() {
-		announcement += engramIndex(input.Cwd, fieldLimit-len(announcement))
+		// Engram's own SessionStart hook does not run on compact, so nothing is starting the server to wait for.
+		wait := 2 * time.Second
+		if input.Source == "compact" {
+			wait = 0
+		}
+		announcement += engramIndex(input.Cwd, fieldLimit-len(announcement), wait)
 	}
 	if announcement != "" {
 		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
@@ -171,10 +176,8 @@ func engramOptedOut() bool {
 	return err == nil && cfg.OptedOut(config.OptOutEngram)
 }
 
-func defaultEngramIndex(cwd string, max int) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	index, _ := engram.ServerFromEnv(os.Getenv).Index(ctx, cwd, max, 2*time.Second)
+func defaultEngramIndex(cwd string, max int, wait time.Duration) string {
+	index, _ := engram.ServerFromEnv(os.Getenv).Index(context.Background(), cwd, max, wait)
 	return index
 }
 

@@ -287,3 +287,24 @@ func TestIndexOverASocket(t *testing.T) {
 		t.Errorf("index = %q, %v", got, err)
 	}
 }
+
+func TestIndexGivesAHungServerOnlyTheResponseBudget(t *testing.T) {
+	saved := responseBudget
+	t.Cleanup(func() { responseBudget = saved })
+	responseBudget = 100 * time.Millisecond
+	for _, hangOn := range []string{"/project/current", "/observations"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == hangOn {
+				<-r.Context().Done()
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{"project": "tally"})
+		}))
+		start := time.Now()
+		got, err := Server{URL: srv.URL}.Index(context.Background(), "/w/tally", 9500, 2*time.Second)
+		if elapsed := time.Since(start); got != "" || err == nil || elapsed > time.Second {
+			t.Errorf("hung %s: index %q, %v after %v; want an error within 1s", hangOn, got, err, elapsed)
+		}
+		srv.Close()
+	}
+}

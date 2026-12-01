@@ -15,7 +15,7 @@ import (
 
 // TestMain keeps the package's SessionStart tests off any Engram server running on this machine.
 func TestMain(m *testing.M) {
-	engramIndex = func(string, int) string { return "" }
+	engramIndex = func(string, int, time.Duration) string { return "" }
 	os.Exit(m.Run())
 }
 
@@ -107,9 +107,37 @@ func TestSessionStartGivesTheIndexWhatTheAnnouncementLeaves(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	putDoc(t, repo, "demo", hookDoc)
 	var gotMax int
-	engramIndex = func(_ string, max int) string { gotMax = max; return "" }
+	engramIndex = func(_ string, max int, _ time.Duration) string { gotMax = max; return "" }
 	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"})
 	if got == "" || gotMax != fieldLimit-len(got) {
 		t.Errorf("index budget %d, want %d - %d", gotMax, fieldLimit, len(got))
+	}
+}
+
+func TestDefaultEngramIndexGivesUpOnAHungServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer srv.Close()
+	t.Setenv("ENGRAM_URL", srv.URL)
+	start := time.Now()
+	got := defaultEngramIndex(t.TempDir(), 9000, 2*time.Second)
+	if elapsed := time.Since(start); got != "" || elapsed > 2*time.Second {
+		t.Errorf("hung server: index %q after %v, want none within 2s", got, elapsed)
+	}
+}
+
+func TestSessionStartWaitsForEngramOnlyWhereItsHookStartsIt(t *testing.T) {
+	saved := engramIndex
+	t.Cleanup(func() { engramIndex = saved })
+	var gotWait time.Duration
+	engramIndex = func(_ string, _ int, wait time.Duration) string { gotWait = wait; return "" }
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", hookDoc)
+	for source, want := range map[string]time.Duration{"startup": 2 * time.Second, "resume": 2 * time.Second, "clear": 2 * time.Second, "fork": 2 * time.Second, "compact": 0} {
+		gotWait = -1
+		runSessionStart(t, map[string]any{"cwd": repo, "source": source, "session_id": "s1"})
+		if gotWait != want {
+			t.Errorf("%s: wait %v, want %v", source, gotWait, want)
+		}
 	}
 }
