@@ -102,4 +102,11 @@ func TestWriteNamesTheSubstacks(t *testing.T) {
 	if strings.Contains(out.String(), "substacks:") {
 		t.Errorf("an unanswered substacks key printed a line:\n%s", out.String())
 	}
+	for _, invalid := range []string{"banana", "4,2", "2,6", "0"} {
+		var out bytes.Buffer
+		Write(&out, Input{Repo: t.TempDir(), Path: "x.md", Branch: "feat/x", Src: doc(invalid, rows)})
+		if strings.Contains(out.String(), "substacks:") {
+			t.Errorf("an invalid substacks value %q printed a line:\n%s", invalid, out.String())
+		}
+	}
 }

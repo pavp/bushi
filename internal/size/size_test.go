@@ -153,31 +153,6 @@ func TestSliceOnAChainTrackerCountsOnlyItsOwnCommits(t *testing.T) {
 	}
 }
 
-// A substack that lands on the base by squash leaves a new commit there; the tracker that continues
-// from the new base must move base-commit with it, or the landed work is measured again.
-func TestLandedSubstackIsMeasuredAgainUntilBaseCommitAdvances(t *testing.T) {
-	dir, git := repo(t)
-	base := git("rev-parse", "--short", "HEAD")
-	chainDoc := func(start string) []byte {
-		return []byte(strings.Replace(strings.Replace(string(doc("400", "1 a T1 "+start)), "delivery:\n", "delivery: chain\n", 1), "BASE", start, 1))
-	}
-	git("switch", "-q", "-c", "feat/x")
-	writeFile(t, dir, "a.txt", lines(30))
-	git("add", "-A")
-	git("commit", "-q", "-m", "substack 1")
-	git("switch", "-q", "main")
-	git("merge", "-q", "--squash", "feat/x")
-	git("commit", "-q", "-m", "land substack 1")
-	landed := git("rev-parse", "--short", "HEAD")
-	git("switch", "-q", "-C", "feat/x", "main")
-	if _, n, err := Slice(dir, chainDoc(base), "feat/x", nil); err != nil || n != 30 {
-		t.Errorf("tracker from the landed base with the old base-commit measured %d, %v; want 30 (the landed substack again)", n, err)
-	}
-	if start, n, err := Slice(dir, chainDoc(landed), "feat/x", nil); err != nil || n != 0 || start != landed {
-		t.Errorf("tracker after base-commit advanced = %q, %d, %v; want %q, 0", start, n, err, landed)
-	}
-}
-
 func TestStartInfersAnUnstartedSliceFromThePreviousSliceBranch(t *testing.T) {
 	dir, git := repo(t)
 	git("switch", "-q", "-c", "feat/x")

@@ -151,15 +151,24 @@ func checkSubstacks(r *Result, v map[string]string, line map[string]int, slices 
 	if val == "none" {
 		return
 	}
+	if _, ok := SubstackCuts(val, slices); !ok {
+		r.errorf(line["substacks"], "substacks: %q is invalid; write none, or the slices each substack ends after as ascending numbers below the last slice (%d), for example 2,4", val, slices)
+	}
+}
+
+// SubstackCuts parses a substacks list into the slices each substack ends after; ok is false
+// unless they are ascending numbers below the last slice.
+func SubstackCuts(val string, slices int) (cuts []int, ok bool) {
 	prev := 0
 	for _, f := range strings.Split(val, ",") {
 		n, err := strconv.Atoi(f)
 		if err != nil || n <= prev || n >= slices {
-			r.errorf(line["substacks"], "substacks: %q is invalid; write none, or the slices each substack ends after as ascending numbers below the last slice (%d), for example 2,4", val, slices)
-			return
+			return nil, false
 		}
+		cuts = append(cuts, n)
 		prev = n
 	}
+	return cuts, true
 }
 
 func checkValues(r *Result, name string, v map[string]string, line map[string]int) {

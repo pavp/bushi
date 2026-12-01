@@ -57,19 +57,24 @@ func writeSlice(w io.Writer, in Input) {
 	fmt.Fprintf(w, "slice: %d %s since %s: %d of %s committed changed lines\n", row.Number, row.Name, row.Start, lines, budget)
 }
 
-// writeSubstacks prints the slice ranges that land together; an unanswered key prints nothing, since the check line already warns.
+// writeSubstacks prints the slice ranges that land together; an unanswered or invalid key prints
+// nothing, since the check line already reports it.
 func writeSubstacks(w io.Writer, src []byte) {
 	switch v := taskdoc.FrontmatterValue(src, "substacks"); v {
 	case "":
 	case "none":
 		fmt.Fprintln(w, "substacks: one landing")
 	default:
+		slices := len(taskdoc.SliceRows(src))
+		cuts, ok := taskdoc.SubstackCuts(v, slices)
+		if !ok {
+			return
+		}
 		var ranges []string
 		first := 1
-		for _, cut := range append(strings.Split(v, ","), strconv.Itoa(len(taskdoc.SliceRows(src)))) {
-			ranges = append(ranges, fmt.Sprintf("%d-%s", first, cut))
-			n, _ := strconv.Atoi(cut)
-			first = n + 1
+		for _, cut := range append(cuts, slices) {
+			ranges = append(ranges, fmt.Sprintf("%d-%d", first, cut))
+			first = cut + 1
 		}
 		fmt.Fprintf(w, "substacks: %s\n", strings.Join(ranges, ", "))
 	}
