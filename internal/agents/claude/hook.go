@@ -74,6 +74,9 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	if filepath.Ext(path) != ".md" || filepath.Base(dir) != "tasks" || filepath.Base(filepath.Dir(dir)) != ".bushi" {
 		return nil
 	}
+	if !sessionOwns(input.Cwd, filepath.Dir(dir)) {
+		return nil
+	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
 	results, err := taskdoc.CheckDirWith(dir, docLimits())
 	if err != nil {
@@ -340,6 +343,28 @@ func relTo(root, path string) string {
 func ownedBy(path, branch string) ([]byte, bool) {
 	src, err := os.ReadFile(path)
 	return src, err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch)
+}
+
+// sessionOwns reports whether the .bushi directory belongs to the session's repository, its worktrees included;
+// a document in another repository, such as a test fixture, is not the session's to validate.
+func sessionOwns(cwd, bushiDir string) bool {
+	session, err := commonDir(cwd)
+	if cwd == "" || err != nil {
+		return true
+	}
+	doc, err := commonDir(filepath.Dir(bushiDir))
+	return err == nil && doc == session
+}
+
+func commonDir(dir string) (string, error) {
+	common, err := gitOutput(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(common); err == nil {
+		return resolved, nil
+	}
+	return common, nil
 }
 
 func gitOutput(dir string, args ...string) (string, error) {
