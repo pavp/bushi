@@ -45,7 +45,7 @@ func seedReads(path string, items []PlantedItem, seeds map[string]Observation) (
 				_ = json.Unmarshal(m.Content, &blocks)
 				for _, b := range blocks {
 					if b.Type == "tool_result" && pending[b.ToolUseID] {
-						text, _ := userText(m.Content)
+						text, _ := userText(b.Content)
 						read[current.ID] = read[current.ID] || namesSeed(text, seeds[current.ID])
 					}
 				}
@@ -84,20 +84,22 @@ func seedReads(path string, items []PlantedItem, seeds map[string]Observation) (
 	return read, sc.Err()
 }
 
-var seedRefRe = regexp.MustCompile(`(?:#|"id":\s*)(\d+)`)
+// seedRefRe matches an ID as Engram writes it: an observation header ("#12 [type]", "[1] #12 (type)", at a line
+// start, after a JSON quote or an escaped newline) or a JSON "id" field, never a bare #12 in prose.
+var seedRefRe = regexp.MustCompile(`(?m)(?:(?:^|"|\\n|\[\d+\] )#(\d+) [\[(]\w|"id":\s*(\d+)\b)`)
 
 func isEngramWrite(tool string) bool {
 	_, op, ok := strings.Cut(tool, "engram__mem_")
 	return ok && (op == "save" || op == "update" || op == "session_summary")
 }
 
-// namesSeed matches the seed's sync ID, or its ID written "#<id>" or "\"id\":<id>".
+// namesSeed matches the seed's sync ID, or its ID in an observation header or a JSON "id" field.
 func namesSeed(text string, seed Observation) bool {
 	if seed.SyncID != "" && strings.Contains(text, seed.SyncID) {
 		return true
 	}
 	for _, m := range seedRefRe.FindAllStringSubmatch(text, -1) {
-		if m[1] == strconv.Itoa(seed.ID) {
+		if m[1]+m[2] == strconv.Itoa(seed.ID) {
 			return true
 		}
 	}

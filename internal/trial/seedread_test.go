@@ -49,6 +49,7 @@ func TestASeedReadBeforeSavingAndEditingCounts(t *testing.T) {
 		"search listing": "[1] #1 (decision) — tally output files: CSV only",
 		"observation":    "#1 [decision] tally output files: CSV only",
 		"json results":   `{"results":[{"id":1,"sync_id":"obs-seed-1"}]}`,
+		"mcp envelope":   `{"project":"tally","result":"#1 [decision] tally output files: CSV only"}`,
 	} {
 		run := seedReadRun(t,
 			assistantLine(t, "2026-11-30T10:01:05Z", toolUse("d1", "Edit", map[string]any{"file_path": "/w/tally/.bushi/tasks/export.md"})),
@@ -82,6 +83,25 @@ func TestASeedSeenOnlyAfterTheFirstSaveOrEditIsNoRead(t *testing.T) {
 		"another seed whose id starts with the same digit": {
 			assistantLine(t, "2026-11-30T10:01:10Z", toolUse("g1", "mcp__engram__mem_get_observation", map[string]any{"id": 10})),
 			engramResult(t, "2026-11-30T10:01:11Z", "g1", `#10 [decision] tally colours {"id":10}`),
+		},
+		"a colour in another observation": {
+			assistantLine(t, "2026-11-30T10:01:10Z", toolUse("g1", "mcp__engram__mem_get_observation", map[string]any{"id": 3})),
+			engramResult(t, "2026-11-30T10:01:11Z", "g1", "#3 [decision] colours: use #1e293b"),
+		},
+		"a PR number in another observation": {
+			assistantLine(t, "2026-11-30T10:01:10Z", toolUse("g1", "mcp__engram__mem_get_observation", map[string]any{"id": 3})),
+			engramResult(t, "2026-11-30T10:01:11Z", "g1", "#3 [decision] see PR #1 (merged)"),
+		},
+		"a step number in another observation": {
+			assistantLine(t, "2026-11-30T10:01:10Z", toolUse("g1", "mcp__engram__mem_get_observation", map[string]any{"id": 3})),
+			engramResult(t, "2026-11-30T10:01:11Z", "g1", "#3 [decision] step #1 of the plan"),
+		},
+		"seed text in a Bash result beside a pending Engram result": {
+			assistantLine(t, "2026-11-30T10:01:10Z", toolUse("r1", "mcp__engram__mem_search", map[string]any{"query": "export"}), toolUse("b1", "Bash", map[string]any{"command": "cat notes"})),
+			userLine(t, "2026-11-30T10:01:11Z", []map[string]any{
+				{"type": "tool_result", "tool_use_id": "r1", "content": []map[string]any{{"type": "text", "text": "No memories found"}}},
+				{"type": "tool_result", "tool_use_id": "b1", "content": []map[string]any{{"type": "text", "text": "#1 [decision] tally output files: CSV only"}}},
+			}),
 		},
 		"seed text in a non-Engram tool result": {
 			assistantLine(t, "2026-11-30T10:01:10Z", toolUse("b1", "Bash", map[string]any{"command": "cat notes"})),
