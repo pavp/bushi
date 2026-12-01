@@ -144,7 +144,7 @@ func checkSubstacks(r *Result, v map[string]string, line map[string]int, slices 
 	val := v["substacks"]
 	if val == "" {
 		if slices > content.SubstackSlices {
-			r.warnf(line["slices"], "this slice plan has more than %d slices and no substacks answer; write substacks: with the slices each substack ends after (for example 2,4) or none, and the reason as a decision line in ## Log", content.SubstackSlices)
+			r.warnf(line["slices"], "this slice plan has more than %d slices and no substacks answer; load bushi-slice-plan and answer by its substack rule; write substacks: with the slices each substack ends after (for example 2,4) or none, and the reason as a decision line in ## Log", content.SubstackSlices)
 		}
 		return
 	}

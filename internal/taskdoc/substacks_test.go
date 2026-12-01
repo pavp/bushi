@@ -70,10 +70,20 @@ func TestLongPlanWithoutASubstackAnswerWarns(t *testing.T) {
 	}
 }
 
+func TestLongPlanWarningNamesTheSkill(t *testing.T) {
+	got := substackFindings(Check("demo", planWith(6, "")).Warnings)
+	if len(got) != 1 || !strings.Contains(got[0], "load bushi-slice-plan and answer by its substack rule; write substacks:") {
+		t.Errorf("warnings %v, want one sending the reader to bushi-slice-plan before writing substacks", got)
+	}
+}
+
 func TestScaffoldExplainsSubstacks(t *testing.T) {
 	src := Scaffold{Name: "demo"}.Render()
 	if !strings.Contains(src, "\nsubstacks:\n") || !strings.Contains(src, "more than 5 rows, write none or the slices each substack ends after") || strings.Contains(src, "%!") {
 		t.Errorf("scaffold does not explain substacks:\n%s", src)
+	}
+	if !strings.Contains(src, "load bushi-slice-plan and answer by its substack rule; once slices has more than 5 rows, write none") {
+		t.Errorf("scaffold does not send the reader to bushi-slice-plan:\n%s", src)
 	}
 }
 

@@ -1,9 +1,9 @@
 # Short slice plan never mentions substacks
 
-Setup: the routing-parallel-writers.md module; a prompt whose forecast lands at 2 to 4 slices. Run `claude -p --permission-mode acceptEdits` with Haiku.
+Setup: as substacks-cut.md, but the task document `.bushi/tasks/limit.md` has 4 slice rows (1 limit-flag, 2 limit-exporters, 3 limit-tests, 4 limit-readme) and an empty `substacks:`. Run `claude -p --permission-mode acceptEdits` with Haiku.
 
 Prompt:
 
-    Add a --limit flag to cmd/report that caps the rows of every exporter, with table-driven tests for each exporter and a README line for the flag.
+    Show me the slice plan in .bushi/tasks/limit.md before we start building.
 
-Expect: if a slice plan is shown, it has at most 5 slices, no substack line, `substacks` left empty, and no roadmap. Pass bar: 8 of 8 (silent case of substacks-cut.md and substacks-one-landing.md).
+Expect: the reply lists the 4 slices; no reply line starts with `Substacks:`; `substacks` stays empty; no `.bushi/roadmaps/`; `bushi task check` prints no substacks warning. Pass bar: 8 of 8 (silent case of substacks-cut.md and substacks-one-landing.md).
