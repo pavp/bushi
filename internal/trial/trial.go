@@ -53,8 +53,10 @@ type Session struct {
 	// Firings counts every blocking hook decision by hook, without collapsing repeats; FiringsSub those in subagents.
 	Firings    map[string]int
 	FiringsSub int
-	Verifiers  int
-	Memory     map[string]int
+	// Launches counts Agent calls by subagent type, then by model override ("" without one).
+	Launches  map[string]map[string]int
+	Verifiers int
+	Memory    map[string]int
 	// Edited counts compactions followed by an edit or commit; Read those where the task document
 	// was read (Read, a Bash command naming it, bushi task status, or Claude Code re-attaching it)
 	// before it.
@@ -118,6 +120,7 @@ type block struct {
 		NewString    string  `json:"new_string"`
 		Content      string  `json:"content"`
 		SubagentType string  `json:"subagent_type"`
+		Model        string  `json:"model"`
 		Type         string  `json:"type"`
 	} `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
@@ -369,8 +372,9 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 			}
 		case b.Name == "Read" && taskDocRe.MatchString(b.Input.FilePath):
 			t.docRead = true
-		case b.Name == "Agent" && b.Input.SubagentType == "bushi-verifier":
-			s.Verifiers++
+		case b.Name == "Agent":
+			s.Verifiers += b2i(b.Input.SubagentType == "bushi-verifier")
+			s.launch(cmp(b.Input.SubagentType, "unspecified"), b.Input.Model)
 		case strings.HasSuffix(b.Name, "mem_save"):
 			s.Memory[cmp(b.Input.Type, "untyped")]++
 		}
@@ -462,6 +466,16 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 }
 
 // block records a hook block; Claude Code may log one block twice (an attachment and a feedback prompt).
+func (s *Session) launch(agent, model string) {
+	if s.Launches == nil {
+		s.Launches = map[string]map[string]int{}
+	}
+	if s.Launches[agent] == nil {
+		s.Launches[agent] = map[string]int{}
+	}
+	s.Launches[agent][model]++
+}
+
 func (s *Session) fire(hook string, subagent bool) {
 	if s.Firings == nil {
 		s.Firings = map[string]int{}
@@ -683,6 +697,31 @@ func Write(w io.Writer, sessions []Session) {
 		fmt.Fprintf(w, "  hook blocks: %d; of them commits denied for staging in the same command: %d\n", len(s.Blocks), staged)
 		for _, b := range s.Blocks {
 			fmt.Fprintf(w, "    %s, then %s\n", b.Hook, b.Next)
+		}
+		if len(s.Launches) > 0 {
+			total := func(a string) int {
+				n := 0
+				for _, c := range s.Launches[a] {
+					n += c
+				}
+				return n
+			}
+			agents := slices.SortedFunc(maps.Keys(s.Launches), func(a, b string) int { return cmpInt(total(b), total(a), a, b) })
+			var parts []string
+			for _, a := range agents {
+				part := fmt.Sprintf("%s %d", a, total(a))
+				var models []string
+				for _, m := range slices.Sorted(maps.Keys(s.Launches[a])) {
+					if m != "" {
+						models = append(models, fmt.Sprintf("%s %d", m, s.Launches[a][m]))
+					}
+				}
+				if len(models) > 0 {
+					part += " (" + strings.Join(models, ", ") + ")"
+				}
+				parts = append(parts, part)
+			}
+			fmt.Fprintf(w, "  agent launches: %s\n", strings.Join(parts, ", "))
 		}
 		if n := firings(s); n > 0 {
 			hooks := slices.SortedFunc(maps.Keys(s.Firings), func(a, b string) int {

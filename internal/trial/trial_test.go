@@ -539,3 +539,18 @@ func TestBlockingHookFiringsCountEveryBlockByHookAndThread(t *testing.T) {
 		t.Errorf("metrics %v", m)
 	}
 }
+
+func TestAgentLaunchesCountByTypeAndModel(t *testing.T) {
+	s := session(t, transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "general-purpose", "model": "fable", "description": "consult"}),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "general-purpose", "description": "research"}),
+		tool(t, false, "", "a3", "Agent", map[string]any{"subagent_type": "bushi-writer", "description": "T1"}),
+		tool(t, false, "", "a4", "Agent", map[string]any{"description": "no type"}),
+		stop(t),
+	))
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	if line := "  agent launches: general-purpose 2 (fable 1), bushi-writer 1, unspecified 1\n"; !strings.Contains(out.String(), line) {
+		t.Errorf("output lacks %q:\n%s", line, out.String())
+	}
+}
