@@ -15,6 +15,11 @@ const (
 	evidenceWarnEvery      = 7 * 24 * time.Hour
 )
 
+// evidenceOffer tells the model, beside the user's notice, how to offer pruning once without deleting on its own.
+func evidenceOffer(notice string) string {
+	return "Bushi evidence notice, also shown to the user: " + notice + " After you finish the user's first request of this session, offer once, in one sentence, to list the evidence that can go. On a yes, run `bushi evidence prune` and show its list; run `bushi evidence prune --yes` only when the user answers yes to that list, and never --all unless the user asks for it. Silence, another topic or an unclear reply is a no: do not offer again this session. In a non-interactive run, do not offer.\n"
+}
+
 // evidenceWarning tells the user, at most once every evidenceWarnEvery per repository, that the repository's
 // evidence folder has grown past evidenceWarnBytes or past evidenceWarnBranchless folders no branch has. It
 // reads only local files and refs, never the forge, and deletes nothing: pruning is the user's call.
@@ -72,5 +77,5 @@ func evidenceWarning(cwd string, now time.Time) string {
 	if err := os.WriteFile(shown, []byte(now.UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
 		return ""
 	}
-	return fmt.Sprintf("Bushi: %d MB of check evidence in this repository; %d of %d branch folders have no local branch. Run \"bushi evidence prune\" to list what can go; it deletes nothing without --yes.", size>>20, branchless, folders)
+	return fmt.Sprintf("Bushi: %d MB of check evidence in this repository; %d of %d branch folders have no local branch. Run \"bushi evidence prune\" to list what can go; it deletes nothing without --yes.", (size+1<<20-1)>>20, branchless, folders)
 }

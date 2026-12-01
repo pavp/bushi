@@ -140,16 +140,19 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
 		}
 	}
+	offer := ""
 	if input.Source == "startup" {
 		if s := evidenceWarning(input.Cwd, time.Now()); s != "" {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+			offer = evidenceOffer(s)
 		}
 	}
 	line := instanceLine()
-	announcement, err := announce(input, len(line))
+	announcement, err := announce(input, len(line)+len(offer))
 	if err != nil {
 		return err
 	}
+	announcement += offer
 	if input.Source == "compact" {
 		if s := takeZone(input.SessionID, zones.TakeCurrent); s != "" {
 			o.SystemMessage = s

@@ -27,6 +27,11 @@ func sessionStartOutput(t *testing.T, input map[string]any) hookOutput {
 	return got
 }
 
+// offersPrune reports whether the hook told the model to offer pruning the evidence.
+func offersPrune(o hookOutput) bool {
+	return o.HookSpecificOutput != nil && strings.Contains(o.HookSpecificOutput.AdditionalContext, "bushi evidence prune")
+}
+
 func TestSessionStartWarnsTheUser(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
@@ -91,26 +96,31 @@ func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
 		folder(fmt.Sprintf("gone-%d", i))
 	}
 	startup := map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"}
-	if got := sessionStartOutput(t, startup); got.SystemMessage != "" {
-		t.Errorf("100 MB and 50 branchless folders warned: %q", got.SystemMessage)
+	if got := sessionStartOutput(t, startup); got.SystemMessage != "" || offersPrune(got) {
+		t.Errorf("100 MB and 50 branchless folders warned: %+v", got)
 	}
 
 	folder("gone-50")
 	for _, source := range []string{"resume", "compact"} {
-		if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": source, "session_id": "s1"}); got.SystemMessage != "" {
-			t.Errorf("%s warned: %q", source, got.SystemMessage)
+		if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": source, "session_id": "s1"}); got.SystemMessage != "" || offersPrune(got) {
+			t.Errorf("%s warned: %+v", source, got)
 		}
 	}
 	got := sessionStartOutput(t, startup)
 	want := `Bushi: 100 MB of check evidence in this repository; 51 of 52 branch folders have no local branch. Run "bushi evidence prune" to list what can go; it deletes nothing without --yes.`
-	if got.SystemMessage != want || got.HookSpecificOutput != nil {
-		t.Errorf("51 branchless folders: %+v, want %q", got, want)
+	if got.SystemMessage != want || !offersPrune(got) || !strings.Contains(got.HookSpecificOutput.AdditionalContext, want) {
+		t.Errorf("51 branchless folders: %+v, want %q and the offer", got, want)
+	}
+	for _, rule := range []string{"first request", "offer once", "bushi evidence prune --yes", "only when the user answers yes to that list", "never --all", "do not offer again", "non-interactive"} {
+		if !strings.Contains(got.HookSpecificOutput.AdditionalContext, rule) {
+			t.Errorf("the offer lacks %q: %q", rule, got.HookSpecificOutput.AdditionalContext)
+		}
 	}
 	if strings.Contains(got.SystemMessage, "gone-") || strings.Contains(got.SystemMessage, "feat-x") {
 		t.Errorf("the message lists folders: %q", got.SystemMessage)
 	}
-	if got := sessionStartOutput(t, startup); got.SystemMessage != "" {
-		t.Errorf("warned twice within a week: %q", got.SystemMessage)
+	if got := sessionStartOutput(t, startup); got.SystemMessage != "" || offersPrune(got) {
+		t.Errorf("warned twice within a week: %+v", got)
 	}
 
 	if err := os.Remove(filepath.Join(root, "gone-50")); err != nil {
@@ -121,9 +131,9 @@ func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(repo, ".git", "bushi", "evidence-warned"), week, week); err != nil {
 		t.Fatal(err)
 	}
-	want = `Bushi: 100 MB of check evidence in this repository; 50 of 51 branch folders have no local branch. Run "bushi evidence prune" to list what can go; it deletes nothing without --yes.`
-	if got := sessionStartOutput(t, startup); got.SystemMessage != want {
-		t.Errorf("over 100 MB a week later: %q, want %q", got.SystemMessage, want)
+	want = `Bushi: 101 MB of check evidence in this repository; 50 of 51 branch folders have no local branch. Run "bushi evidence prune" to list what can go; it deletes nothing without --yes.`
+	if got := sessionStartOutput(t, startup); got.SystemMessage != want || !offersPrune(got) {
+		t.Errorf("over 100 MB a week later: %+v, want %q and the offer", got, want)
 	}
 	for _, name := range []string{"feat-x", "gone-0"} {
 		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
@@ -170,8 +180,8 @@ func TestSessionStartEvidenceWarningIsWeeklyAndReadOnly(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &keys); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := keys["systemMessage"]; !ok || len(keys) != 1 {
-		t.Errorf("output %s, want systemMessage alone", out.String())
+	if _, ok := keys["systemMessage"]; !ok || len(keys) != 2 || !strings.Contains(string(keys["hookSpecificOutput"]), "bushi evidence prune --yes") {
+		t.Errorf("output %s, want the systemMessage and the offer to the model", out.String())
 	}
 
 	days6 := time.Now().Add(-6 * 24 * time.Hour)
