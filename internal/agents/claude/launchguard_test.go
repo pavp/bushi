@@ -226,6 +226,7 @@ func TestPreToolUseAgentDeniesAPromptThatContradictsTheAgentDefinition(t *testin
 			[]string{"bushi-verifier launch", "\"worktree add\"", "git archive", "\"Remove every scratch directory\"", "never deletes"}},
 		{"verifier asked for a checkout", "bushi-verifier", "Verify T4: git checkout 7fa1b32 and run the suite.", []string{"\"git checkout\""}},
 		{"writer asked to add a worktree", "bushi-writer", completePrompt + "Create the worktree with git worktree add ../wt main.\n", []string{"\"git worktree\""}},
+		{"branch after a determiner", "bushi-writer", completePrompt + "Do a git checkout main, then run the git switch feature-x.\n", []string{"\"git checkout\"", "\"git switch\""}},
 		{"command after a determiner", "bushi-writer", completePrompt + "Run the git worktree add ../wt command, then the git checkout -b x step.\n", []string{"\"git worktree\"", "\"git checkout\""}},
 		{"several commands in one clause", "bushi-verifier", "Verify T4: git stash, then git switch main, then git checkout -b x", []string{"\"git stash\"", "\"git switch\"", "\"git checkout\""}},
 		{"writer asked for worktrees and cleanup", "bushi-writer", completePrompt + "Use git worktree under a mktemp -d dir; delete the scratch dirs before finishing.\n",
