@@ -180,6 +180,16 @@ func TestTaskFrontmatterGrammarIsPinned(t *testing.T) {
 	}
 }
 
+func TestOutputStyleTimesTheVerifierByRisk(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "at the close of a slice naming item 1 or 2, else once for a feature's other high-risk deliveries"; !strings.Contains(got, want) {
+		t.Errorf("output style lacks %q", want)
+	}
+}
+
 func TestOutputStyleTeachesTheTaskDocument(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {

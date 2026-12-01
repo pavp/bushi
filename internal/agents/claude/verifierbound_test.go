@@ -50,7 +50,7 @@ func TestStopBlocksOnceAtThreeHighRiskCommitsSinceTheLastPassingVerdict(t *testi
 	repo := repoOnBranch(t, "feat/x")
 	commitFile(t, repo, "go.mod", "module x\n", "feat: add the module")
 	first := shortHead(t, repo)
-	commitFile(t, repo, "internal/auth/token.go", "package auth\n", "feat(auth): add tokens")
+	commitFile(t, repo, "package.json", "{}\n", "feat: add the package")
 	commitFile(t, repo, "a.go", "package x\n", "feat: add a")
 	if got := stopReason(t, repo); got != "" {
 		t.Fatalf("two high-risk commits blocked: %q", got)
@@ -60,7 +60,7 @@ func TestStopBlocksOnceAtThreeHighRiskCommitsSinceTheLastPassingVerdict(t *testi
 	got := stopReason(t, repo)
 	if !strings.HasPrefix(got, "bushi dev: ") || !strings.Contains(got, "3 high-risk work-unit commits since the last passing bushi-verifier verdict") ||
 		!strings.Contains(got, first+" feat: add the module (item 5)") || !strings.Contains(got, third+" ci: add the workflow (item 5)") ||
-		!strings.Contains(got, "(item 2)") || strings.Contains(got, "add a (") {
+		!strings.Contains(got, "feat: add the package (item 5)") || strings.Contains(got, "add a (") {
 		t.Errorf("third high-risk commit: reason = %q", got)
 	}
 	if got := stopReason(t, repo); got != "" {
@@ -72,19 +72,47 @@ func TestStopBlocksOnceAtThreeHighRiskCommitsSinceTheLastPassingVerdict(t *testi
 	}
 }
 
+func TestStopBlocksAtTheFirstCommitNamingItemOneOrTwo(t *testing.T) {
+	for _, c := range []struct{ name, subject, item string }{
+		{"internal/auth/token.go", "feat(auth): add tokens", "(item 2)"},
+		{"a.go", "feat: drop the column\n\nRisk: item 1 (drops stored data)", "(item 1)"},
+	} {
+		withBushiConfig(t)
+		repo := repoOnBranch(t, "feat/x")
+		commitFile(t, repo, c.name, "package x\n", c.subject)
+		got := stopReason(t, repo)
+		if !strings.Contains(got, "1 high-risk work-unit commit since the last passing bushi-verifier verdict") || !strings.Contains(got, "item 1 or 2 is due at its slice's close") || !strings.Contains(got, c.item) {
+			t.Errorf("%s: reason = %q", c.name, got)
+		}
+		if got := stopReason(t, repo); got != "" {
+			t.Errorf("%s: blocked twice for the same commit: %q", c.name, got)
+		}
+	}
+}
+
+func TestItemsThreeToSixWaitForTheBound(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "go.mod", "module x\n", "feat: add the module")
+	commitFile(t, repo, "a.go", "package x\n", "feat: parse\n\nRisk: item 3 (shared parser)")
+	if got := stopReason(t, repo); got != "" {
+		t.Errorf("two item 3-6 commits blocked: %q", got)
+	}
+}
+
 func TestAVerifierLaunchRestartsTheHighRiskCount(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
-	for i, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+	for i, name := range []string{"go.mod", "go.sum", ".github/workflows/a.yml"} {
 		commitFile(t, repo, name, "x\n", "feat: high-risk "+string(rune('a'+i)))
 	}
 	verifierRan(t, repo, "toolu_1")
-	commitFile(t, repo, "internal/auth/b.go", "x\n", "feat: high-risk d")
-	commitFile(t, repo, "internal/auth/c.go", "x\n", "feat: high-risk e")
+	commitFile(t, repo, ".github/workflows/b.yml", "x\n", "feat: high-risk d")
+	commitFile(t, repo, ".github/workflows/c.yml", "x\n", "feat: high-risk e")
 	if got := stopReason(t, repo); got != "" {
 		t.Fatalf("commits before the verifier launch still counted: %q", got)
 	}
-	commitFile(t, repo, "internal/auth/d.go", "x\n", "feat: high-risk f")
+	commitFile(t, repo, ".github/workflows/d.yml", "x\n", "feat: high-risk f")
 	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") || strings.Contains(got, "high-risk a") {
 		t.Errorf("third high-risk commit after the launch: reason = %q", got)
 	}
