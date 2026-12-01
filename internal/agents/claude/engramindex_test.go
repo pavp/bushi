@@ -141,3 +141,15 @@ func TestSessionStartWaitsForEngramOnlyWhereItsHookStartsIt(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionStartNamesTheInstanceWithTheEngramIndexWithoutATaskDocument(t *testing.T) {
+	saved := engramIndex
+	t.Cleanup(func() { engramIndex = saved })
+	engramIndex = func(string, int, time.Duration) string { return "Engram index for project demo:\n#7 CSV only\n" }
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"})
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); !strings.Contains(got, "#7 CSV only") || !strings.Contains(got, filepath.Base(dir)+"; recent prompts that memory tools show may belong to another instance") {
+		t.Errorf("context = %q", got)
+	}
+}
