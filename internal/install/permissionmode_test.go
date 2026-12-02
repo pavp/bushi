@@ -218,6 +218,13 @@ func TestAModeSetByAnOlderFlagInstallIsKeptAfterUpgrade(t *testing.T) {
 	if cfg.PermissionMode != "plan" {
 		t.Errorf("config permissionMode = %q, want plan carried over", cfg.PermissionMode)
 	}
+	setDefaultMode(t, settings, "acceptEdits")
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"plan"` {
+		t.Errorf("defaultMode after a hand change and a reinstall = %s, want the carried-over plan", got)
+	}
 	if err := Uninstall(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -314,5 +321,23 @@ func TestDoctorNamesAHandChangedModeAsWrittenAgainOnInstall(t *testing.T) {
 		if text := f.Text(); !strings.Contains(text, "changed by hand; the next bushi install writes it again") || strings.Contains(text, "outdated") {
 			t.Errorf("doctor: %s", text)
 		}
+	}
+}
+
+func TestUninstallAfterAHandChangeLeavesTheSettingsAsBefore(t *testing.T) {
+	opts, settings := setupMode(t, "")
+	original := []byte("{\"theme\":\"dark\"}\n")
+	if err := os.WriteFile(settings, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	setDefaultMode(t, settings, "plan")
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, settings); !bytes.Equal(got, original) {
+		t.Errorf("settings after uninstall:\n%s\nwant:\n%s", got, original)
 	}
 }
