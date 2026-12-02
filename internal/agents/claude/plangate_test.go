@@ -62,7 +62,13 @@ func writeGateDoc(t *testing.T, repo, doc, src string) {
 	if err := os.WriteFile(doc, []byte(strings.Replace(src, "BASE", base, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Edit", "tool_input": map[string]any{"file_path": doc}})
+	postToolUse(t, repo, doc)
+}
+
+// postToolUse runs PostToolUse for an Edit of doc from cwd.
+func postToolUse(t *testing.T, cwd, doc string) {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"cwd": cwd, "session_id": "s1", "tool_name": "Edit", "tool_input": map[string]any{"file_path": doc}})
 	if err := PostToolUse(bytes.NewReader(raw), &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +95,16 @@ func promptFrom(t *testing.T, repo, prompt string, extra map[string]any) {
 // editRefusal runs the edit gate for path and returns its refusal reason, empty when the edit may run.
 func editRefusal(t *testing.T, repo, tool, path string) string {
 	t.Helper()
+	return editRefusalFor(t, repo, "s1", tool, path)
+}
+
+func editRefusalFor(t *testing.T, repo, session, tool, path string) string {
+	t.Helper()
 	key := "file_path"
 	if tool == "NotebookEdit" {
 		key = "notebook_path"
 	}
-	raw, _ := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "tool_name": tool, "tool_input": map[string]any{key: path}})
+	raw, _ := json.Marshal(map[string]any{"cwd": repo, "session_id": session, "tool_name": tool, "tool_input": map[string]any{key: path}})
 	var out bytes.Buffer
 	if err := PreToolUseEdit(bytes.NewReader(raw), &out); err != nil {
 		t.Fatal(err)
