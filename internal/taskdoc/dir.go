@@ -98,11 +98,32 @@ func SliceRows(src []byte) []SliceRow {
 	return out
 }
 
+// Publish returns when the task's PRs open: the publish value, or when it is empty, substack while
+// substacks lists cuts and end otherwise.
+func Publish(src []byte) string {
+	if v := FrontmatterValue(src, "publish"); v != "" {
+		return v
+	}
+	if _, ok := SubstackCuts(FrontmatterValue(src, "substacks"), len(SliceRows(src))); ok {
+		return "substack"
+	}
+	return "end"
+}
+
 // SliceTaskOrder returns the task IDs of the slices rows, in slice order.
 func SliceTaskOrder(src []byte) []string {
 	var out []string
+	for _, ids := range SliceTasks(src) {
+		out = append(out, ids...)
+	}
+	return out
+}
+
+// SliceTasks returns the task IDs of each slices row, in slice order.
+func SliceTasks(src []byte) [][]string {
+	var out [][]string
 	for _, f := range sliceFields(src) {
-		out = append(out, strings.Split(f.fields[2], ",")...)
+		out = append(out, strings.Split(f.fields[2], ","))
 	}
 	return out
 }

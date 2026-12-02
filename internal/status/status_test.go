@@ -110,3 +110,24 @@ func TestWriteNamesTheSubstacks(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteNamesTheSubstackReadyToDeliver(t *testing.T) {
+	doc := func(publish, t1, t2, t3 string) []byte {
+		return []byte("---\ntask: x\nbranch: feat/x\nbase-commit:\nbudget: 400\n" + publish + "substacks: 1\nslices:\n  - 1 a T1\n  - 2 b T2\n  - 3 c T3\n---\n\n## Tasks\n\n" +
+			"- [" + t1 + "] T1 S1 a: a. Route: inline.\n- [" + t2 + "] T2 S1 b: b. Route: inline.\n- [" + t3 + "] T3 S1 c: c. Route: inline.\n")
+	}
+	for _, c := range []struct{ publish, t1, t2, t3, want string }{
+		{"", " ", " ", " ", "substacks: 1-1, 2-3\n"},
+		{"", "x", " ", " ", "substacks: 1-1, 2-3; ready to deliver: 1-1\n"},
+		{"publish: substack\n", "x", "x", " ", "substacks: 1-1, 2-3; ready to deliver: 1-1\n"},
+		{"", "x", "x", "x", "substacks: 1-1, 2-3; ready to deliver: 2-3\n"},
+		{"publish: end\n", "x", " ", " ", "substacks: 1-1, 2-3\n"},
+		{"publish: slice\n", "x", "x", "x", "substacks: 1-1, 2-3\n"},
+	} {
+		var out bytes.Buffer
+		Write(&out, Input{Repo: t.TempDir(), Path: "x.md", Branch: "feat/x", Src: doc(c.publish, c.t1, c.t2, c.t3)})
+		if !strings.Contains(out.String(), "\n"+c.want) {
+			t.Errorf("%q with tasks [%s][%s][%s]: status =\n%s\nwant a line %q", c.publish, c.t1, c.t2, c.t3, out.String(), c.want)
+		}
+	}
+}

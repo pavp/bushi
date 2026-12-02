@@ -57,7 +57,8 @@ func writeSlice(w io.Writer, in Input) {
 	fmt.Fprintf(w, "slice: %d %s since %s: %d of %s committed changed lines\n", row.Number, row.Name, row.Start, lines, budget)
 }
 
-// writeSubstacks prints the slice ranges that land together; an unanswered or invalid key prints
+// writeSubstacks prints the slice ranges that land together and, when the task publishes by substack,
+// the last one whose tasks, and every earlier one's, are done; an unanswered or invalid key prints
 // nothing, since the check line already reports it.
 func writeSubstacks(w io.Writer, src []byte) {
 	switch v := taskdoc.FrontmatterValue(src, "substacks"); v {
@@ -65,18 +66,36 @@ func writeSubstacks(w io.Writer, src []byte) {
 	case "none":
 		fmt.Fprintln(w, "substacks: one landing")
 	default:
-		slices := len(taskdoc.SliceRows(src))
-		cuts, ok := taskdoc.SubstackCuts(v, slices)
+		rows := taskdoc.SliceTasks(src)
+		cuts, ok := taskdoc.SubstackCuts(v, len(rows))
 		if !ok {
 			return
 		}
+		done := map[string]bool{}
+		for _, t := range taskdoc.Tasks(src) {
+			done[t.ID] = t.Done
+		}
 		var ranges []string
+		ready, landed := "", true
 		first := 1
-		for _, cut := range append(cuts, slices) {
-			ranges = append(ranges, fmt.Sprintf("%d-%d", first, cut))
+		for _, cut := range append(cuts, len(rows)) {
+			r := fmt.Sprintf("%d-%d", first, cut)
+			ranges = append(ranges, r)
+			for _, ids := range rows[first-1 : cut] {
+				for _, id := range ids {
+					landed = landed && done[id]
+				}
+			}
+			if landed {
+				ready = r
+			}
 			first = cut + 1
 		}
-		fmt.Fprintf(w, "substacks: %s\n", strings.Join(ranges, ", "))
+		line := strings.Join(ranges, ", ")
+		if ready != "" && taskdoc.Publish(src) == "substack" {
+			line += "; ready to deliver: " + ready
+		}
+		fmt.Fprintf(w, "substacks: %s\n", line)
 	}
 }
 

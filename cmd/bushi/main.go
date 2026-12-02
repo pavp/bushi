@@ -89,8 +89,9 @@ Commands:
                                 UI files same or above)
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task, the current slice's committed size
-                                against its budget, the slices that land together (substacks), and
-                                the check result; exits 1 when it has errors
+                                against its budget, the slices that land together (substacks) with
+                                the last one ready to deliver when PRs open by substack, and the
+                                check result; exits 1 when it has errors
   task compact [<name> | <path>]
                                 Move the Log entries L2 to the tenth-last of the current branch's
                                 task document, .bushi/tasks/<name>.md or the given file into
