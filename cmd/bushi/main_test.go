@@ -52,6 +52,10 @@ func TestRun(t *testing.T) {
 		{"task status of a missing file fails", []string{"task", "status", "missing.md"}, 2, "", "missing.md"},
 		{"risk rejects unknown flags", []string{"risk", "--lower"}, 2, "", "unknown flag"},
 		{"task new without a name fails", []string{"task", "new"}, 2, "", "task new <name>"},
+		{"usage documents analysis new", []string{"help"}, 0, "analysis new <name>", ""},
+		{"analysis without a subcommand fails with usage", []string{"analysis"}, 2, "", "bushi analysis: use analysis new <name>"},
+		{"analysis new without a name fails", []string{"analysis", "new"}, 2, "", "analysis new <name>"},
+		{"analysis new with two names fails", []string{"analysis", "new", "a-b", "c-d"}, 2, "", "analysis new <name>"},
 		{"task without a subcommand fails with usage", []string{"task"}, 2, "", "bushi task: unknown subcommand"},
 		{"task check of a missing file fails", []string{"task", "check", "missing.md"}, 2, "", "missing.md"},
 		{"usage documents config set", []string{"help"}, 0, "config set <agent> [--model <model>] [--effort <level>] [--dry-run]", ""},
@@ -634,8 +638,38 @@ func TestTrialAnalyze(t *testing.T) {
 	}
 }
 
+func TestAnalysisNew(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	want := filepath.Join(".bushi", "analysis", "export-csv.md")
+	if code := run([]string{"analysis", "new", "export-csv"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "wrote ") || !strings.HasSuffix(strings.TrimSpace(stdout.String()), want) || stderr.Len() != 0 {
+		t.Fatalf("first run: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"analysis", "new", "export-csv"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "bushi analysis new: an analysis with this name already exists") {
+		t.Errorf("second run: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"analysis", "new", "export"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "2-3 lowercase words") {
+		t.Errorf("one word: exit %d, stderr %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"task", "new", "export-csv"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "the current branch is the base branch") {
+		t.Errorf("task new on the base branch: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
 func TestHelpAfterACommandPrintsUsage(t *testing.T) {
-	for _, args := range [][]string{{"task", "--help"}, {"task", "new", "-h"}, {"config", "--help"}, {"trial", "analyze", "--help"}, {"doctor", "--help"}, {"install", "-h"}, {"upgrade", "--help"}, {"risk", "--help"}} {
+	for _, args := range [][]string{{"task", "--help"}, {"task", "new", "-h"}, {"analysis", "--help"}, {"config", "--help"}, {"trial", "analyze", "--help"}, {"doctor", "--help"}, {"install", "-h"}, {"upgrade", "--help"}, {"risk", "--help"}} {
 		var stdout, stderr strings.Builder
 		if code := run(args, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "Usage: bushi") || stderr.Len() != 0 {
 			t.Errorf("%v: exit %d, stdout %.40q, stderr %q", args, code, stdout.String(), stderr.String())
