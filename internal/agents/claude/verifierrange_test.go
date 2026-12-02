@@ -273,3 +273,36 @@ func TestABlockerTheDefaultBranchHoldsLeavesOtherBranchesAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestABlockerOnlyOriginsDefaultBranchHoldsLeavesOtherBranchesAlone(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	verifierReported(t, repo, "a1", "Verified: "+shortHead(t, repo)+"\nVerdict: blocked")
+	gitIn(t, repo, "switch", "-q", "main")
+	old, _ := gitOutput(repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "merge", "-q", "--no-ff", "-m", "Merge feat/a", "feat/a")
+	merged, _ := gitOutput(repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "update-ref", "refs/remotes/origin/main", merged)
+	gitIn(t, repo, "reset", "-q", "--hard", old)
+	gitIn(t, repo, "switch", "-q", "-c", "feat/b", merged)
+	commitFile(t, repo, "README.md", "hi\n", "docs: readme")
+	if got := runPreToolUseBash(t, repo, "git push", ""); got != "" {
+		t.Errorf("git push on an unrelated branch: %q", got)
+	}
+}
+
+func TestABranchStackedOnAnUnmergedBlockerIsRefused(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	h := shortHead(t, repo)
+	verifierReported(t, repo, "a1", "Verified: "+h+"\nVerdict: blocked")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/b")
+	commitFile(t, repo, "README.md", "hi\n", "docs: readme")
+	for _, cmd := range []string{"git push", "gh pr create"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "blocker found at "+h+" and no passing verdict covers a fix yet") {
+			t.Errorf("%s on a branch stacked on an unmerged blocker: %q", cmd, got)
+		}
+	}
+}
