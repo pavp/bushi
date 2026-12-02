@@ -530,3 +530,73 @@ func TestAWaitingPlanStaysRefusedWhenItsStateCannotBeSaved(t *testing.T) {
 		t.Error("a waiting plan passed when its state could not be saved")
 	}
 }
+
+func TestADeliveryOtherThanTheApprovedOneIsNamedAndARevertPasses(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	src := filepath.Join(repo, "a.go")
+	for _, typo := range []string{"Stacked", "stackd", "", "chain"} {
+		writeGateDoc(t, repo, doc, withLog(typo, approval(2, "si, stacked")))
+		got := editRefusal(t, repo, "Edit", src)
+		if !strings.Contains(got, "delivery") || typo == "" && !strings.Contains(got, "has no delivery line") {
+			t.Errorf("typo %q: refusal does not name delivery: %q", typo, got)
+		}
+		writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
+		if got := editRefusal(t, repo, "Edit", src); got != "" {
+			t.Errorf("after reverting %q: %q", typo, got)
+		}
+	}
+}
+
+// A document written by Bash (no PostToolUse): the edit gate settles it.
+func TestADeliveryRevertWrittenByBashPasses(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	src := filepath.Join(repo, "a.go")
+	bash := func(s string) {
+		if err := os.WriteFile(doc, []byte(strings.Replace(s, "BASE", shortRef(t, repo, "main"), 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bash(withLog("chain", approval(2, "si, stacked")))
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "delivery") {
+		t.Errorf("bash chain: %q", got)
+	}
+	bash(withLog("stacked", approval(2, "si, stacked")))
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Errorf("bash revert: %q", got)
+	}
+}
+
+func TestANewDeliveryNeedsANewerEntryQuotingALaterPrompt(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	userSays(t, repo, "pensandolo bien, cambia a chain")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	src := filepath.Join(repo, "a.go")
+	// entry quoting a prompt sent before the approval
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "pensandolo bien, cambia a chain")))
+	if got := editRefusal(t, repo, "Edit", src); got == "" {
+		t.Error("pre-approval prompt approved chain")
+	}
+	// re-quoting the approval reply itself
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "si, stacked")))
+	if got := editRefusal(t, repo, "Edit", src); got == "" {
+		t.Error("re-quoting the approval reply approved chain")
+	}
+	// a later prompt, but the entry is not newer than the approval (L2 rewritten)
+	userSays(t, repo, "ahora si, pasa a chain")
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "ahora si, pasa a chain")))
+	if got := editRefusal(t, repo, "Edit", src); got == "" {
+		t.Error("an entry not newer than the approval approved chain")
+	}
+	// a later prompt and a newer entry
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "ahora si, pasa a chain")))
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Errorf("newer entry quoting a later prompt: %q", got)
+	}
+	// stacked is no longer the approved value
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked"), approval(3, "ahora si, pasa a chain")))
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "delivery: chain") {
+		t.Errorf("back to stacked after chain was approved: %q", got)
+	}
+}

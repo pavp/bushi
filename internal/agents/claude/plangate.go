@@ -323,6 +323,8 @@ func planRefusal(cwd, path string) (string, error) {
 	switch {
 	case !keep || a.Approved && delivery == a.Delivery:
 		return "", nil
+	case a.Approved && delivery == "":
+		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then edit again.", a.Delivery, name, a.Delivery), nil
 	case a.Approved:
 		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then edit again.", a.Delivery, name, delivery, a.Delivery, entry), nil
 	case a.Delivery != "":
