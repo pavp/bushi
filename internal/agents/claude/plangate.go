@@ -11,8 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/hooklog"
@@ -23,9 +27,21 @@ import (
 type planApproval struct {
 	Fingerprint string `json:"fingerprint"`
 	Approved    bool   `json:"approved"`
-	// Delivery is the strategy the user's own words picked, kept across later plan changes.
+	// Delivery is the value approved last, kept across later plan changes.
 	Delivery string `json:"delivery,omitempty"`
+	// Mark is the last Log entry number when the plan started waiting; only a later approval entry counts.
+	Mark int `json:"mark,omitempty"`
+	// Seen is the last Log entry number the gate read, so a change starts waiting from the entries before it.
+	Seen int `json:"seen,omitempty"`
+	// Prompts are the user's own prompts since the plan last changed, the only words an approval may quote.
+	Prompts []string `json:"prompts,omitempty"`
 }
+
+const (
+	keptPrompts    = 20
+	keptPromptSize = 2000
+	minQuotedPart  = 15
+)
 
 // planGateFile lives in the common git directory, keyed by task document path, so every worktree shares it.
 func planGateFile(dir string) (string, bool) {
@@ -90,7 +106,7 @@ func planFingerprint(src []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// recordPlan stores a changed plan as waiting for the user, keeping the strategy the user already picked.
+// recordPlan settles the plan's state after a write of its task document.
 func recordPlan(cwd, doc string) error {
 	doc = realPath(doc)
 	src, err := os.ReadFile(doc)
@@ -102,57 +118,136 @@ func recordPlan(cwd, doc string) error {
 		return nil
 	}
 	st := loadForWrite(file, "post-tool-use")
-	fp := planFingerprint(src)
 	prev, known := st[doc]
+	a, keep := settle(prev, known, src)
 	switch {
-	case fp == "":
-		if !known {
-			return nil
-		}
+	case !keep && !known:
+		return nil
+	case !keep:
 		delete(st, doc)
-	case known && prev.Fingerprint == fp:
+	case known && equalApproval(prev, a):
 		return nil
 	default:
-		st[doc] = planApproval{Fingerprint: fp, Delivery: prev.Delivery}
+		st[doc] = a
 	}
 	return savePlanGate(file, st)
 }
 
+// settle brings a plan's state up to the document: a changed plan waits again; a waiting plan is approved,
+// and an approved plan takes a new delivery value, by an approval entry newer than the wait or the last
+// approval that quotes one of the user's prompts, with delivery set. keep is false when the document has no
+// slices.
+func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
+	fp := planFingerprint(src)
+	if fp == "" {
+		return planApproval{}, false
+	}
+	last := lastLogEntry(src)
+	delivery := taskdoc.FrontmatterValue(src, "delivery")
+	switch {
+	case !known:
+		a = planApproval{Fingerprint: fp, Mark: last}
+	case a.Fingerprint != fp:
+		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen}
+	}
+	a.Seen = last
+	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
+		a.Approved, a.Delivery, a.Prompts, a.Mark = true, delivery, nil, last
+	}
+	return a, true
+}
+
+func equalApproval(x, y planApproval) bool {
+	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
+		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts)
+}
+
 var (
-	strategyWord = regexp.MustCompile(`\b(stacked|chain)\b`)
-	harmless     = regexp.MustCompile(`\b(no problem|no worries|no hay problema|sin problema|why not)\b`)
-	vetoWord     = regexp.MustCompile(`\b(no|not|nope|dont|don't|never|nunca|tampoco|todavia|aun|espera|wait|stop|para|cambia|change|quita|remove)\b`)
-	affirmative  = regexp.MustCompile(`\b(yes|yep|ok|okay|vale|dale|listo|perfecto|adelante|apruebo|aprobado|approved?|agreed?|lgtm|proceed|continua|go ahead|de acuerdo|me parecen? bien|sounds good|looks good|vamos|no problem|no worries|no hay problema|sin problema)\b|^si\b|\bsi\s*([,.!]|$)`)
-	unaccent     = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u")
+	logEntryNumber = regexp.MustCompile(`(?m)^- L([1-9]\d*) `)
+	approvalEntry  = regexp.MustCompile(`(?m)^- L([1-9]\d*) \d{4}-\d{2}-\d{2} approval(?: \[[^\]]*\])?: "(.*)$`)
 )
 
-// clearReply reports whether a normalized prompt asks nothing and vetoes nothing, so it may carry a strategy.
-func clearReply(p string) bool {
-	return !strings.ContainsAny(p, "?¿") && !vetoWord.MatchString(harmless.ReplaceAllString(p, ""))
+func lastLogEntry(src []byte) int {
+	last := 0
+	for _, m := range logEntryNumber.FindAllSubmatch(src, -1) {
+		last = max(last, atoiOr0(string(m[1])))
+	}
+	return last
 }
 
-// pickedStrategy returns stacked or chain when the prompt names exactly one of them.
-func pickedStrategy(prompt string) string {
-	picked := ""
-	for _, m := range strategyWord.FindAllString(prompt, -1) {
-		w := strings.ToLower(m)
-		if picked != "" && picked != w {
-			return ""
+func atoiOr0(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
+}
+
+// quotesAPrompt reports whether an approval entry after the wait's mark quotes a stored prompt: the whole
+// prompt, or a word-bounded part of at least minQuotedPart characters, whitespace collapsed on both sides.
+// The quote ends at any closing double quote on the line, so text the agent adds after it is allowed.
+func quotesAPrompt(src []byte, a planApproval) bool {
+	for _, m := range approvalEntry.FindAllSubmatch(src, -1) {
+		if atoiOr0(string(m[1])) <= a.Mark {
+			continue
 		}
-		picked = w
+		rest := string(m[2])
+		for i := strings.Index(rest, `"`); i >= 0; {
+			if quoted(collapse(rest[:i]), a.Prompts) {
+				return true
+			}
+			j := strings.Index(rest[i+1:], `"`)
+			if j < 0 {
+				break
+			}
+			i += j + 1
+		}
 	}
-	return picked
+	return false
 }
 
-// answerPlan approves the current branch's waiting plan on a clear yes from the user: no question, no veto
-// word and an affirmative. The first approval also needs a strategy; a later one keeps the strategy already
-// picked unless the reply picks again. A turn Claude Code starts itself opens with a tag and never counts.
-func answerPlan(cwd, prompt string) error {
-	if strings.HasPrefix(strings.TrimSpace(prompt), "<") {
-		return nil
+func quoted(q string, prompts []string) bool {
+	if q == "" {
+		return false
 	}
-	p := unaccent.Replace(strings.ToLower(strings.TrimSpace(prompt)))
-	if !clearReply(p) {
+	for _, p := range prompts {
+		p = collapse(p)
+		if p == q {
+			return true
+		}
+		if utf8.RuneCountInString(q) < minQuotedPart {
+			continue
+		}
+		for i := strings.Index(p, q); i >= 0; {
+			end := i + len(q)
+			if !wordRuneBefore(p, i) && !wordRuneAt(p, end) {
+				return true
+			}
+			k := strings.Index(p[i+1:], q)
+			if k < 0 {
+				break
+			}
+			i += k + 1
+		}
+	}
+	return false
+}
+
+func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+func wordRuneBefore(s string, i int) bool {
+	r, n := utf8.DecodeLastRuneInString(s[:i])
+	return n > 0 && isWordRune(r)
+}
+
+func wordRuneAt(s string, i int) bool {
+	r, n := utf8.DecodeRuneInString(s[i:])
+	return n > 0 && isWordRune(r)
+}
+
+// answerPlan keeps the user's prompt for the current branch's plan, the words an approval entry may quote.
+// A turn Claude Code starts itself opens with a tag and is never kept.
+func answerPlan(cwd, prompt string) error {
+	if strings.HasPrefix(strings.TrimSpace(prompt), "<") || strings.TrimSpace(prompt) == "" {
 		return nil
 	}
 	doc := realPath(branchDocument(cwd))
@@ -165,14 +260,13 @@ func answerPlan(cwd, prompt string) error {
 	if !known {
 		return nil
 	}
-	if w := pickedStrategy(p); w != "" {
-		a.Delivery = w
+	if r := []rune(prompt); len(r) > keptPromptSize {
+		prompt = string(r[:keptPromptSize])
 	}
-	if a.Approved || a.Delivery == "" || !affirmative.MatchString(p) {
-		st[doc] = a
-		return savePlanGate(file, st)
+	a.Prompts = append(a.Prompts, prompt)
+	if len(a.Prompts) > keptPrompts {
+		a.Prompts = a.Prompts[len(a.Prompts)-keptPrompts:]
 	}
-	a.Approved = true
 	st[doc] = a
 	return savePlanGate(file, st)
 }
@@ -202,7 +296,7 @@ func planRefusal(cwd, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	a, known := st[doc]
+	prev, known := st[doc]
 	if !known {
 		return "", nil
 	}
@@ -210,22 +304,33 @@ func planRefusal(cwd, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A document written by other means than an Edit or Write is settled here.
+	a, keep := settle(prev, known, src)
+	if !equalApproval(prev, a) {
+		if keep {
+			st[doc] = a
+		} else {
+			delete(st, doc)
+		}
+		// A failed save never opens the gate: the refusal below still holds.
+		if err := savePlanGate(file, st); err != nil {
+			logGate("pre-tool-use-edit", err)
+		}
+	}
+	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	name, _ := filepath.Rel(root, doc)
-	fp := planFingerprint(src)
+	const entry = `add the Log entry - L<n> <date> approval: "<their reply, word for word>"`
 	switch {
-	case fp == "":
+	case !keep || a.Approved && delivery == a.Delivery:
 		return "", nil
-	case (a.Fingerprint != fp || !a.Approved) && a.Delivery != "":
-		return fmt.Sprintf("the plan in %s waits for the user's approval: show them what changed in it and ask them to approve it (a reply such as \"si\"); edits resume after their answer.", name), nil
-	case a.Fingerprint != fp || !a.Approved:
-		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain (a reply such as \"si, stacked\"); edits resume after their answer.", name), nil
+	case a.Approved && delivery == "":
+		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then edit again.", a.Delivery, name, a.Delivery), nil
+	case a.Approved:
+		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then edit again.", a.Delivery, name, delivery, a.Delivery, entry), nil
+	case a.Delivery != "":
+		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then edit again.", name, entry), nil
 	}
-	if d := taskdoc.FrontmatterValue(src, "delivery"); d == "" {
-		return fmt.Sprintf("the user chose %s, but %s has no delivery line: add delivery: %s to its frontmatter, then edit again.", a.Delivery, name, a.Delivery), nil
-	} else if d != a.Delivery {
-		return fmt.Sprintf("the user chose %s, but %s says delivery: %s: write delivery: %s in it, then edit again.", a.Delivery, name, d, a.Delivery), nil
-	}
-	return "", nil
+	return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then edit again.", name, entry), nil
 }
 
 // PreToolUseEdit refuses an Edit, Write or NotebookEdit inside the repository while the current branch's

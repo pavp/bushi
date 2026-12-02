@@ -12,7 +12,7 @@ func TestLogLines(t *testing.T) {
 		want           string
 	}{
 		{"log line malformed", "- L1 2026-11-28 user:", "- L1 (2026-11-28) user:", "- L<n> <YYYY-MM-DD> <kind> [T#,S#]: <text>"},
-		{"unknown kind", "- L1 2026-11-28 user:", "- L1 2026-11-28 progress:", "user, decision, evidence, change, blocker, checkpoint or note"},
+		{"unknown kind", "- L1 2026-11-28 user:", "- L1 2026-11-28 progress:", "user, decision, evidence, change, blocker, checkpoint, note or approval"},
 		{"first entry not the user", "- L1 2026-11-28 user:", "- L1 2026-11-28 note:", "L1 is the user's original request"},
 		{"numbers skip", "user: \"the user's words\"\n", "user: \"the user's words\"\n- L3 2026-11-28 note: later\n", "L3 follows L1"},
 		{"dates go back", "user: \"the user's words\"\n", "user: \"the user's words\"\n- L2 2026-11-27 note: earlier\n", "dates never decrease"},
