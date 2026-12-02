@@ -76,7 +76,8 @@ func resolvePlan(cwd string, st map[string]planApproval) (doc string, bound, inh
 		return "", false, false
 	}
 	from := bornFrom(cwd, branch, skipBranch(cwd, docs))
-	if from == "" {
+	// A deleted branch's work has landed or been dropped, so a branch cut after it belongs to no plan.
+	if from == "" || !branchExists(cwd, from) {
 		return "", false, false
 	}
 	d := ownerByName(docs, from)
@@ -93,6 +94,11 @@ func resolvePlan(cwd string, st map[string]planApproval) (doc string, bound, inh
 	a.Branches = appendCapped(a.Branches, branch)
 	st[key] = a
 	return ownCopy(cwd, key), true, true
+}
+
+func branchExists(cwd, branch string) bool {
+	_, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
 }
 
 // knownOf is doc when the gate state knows it, else a document it knows of the same task; empty when none.
