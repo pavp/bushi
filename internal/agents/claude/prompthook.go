@@ -19,6 +19,12 @@ func UserPromptSubmit(in io.Reader, out io.Writer) error {
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
 	}
+	// A claude --agent session's main thread carries agent_type but no agent_id; it may answer the plan.
+	if input.AgentID == "" {
+		if err := answerPlan(input.Cwd, input.Prompt); err != nil {
+			logGate("user-prompt-submit", err)
+		}
+	}
 	if input.AgentType != "" {
 		return nil
 	}

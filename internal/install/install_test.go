@@ -46,6 +46,7 @@ var wantIDs = []string{
 	"settings.hooks.PreCompact",
 	"settings.hooks.PreToolUse.Agent",
 	"settings.hooks.PreToolUse.Bash",
+	"settings.hooks.PreToolUse.Edit",
 	"settings.hooks.SessionStart",
 	"settings.hooks.Stop",
 	"settings.hooks.SubagentStart",
