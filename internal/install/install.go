@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/check"
@@ -54,6 +55,8 @@ type Options struct {
 	NoContext7 bool
 	// NoEngram opts out of Engram and its memory rules, persisted the same way.
 	NoEngram bool
+	// NoPlanGate leaves the plan gate unregistered, persisted the same way.
+	NoPlanGate bool
 	// PermissionMode sets the runtime's default permission mode; empty keeps the mode an earlier run set, if any.
 	PermissionMode string
 	// RecordDir holds the global record and lock; empty leaves the record untouched.
@@ -94,7 +97,7 @@ func Install(opts Options) (err error) {
 		return err
 	}
 	saveConfig := false
-	for name, set := range map[string]bool{config.OptOutContext7: opts.NoContext7, config.OptOutEngram: opts.NoEngram} {
+	for name, set := range map[string]bool{config.OptOutContext7: opts.NoContext7, config.OptOutEngram: opts.NoEngram, config.OptOutPlanGate: opts.NoPlanGate} {
 		if !set || cfg.OptedOut(name) {
 			continue
 		}
@@ -191,12 +194,18 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config, m *manifest.Man
 	if err != nil {
 		return nil, err
 	}
+	if cfg.OptedOut(config.OptOutPlanGate) {
+		desired = slices.DeleteFunc(desired, func(d plan.Desired) bool { return d.ID == planGateHook })
+	}
 	modeEntry, err := permissionMode(a, mode, m)
 	if err != nil || modeEntry == nil {
 		return desired, err
 	}
 	return append(desired, *modeEntry), nil
 }
+
+// planGateHook is the entry that registers the plan gate on source edits.
+const planGateHook = "settings.hooks.PreToolUse.Edit"
 
 // permissionMode is the mode the user passed or, without one, the mode an earlier run set while the
 // settings still hold it; Bushi sets no mode otherwise.

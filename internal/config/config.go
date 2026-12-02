@@ -31,7 +31,10 @@ const OptOutContext7 = "context7"
 // OptOutEngram is persisted by --no-engram the same way.
 const OptOutEngram = "engram"
 
-var knownOptOuts = []string{OptOutContext7, OptOutEngram}
+// OptOutPlanGate is persisted by --no-plan-gate the same way; the hooks that share the plan gate read it too.
+const OptOutPlanGate = "plan-gate"
+
+var knownOptOuts = []string{OptOutContext7, OptOutEngram, OptOutPlanGate}
 
 // Thresholds overrides built-in thresholds; a nil field keeps the value of the layer below.
 type Thresholds struct {

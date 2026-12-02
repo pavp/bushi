@@ -42,7 +42,8 @@ type commitCall struct {
 // a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
 // delete .bushi/, and a git commit that follows a staging command in the same Bash command, whose staged
 // diff adds conflict markers or secrets or takes the slice over budget, whose -m subject is not a
-// Conventional Commit, or that lands on the default branch while a task document owns open work. It runs
+// Conventional Commit, that lands on the default branch while a task document owns open work, or that
+// the plan gate holds while the branch's plan waits for the user. It runs
 // in every agent, subagents included, since a subagent's commit lands on the same branch. It never asks.
 func PreToolUseBash(in io.Reader, out io.Writer) error {
 	var input hookInput
@@ -124,7 +125,26 @@ func commitProblems(c commitCall) ([]string, []string) {
 	if p := defaultBranchProblem(root); p != "" {
 		problems = append(problems, p)
 	}
+	if p := planProblem(root, c, blind); p != "" {
+		problems = append(problems, p)
+	}
 	return problems, secrets
+}
+
+// planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
+// user; a commit of task documents alone under .bushi/ passes.
+func planProblem(root string, c commitCall, blind bool) string {
+	if !blind {
+		files := committedPaths(root, c)
+		if len(files) > 0 && !slices.ContainsFunc(files, func(f string) bool { return !strings.HasPrefix(f, ".bushi/") }) {
+			return ""
+		}
+	}
+	reason, err := planWaits(root, "commit", "pre-tool-use-bash")
+	if err != nil {
+		logGate("pre-tool-use-bash", err)
+	}
+	return reason
 }
 
 func sizeProblem(root string, c commitCall) string {

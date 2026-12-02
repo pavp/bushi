@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pavp/bushi/internal/atomicfile"
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -39,12 +40,16 @@ type planApproval struct {
 	Branches []string `json:"branches,omitempty"`
 	// Released are branches the user released from this plan; they are never bound again.
 	Released []string `json:"released,omitempty"`
+	// Skip is the fingerprint the user let through without approval by typing skipWords.
+	Skip string `json:"skip,omitempty"`
 }
 
 const (
 	keptPrompts    = 20
 	keptPromptSize = 2000
 	minQuotedPart  = 15
+	// skipWords, typed by the user alone, let the current plan through without approval until it changes.
+	skipWords = "bushi skip plan"
 )
 
 // planGateFile lives in the common git directory, keyed by task document path, so every worktree shares it.
@@ -204,7 +209,7 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
 		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
-		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released)
+		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip
 }
 
 var (
@@ -290,8 +295,8 @@ func wordRuneAt(s string, i int) bool {
 }
 
 // answerPlan keeps the user's prompt for the plan of cwd's branch, the words an approval entry may quote,
-// and releases the branch from its plan when the user types releaseWords alone. A turn Claude Code starts
-// itself opens with a tag and is never kept.
+// releases the branch from its plan when the user types releaseWords alone, and lets the plan through
+// when the user types skipWords alone. A turn Claude Code starts itself opens with a tag and is never kept.
 func answerPlan(cwd, prompt string) error {
 	if strings.HasPrefix(strings.TrimSpace(prompt), "<") || strings.TrimSpace(prompt) == "" {
 		return nil
@@ -301,8 +306,14 @@ func answerPlan(cwd, prompt string) error {
 		return nil
 	}
 	st := loadForWrite(file, "user-prompt-submit")
-	if strings.EqualFold(collapse(prompt), releaseWords) {
+	switch words := collapse(prompt); {
+	case strings.EqualFold(words, releaseWords):
 		if releaseBranch(cwd, st) {
+			return savePlanGate(file, st)
+		}
+		return nil
+	case strings.EqualFold(words, skipWords):
+		if skipPlan(cwd, st) {
 			return savePlanGate(file, st)
 		}
 		return nil
@@ -326,8 +337,28 @@ func answerPlan(cwd, prompt string) error {
 	return savePlanGate(file, st)
 }
 
-// planRefusal names the next step while the current branch's plan waits for the user, or the delivery
-// value differs from the strategy the user picked; empty lets the edit run.
+// skipPlan marks the current plan of cwd's branch as let through, as it reads now.
+func skipPlan(cwd string, st map[string]planApproval) bool {
+	doc, _, _ := resolvePlan(cwd, st)
+	if doc == "" {
+		return false
+	}
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		return false
+	}
+	prev, known, _ := planState(st, doc, src)
+	a, keep := settle(prev, known, src)
+	if !known || !keep {
+		return false
+	}
+	a.Skip = a.Fingerprint
+	st[doc] = a
+	return true
+}
+
+// planRefusal is planWaits for an edit of path; the task documents under .bushi/ and paths outside the
+// repository stay editable.
 func planRefusal(cwd, path string) (string, error) {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil || path == "" {
@@ -341,6 +372,21 @@ func planRefusal(cwd, path string) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".bushi" || strings.HasPrefix(rel, ".bushi"+string(filepath.Separator)) {
 		return "", nil
 	}
+	return planWaits(cwd, "edit", "pre-tool-use-edit")
+}
+
+// planWaits names the next step, ending with "then <again> again", while the current branch's plan waits
+// for the user, or the delivery value differs from the strategy the user picked; empty lets the action
+// run, as does the plan gate opt-out and a plan the user let through with skipWords.
+func planWaits(cwd, again, event string) (string, error) {
+	if optedOut(config.OptOutPlanGate) {
+		return "", nil
+	}
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", nil
+	}
+	root = realPath(root)
 	file, ok := planGateFile(cwd)
 	if !ok {
 		return "", nil
@@ -371,7 +417,7 @@ func planRefusal(cwd, path string) (string, error) {
 		}
 		// A failed save never opens the gate: the refusal below still holds.
 		if err := savePlanGate(file, st); err != nil {
-			logGate("pre-tool-use-edit", err)
+			logGate(event, err)
 		}
 	}
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
@@ -380,18 +426,19 @@ func planRefusal(cwd, path string) (string, error) {
 	if bound {
 		release = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
 	}
+	release += fmt.Sprintf(" To go ahead without approving this plan, the user can type %q.", skipWords)
 	const entry = `add the Log entry - L<n> <date> approval: "<their reply, word for word>"`
 	switch {
-	case !keep || a.Approved && delivery == a.Delivery:
+	case !keep || a.Skip == a.Fingerprint || a.Approved && delivery == a.Delivery:
 		return "", nil
 	case a.Approved && delivery == "":
-		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then edit again.%s", a.Delivery, name, a.Delivery, release), nil
+		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then %s again.%s", a.Delivery, name, a.Delivery, again, release), nil
 	case a.Approved:
-		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then edit again.%s", a.Delivery, name, delivery, a.Delivery, entry, release), nil
+		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then %s again.%s", a.Delivery, name, delivery, a.Delivery, entry, again, release), nil
 	case a.Delivery != "":
-		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then edit again.%s", name, entry, release), nil
+		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, entry, again, release), nil
 	}
-	return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then edit again.%s", name, entry, release), nil
+	return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
 }
 
 // PreToolUseEdit refuses an Edit, Write or NotebookEdit inside the repository while the current branch's
