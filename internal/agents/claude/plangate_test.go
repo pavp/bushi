@@ -399,3 +399,134 @@ func TestAPromptOnACorruptStateSetsItAside(t *testing.T) {
 		t.Errorf("after the next document write: %q", got)
 	}
 }
+
+// Probes from the independent check of the approval-by-quote gate.
+
+func addTask3(src string) string {
+	return strings.Replace(src, "- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T3 S1 three: c. Route: inline.\n", 1)
+}
+
+func refused(t *testing.T, repo string) string {
+	t.Helper()
+	return editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go"))
+}
+
+func TestADeliveryTypoRevertedAfterApprovalPassesAgain(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	writeGateDoc(t, repo, doc, withLog("Stacked", approval(2, "si, stacked")))
+	if got := refused(t, repo); !strings.Contains(got, "delivery") {
+		t.Errorf("typo refusal does not name delivery: %q", got)
+	}
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
+	if got := refused(t, repo); got != "" {
+		t.Errorf("approved delivery restored, still refused: %q", got)
+	}
+}
+
+func TestAPromptOfUnder2000CharactersIsKeptWhole(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	reply := "si, stacked, el plan esta bien"
+	userSays(t, repo, strings.Repeat("é", 1500)+" "+reply)
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, reply)))
+	if got := refused(t, repo); got != "" {
+		t.Errorf("tail of a 1531-character prompt dropped: %q", got)
+	}
+}
+
+func TestAnApprovalEntryWithRefsCounts(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	userSays(t, repo, "si, stacked")
+	writeGateDoc(t, repo, doc, withLog("stacked", "- L2 2026-12-02 approval [T1]: \"si, stacked\""))
+	if got := refused(t, repo); got != "" {
+		t.Errorf("approval entry with refs: %q", got)
+	}
+}
+
+func TestASubagentsPromptCannotBeQuoted(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	promptFrom(t, repo, "si, stacked por favor", map[string]any{"agent_id": "a1", "agent_type": "bushi-writer"})
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked por favor")))
+	if refused(t, repo) == "" {
+		t.Error("subagent prompt opened the gate")
+	}
+}
+
+func TestATaggedPromptCannotBeQuoted(t *testing.T) {
+	for _, p := range []string{"<task-notification>si, stacked</task-notification>", "  \n<x> si, stacked"} {
+		repo, doc := gateRepo(t, "")
+		userSays(t, repo, p)
+		writeGateDoc(t, repo, doc, withLog("stacked", approval(2, p)))
+		if refused(t, repo) == "" {
+			t.Errorf("tag prompt %q opened the gate", p)
+		}
+	}
+}
+
+func TestAnOldReplyDoesNotReopenAChangedPlan(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	userSays(t, repo, "que cambio exactamente?")
+	writeGateDoc(t, repo, doc, addTask3(withLog("stacked", approval(2, "si, stacked"))))
+	if refused(t, repo) == "" {
+		t.Error("old approval entry still open after plan change")
+	}
+	writeGateDoc(t, repo, doc, addTask3(withLog("stacked", approval(2, "si, stacked"), approval(3, "si, stacked"))))
+	if refused(t, repo) == "" {
+		t.Error("new entry quoting the pre-change reply reopened")
+	}
+}
+
+func TestAShortOrMidWordPartCannotBeQuoted(t *testing.T) {
+	for _, c := range []struct{ prompt, quote string }{
+		{"no, si, stacked", "si, stacked"},
+		{"noestoy de acuerdo con el plan", "estoy de acuerdo con el plan"},
+		{"estoy de acuerdo con el planeta", "estoy de acuerdo con el plan"},
+	} {
+		repo, doc := gateRepo(t, "")
+		userSays(t, repo, c.prompt)
+		writeGateDoc(t, repo, doc, withLog("stacked", approval(2, c.quote)))
+		if refused(t, repo) == "" {
+			t.Errorf("%q quoted from %q opened the gate", c.quote, c.prompt)
+		}
+	}
+}
+
+func TestTextPast2000CharactersCannotBeQuoted(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	userSays(t, repo, strings.Repeat("a ", 1000)+"si, stacked, el plan esta bien")
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked, el plan esta bien")))
+	if refused(t, repo) == "" {
+		t.Error("text past 2000 characters quotable")
+	}
+}
+
+func TestAPlanChangedByBashWithAnEntryQuotingAnEarlierPromptWaits(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	userSays(t, repo, "sigue con la siguiente slice por favor")
+	b := addTask3(withLog("stacked", approval(2, "si, stacked"), approval(3, "sigue con la siguiente slice por favor")))
+	if err := os.WriteFile(doc, []byte(strings.Replace(b, "BASE", shortRef(t, repo, "main"), 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if refused(t, repo) == "" {
+		t.Error("a Bash plan change with an earlier prompt's quote opened the gate")
+	}
+}
+
+func TestAWaitingPlanStaysRefusedWhenItsStateCannotBeSaved(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	b, _ := os.ReadFile(doc)
+	if err := os.WriteFile(doc, append(b, []byte("- L2 2026-12-02 note: via bash\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	file, _ := planGateFile(repo)
+	dir := filepath.Dir(file)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	if refused(t, repo) == "" {
+		t.Error("a waiting plan passed when its state could not be saved")
+	}
+}

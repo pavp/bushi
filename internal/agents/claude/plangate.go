@@ -133,9 +133,10 @@ func recordPlan(cwd, doc string) error {
 	return savePlanGate(file, st)
 }
 
-// settle brings a plan's state up to the document: a changed plan, or a delivery value other than the
-// approved one, waits again; a waiting plan is approved by an approval entry newer than the wait that quotes
-// one of the user's prompts, with delivery set. keep is false when the document has no slices.
+// settle brings a plan's state up to the document: a changed plan waits again; a waiting plan is approved,
+// and an approved plan takes a new delivery value, by an approval entry newer than the wait or the last
+// approval that quotes one of the user's prompts, with delivery set. keep is false when the document has no
+// slices.
 func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	fp := planFingerprint(src)
 	if fp == "" {
@@ -148,12 +149,10 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 		a = planApproval{Fingerprint: fp, Mark: last}
 	case a.Fingerprint != fp:
 		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen}
-	case a.Approved && delivery != a.Delivery:
-		a.Approved, a.Mark = false, a.Seen
 	}
 	a.Seen = last
-	if !a.Approved && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
-		a.Approved, a.Delivery, a.Prompts = true, delivery, nil
+	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
+		a.Approved, a.Delivery, a.Prompts, a.Mark = true, delivery, nil, last
 	}
 	return a, true
 }
@@ -165,7 +164,7 @@ func equalApproval(x, y planApproval) bool {
 
 var (
 	logEntryNumber = regexp.MustCompile(`(?m)^- L([1-9]\d*) `)
-	approvalEntry  = regexp.MustCompile(`(?m)^- L([1-9]\d*) \d{4}-\d{2}-\d{2} approval: "(.*)$`)
+	approvalEntry  = regexp.MustCompile(`(?m)^- L([1-9]\d*) \d{4}-\d{2}-\d{2} approval(?: \[[^\]]*\])?: "(.*)$`)
 )
 
 func lastLogEntry(src []byte) int {
@@ -261,8 +260,8 @@ func answerPlan(cwd, prompt string) error {
 	if !known {
 		return nil
 	}
-	if len(prompt) > keptPromptSize {
-		prompt = strings.ToValidUTF8(prompt[:keptPromptSize], "")
+	if r := []rune(prompt); len(r) > keptPromptSize {
+		prompt = string(r[:keptPromptSize])
 	}
 	a.Prompts = append(a.Prompts, prompt)
 	if len(a.Prompts) > keptPrompts {
@@ -307,26 +306,26 @@ func planRefusal(cwd, path string) (string, error) {
 	}
 	// A document written by other means than an Edit or Write is settled here.
 	a, keep := settle(prev, known, src)
-	if !keep || a.Approved {
-		if !equalApproval(prev, a) {
-			if !keep {
-				delete(st, doc)
-			} else {
-				st[doc] = a
-			}
-			return "", savePlanGate(file, st)
-		}
-		return "", nil
-	}
 	if !equalApproval(prev, a) {
-		st[doc] = a
+		if keep {
+			st[doc] = a
+		} else {
+			delete(st, doc)
+		}
+		// A failed save never opens the gate: the refusal below still holds.
 		if err := savePlanGate(file, st); err != nil {
-			return "", err
+			logGate("pre-tool-use-edit", err)
 		}
 	}
+	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	name, _ := filepath.Rel(root, doc)
 	const entry = `add the Log entry - L<n> <date> approval: "<their reply, word for word>"`
-	if a.Delivery != "" {
+	switch {
+	case !keep || a.Approved && delivery == a.Delivery:
+		return "", nil
+	case a.Approved:
+		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then edit again.", a.Delivery, name, delivery, a.Delivery, entry), nil
+	case a.Delivery != "":
 		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then edit again.", name, entry), nil
 	}
 	return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then edit again.", name, entry), nil
