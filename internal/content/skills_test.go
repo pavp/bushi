@@ -163,7 +163,7 @@ func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
 	}
 	s := skillByName(t, skills, "bushi-evidence")
 	for path, want := range map[string][]string{
-		"SKILL.md":              {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "The commit stays in the record", "never lower one without the user", "Proven: <what someone can now rely on, one plain sentence>.", "<details><summary>How it was checked</summary>", "Proven in #<N>.", "runs twice, or the block says it was tried once", "`go test ./... passes`", "one plain line for the overall result", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`scripts/same-compare.sh`", "`references/same.md`", "`references/capture-web.md`"},
+		"SKILL.md":              {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "The commit stays in the record", "never lower one without the user", "Proven: <what someone can now rely on, one plain sentence>.", "<details><summary>How it was checked</summary>", "Proven in #<N>.", "runs twice, or the block says it was tried once", "`go test ./... passes`", "one plain line for the overall result", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`scripts/same-compare.sh`", "`references/same.md`", "`references/capture-web.md`", "A banned word is allowed only quoted exactly as the user sees or types it", "Proven in a later pull request that builds on this one, not open yet.", "The first line states one outcome, the one the request names", "No project-internal metric", "never estimated", "a new test never seen failing on the base", ") · <"},
 		"references/walking.md": {"You prepare everything before the launch", "Never the repository path, a copy of the tree, a worktree, a diff", "The diff checks are yours", "every file it read and every command it ran", "The walker loads no skill", "may read only this walking reference", "rules 3 to 9 of this list"},
 	} {
 		var text string
@@ -192,12 +192,12 @@ func TestPRDescriptionKeepsTheRepoTemplateRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := skillText(skillByName(t, skills, "bushi-pr-description"))
-	for _, w := range []string{"A repo template wins", "never merge them", "`assets/pr-template.md`", ".github/PULL_REQUEST_TEMPLATE/", "`bushi-evidence`", "$(git rev-parse --git-common-dir)/bushi/evidence/<branch>", "## Bushi task documents", "Never add a verdict word", "one plain first line saying what was proven", "`Proven in #<N>.`", "pointing to the tracker PR's evidence", "First line: what was proven, in one plain sentence"} {
+	for _, w := range []string{"A repo template wins", "never merge them", "`assets/pr-template.md`", ".github/PULL_REQUEST_TEMPLATE/", "`bushi-evidence`", "$(git rev-parse --git-common-dir)/bushi/evidence/<branch>", "## Bushi task documents", "Never add a verdict word", "one plain first line saying what was proven", "`Proven in #<N>.`", "pointing to the tracker PR's evidence", "First line: what was proven, in one plain sentence", "**The markers hold all the evidence.**", "goes between them too", "`Before (main branch)`", "the earlier pull requests this one builds on", "Proven in a later pull request that builds on this one, not open yet.", "update each of those lines to `Proven in #<N>.`", "A banned word is allowed only quoted exactly as the user sees or types it", "Between the markers: `Proven: nothing runs differently; only the text changed.`", "stated once, there and nowhere else"} {
 		if !strings.Contains(text, w) {
 			t.Errorf("bushi-pr-description lacks %q", w)
 		}
 	}
-	for _, noise := range []string{"names the tree it was observed on", "its line names the commit", "keeps the block's own opening sentence"} {
+	for _, noise := range []string{"names the tree it was observed on", "its line names the commit", "keeps the block's own opening sentence", "The markers hold a `pr-block.md` or nothing", "which stay empty", "Only a change to that tooling itself names it", "never between them"} {
 		if strings.Contains(text, noise) {
 			t.Errorf("bushi-pr-description still holds %q", noise)
 		}

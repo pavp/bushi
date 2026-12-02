@@ -2,7 +2,7 @@
 
 ## Why the walk, and not only the tests
 
-A suite can pass while the feature is dead: tests written next to the code tend to exercise what was built, not what was asked. The walk goes through the real entry point the way a user would, from the requirement alone. It is worth its cost only for `walk` criteria: text an agent follows, flows over navigation or history, and anything the plan flags as easy to build wrongly.
+A suite can pass while the feature is dead: tests written next to the code tend to exercise what was built, not what was asked. The walk goes through the real entry point the way a user would, from the requirement alone.
 
 ## The walk prompt
 
@@ -49,10 +49,8 @@ Past the criteria, at most 3 per criterion. Pick the ones the criterion's surfac
 
 ## Evidence that holds up
 
-- A screenshot shows the viewport, never the full page, and is redacted before it is saved.
 - A command is quoted exactly, with the output it produced on the side it names.
 - A criterion not met names the step where the walk diverged and what it showed instead.
-- A criterion that could not be walked goes under "Not checked" with its reason, never into the block as reached.
 
 ## Rationalizations that signal a broken rule
 
