@@ -86,6 +86,9 @@ Commands:
   task new <name> [--test <command>]
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git
+  analysis new <name>           Write the unfilled analysis document .bushi/analysis/<name>.md for a
+                                long investigation, on any branch, and keep .bushi/ out of git;
+                                the name is 2-3 lowercase words joined by hyphens
   task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
                                 exits 1 when a document has errors; warns when a spec's check kind
                                 sits below what the branch changed (instruction text needs walk,
@@ -210,6 +213,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runRisk(args[1:], stdout, stderr)
 	case "task":
 		return runTask(args[1:], stdout, stderr)
+	case "analysis":
+		return runAnalysis(args[1:], stdout, stderr)
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
 	case "upgrade":
@@ -492,6 +497,25 @@ func runTrialScore(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi trial score: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runAnalysis(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 2 || args[0] != "new" || strings.HasPrefix(args[1], "-") {
+		fmt.Fprintln(stderr, "bushi analysis: use analysis new <name>")
+		return 2
+	}
+	path, err := taskdoc.NewAnalysis(repoRoot(), args[1], time.Now().Format(time.DateOnly))
+	if path != "" {
+		fmt.Fprintf(stdout, "wrote %s\n", path)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi analysis new: %v\n", err)
+		if path != "" {
+			return 0
+		}
 		return 1
 	}
 	return 0
