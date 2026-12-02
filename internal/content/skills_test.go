@@ -143,15 +143,52 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 		}
 	}
 	for name, want := range map[string][]string{
-		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`", fmt.Sprintf("A slice plan of more than %d slices MUST carry one substack line", SubstackSlices), "the count only raises the question, it never places or sizes a cut", "where a part of the work is complete", "its Risk line", "Complete code that nothing calls yet may land", "word for word", "`one landing`", "`substacks`", "`.bushi/roadmaps/<name>.md`", "re-forecast", "Substacks: after slice <n>", "Substacks: one landing", "the next substack continues on the same tracker", "set `base-commit` to the base's new tip"},
-		"bushi-slice-diff":        {"## Bushi task documents", "budget: exception", "plan only", "`delivery`", fmt.Sprintf("a re-cut of more than %d slices also answers `substacks`", SubstackSlices)},
-		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command"},
+		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`", fmt.Sprintf("A slice plan of more than %d slices MUST carry one substack line", SubstackSlices), "the count only raises the question, it never places or sizes a cut", "where a part of the work is complete", "its Risk line", "Complete code that nothing calls yet may land", "word for word", "`one landing`", "`substacks`", "`.bushi/roadmaps/<name>.md`", "re-forecast", "Substacks: after slice <n>", "Substacks: one landing", "the next substack continues on the same tracker", "set `base-commit` to the base's new tip", "`publish` is empty, meaning `end`, and never asked", "under `publish: slice` ask for the strategy once", "Tag each spec with its check kind", "`- S3 [same]: ...`", "never lower it without the user", "the slice that completes it"},
+		"bushi-slice-diff":        {"## Bushi task documents", "budget: exception", "plan only", "`delivery`", "under `publish: slice`, once the first slice is ready to go out", "each spec keeps its check kind", fmt.Sprintf("a re-cut of more than %d slices also answers `substacks`", SubstackSlices)},
+		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command", "Never weaken or delete an existing assertion", "Never use credentials found in the repository or `.env`", "never a skill, agent, model or workflow"},
 	} {
 		text := skillText(skillByName(t, skills, name))
 		for _, w := range want {
 			if !strings.Contains(text, w) {
 				t.Errorf("%s lacks %q", name, w)
 			}
+		}
+	}
+}
+
+func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := skillByName(t, skills, "bushi-evidence")
+	for path, want := range map[string][]string{
+		"SKILL.md":              {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "Evidence names the commit it was observed on", "never lower one without the user", "Checked from the ticket alone, by a run that had not read the change.", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`bushi evidence isolation <session dir>/subagents/agent-<agentId>.jsonl`", "`scripts/same-compare.sh`", "`references/same.md`", "`references/capture-web.md`"},
+		"references/walking.md": {"You prepare everything before the launch", "Never the repository path, a copy of the tree, a worktree, a diff", "The diff checks are yours", "every file it read and every command it ran", "The walker loads no skill", "may read only this walking reference", "rules 3 to 9 of this list"},
+	} {
+		var text string
+		for _, f := range s.Files {
+			if f.Path == path {
+				text = f.Content
+			}
+		}
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("bushi-evidence %s lacks %q", path, w)
+			}
+		}
+	}
+}
+
+func TestPRDescriptionKeepsTheRepoTemplateRule(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-pr-description"))
+	for _, w := range []string{"A repo template wins", "never merge them", "`assets/pr-template.md`", ".github/PULL_REQUEST_TEMPLATE/", "`bushi-evidence`", "$(git rev-parse --git-common-dir)/bushi/evidence/<branch>", "## Bushi task documents", "Never add a verdict word"} {
+		if !strings.Contains(text, w) {
+			t.Errorf("bushi-pr-description lacks %q", w)
 		}
 	}
 }

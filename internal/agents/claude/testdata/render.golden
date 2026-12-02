@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "7369dca615454dbc796e2847a83636033ee9a97bf6f17c8bd203bef12cc751ce",
+    "Hash": "bfb2ba427dc98251689b09e32321ef033a6dff27df279f7125b0322c42a1a296",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -14,7 +14,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-writer.md",
     "Match": "",
-    "Hash": "7b56c54f9bf187da0f5172f14c10ee8f9035a4a6a5299ec8082bd107fde6c095",
+    "Hash": "f9edfd0ce2f060772fe9833f71de6cd5f198411ef8ca41c4f2709928a70ce6d8",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -34,7 +34,97 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-verifier.md",
     "Match": "",
-    "Hash": "93f67a008a279acf3cfa7a02ba9ee55e21683db75ca6c0498e96e251d93f3e81",
+    "Hash": "568d1747f1714b09b89b5dcdfd80f2bf613d9100d9012ec7d2b71532a27fc3f5",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/references/capture-web.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/references/capture-web.md",
+    "Match": "",
+    "Hash": "9678746953529c86431433a35bb40b8afa4ad1e762ac00ab13ed571cf9bc579f",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/references/same.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/references/same.md",
+    "Match": "",
+    "Hash": "3b42793071e69dbd2da9035e704f866edf301f338f00c6d3855291a75b110d46",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/references/walking.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/references/walking.md",
+    "Match": "",
+    "Hash": "14ceccc99ebeef77cb03f266b6c091983e061c3d1f3a7f9d7327a22059a41f36",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/scripts/capture-web.mjs",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/scripts/capture-web.mjs",
+    "Match": "",
+    "Hash": "7ebe2ddb805ad2e2bf3886e4d3d33247fff34d554ad8489d76a4661d6c66b426",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/scripts/same-compare.sh",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/scripts/same-compare.sh",
+    "Match": "",
+    "Hash": "67b9029ab6a1d544f36e89b7317f0927ddb2867738a8fd7993a7e367c0327686",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/scripts/same-pixels.mjs",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/scripts/same-pixels.mjs",
+    "Match": "",
+    "Hash": "40c3b5b1b0c2b596d5435c50bfa0df8936720373381c6031dd4729b36d91730e",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/SKILL.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/SKILL.md",
+    "Match": "",
+    "Hash": "d2b65c2d7136f70d49439dcd88c80afa38776d37984bfce380ecfa059e470d2e",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-pr-description/assets/pr-template.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-pr-description/assets/pr-template.md",
+    "Match": "",
+    "Hash": "98705cfbf0d8f230c094c996c21bc3a3c03c749c8e3194e587726ac5ed96bf52",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-pr-description/SKILL.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-pr-description/SKILL.md",
+    "Match": "",
+    "Hash": "e2be4bc2ca5106318d995655faea4f7c4136fba21fa095dec82b1e94a151ed0b",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -54,7 +144,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/SKILL.md",
     "Match": "",
-    "Hash": "0453382ef7f8f5e37f0d5f60c30323a744e2207afd4191a725cdbb03c39ecaf2",
+    "Hash": "6d62c224529d3141f0b000f044c959ce4e87bf1e6845fd8dc7f7369dd8f12960",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -64,7 +154,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
     "Match": "",
-    "Hash": "9e6d6af30c573be1729169a5f115c202523574f43ebeb17e7a035ffc6218968a",
+    "Hash": "43ebfc283446721cee960b9059a173b1a7a0935d986ef88e9d8d938536615503",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -74,7 +164,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-work-unit-commits/SKILL.md",
     "Match": "",
-    "Hash": "94e56f2fa3fb7f48161bee6d41c636215538ea0a64afc82725091afa6bdafa99",
+    "Hash": "749cb65fbd3fdd0c272be9808c4226252462eb779bd6405d076ffd53f54831e7",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

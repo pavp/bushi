@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +164,203 @@ func TestUninstallConfirmsOnATerminal(t *testing.T) {
 	}
 }
 
+func TestEvidenceIsolation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "base"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write := func(name, command string) string {
+		p := filepath.Join(t.TempDir(), name)
+		line := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":` + strconv.Quote(command) + `}}]}}`
+		if err := os.WriteFile(p, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"evidence", "isolation", write("clean.jsonl", "./app --help")}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "isolated (1 tool call)") {
+		t.Errorf("clean: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	fx := t.TempDir()
+	if code := run([]string{"evidence", "isolation", write("outside.jsonl", "cd "+fx+" && git diff")}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "isolated (1 tool call)") || !strings.Contains(stdout.String(), "  outside repository: "+fx+" (Bash, call 1)") {
+		t.Errorf("outside: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"evidence", "isolation", write("leak.jsonl", "cat main.go")}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "NOT isolated: 1 read of the implementation, tests or diffs") || !strings.Contains(stdout.String(), "source main.go") {
+		t.Errorf("leak: exit %d, stdout %q", code, stdout.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"evidence", "isolation"}, &stdout, &stderr); code != 2 || stderr.String() != "usage: bushi evidence isolation <transcript.jsonl> [--repo <dir>]\n" {
+		t.Errorf("usage: exit %d, stderr %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"evidence"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bushi evidence isolation <transcript.jsonl>") || !strings.Contains(stderr.String(), "bushi evidence prune [--yes]") {
+		t.Errorf("no subcommand: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestEvidencePrune(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "base"},
+		{"checkout", "-q", "-b", "feat/done"}, {"commit", "-q", "--allow-empty", "-m", "done"},
+		{"checkout", "-q", "main"}, {"merge", "-q", "--no-ff", "-m", "merge", "feat/done"},
+		{"checkout", "-q", "-b", "feat/cur"}, {"commit", "-q", "--allow-empty", "-m", "cur"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	root := filepath.Join(dir, ".git", "bushi", "evidence")
+	done := filepath.Join(root, "feat-done", "abc1234")
+	for f, body := range map[string]string{
+		"feat-done/abc1234/evidence.md": "# evidence\n", "feat-done/abc1234/pr-block.md": "block\n",
+		"feat-done/abc1234/shot.png": strings.Repeat("x", 100), "feat-done/abc1234/scratch/out.bin": "bin\n",
+		"feat-cur/def5678/evidence.md": "# evidence\n", "feat-cur/def5678/shot.png": "png",
+	} {
+		p := filepath.Join(root, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"evidence", "prune"}, &stdout, &stderr)
+	out := stdout.String()
+	for _, want := range []string{
+		"prune feat-done (121 B): feat/done merged into main\n      104 B: 1 media file and 1 scratch folder; keeps 17 B of text\n",
+		"keep feat-cur (14 B): current branch feat/cur\n",
+		"Would delete the media and scratch of 1 folder, 104 B; run with --yes to delete.\n",
+	} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("dry run: exit %d, stdout %q lacks %q, stderr %q", code, out, want, stderr.String())
+		}
+	}
+	if !exists(filepath.Join(done, "shot.png")) || !exists(filepath.Join(done, "scratch")) {
+		t.Error("dry run deleted media or scratch")
+	}
+	stdout.Reset()
+	if code := run([]string{"evidence", "prune", "--yes", "--older-than", "7"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Deleted the media and scratch of 1 folder, 104 B.") {
+		t.Errorf("--yes: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if exists(filepath.Join(done, "shot.png")) || exists(filepath.Join(done, "scratch")) || !exists(filepath.Join(done, "evidence.md")) || !exists(filepath.Join(done, "pr-block.md")) {
+		t.Error("--yes must delete feat-done's media and scratch and keep its evidence.md and pr-block.md")
+	}
+	if !exists(filepath.Join(root, "feat-cur", "def5678", "shot.png")) {
+		t.Error("--yes touched feat-cur")
+	}
+	stdout.Reset()
+	if code := run([]string{"evidence", "prune", "--all"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "remove feat-done (17 B): feat/done merged into main\n") || !strings.Contains(stdout.String(), "Would delete 1 whole folder, 17 B; run with --yes to delete.") || !exists(done) {
+		t.Errorf("--all dry run: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"evidence", "prune", "--all", "--yes"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Deleted 1 whole folder, 17 B.") {
+		t.Errorf("--all --yes: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if exists(filepath.Join(root, "feat-done")) || !exists(filepath.Join(root, "feat-cur", "def5678", "shot.png")) {
+		t.Error("--all --yes must remove feat-done whole and leave feat-cur")
+	}
+	for _, args := range [][]string{{"evidence", "prune", "--older-than", "soon"}, {"evidence", "prune", "--older-than"}, {"evidence", "prune", "extra"}} {
+		stderr.Reset()
+		if code := run(args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bushi evidence prune [--yes] [--all] [--older-than <days>]") {
+			t.Errorf("%v: exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
+	stderr.Reset()
+	if code := run([]string{"evidence", "prune", "--repo", t.TempDir()}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "not in a git repository") {
+		t.Errorf("outside a repository: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestEvidencePruneClosed(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "base"},
+		{"remote", "add", "origin", "https://example.invalid/r.git"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	shot := filepath.Join(dir, ".git", "bushi", "evidence", "feat-dropped", "abc1234", "shot.png")
+	if err := os.MkdirAll(filepath.Dir(shot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shot, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A fake gh on PATH, so the test never reaches a forge.
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s' '[{\"number\":9,\"state\":\"CLOSED\",\"headRefName\":\"feat/dropped\",\"headRefOid\":\"abc\",\"isCrossRepository\":false}]'\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"evidence", "prune", "--repo", dir}, "keep feat-dropped (3 B): PR #9 closed without merging; --closed removes it\n"},
+		{[]string{"evidence", "prune", "--closed", "--repo", dir}, "prune feat-dropped (3 B): PR #9 closed without merging\n"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(c.args, &stdout, &stderr)
+		if out := stdout.String(); code != 0 || !strings.Contains(out, c.want) || !strings.Contains(out, "Pull request states: read from gh, 1 pull requests.\n") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", c.args, code, out, stderr.String())
+		}
+	}
+	if _, err := os.Stat(shot); err != nil {
+		t.Errorf("a dry run deleted %s: %v", shot, err)
+	}
+}
+
+func TestTaskCheckWarnsBelowTheCheckKindFloor(t *testing.T) {
+	dir := t.TempDir()
+	gitIn := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitIn("init", "-q", "-b", "main")
+	gitIn("commit", "-q", "--allow-empty", "-m", "base")
+	base := gitIn("rev-parse", "--short", "HEAD")
+	gitIn("switch", "-q", "-c", "feat/good")
+	if err := os.MkdirAll(filepath.Join(dir, "skills", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "skills", "x", "SKILL.md"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn("add", "skills")
+	gitIn("commit", "-q", "-m", "feat: skill")
+	tasks := filepath.Join(dir, ".bushi", "tasks")
+	if err := os.MkdirAll(tasks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := "---\ntask: good\nbranch: feat/good\nbase: main\nbase-commit: " + base + "\ntest: go test ./...\ncreated: 2026-11-28\nbudget: 400\nbudget-source: default\nforecast:\ndelivery:\nslices:\n---\n\nGoal.\n\n## Specs\n\n- S1 [test]: words\n\n## Scope\n\n- In: S1.\n\n## Tasks\n\n- [ ] T1 S1 good: do it. Route: inline.\n\n## Notes\n\n## Log\n\n- L1 2026-11-28 user: words\n"
+	if err := os.WriteFile(filepath.Join(tasks, "good.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "check"}, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "changes instruction text (skills/x/SKILL.md) but no spec is [walk]") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestTaskCheck(t *testing.T) {
 	dir := t.TempDir()
 	tasks := filepath.Join(dir, ".bushi", "tasks")
@@ -169,7 +368,7 @@ func TestTaskCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	valid := "---\ntask: good\nbranch: feat/good\nbase: main\nbase-commit: b850a76\ntest: go test ./...\ncreated: 2026-11-28\nbudget: 400\nbudget-source: default\nforecast:\ndelivery:\nslices:\n---\n\nGoal.\n\n## Specs\n\n- S1: words\n\n## Scope\n\n- In: S1.\n\n## Tasks\n\n- [ ] T1 S1 good: do it. Route: inline.\n\n## Notes\n\n## Log\n\n- L1 2026-11-28 user: words\n"
+	valid := "---\ntask: good\nbranch: feat/good\nbase: main\nbase-commit: b850a76\ntest: go test ./...\ncreated: 2026-11-28\nbudget: 400\nbudget-source: default\nforecast:\ndelivery:\nslices:\n---\n\nGoal.\n\n## Specs\n\n- S1 [test]: words\n\n## Scope\n\n- In: S1.\n\n## Tasks\n\n- [ ] T1 S1 good: do it. Route: inline.\n\n## Notes\n\n## Log\n\n- L1 2026-11-28 user: words\n"
 	if err := os.WriteFile(filepath.Join(tasks, "good.md"), []byte(valid), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -250,6 +449,55 @@ func TestTaskStatus(t *testing.T) {
 	stdout.Reset()
 	if code := run([]string{"task", "status", filepath.Join(".bushi", "tasks", "x.md")}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "1 error (run bushi task check)") {
 		t.Errorf("invalid document: exit %d, stdout %q", code, stdout.String())
+	}
+}
+
+func TestTaskStatusCountsTheWarningsTaskCheckReports(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	git("switch", "-q", "-c", "feat/x")
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	doc := filepath.Join(dir, ".bushi", "tasks", "x.md")
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = []byte(strings.Replace(strings.Replace(string(src), "## Specs\n", "## Specs\n\n- S1 [test]: \"greet\"\n", 1), "## Tasks\n", "## Tasks\n\n- [ ] T1 S1 greet: greet. Route: inline.\n", 1))
+	if err := os.WriteFile(doc, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "skills", "greeter"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "skills", "greeter", "SKILL.md"), []byte("Say hello.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "skills")
+	git("commit", "-q", "-m", "feat: greeter skill")
+	stdout.Reset()
+	stderr.Reset()
+	run([]string{"task", "check"}, &stdout, &stderr)
+	check := stdout.String() + stderr.String()
+	n := strings.Count(check, "warning: ")
+	if !strings.Contains(check, "no spec is [walk]") {
+		t.Fatalf("task check lacks the floor warning: %q", check)
+	}
+	stdout.Reset()
+	if code := run([]string{"task", "status"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), fmt.Sprintf("check: ok, %d warnings", n)) {
+		t.Errorf("task status: exit %d, stdout %q, want %d warnings as task check reports", code, stdout.String(), n)
 	}
 }
 
@@ -390,6 +638,64 @@ func TestHelpAfterACommandPrintsUsage(t *testing.T) {
 		var stdout, stderr strings.Builder
 		if code := run(args, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "Usage: bushi") || stderr.Len() != 0 {
 			t.Errorf("%v: exit %d, stdout %.40q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestEvidencePruneFallsBackWhenGhFails(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "base"},
+		{"remote", "add", "origin", "https://example.invalid/r.git"},
+		{"checkout", "-q", "-b", "feat/squash"}, {"commit", "-q", "--allow-empty", "-m", "squash"},
+		{"checkout", "-q", "main"}, {"merge", "-q", "--squash", "feat/squash"}, {"commit", "-q", "--allow-empty", "-m", "squashed"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	root := filepath.Join(dir, ".git", "bushi", "evidence")
+	old := time.Now().Add(-40 * 24 * time.Hour)
+	for _, f := range []string{"feat-squash", "gone-old"} {
+		shot := filepath.Join(root, f, "abc1234", "shot.png")
+		if err := os.MkdirAll(filepath.Dir(shot), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(shot, []byte("png"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{shot, filepath.Dir(shot), filepath.Join(root, f)} {
+			if err := os.Chtimes(p, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, script := range map[string]string{
+		"exits 1":  "#!/bin/sh\nexit 1\n",
+		"not json": "#!/bin/sh\necho 'not json'\n",
+	} {
+		// A fake gh on PATH, so the test never reaches a forge.
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"evidence", "prune", "--repo", dir}, &stdout, &stderr)
+		out := stdout.String()
+		for _, want := range []string{
+			"Pull request states: not read (", "git and age decide",
+			"keep feat-squash (3 B): feat/squash not merged into main\n",
+			"prune gone-old (3 B): branch gone, last written 40 days ago (older than 30 days)\n",
+		} {
+			if code != 0 || !strings.Contains(out, want) {
+				t.Errorf("gh %s: exit %d, stdout %q lacks %q, stderr %q", name, code, out, want, stderr.String())
+			}
+		}
+	}
+	for _, f := range []string{"feat-squash", "gone-old"} {
+		if _, err := os.Stat(filepath.Join(root, f, "abc1234", "shot.png")); err != nil {
+			t.Errorf("a dry run deleted %s: %v", f, err)
 		}
 	}
 }

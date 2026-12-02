@@ -22,6 +22,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/manifest"
+	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"github.com/pavp/bushi/internal/zones"
@@ -78,7 +79,7 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
-	results, err := taskdoc.CheckDirWith(dir, docLimits())
+	results, err := risk.CheckDir(dir, docLimits())
 	if err != nil {
 		return err
 	}
@@ -139,11 +140,19 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
 		}
 	}
+	offer := ""
+	if input.Source == "startup" {
+		if s := evidenceWarning(input.Cwd, time.Now()); s != "" {
+			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+			offer = evidenceOffer(s)
+		}
+	}
 	line := instanceLine()
-	announcement, err := announce(input, len(line))
+	announcement, err := announce(input, len(line)+len(offer))
 	if err != nil {
 		return err
 	}
+	announcement += offer
 	if input.Source == "compact" {
 		if s := takeZone(input.SessionID, zones.TakeCurrent); s != "" {
 			o.SystemMessage = s

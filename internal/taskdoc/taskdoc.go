@@ -3,6 +3,7 @@ package taskdoc
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -66,10 +67,11 @@ func CheckWith(name string, src []byte, lim Limits) Result {
 	body := checkBody(&r, lines[end+1:], end+2)
 	specs := checkSpecs(&r, body["Specs"])
 	tasks, cited := checkTasks(&r, body["Tasks"], specs)
-	checkCitations(&r, cited, checkLog(&r, body["Log"], specs, tasks))
+	index := checkLog(&r, body["Log"], specs, tasks)
+	checkCitations(&r, cited, index)
 	checkMisplaced(&r, body)
 	checkWarnings(&r, body)
-	checkSize(&r, name, src, body, lim)
+	checkSize(&r, name, src, withoutKept(body, index), lim)
 	return r
 }
 
@@ -198,6 +200,7 @@ func checkValues(r *Result, name string, v map[string]string, line map[string]in
 		return lo <= hi
 	}, "write the forecast as low-high changed lines, for example 300-500, or leave it empty until you show it")
 	check("delivery", func(s string) bool { return s == "" || s == "stacked" || s == "chain" }, "write stacked or chain, or leave it empty until the user wants to deliver")
+	check("publish", func(s string) bool { return s == "" || s == "end" || s == "slice" }, "write end or slice, or leave it empty, which means end; write slice only when the user asked for each PR to open as its slice passes, with their words in ## Log")
 	check("slices", func(s string) bool { return s == "" }, "leave the slices value empty and write one row per slice below it")
 	if val, ok := v["test"]; ok && val == "" {
 		r.warnf(line["test"], "test is empty; write the command that runs the test suite")
@@ -222,6 +225,25 @@ func checkSlices(r *Result, lines []string, first int, rows []int, v map[string]
 			r.errorf(n, "slice start sha %q is not a commit sha; write the sha once the slice starts, and until then omit the start sha (never a placeholder)", f[3])
 		}
 	}
+}
+
+// withoutKept drops from the Log the entries bushi task compact kept below the archive line, so they
+// never count toward taskLogEntries.
+func withoutKept(body map[string][]bodyLine, index logIndex) map[string][]bodyLine {
+	if len(index.kept) == 0 {
+		return body
+	}
+	out := maps.Clone(body)
+	out["Log"] = slices.DeleteFunc(slices.Clone(body["Log"]), func(l bodyLine) bool { return index.kept[l.n] })
+	return out
+}
+
+// docBody returns the body lines of a document by section; it reports nothing, so call it on a valid
+// document only.
+func docBody(src []byte) map[string][]bodyLine {
+	lines := strings.Split(string(src), "\n")
+	end := slices.Index(lines[1:], "---") + 1
+	return checkBody(&Result{}, lines[end+1:], end+2)
 }
 
 type bodyLine struct {
