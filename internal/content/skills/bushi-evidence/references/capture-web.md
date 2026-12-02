@@ -17,7 +17,7 @@ Run it from the project, once per side, against that side's running app, into `<
    {"name": "create", "path": "/teams", "steps": [{"click": "text=New team"}], "present": "Create team"}]}]}
 ```
 
-Per screen it writes `<flow>/<screen>.aria.txt` (accessibility tree), `<flow>/<screen>.requests.txt` (method and path of every request, sorted, query strings dropped), `<flow>/<screen>.png` (viewport), and per flow `<flow>-sheet.png`, a contact sheet of its screens for the collapsed section of the block. It freezes the clock and `Math.random`, turns animations off, and fails a screen whose `present` text is missing. Write `present.txt` from the same markers for `same-compare.sh --present`.
+Per screen it writes `<flow>/<screen>.aria.txt` (accessibility tree), `<flow>/<screen>.requests.txt` (method and path of every request, sorted, query strings dropped), and `<flow>/<screen>.png` (viewport). It freezes the clock and `Math.random`, turns animations off, and fails a screen whose `present` text is missing. Write `present.txt` from the same markers for `same-compare.sh --present`.
 
 ## Pixels
 

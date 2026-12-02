@@ -50,7 +50,7 @@ Past the criteria, at most 3 per criterion. Pick the ones the criterion's surfac
 ## Evidence that holds up
 
 - A screenshot shows the viewport, never the full page, and is redacted before it is saved.
-- A command is quoted exactly, with the output it produced at this commit.
+- A command is quoted exactly, with the output it produced on the side it names.
 - A criterion not met names the step where the walk diverged and what it showed instead.
 - A criterion that could not be walked goes under "Not checked" with its reason, never into the block as reached.
 
