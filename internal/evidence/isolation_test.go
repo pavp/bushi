@@ -361,6 +361,10 @@ func TestIsolationFlagsReadsTheOperandSplitMisses(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := filepath.Join(repo, "cmd/app/main.go")
+	copied := filepath.Join(t.TempDir(), "copy")
+	if out, err := exec.Command("cp", "-R", repo, copied).CombinedOutput(); err != nil {
+		t.Fatalf("cp -R: %v %s", err, out)
+	}
 	export := filepath.Join(t.TempDir(), "export")
 	if err := os.MkdirAll(export, 0o755); err != nil {
 		t.Fatal(err)
@@ -387,6 +391,9 @@ func TestIsolationFlagsReadsTheOperandSplitMisses(t *testing.T) {
 		{filepath.Dir(repo), "Bash", "cat " + filepath.Base(repo) + "/cmd/app/main.go"},
 		{repo, "Bash", "cp cmd/app/main.go /tmp/m.go && cat /tmp/m.go"},
 		{repo, "Bash", "cat " + filepath.Join(t.TempDir(), "gone-link") + "/cmd/app/main.go"},
+		{repo, "Bash", "ls " + src + " | xargs cat"},
+		{repo, "Bash", "cp -r " + repo + " " + copied + " && cat " + copied + "/cmd/app/main.go"},
+		{repo, "REPL", "await $`head -3 " + filepath.Join(t.TempDir(), "gone-link") + "/cmd/app/main.go`"},
 		{repo, "Bash", "cat " + export + "/cmd/app/main.go"},
 		{repo, "REPL", "const R = '" + repo + "';\nconst F = `${R}/cmd/app/main.go`;\nawait $`cat ${F}`"},
 		{repo, "REPL", "let F = '" + src + "';\nawait $`cat ${F}`"},
