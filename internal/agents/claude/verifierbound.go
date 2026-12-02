@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/pavp/bushi/internal/atomicfile"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -199,7 +200,7 @@ func unverified(root string, st verifierState, ref string) (string, []riskCommit
 }
 
 // verifierReason asks for a bushi-verifier once the high-risk commits since the last passing verdict
-// reach the bound, once per boundary. With background tasks pending it waits for a verifier started on
+// reach the bound, or at once when one names item 1 or 2, once per boundary. With background tasks pending it waits for a verifier started on
 // HEAD, without spending the boundary's block, so a blocked verdict still asks at the next Stop.
 func verifierReason(root string, background bool) string {
 	file, ok := verifierFile(root)
@@ -209,7 +210,10 @@ func verifierReason(root string, background bool) string {
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	boundary, commits := unverified(root, st, "HEAD")
-	if len(commits) < verifierBound || st.Blocked[branch] == boundary {
+	early := slices.ContainsFunc(commits, func(c riskCommit) bool {
+		return slices.Contains(c.items, content.RiskData) || slices.Contains(c.items, content.RiskSecurity)
+	})
+	if len(commits) < verifierBound && !early || st.Blocked[branch] == boundary {
 		return ""
 	}
 	if head, err := gitOutput(root, "rev-parse", "HEAD"); background && err == nil &&
@@ -221,6 +225,10 @@ func verifierReason(root string, background bool) string {
 	}
 	st.Blocked[branch] = boundary
 	saveVerifier(file, st)
+	if len(commits) < verifierBound {
+		plural := map[bool]string{true: "s", false: ""}[len(commits) > 1]
+		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), plural, listCommits(commits, "- "), uncreditedHint(st))
+	}
 	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), listCommits(commits, "- "), uncreditedHint(st))
 }
 

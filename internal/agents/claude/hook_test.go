@@ -27,7 +27,7 @@ Goal.
 
 ## Specs
 
-- S1: words
+- S1 [test]: words
 
 ## Scope
 

@@ -25,6 +25,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/engram"
+	"github.com/pavp/bushi/internal/evidence"
 	"github.com/pavp/bushi/internal/execrun"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/hooklog"
@@ -83,7 +84,9 @@ Commands:
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git
   task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
-                                exits 1 when a document has errors
+                                exits 1 when a document has errors; warns when a spec's check kind
+                                sits below what the branch changed (instruction text needs walk,
+                                UI files same or above)
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task, the current slice's committed size
                                 against its budget, the slices that land together (substacks), and
@@ -91,8 +94,9 @@ Commands:
   task compact [<name> | <path>]
                                 Move the Log entries L2 to the tenth-last of the current branch's
                                 task document, .bushi/tasks/<name>.md or the given file into
-                                .bushi/tasks/archive/<name>.md, keeping L1, the last ten and an open
-                                checkpoint with what follows it; exits 1 when the document has errors
+                                .bushi/tasks/archive/<name>.md, keeping L1, the last ten, an open
+                                checkpoint with what follows it, and the latest evidence entry of each
+                                spec with the closing proof; exits 1 when the document has errors
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin a Bushi agent's model, effort or both (agent: writer, explorer
                                 or verifier), replacing its previous override, and apply it like
@@ -129,6 +133,29 @@ Commands:
                                 --reassign reads the items a person assigned to observations,
                                 {"reassign": [{"run", "observation", "item"}]}, run being the
                                 run-dir's name and an empty item meaning none
+  evidence isolation <transcript.jsonl> [--repo <dir>]
+                                Report whether a walk's transcript read the implementation: files
+                                the repository tracks (Markdown docs aside), searches inside it, or
+                                diffs; a call that starts with cd <absolute path> && into a directory
+                                that is not the repository, a worktree or a clone of it, and changes
+                                directory nowhere else, is listed as outside repository and not
+                                counted; exits 1, listing each read, when it did, 0 when it did not
+  evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]
+                                List the evidence folders under <git common dir>/bushi/evidence
+                                that may be pruned, each with its reason and what would go, and
+                                the total: a branch whose pull request gh reports merged (squash
+                                merges included), a branch merged into the default branch, or a
+                                branch no local or remote-tracking ref has whose folder is older
+                                than --older-than days (30). A branch whose pull request was
+                                closed without merging goes only with --closed. A branch with an
+                                open pull request, the current branch, a branch checked out in a
+                                worktree, an unmerged branch and anything undetermined are kept;
+                                without gh, or when it fails, git and age decide alone, as the
+                                output says; symlinks are refused, never followed. --yes deletes
+                                their media (png, jpg, jpeg, webm, mp4, gif) and scratch/ folders
+                                and keeps pr-block.md, evidence.md and other text; --all deletes
+                                the whole folders instead. Deletes nothing without --yes; exits 2 on
+                                usage or I/O errors
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists; --check reports the running and latest bushi and how this
@@ -181,6 +208,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runUpgrade(args[1:], stdout, stderr)
 	case "trial":
 		return runTrial(args[1:], stdout, stderr)
+	case "evidence":
+		return runEvidence(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdout)
 	default:
@@ -478,7 +507,7 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 2 {
 		results, err = checkOne(args[1], taskLimits(stderr))
 	} else {
-		results, err = taskdoc.CheckDirWith(filepath.Join(repoRoot(), taskdoc.Dir), taskLimits(stderr))
+		results, err = risk.CheckDir(filepath.Join(repoRoot(), taskdoc.Dir), taskLimits(stderr))
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task check: %v\n", err)
@@ -552,7 +581,8 @@ func branchDocument(args []string, stderr io.Writer) (root, branch, path string,
 		results, err = checkOne(args[0], taskLimits(stderr))
 		return root, branch, args[0], results, err
 	}
-	results, err = taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), taskLimits(stderr))
+	// risk.CheckDir adds the path-floor warnings, so status counts what task check reports.
+	results, err = risk.CheckDir(filepath.Join(root, taskdoc.Dir), taskLimits(stderr))
 	for _, p := range slices.Sorted(maps.Keys(results)) {
 		src, _ := os.ReadFile(p)
 		if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
@@ -584,7 +614,7 @@ func runTaskCompact(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if moved == 0 {
-		fmt.Fprintf(stdout, "%s: nothing to compact; L1 and the last 10 Log entries always stay\n", path)
+		fmt.Fprintf(stdout, "%s: nothing to compact; L1, the last 10 Log entries and the latest evidence of each spec always stay\n", path)
 		return 0
 	}
 	fmt.Fprintf(stdout, "%s: moved %d Log entries to %s\n", path, moved, archive)
@@ -628,12 +658,151 @@ func bushiConfig(stderr io.Writer) *config.Config {
 	return cfg
 }
 
+const (
+	evidenceUsage = "bushi evidence isolation <transcript.jsonl> [--repo <dir>]"
+	pruneUsage    = "bushi evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]"
+)
+
+func runEvidence(args []string, stdout, stderr io.Writer) int {
+	repo := "."
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--repo" && i+1 < len(args) {
+			repo = args[i+1]
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	if len(rest) > 0 && rest[0] == "prune" {
+		return runEvidencePrune(rest[1:], repo, stdout, stderr)
+	}
+	if len(rest) != 2 || rest[0] != "isolation" {
+		fmt.Fprintf(stderr, "usage: %s\n", evidenceUsage)
+		if len(rest) == 0 || rest[0] != "isolation" {
+			fmt.Fprintf(stderr, "       %s\n", pruneUsage)
+		}
+		return 2
+	}
+	r, err := evidence.Isolation(rest[1], repo)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi evidence isolation: %v\n", err)
+		return 2
+	}
+	outside := func() {
+		for _, o := range r.Outside {
+			fmt.Fprintf(stdout, "  outside repository: %s (%s, call %d)\n", o.Target, o.Tool, o.Call)
+		}
+	}
+	if r.Isolated() {
+		fmt.Fprintf(stdout, "%s: isolated (%d tool call%s)\n", rest[1], r.Calls, plural(r.Calls))
+		outside()
+		return 0
+	}
+	fmt.Fprintf(stdout, "%s: NOT isolated: %d read%s of the implementation, tests or diffs\n", rest[1], len(r.Leaks), plural(len(r.Leaks)))
+	for _, l := range r.Leaks {
+		fmt.Fprintf(stdout, "  - %s %s (%s, call %d)\n", l.Kind, l.Target, l.Tool, l.Call)
+	}
+	outside()
+	return 1
+}
+
+func runEvidencePrune(args []string, repo string, stdout, stderr io.Writer) int {
+	yes, all, closed, days := false, false, false, 30
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--yes":
+			yes = true
+		case args[i] == "--all":
+			all = true
+		case args[i] == "--closed":
+			closed = true
+		case args[i] == "--older-than" && i+1 < len(args):
+			n, err := strconv.Atoi(args[i+1])
+			if err != nil || n < 0 {
+				fmt.Fprintf(stderr, "bushi evidence prune: --older-than takes a whole number of days, not %q\nusage: %s\n", args[i+1], pruneUsage)
+				return 2
+			}
+			days = n
+			i++
+		default:
+			fmt.Fprintf(stderr, "usage: %s\n", pruneUsage)
+			return 2
+		}
+	}
+	r, err := evidence.PlanPrune(repo, days, all, closed, time.Now())
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi evidence prune: %v\n", err)
+		return 2
+	}
+	if len(r.Entries) == 0 {
+		fmt.Fprintf(stdout, "No evidence folders under %s.\n", r.Root)
+		return 0
+	}
+	fmt.Fprintf(stdout, "Evidence folders under %s:\n", r.Root)
+	fmt.Fprintf(stdout, "Pull request states: %s.\n", r.Forge)
+	count, total := 0, int64(0)
+	for _, e := range r.Entries {
+		action := "keep"
+		switch {
+		case e.Refused:
+			action = "refused"
+		case e.Remove:
+			action = "prune"
+			if all {
+				action = "remove"
+			}
+			count++
+			total += e.Freed
+		}
+		fmt.Fprintf(stdout, "  %s %s (%s): %s\n", action, e.Name, byteSize(e.Size), e.Reason)
+		if e.Remove && !all {
+			fmt.Fprintf(stdout, "      %s: %d media file%s and %d scratch folder%s; keeps %s of text\n", byteSize(e.Freed), e.Media, plural(e.Media), e.Scratch, plural(e.Scratch), byteSize(e.Size-e.Freed))
+		}
+	}
+	what := fmt.Sprintf("the media and scratch of %d folder%s, %s", count, plural(count), byteSize(total))
+	if all {
+		what = fmt.Sprintf("%d whole folder%s, %s", count, plural(count), byteSize(total))
+	}
+	if !yes {
+		fmt.Fprintf(stdout, "Would delete %s; run with --yes to delete.\n", what)
+		return 0
+	}
+	if err := r.Delete(); err != nil {
+		fmt.Fprintf(stderr, "bushi evidence prune: %v\n", err)
+		return 2
+	}
+	fmt.Fprintf(stdout, "Deleted %s.\n", what)
+	return 0
+}
+
+func byteSize(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	v, unit := float64(n)/1024, "KB"
+	for _, u := range []string{"MB", "GB", "TB"} {
+		if v < 1024 {
+			break
+		}
+		v, unit = v/1024, u
+	}
+	return fmt.Sprintf("%.1f %s", v, unit)
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
 func checkOne(path string, limits taskdoc.Limits) (map[string]taskdoc.Result, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	all, err := taskdoc.CheckDirWith(filepath.Dir(path), limits)
+	all, err := risk.CheckDir(filepath.Dir(path), limits)
 	if err != nil {
 		return nil, err
 	}

@@ -27,7 +27,7 @@ Goal of the demo feature in two lines.
 
 ## Specs
 
-- S1: "the user's words"
+- S1 [test]: "the user's words"
 
 ## Scope
 

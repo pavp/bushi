@@ -17,6 +17,8 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 		}
 	}
 	referenced := map[string]bool{}
+	// lastDone names the last done task citing a spec while every task citing it is done.
+	lastDone, open := map[string]string{}, map[string]bool{}
 	tasks, done := 0, 0
 	for _, l := range body["Tasks"] {
 		if m := taskLine.FindStringSubmatch(l.text); m != nil {
@@ -26,7 +28,32 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			}
 			for _, s := range specRefs(m[3]) {
 				referenced[s] = true
+				if m[1] == "x" {
+					lastDone[s] = m[2]
+				} else {
+					open[s] = true
+				}
 			}
+		}
+	}
+	evidenced := map[string]bool{}
+	for _, l := range body["Log"] {
+		if _, refs, ok := evidenceEntry(l.text); ok {
+			for _, ref := range refs {
+				evidenced[ref] = true
+			}
+		}
+	}
+	for _, l := range body["Specs"] {
+		m := specLine.FindStringSubmatch(l.text)
+		if m == nil || l.fenced {
+			continue
+		}
+		switch kind := m[2]; {
+		case kind == "" && tasks > done:
+			r.warnf(l.n, "%s has no check kind; tag it as \"- %s [test]: ...\" with none, test, same, demo or walk by how its criterion is checked (bushi-slice-plan), raising it freely and lowering it only on the user's word", m[1], m[1])
+		case (kind == "same" || kind == "demo" || kind == "walk") && lastDone[m[1]] != "" && !open[m[1]] && !evidenced[m[1]]:
+			r.warnf(l.n, "%s is [%s] and %s, its last task, is done, but no evidence entry is tagged [%s]; append \"- L<n> <date> evidence [%s]: <what was checked and the result>\"", m[1], kind, lastDone[m[1]], m[1], m[1])
 		}
 	}
 	if tasks > 0 {
@@ -36,7 +63,7 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			}
 		}
 	}
-	if tasks > 0 && done == tasks {
+	if everyTaskDone(body["Tasks"]) {
 		lastKind, lastLine := "", 0
 		for _, l := range body["Log"] {
 			if m := logLine.FindStringSubmatch(l.text); m != nil {
@@ -47,6 +74,55 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			r.warnf(lastLine, "every task is [x] but the closing proof is missing; append an evidence entry with the observed result (command, exit code, counts)")
 		}
 	}
+}
+
+// evidenceEntry returns the ID and refs of an evidence Log entry; ok is false for any other line.
+func evidenceEntry(text string) (id string, refs []string, ok bool) {
+	m := logLine.FindStringSubmatch(text)
+	if m == nil || m[3] != "evidence" {
+		return "", nil, false
+	}
+	return m[1], strings.Split(m[4], ","), true
+}
+
+func everyTaskDone(lines []bodyLine) bool {
+	tasks, done := 0, 0
+	for _, l := range lines {
+		if m := taskLine.FindStringSubmatch(l.text); m != nil {
+			tasks++
+			if m[1] == "x" {
+				done++
+			}
+		}
+	}
+	return tasks > 0 && done == tasks
+}
+
+// provingEntries returns the IDs of the Log entries task check reads as proof: the latest evidence
+// entry tagged with each spec and, once every task is done, the closing proof, the last evidence entry.
+func provingEntries(body map[string][]bodyLine) map[string]bool {
+	latest := map[string]string{}
+	last := ""
+	for _, l := range body["Log"] {
+		id, refs, ok := evidenceEntry(l.text)
+		if !ok || l.fenced {
+			continue
+		}
+		last = id
+		for _, ref := range refs {
+			if strings.HasPrefix(ref, "S") {
+				latest[ref] = id
+			}
+		}
+	}
+	proving := map[string]bool{}
+	for _, id := range latest {
+		proving[id] = true
+	}
+	if last != "" && everyTaskDone(body["Tasks"]) {
+		proving[last] = true
+	}
+	return proving
 }
 
 // Report renders the errors for the agent; a structural error adds the whole skeleton, since the agent may have no grammar in its prompt.
@@ -90,7 +166,7 @@ slices:
 
 ## Specs
 
-<!-- - S1: <the user's exact words, verbatim, never summarized>; indent continuation lines. -->
+<!-- - S1 [test]: <the user's exact words, verbatim, never summarized>; indent continuation lines. The check kind in brackets is none, test, same, demo or walk (bushi-slice-plan). -->
 
 ## Scope
 
