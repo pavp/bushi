@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,12 +33,32 @@ func planGateFile(dir string) (string, bool) {
 	return filepath.Join(common, "bushi", "plan-gate.json"), err == nil
 }
 
-func loadPlanGate(file string) map[string]planApproval {
+// loadPlanGate reads the gate state; a missing file is empty, an unreadable or corrupt one is an error.
+func loadPlanGate(file string) (map[string]planApproval, error) {
 	st := map[string]planApproval{}
-	if data, err := os.ReadFile(file); err == nil {
-		_ = json.Unmarshal(data, &st)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
 	}
-	return st
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, fmt.Errorf("%s: %v", file, err)
+	}
+	return st, nil
+}
+
+// loadForWrite reads the gate state for a change; a corrupt file is logged and set aside, so every plan
+// starts waiting again instead of passing.
+func loadForWrite(file, event string) map[string]planApproval {
+	st, err := loadPlanGate(file)
+	if err == nil {
+		return st
+	}
+	logGate(event, err)
+	_ = os.Rename(file, file+".corrupt")
+	return map[string]planApproval{}
 }
 
 func savePlanGate(file string, st map[string]planApproval) error {
@@ -68,9 +90,7 @@ func planFingerprint(src []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// recordPlan stores a changed plan as waiting for the user. A document met for the first time whose branch
-// already has commits past base-commit is work started before the gate existed, so it starts approved with
-// the delivery it holds.
+// recordPlan stores a changed plan as waiting for the user, keeping the strategy the user already picked.
 func recordPlan(cwd, doc string) error {
 	doc = realPath(doc)
 	src, err := os.ReadFile(doc)
@@ -81,7 +101,7 @@ func recordPlan(cwd, doc string) error {
 	if !ok {
 		return nil
 	}
-	st := loadPlanGate(file)
+	st := loadForWrite(file, "post-tool-use")
 	fp := planFingerprint(src)
 	prev, known := st[doc]
 	switch {
@@ -92,24 +112,24 @@ func recordPlan(cwd, doc string) error {
 		delete(st, doc)
 	case known && prev.Fingerprint == fp:
 		return nil
-	case !known && workStarted(cwd, src):
-		st[doc] = planApproval{Fingerprint: fp, Approved: true, Delivery: taskdoc.FrontmatterValue(src, "delivery")}
 	default:
 		st[doc] = planApproval{Fingerprint: fp, Delivery: prev.Delivery}
 	}
 	return savePlanGate(file, st)
 }
 
-func workStarted(cwd string, src []byte) bool {
-	base := taskdoc.FrontmatterValue(src, "base-commit")
-	if base == "" {
-		return false
-	}
-	n, err := gitOutput(cwd, "rev-list", "--count", base+"..HEAD")
-	return err == nil && n != "0"
-}
+var (
+	strategyWord = regexp.MustCompile(`\b(stacked|chain)\b`)
+	harmless     = regexp.MustCompile(`\b(no problem|no worries|no hay problema|sin problema|why not)\b`)
+	vetoWord     = regexp.MustCompile(`\b(no|not|nope|dont|don't|never|nunca|tampoco|todavia|aun|espera|wait|stop|para|cambia|change|quita|remove)\b`)
+	affirmative  = regexp.MustCompile(`\b(yes|yep|ok|okay|vale|dale|listo|perfecto|adelante|apruebo|aprobado|approved?|agreed?|lgtm|proceed|continua|go ahead|de acuerdo|me parecen? bien|sounds good|looks good|vamos|no problem|no worries|no hay problema|sin problema)\b|^si\b|\bsi\s*([,.!]|$)`)
+	unaccent     = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u")
+)
 
-var strategyWord = regexp.MustCompile(`(?i)\b(stacked|chain)\b`)
+// clearReply reports whether a normalized prompt asks nothing and vetoes nothing, so it may carry a strategy.
+func clearReply(p string) bool {
+	return !strings.ContainsAny(p, "?¿") && !vetoWord.MatchString(harmless.ReplaceAllString(p, ""))
+}
 
 // pickedStrategy returns stacked or chain when the prompt names exactly one of them.
 func pickedStrategy(prompt string) string {
@@ -124,23 +144,31 @@ func pickedStrategy(prompt string) string {
 	return picked
 }
 
-// answerPlan approves the current branch's waiting plan on a user prompt: the first approval needs the
-// prompt to pick Stacked or Chain, a later one keeps the strategy already picked unless the prompt picks again.
+// answerPlan approves the current branch's waiting plan on a clear yes from the user: no question, no veto
+// word and an affirmative. The first approval also needs a strategy; a later one keeps the strategy already
+// picked unless the reply picks again. A turn Claude Code starts itself opens with a tag and never counts.
 func answerPlan(cwd, prompt string) error {
+	if strings.HasPrefix(strings.TrimSpace(prompt), "<") {
+		return nil
+	}
+	p := unaccent.Replace(strings.ToLower(strings.TrimSpace(prompt)))
+	if !clearReply(p) {
+		return nil
+	}
 	doc := realPath(branchDocument(cwd))
 	file, ok := planGateFile(cwd)
 	if doc == "" || !ok {
 		return nil
 	}
-	st := loadPlanGate(file)
+	st := loadForWrite(file, "user-prompt-submit")
 	a, known := st[doc]
 	if !known {
 		return nil
 	}
-	if w := pickedStrategy(prompt); w != "" {
+	if w := pickedStrategy(p); w != "" {
 		a.Delivery = w
 	}
-	if a.Approved || a.Delivery == "" {
+	if a.Approved || a.Delivery == "" || !affirmative.MatchString(p) {
 		st[doc] = a
 		return savePlanGate(file, st)
 	}
@@ -160,7 +188,7 @@ func planRefusal(cwd, path string) (string, error) {
 		path = filepath.Join(cwd, path)
 	}
 	root = realPath(root)
-	rel, err := filepath.Rel(root, filepath.Join(realPath(filepath.Dir(path)), filepath.Base(path)))
+	rel, err := filepath.Rel(root, resolveMissing(path))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".bushi" || strings.HasPrefix(rel, ".bushi"+string(filepath.Separator)) {
 		return "", nil
 	}
@@ -170,7 +198,11 @@ func planRefusal(cwd, path string) (string, error) {
 		return "", nil
 	}
 	doc = realPath(doc)
-	a, known := loadPlanGate(file)[doc]
+	st, err := loadPlanGate(file)
+	if err != nil {
+		return "", err
+	}
+	a, known := st[doc]
 	if !known {
 		return "", nil
 	}
@@ -184,11 +216,13 @@ func planRefusal(cwd, path string) (string, error) {
 	case fp == "":
 		return "", nil
 	case (a.Fingerprint != fp || !a.Approved) && a.Delivery != "":
-		return fmt.Sprintf("the plan in %s waits for the user's approval: show them what changed in it and ask them to approve it; edits resume after their answer.", name), nil
+		return fmt.Sprintf("the plan in %s waits for the user's approval: show them what changed in it and ask them to approve it (a reply such as \"si\"); edits resume after their answer.", name), nil
 	case a.Fingerprint != fp || !a.Approved:
-		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; edits resume after their answer.", name), nil
+		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain (a reply such as \"si, stacked\"); edits resume after their answer.", name), nil
 	}
-	if d := taskdoc.FrontmatterValue(src, "delivery"); d != a.Delivery {
+	if d := taskdoc.FrontmatterValue(src, "delivery"); d == "" {
+		return fmt.Sprintf("the user chose %s, but %s has no delivery line: add delivery: %s to its frontmatter, then edit again.", a.Delivery, name, a.Delivery), nil
+	} else if d != a.Delivery {
 		return fmt.Sprintf("the user chose %s, but %s says delivery: %s: write delivery: %s in it, then edit again.", a.Delivery, name, d, a.Delivery), nil
 	}
 	return "", nil
@@ -217,6 +251,22 @@ func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
 		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: limit(stamp("%s", reason)),
 	}})
+}
+
+// resolveMissing resolves symlinks through the nearest existing ancestor of path, for a file a Write is
+// about to create in directories that do not exist yet.
+func resolveMissing(path string) string {
+	path = filepath.Clean(path)
+	var tail []string
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(append([]string{r}, tail...)...)
+		}
+		if filepath.Dir(dir) == dir {
+			return path
+		}
+		tail = append([]string{filepath.Base(dir)}, tail...)
+	}
 }
 
 func logGate(event string, err error) {

@@ -69,7 +69,17 @@ func writeGateDoc(t *testing.T, repo, doc, src string) {
 
 func userSays(t *testing.T, repo, prompt string) {
 	t.Helper()
-	raw, _ := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "prompt": prompt})
+	promptFrom(t, repo, prompt, map[string]any{})
+}
+
+// promptFrom submits prompt with extra input fields, such as agent_type or agent_id.
+func promptFrom(t *testing.T, repo, prompt string, extra map[string]any) {
+	t.Helper()
+	input := map[string]any{"cwd": repo, "session_id": "s1", "prompt": prompt}
+	for k, v := range extra {
+		input[k] = v
+	}
+	raw, _ := json.Marshal(input)
 	if err := UserPromptSubmit(bytes.NewReader(raw), &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +123,7 @@ func TestSourceEditsWaitForThePlanApprovalAndTheStrategy(t *testing.T) {
 		t.Errorf("after a yes without a strategy: %q", got)
 	}
 	userSays(t, repo, "si vamos con stacked")
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "delivery: stacked") {
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "has no delivery line: add delivery: stacked") {
 		t.Errorf("after stacked with delivery empty: %q", got)
 	}
 	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "stacked", 1))
@@ -128,7 +138,7 @@ func TestSourceEditsWaitForThePlanApprovalAndTheStrategy(t *testing.T) {
 
 func TestAnAnswerNamingBothStrategiesPicksNone(t *testing.T) {
 	repo, _ := gateRepo(t, "stacked")
-	userSays(t, repo, "stacked o chain, no se")
+	userSays(t, repo, "si, stacked o chain")
 	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "Stacked or Chain") {
 		t.Errorf("after naming both: %q", got)
 	}
@@ -136,7 +146,7 @@ func TestAnAnswerNamingBothStrategiesPicksNone(t *testing.T) {
 
 func TestAnApprovedPlanThatGainsATaskWaitsForTheNextAnswer(t *testing.T) {
 	repo, doc := gateRepo(t, "chain")
-	userSays(t, repo, "chain")
+	userSays(t, repo, "dale, chain")
 	src := filepath.Join(repo, "a.go")
 	if got := editRefusal(t, repo, "Edit", src); got != "" {
 		t.Fatalf("approved: %q", got)
@@ -155,7 +165,7 @@ func TestAnApprovedPlanThatGainsATaskWaitsForTheNextAnswer(t *testing.T) {
 
 func TestStartingASliceKeepsThePlanApproved(t *testing.T) {
 	repo, doc := gateRepo(t, "stacked")
-	userSays(t, repo, "stacked")
+	userSays(t, repo, "ok stacked")
 	started := strings.Replace(strings.Replace(gateDoc, "DELIVERY", "stacked", 1), "  - 1 one T1\n", "  - 1 one T1 BASE\n", 1)
 	writeGateDoc(t, repo, doc, strings.Replace(started, "BASE", shortRef(t, repo, "main"), 1))
 	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got != "" {
@@ -179,13 +189,118 @@ func TestTheGatePassesWithoutAPlanOrOutsideTheRepository(t *testing.T) {
 	}
 }
 
-func TestADocumentWhoseBranchAlreadyHasCommitsStartsApproved(t *testing.T) {
+func TestADocumentFirstMetAfterCommitsStillWaits(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	commitFile(t, repo, "a.go", "package x\n", "feat: a")
 	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
 	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "chain", 1))
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "b.go")); got != "" {
-		t.Errorf("work already underway: %q", got)
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "b.go")); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("a plan first recorded after commits: %q", got)
+	}
+}
+
+func TestOnlyAClearYesApprovesAWaitingPlan(t *testing.T) {
+	for _, c := range []struct {
+		prompt   string
+		approved bool
+	}{
+		{"si, stacked", true},
+		{"Sí, vamos con Stacked", true},
+		{"ok stacked", true},
+		{"no problem, stacked", true},
+		{"me parece bien, stacked", true},
+		{"lgtm stacked", true},
+		{"no estoy de acuerdo, no uses chain, stacked", false},
+		{"si pero no uses chain, stacked", false},
+		{"por que T4? stacked", false},
+		{"¿stacked?", false},
+		{"not now, stacked", false},
+		{"espera, stacked", false},
+		{"stacked", false},
+	} {
+		t.Run(c.prompt, func(t *testing.T) {
+			repo, _ := gateRepo(t, "stacked")
+			userSays(t, repo, c.prompt)
+			got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go"))
+			if c.approved != (got == "") {
+				t.Errorf("after %q: refusal %q", c.prompt, got)
+			}
+		})
+	}
+}
+
+func TestAVetoedReplyRecordsNoStrategy(t *testing.T) {
+	repo, _ := gateRepo(t, "stacked")
+	userSays(t, repo, "si pero no uses chain")
+	userSays(t, repo, "si")
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "Stacked or Chain") {
+		t.Errorf("a strategy was taken from a vetoed reply: %q", got)
+	}
+}
+
+func TestAnAgentSessionsMainThreadCanApprove(t *testing.T) {
+	repo, _ := gateRepo(t, "chain")
+	promptFrom(t, repo, "si, chain", map[string]any{"agent_id": "sub_1", "agent_type": "bushi-writer"})
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got == "" {
+		t.Fatal("a subagent's prompt approved the plan")
+	}
+	promptFrom(t, repo, "si, chain", map[string]any{"agent_type": "reviewer"})
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got != "" {
+		t.Errorf("the main thread of an agent session: %q", got)
+	}
+}
+
+func TestATurnClaudeCodeStartsItselfNeverApproves(t *testing.T) {
+	repo, _ := gateRepo(t, "stacked")
+	userSays(t, repo, "<task-notification>ok, stacked</task-notification>")
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got == "" {
+		t.Error("a system-started turn approved the plan")
+	}
+}
+
+func TestDeletingTheGateStateDoesNotApproveAStartedPlan(t *testing.T) {
+	repo, doc := gateRepo(t, "stacked")
+	commitFile(t, repo, "a.go", "package x\n", "feat: a")
+	file, _ := planGateFile(repo)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "stacked", 1))
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "b.go")); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("after deleting the state: %q", got)
+	}
+}
+
+func TestACorruptGateStateIsLoggedAndSetAside(t *testing.T) {
+	repo, doc := gateRepo(t, "stacked")
+	file, _ := planGateFile(repo)
+	if err := os.WriteFile(file, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got != "" {
+		t.Errorf("an edit under a corrupt state: %q", got)
+	}
+	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "stacked", 1))
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("after the next document write: %q", got)
+	}
+	if _, err := os.Stat(file + ".corrupt"); err != nil {
+		t.Errorf("the corrupt state was not set aside: %v", err)
+	}
+	dir, _ := configDir()
+	if log, _ := os.ReadFile(filepath.Join(dir, "bushi", "hook.log")); !strings.Contains(string(log), "plan gate") {
+		t.Errorf("hook.log = %q", log)
+	}
+}
+
+func TestANewFileInAMissingDirectoryUnderASymlinkedRepositoryIsGated(t *testing.T) {
+	repo, _ := gateRepo(t, "")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skip(err)
+	}
+	if got := editRefusal(t, repo, "Write", filepath.Join(link, "newpkg", "deeper", "x.go")); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("a new file through the symlink: %q", got)
 	}
 }

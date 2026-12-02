@@ -34,6 +34,7 @@ const fieldLimit = 9500
 type hookInput struct {
 	Cwd            string `json:"cwd"`
 	AgentType      string `json:"agent_type"`
+	AgentID        string `json:"agent_id"`
 	SessionID      string `json:"session_id"`
 	TranscriptPath string `json:"transcript_path"`
 	ToolUseID      string `json:"tool_use_id"`
