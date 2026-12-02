@@ -206,7 +206,8 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	return a, true
 }
 
-// finished reports a plan whose tasks are all done: its work is over, so it holds nothing back.
+// finished reports a plan whose tasks are all done: its work is over, so unless it changed since the user
+// approved it, it holds nothing back.
 func finished(src []byte) bool {
 	tasks := taskdoc.Tasks(src)
 	for _, t := range tasks {
@@ -414,9 +415,6 @@ func planWaits(cwd, again, event string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if finished(src) {
-		return "", nil
-	}
 	prev, known, seeded := planState(st, doc, src)
 	if !known {
 		return "", nil
@@ -444,6 +442,9 @@ func planWaits(cwd, again, event string) (string, error) {
 	const entry = `add the Log entry - L<n> <date> approval: "<their reply, word for word>"`
 	switch {
 	case !keep || a.Skip == a.Fingerprint || a.Approved && delivery == a.Delivery:
+		return "", nil
+	case finished(src) && (a.Approved || a.Delivery == ""):
+		// A plan that changed since its approval still waits, done or not: its new tasks may be marked done.
 		return "", nil
 	case a.Approved && delivery == "":
 		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then %s again.%s", a.Delivery, name, a.Delivery, again, release), nil
