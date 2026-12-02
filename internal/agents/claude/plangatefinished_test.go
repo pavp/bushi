@@ -45,9 +45,19 @@ func TestAFinishedApprovedPlanThatGainsASliceWaits(t *testing.T) {
 	if got := refused(t, repo); got != "" {
 		t.Fatalf("the finished approved plan: %q", got)
 	}
-	writeGateDoc(t, repo, doc, strings.Replace(done, "  - 2 two T2\n", "  - 2 two T2\n  - 3 three T3\n", 1))
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
-		t.Errorf("after gaining a slice: %q", got)
+	gained := strings.Replace(done, "  - 2 two T2\n", "  - 2 two T2\n  - 3 three T3\n", 1)
+	for name, src := range map[string]string{
+		"a slice":                        gained,
+		"a slice and a task marked done": strings.Replace(gained, "- [x] T2", "- [x] T3 S1 three: c. Route: inline.\n- [x] T2", 1),
+	} {
+		writeGateDoc(t, repo, doc, src)
+		edit, launch, commit := gateOutcomes(t, repo)
+		for what, got := range map[string]string{"edit": edit, "launch": launch, "commit": commit} {
+			if !strings.Contains(got, "changed since the user approved it") {
+				t.Errorf("after gaining %s, %s: %q", name, what, got)
+			}
+		}
+		writeGateDoc(t, repo, doc, done)
 	}
 }
 
