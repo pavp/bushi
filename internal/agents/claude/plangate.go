@@ -35,6 +35,10 @@ type planApproval struct {
 	Seen int `json:"seen,omitempty"`
 	// Prompts are the user's own prompts since the plan last changed, the only words an approval may quote.
 	Prompts []string `json:"prompts,omitempty"`
+	// Branches are the branches bound to this plan besides the ones its document owns by name.
+	Branches []string `json:"branches,omitempty"`
+	// Released are branches the user released from this plan; they are never bound again.
+	Released []string `json:"released,omitempty"`
 }
 
 const (
@@ -120,6 +124,9 @@ func recordPlan(cwd, doc string) error {
 	st := loadForWrite(file, "post-tool-use")
 	prev, known := st[doc]
 	a, keep := settle(prev, known, src)
+	if keep {
+		a = bindBranch(cwd, doc, st, a)
+	}
 	switch {
 	case !keep && !known:
 		return nil
@@ -148,7 +155,7 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	case !known:
 		a = planApproval{Fingerprint: fp, Mark: last}
 	case a.Fingerprint != fp:
-		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen}
+		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released}
 	}
 	a.Seen = last
 	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
@@ -159,7 +166,8 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
-		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts)
+		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
+		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released)
 }
 
 var (
@@ -244,20 +252,30 @@ func wordRuneAt(s string, i int) bool {
 	return n > 0 && isWordRune(r)
 }
 
-// answerPlan keeps the user's prompt for the current branch's plan, the words an approval entry may quote.
-// A turn Claude Code starts itself opens with a tag and is never kept.
+// answerPlan keeps the user's prompt for the plan of cwd's branch, the words an approval entry may quote,
+// and releases the branch from its plan when the user types releaseWords alone. A turn Claude Code starts
+// itself opens with a tag and is never kept.
 func answerPlan(cwd, prompt string) error {
 	if strings.HasPrefix(strings.TrimSpace(prompt), "<") || strings.TrimSpace(prompt) == "" {
 		return nil
 	}
-	doc := realPath(branchDocument(cwd))
 	file, ok := planGateFile(cwd)
-	if doc == "" || !ok {
+	if !ok {
 		return nil
 	}
 	st := loadForWrite(file, "user-prompt-submit")
+	if strings.EqualFold(collapse(prompt), releaseWords) {
+		if releaseBranch(cwd, st) {
+			return savePlanGate(file, st)
+		}
+		return nil
+	}
+	doc, _, inherited := resolvePlan(cwd, st)
 	a, known := st[doc]
 	if !known {
+		if inherited {
+			return savePlanGate(file, st)
+		}
 		return nil
 	}
 	if r := []rune(prompt); len(r) > keptPromptSize {
@@ -286,16 +304,15 @@ func planRefusal(cwd, path string) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".bushi" || strings.HasPrefix(rel, ".bushi"+string(filepath.Separator)) {
 		return "", nil
 	}
-	doc := branchDocument(cwd)
 	file, ok := planGateFile(cwd)
-	if doc == "" || !ok {
+	if !ok {
 		return "", nil
 	}
-	doc = realPath(doc)
 	st, err := loadPlanGate(file)
 	if err != nil {
 		return "", err
 	}
+	doc, bound, inherited := resolvePlan(cwd, st)
 	prev, known := st[doc]
 	if !known {
 		return "", nil
@@ -306,7 +323,7 @@ func planRefusal(cwd, path string) (string, error) {
 	}
 	// A document written by other means than an Edit or Write is settled here.
 	a, keep := settle(prev, known, src)
-	if !equalApproval(prev, a) {
+	if inherited || !equalApproval(prev, a) {
 		if keep {
 			st[doc] = a
 		} else {
@@ -318,19 +335,23 @@ func planRefusal(cwd, path string) (string, error) {
 		}
 	}
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
-	name, _ := filepath.Rel(root, doc)
+	name := relTo(root, doc)
+	release := ""
+	if bound {
+		release = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
+	}
 	const entry = `add the Log entry - L<n> <date> approval: "<their reply, word for word>"`
 	switch {
 	case !keep || a.Approved && delivery == a.Delivery:
 		return "", nil
 	case a.Approved && delivery == "":
-		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then edit again.", a.Delivery, name, a.Delivery), nil
+		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then edit again.%s", a.Delivery, name, a.Delivery, release), nil
 	case a.Approved:
-		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then edit again.", a.Delivery, name, delivery, a.Delivery, entry), nil
+		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then edit again.%s", a.Delivery, name, delivery, a.Delivery, entry, release), nil
 	case a.Delivery != "":
-		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then edit again.", name, entry), nil
+		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then edit again.%s", name, entry, release), nil
 	}
-	return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then edit again.", name, entry), nil
+	return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then edit again.%s", name, entry, release), nil
 }
 
 // PreToolUseEdit refuses an Edit, Write or NotebookEdit inside the repository while the current branch's

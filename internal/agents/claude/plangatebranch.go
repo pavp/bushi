@@ -1,0 +1,241 @@
+package claude
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/pavp/bushi/internal/taskdoc"
+)
+
+const (
+	keptBranches = 32
+	// releaseWords, typed by the user alone, release the current branch from the plan it was bound to.
+	releaseWords = "bushi release"
+	// bornWindow is how many seconds may separate a branch's creation from the checkout that created it.
+	bornWindow  = 2
+	reflogDepth = "300"
+)
+
+var (
+	reflogLine  = regexp.MustCompile(`^\S+@\{(\d+)\}\t(.*)$`)
+	checkoutMsg = regexp.MustCompile(`^checkout: moving from (\S+) to (\S+)$`)
+	detachedSha = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+)
+
+// planDocuments lists the task documents the gate may apply: the worktree's own and every document the
+// gate state knows, so a linked worktree, which has no .bushi/tasks, still finds the main checkout's.
+func planDocuments(cwd string, st map[string]planApproval) []string {
+	var docs []string
+	if root, err := gitOutput(cwd, "rev-parse", "--show-toplevel"); err == nil {
+		paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+		for _, p := range paths {
+			docs = append(docs, realPath(p))
+		}
+	}
+	for k := range st {
+		docs = append(docs, k)
+	}
+	slices.Sort(docs)
+	return slices.Compact(docs)
+}
+
+// resolvePlan returns the task document whose plan applies to cwd's branch: the document that owns the
+// branch by name; else, unless the user released the branch, the one it is bound to; else the one owning
+// the branch it was born from, which binds it (inherited). bound is true when the branch belongs to the
+// plan by binding rather than by name.
+func resolvePlan(cwd string, st map[string]planApproval) (doc string, bound, inherited bool) {
+	branch, err := gitOutput(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil || branch == "" {
+		return "", false, false
+	}
+	docs := planDocuments(cwd, st)
+	if d := ownerByName(docs, branch); d != "" {
+		return d, false, false
+	}
+	for _, d := range docs {
+		if slices.Contains(st[d].Released, branch) {
+			return "", false, false
+		}
+	}
+	if d := ownerByBinding(st, branch); d != "" {
+		return d, true, false
+	}
+	if len(st) == 0 {
+		return "", false, false
+	}
+	from := bornFrom(cwd, branch, skipBranch(cwd, docs))
+	if from == "" {
+		return "", false, false
+	}
+	d := ownerByName(docs, from)
+	if d == "" {
+		d = ownerByBinding(st, from)
+	}
+	if _, known := st[d]; d == "" || !known {
+		return "", false, false
+	}
+	a := st[d]
+	a.Branches = appendCapped(a.Branches, branch)
+	st[d] = a
+	return d, true, true
+}
+
+func ownerByName(docs []string, branch string) string {
+	for _, d := range docs {
+		if _, ok := ownedBy(d, branch); ok {
+			return d
+		}
+	}
+	return ""
+}
+
+func ownerByBinding(st map[string]planApproval, branch string) string {
+	keys := make([]string, 0, len(st))
+	for k := range st {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if slices.Contains(st[k].Branches, branch) {
+			return k
+		}
+	}
+	return ""
+}
+
+// skipBranch reports the branches a plan is never inherited from: the default branch, a document's base,
+// HEAD and a detached sha.
+func skipBranch(cwd string, docs []string) func(string) bool {
+	skip := map[string]bool{"HEAD": true}
+	if root, err := gitOutput(cwd, "rev-parse", "--show-toplevel"); err == nil {
+		skip[taskdoc.DefaultBranch(root)] = true
+	}
+	for _, d := range docs {
+		if src, err := os.ReadFile(d); err == nil {
+			if b := taskdoc.FrontmatterValue(src, "base"); b != "" {
+				skip[b] = true
+			}
+		}
+	}
+	return func(b string) bool { return skip[b] || detachedSha.MatchString(b) }
+}
+
+// gateDocument is the task document whose plan applies to cwd's branch, as the edit gate resolves it,
+// without saving an inherited binding.
+func gateDocument(cwd string) string {
+	st := map[string]planApproval{}
+	if file, ok := planGateFile(cwd); ok {
+		if s, err := loadPlanGate(file); err == nil {
+			st = s
+		}
+	}
+	doc, _, _ := resolvePlan(cwd, st)
+	return doc
+}
+
+// bornFrom names the branch the current one was created from: the start point its own reflog records,
+// or, when that is HEAD or a branch to skip, the branch HEAD left in the checkout that created it,
+// walking back over checkouts of skipped branches. Empty when the reflogs do not reach its creation.
+func bornFrom(cwd, branch string, skip func(string) bool) string {
+	lines, err := reflog(cwd, "refs/heads/"+branch)
+	if err != nil || len(lines) == 0 {
+		return ""
+	}
+	at, msg := lines[len(lines)-1].at, lines[len(lines)-1].msg
+	start, ok := strings.CutPrefix(msg, "branch: Created from ")
+	if !ok {
+		return ""
+	}
+	if !skip(start) {
+		return start
+	}
+	head, err := reflog(cwd, "HEAD")
+	if err != nil {
+		return ""
+	}
+	for i, e := range head {
+		m := checkoutMsg.FindStringSubmatch(e.msg)
+		if m == nil || m[2] != branch || e.at < at-bornWindow || e.at > at+bornWindow {
+			continue
+		}
+		from := m[1]
+		for j := i + 1; skip(from) && j < len(head); j++ {
+			if older := checkoutMsg.FindStringSubmatch(head[j].msg); older != nil {
+				from = older[1]
+			}
+		}
+		if skip(from) {
+			return ""
+		}
+		return from
+	}
+	return ""
+}
+
+type reflogEntry struct {
+	at  int64
+	msg string
+}
+
+// reflog reads a ref's reflog, newest first, with each entry's time.
+func reflog(cwd, ref string) ([]reflogEntry, error) {
+	out, err := gitOutput(cwd, "reflog", "show", "--date=unix", "--format=%gd%x09%gs", "-n", reflogDepth, ref, "--")
+	if err != nil {
+		return nil, err
+	}
+	var entries []reflogEntry
+	for _, l := range strings.Split(out, "\n") {
+		m := reflogLine.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		at, _ := strconv.ParseInt(m[1], 10, 64)
+		entries = append(entries, reflogEntry{at, m[2]})
+	}
+	return entries, nil
+}
+
+// bindBranch records cwd's branch as part of doc's plan after a write of the document there, unless the
+// branch is detached, the default branch or the document's base, belongs to a document by name or to
+// another plan, or was released.
+func bindBranch(cwd, doc string, st map[string]planApproval, a planApproval) planApproval {
+	branch, err := gitOutput(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil || branch == "" || slices.Contains(a.Branches, branch) || slices.Contains(a.Released, branch) {
+		return a
+	}
+	docs := planDocuments(cwd, st)
+	if skipBranch(cwd, append(docs, doc))(branch) || ownerByName(append(docs, doc), branch) != "" || ownerByBinding(st, branch) != "" {
+		return a
+	}
+	a.Branches = appendCapped(a.Branches, branch)
+	return a
+}
+
+// releaseBranch moves cwd's branch from the plan it is bound to into that plan's released list.
+func releaseBranch(cwd string, st map[string]planApproval) bool {
+	branch, err := gitOutput(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return false
+	}
+	doc, bound, _ := resolvePlan(cwd, st)
+	if doc == "" || !bound {
+		return false
+	}
+	a := st[doc]
+	a.Branches = slices.DeleteFunc(a.Branches, func(b string) bool { return b == branch })
+	a.Released = appendCapped(a.Released, branch)
+	st[doc] = a
+	return true
+}
+
+func appendCapped(list []string, b string) []string {
+	list = append(list, b)
+	if len(list) > keptBranches {
+		list = list[len(list)-keptBranches:]
+	}
+	return list
+}

@@ -55,7 +55,7 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	}
 	var problems []string
 	if agent == "bushi-writer" {
-		doc := branchDocument(input.Cwd)
+		doc := gateDocument(input.Cwd)
 		problems = promptProblems(input.ToolInput.Prompt, doc)
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(doc) {
 			problems = append(problems, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc))
