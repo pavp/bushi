@@ -56,7 +56,7 @@ The block lives in the git common directory, which file search tools skip: list 
 
 Evidence shape, from `pr-block.md`, between exactly one pair of `<!-- evidence:start -->` and `<!-- evidence:end -->`: its first line, folded detail and `Not checked` line copied literally; nothing else from the block is posted, its own marker lines (old or new) included. Never add a verdict word (READY, PASS, FAIL) or a count the block does not state. After upload each image in a table is `<img src="<url>" alt="<alt>" width="320">`, so all share one size; a video stays the `[<what it shows>](<url>)` link the upload wrote, alone on its line or in its cell, where GitHub plays it.
 
-Diff checks are never posted: Changes names a replaced test or a new dependency under its area, read from the diff. The record (branch, commits, kinds, isolation) stays in the evidence folder, never in the PR.
+Diff checks are never posted: Changes names a replaced test or a new dependency under its area, read from the diff. The record (branch, commits, kinds) stays in the evidence folder, never in the PR.
 
 Publish:
 
