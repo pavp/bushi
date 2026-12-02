@@ -113,6 +113,17 @@ type branchRefs struct {
 // olderThanDays. A branch with an open pull request, and everything else, is kept; without the forge, git and
 // age decide alone. A symlink, at the folder or inside it, is refused, never followed.
 func PlanPrune(repo string, olderThanDays int, all, closed bool, now time.Time) (PruneReport, error) {
+	return planPrune(repo, olderThanDays, all, closed, now, forgePRs)
+}
+
+// PlanPruneOffline plans as PlanPrune without --all or --closed and never asks the forge: git and age decide,
+// so a squash-merged branch is kept and a gone branch whose pull request is still open may be counted.
+func PlanPruneOffline(repo string, olderThanDays int, now time.Time) (PruneReport, error) {
+	return planPrune(repo, olderThanDays, false, false, now, nil)
+}
+
+// planPrune is PlanPrune reading pull requests from forge, or none when forge is nil.
+func planPrune(repo string, olderThanDays int, all, closed bool, now time.Time, forge func(string) ([]pullRequest, error)) (PruneReport, error) {
 	common, err := gitOut(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return PruneReport{}, fmt.Errorf("%s is not in a git repository", repo)
@@ -142,8 +153,12 @@ func PlanPrune(repo string, olderThanDays int, all, closed bool, now time.Time) 
 		return r, err
 	}
 	var prs map[string]*pullRequest
-	if len(dirs) > 0 {
-		list, err := forgePRs(repo)
+	switch {
+	case len(dirs) == 0:
+	case forge == nil:
+		r.Forge = "not read (offline); git and age decide"
+	default:
+		list, err := forge(repo)
 		if err != nil {
 			r.Forge = fmt.Sprintf("not read (%v); git and age decide", err)
 		} else {

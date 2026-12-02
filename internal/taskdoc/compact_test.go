@@ -552,3 +552,25 @@ func TestCompactRerunAfterArchiveWriteInSecondRound(t *testing.T) {
 		t.Errorf("live plus archive differs from the original:\n%v\nwant\n%v", got, want)
 	}
 }
+
+func TestCompactKeepsTheOnlyEvidenceOfADoneTestSpec(t *testing.T) {
+	src := strings.Replace(string(sizedDoc(21, 0)), "## Tasks\n", "## Tasks\n\n- [x] T1 S1 a: a. Route: inline. Commit abcdef1\n", 1)
+	src = strings.Replace(src, "## Specs\n", "Goal of x.\n\n## Specs\n\n- S1 [test]: one\n", 1)
+	src = strings.Replace(src, "## Scope\n", "## Scope\n\n- In: all\n", 1)
+	src = strings.Replace(src, "- L2 2026-11-28 note:", "- L2 2026-11-28 evidence [T1,S1]:", 1)
+	src = strings.Replace(src, "- L21 2026-11-28 note:", "- L21 2026-11-28 user:", 1)
+	if r := Check("x", []byte(src)); len(r.Errors) != 0 || len(r.Warnings) != 0 {
+		t.Fatalf("fixture: errors %v, warnings %v", r.Errors, r.Warnings)
+	}
+	repo, path := writeTaskDoc(t, []byte(src))
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if !strings.Contains(string(got), "- L2 2026-11-28 evidence [T1,S1]: entry 2\n") || strings.Contains(string(got), "- L3 ") {
+		t.Errorf("L2 left the document:\n%s", got)
+	}
+	if r := Check("x", got); len(r.Errors) != 0 || len(r.Warnings) != 0 {
+		t.Errorf("after compact: errors %v, warnings %v\n%s", r.Errors, r.Warnings, got)
+	}
+}

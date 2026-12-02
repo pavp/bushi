@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -69,38 +70,58 @@ func TestSessionStartWarnsTheUser(t *testing.T) {
 	}
 }
 
-func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
-	withBushiConfig(t)
-	repo := repoOnBranch(t, "feat/x")
-	root := filepath.Join(repo, ".git", "bushi", "evidence")
-	folder := func(name string) string {
-		dir := filepath.Join(root, name)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return dir
+// evidenceFolder writes a branch folder of the evidence store with evidence.md and, unless media is
+// negative, a shot.png of media bytes, everything last modified days ago.
+func evidenceFolder(t *testing.T, repo, name string, media int64, days int) string {
+	t.Helper()
+	dir := filepath.Join(repo, ".git", "bushi", "evidence", name)
+	if err := os.MkdirAll(filepath.Join(dir, "abc1234"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	big := filepath.Join(folder("feat-x"), "shot.png")
-	grow := func(size int64) {
-		f, err := os.OpenFile(big, os.O_CREATE|os.O_WRONLY, 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "abc1234", "evidence.md"), []byte("# evidence "+name+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if media >= 0 {
+		f, err := os.OpenFile(filepath.Join(dir, "abc1234", "shot.png"), os.O_CREATE|os.O_WRONLY, 0o644)
 		if err == nil {
-			err = f.Truncate(size)
+			err = f.Truncate(media)
 			f.Close()
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	grow(100 << 20)
+	when := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(p, when, when)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	root := filepath.Join(repo, ".git", "bushi", "evidence")
+	// Prune keeps the current branch's folder and folders of gone branches younger than 30 days.
+	evidenceFolder(t, repo, "feat-x", 200<<20, 40)
+	for i := 0; i < 51; i++ {
+		evidenceFolder(t, repo, fmt.Sprintf("young-%d", i), 1024, 5)
+	}
 	for i := 0; i < 50; i++ {
-		folder(fmt.Sprintf("gone-%d", i))
+		evidenceFolder(t, repo, fmt.Sprintf("gone-%d", i), 1024, 40)
 	}
 	startup := map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"}
 	if got := sessionStartOutput(t, startup); got.SystemMessage != "" || offersPrune(got) {
-		t.Errorf("100 MB and 50 branchless folders warned: %+v", got)
+		t.Errorf("200 MB prune keeps and 50 folders it prunes warned: %+v", got)
 	}
 
-	folder("gone-50")
+	evidenceFolder(t, repo, "gone-50", 1024, 40)
 	for _, source := range []string{"resume", "compact", "clear"} {
 		if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": source, "session_id": "s1"}); got.SystemMessage != "" || offersPrune(got) {
 			t.Errorf("%s warned: %+v", source, got)
@@ -110,9 +131,9 @@ func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
 		t.Errorf("a subagent's startup offered pruning: %+v", got)
 	}
 	got := sessionStartOutput(t, startup)
-	want := `Bushi: 100 MB of check evidence in this repository; 51 of 52 branch folders have no local branch. Run "bushi evidence prune" to list what can go; it deletes nothing without --yes.`
+	want := `Bushi: "bushi evidence prune" can free 51 KB of check evidence in this repository, from 51 of 103 branch folders. Run it to list what can go; it deletes nothing without --yes.`
 	if got.SystemMessage != want || !offersPrune(got) || !strings.Contains(got.HookSpecificOutput.AdditionalContext, want) {
-		t.Errorf("51 branchless folders: %+v, want %q and the offer", got, want)
+		t.Fatalf("51 prunable folders: %+v, want %q and the offer", got, want)
 	}
 	for _, rule := range []string{"first request", "offer once", "bushi evidence prune --yes", "only when the user answers yes to that list", "never --all", "do not offer again", "non-interactive"} {
 		if !strings.Contains(got.HookSpecificOutput.AdditionalContext, rule) {
@@ -126,20 +147,24 @@ func TestSessionStartWarnsAboutEvidenceSizeWeekly(t *testing.T) {
 		t.Errorf("warned twice within a week: %+v", got)
 	}
 
-	if err := os.Remove(filepath.Join(root, "gone-50")); err != nil {
+	if err := os.RemoveAll(filepath.Join(root, "gone-50")); err != nil {
 		t.Fatal(err)
 	}
-	grow(100<<20 + 1)
 	week := time.Now().Add(-8 * 24 * time.Hour)
 	if err := os.Chtimes(filepath.Join(repo, ".git", "bushi", "evidence-warned"), week, week); err != nil {
 		t.Fatal(err)
 	}
-	want = `Bushi: 101 MB of check evidence in this repository; 50 of 51 branch folders have no local branch. Run "bushi evidence prune" to list what can go; it deletes nothing without --yes.`
+	evidenceFolder(t, repo, "gone-0", 100<<20-49*1024, 40)
+	if got := sessionStartOutput(t, startup); got.SystemMessage != "" || offersPrune(got) {
+		t.Errorf("exactly 100 MB to free warned: %+v", got)
+	}
+	evidenceFolder(t, repo, "gone-0", 100<<20-49*1024+1, 40)
+	want = `Bushi: "bushi evidence prune" can free 101 MB of check evidence in this repository, from 50 of 102 branch folders. Run it to list what can go; it deletes nothing without --yes.`
 	if got := sessionStartOutput(t, startup); got.SystemMessage != want || !offersPrune(got) {
 		t.Errorf("over 100 MB a week later: %+v, want %q and the offer", got, want)
 	}
-	for _, name := range []string{"feat-x", "gone-0"} {
-		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+	for _, name := range []string{"feat-x", "gone-0", "young-0"} {
+		if _, err := os.Stat(filepath.Join(root, name, "abc1234", "shot.png")); err != nil {
 			t.Errorf("the hook removed %s: %v", name, err)
 		}
 	}
@@ -150,13 +175,11 @@ func TestSessionStartEvidenceWarningIsWeeklyAndReadOnly(t *testing.T) {
 	repo := repoOnBranch(t, "feat/x")
 	root := filepath.Join(repo, ".git", "bushi", "evidence")
 	for i := 0; i <= 50; i++ {
-		p := filepath.Join(root, fmt.Sprintf("gone-%d", i), "abc1234", "evidence.md")
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(fmt.Sprintf("# evidence %d\n", i)), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		evidenceFolder(t, repo, fmt.Sprintf("gone-%d", i), 10, 40)
+	}
+	// Prune keeps text, so folders without media or scratch free nothing.
+	for i := 0; i < 60; i++ {
+		evidenceFolder(t, repo, fmt.Sprintf("text-%d", i), -1, 40)
 	}
 	snapshot := func() map[string]string {
 		files := map[string]string{}
@@ -186,6 +209,9 @@ func TestSessionStartEvidenceWarningIsWeeklyAndReadOnly(t *testing.T) {
 	if _, ok := keys["systemMessage"]; !ok || len(keys) != 2 || !strings.Contains(string(keys["hookSpecificOutput"]), "bushi evidence prune --yes") {
 		t.Errorf("output %s, want the systemMessage and the offer to the model", out.String())
 	}
+	if !strings.Contains(string(keys["systemMessage"]), "can free 510 B of check evidence in this repository, from 51 of 111 branch folders") {
+		t.Errorf("systemMessage %s, want 510 B from 51 of 111 folders", keys["systemMessage"])
+	}
 
 	days6 := time.Now().Add(-6 * 24 * time.Hour)
 	if err := os.Chtimes(filepath.Join(repo, ".git", "bushi", "evidence-warned"), days6, days6); err != nil {
@@ -202,5 +228,70 @@ func TestSessionStartEvidenceWarningIsWeeklyAndReadOnly(t *testing.T) {
 		if after[p] != body {
 			t.Errorf("%s changed: %q, was %q", p, after[p], body)
 		}
+	}
+}
+
+func TestEvidenceWarningCountsOnlyRealBranchFolders(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	root := filepath.Join(repo, ".git", "bushi", "evidence")
+	for i := 0; i <= 50; i++ {
+		evidenceFolder(t, repo, fmt.Sprintf("gone-%d", i), 10, 40)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".DS_Store"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "gone-link")); err != nil {
+		t.Fatal(err)
+	}
+	got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"})
+	if !strings.Contains(got.SystemMessage, "from 51 of 51 branch folders") {
+		t.Errorf("systemMessage %q, want 51 of 51 branch folders", got.SystemMessage)
+	}
+}
+
+func TestEvidenceWarningIgnoresWhatPruneKeeps(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, args := range [][]string{
+		{"switch", "-q", "-c", "feat/unmerged", "main"}, {"commit", "-q", "--allow-empty", "-m", "unmerged"}, {"switch", "-q", "feat/x"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	for i := 0; i < 60; i++ {
+		evidenceFolder(t, repo, fmt.Sprintf("text-%d", i), -1, 40)
+	}
+	evidenceFolder(t, repo, "feat-unmerged", 200<<20, 40)
+	if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"}); got.SystemMessage != "" || offersPrune(got) {
+		t.Errorf("60 text-only folders and 200 MB on an unmerged branch warned: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", "evidence-warned")); err == nil {
+		t.Error("a silent start-up wrote evidence-warned")
+	}
+}
+
+func TestEvidenceWarningNeverAsksTheForge(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	if out, err := exec.Command("git", "-C", repo, "remote", "add", "origin", "https://example.invalid/r.git").CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v %s", err, out)
+	}
+	for i := 0; i <= 50; i++ {
+		evidenceFolder(t, repo, fmt.Sprintf("gone-%d", i), 10, 40)
+	}
+	// A fake gh on PATH that leaves a mark when called, so the test never reaches a forge.
+	bin, called := t.TempDir(), filepath.Join(t.TempDir(), "gh-called")
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ntouch '"+called+"'\necho '[]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"})
+	if !strings.Contains(got.SystemMessage, "can free 510 B") {
+		t.Errorf("systemMessage %q, want can free 510 B", got.SystemMessage)
+	}
+	if _, err := os.Stat(called); err == nil {
+		t.Error("the start-up notice asked the forge")
 	}
 }

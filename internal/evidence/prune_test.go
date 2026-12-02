@@ -423,6 +423,33 @@ func TestPruneWithoutTheForgeKeepsTheGitAndAgeTiers(t *testing.T) {
 	}
 }
 
+func TestOfflinePlanNeverAsksTheForge(t *testing.T) {
+	repo := pruneRepo(t)
+	git(t, repo, "branch", "feat/squash", "feat/open")
+	for _, f := range []string{"feat-squash", "feat-done", "gone-old"} {
+		age(t, pack(t, repo, f), 40)
+	}
+	age(t, pack(t, repo, "gone-young"), 5)
+	old := forgePRs
+	forgePRs = func(string) ([]pullRequest, error) {
+		t.Error("the offline plan asked the forge")
+		return nil, nil
+	}
+	t.Cleanup(func() { forgePRs = old })
+	r, err := PlanPruneOffline(repo, 30, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Forge, "offline") || r.All {
+		t.Errorf("forge line %q, all %v", r.Forge, r.All)
+	}
+	for f, want := range map[string]bool{"feat-squash": false, "feat-done": true, "gone-old": true, "gone-young": false} {
+		if e := entry(t, r, f); e.Remove != want || want && (e.Targets == nil || e.Freed != 2048+1+3) {
+			t.Errorf("%s: remove %v, freed %d, want %v (%s)", f, e.Remove, e.Freed, want, e.Reason)
+		}
+	}
+}
+
 func TestTheForgeIsNotAskedWithoutAGitRemote(t *testing.T) {
 	if _, err := ghPRs(pruneRepo(t)); err == nil || !strings.Contains(err.Error(), "no git remote") {
 		t.Errorf("err %v", err)
