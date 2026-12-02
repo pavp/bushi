@@ -150,9 +150,19 @@ func planState(st map[string]planApproval, doc string, src []byte) (a planApprov
 	if a, ok := st[doc]; ok {
 		return a, true, false
 	}
-	task := taskdoc.FrontmatterValue(src, "task")
-	if task == "" {
+	k := sameTask(st, taskdoc.FrontmatterValue(src, "task"))
+	if k == "" {
 		return planApproval{}, false, false
+	}
+	a = st[k]
+	a.Branches, a.Released = nil, nil
+	return a, true, true
+}
+
+// sameTask is the first document the gate state knows whose task value is task; empty when none.
+func sameTask(st map[string]planApproval, task string) string {
+	if task == "" {
+		return ""
 	}
 	keys := make([]string, 0, len(st))
 	for k := range st {
@@ -161,12 +171,10 @@ func planState(st map[string]planApproval, doc string, src []byte) (a planApprov
 	slices.Sort(keys)
 	for _, k := range keys {
 		if other, err := os.ReadFile(k); err == nil && taskdoc.FrontmatterValue(other, "task") == task {
-			a = st[k]
-			a.Branches, a.Released = nil, nil
-			return a, true, true
+			return k
 		}
 	}
-	return planApproval{}, false, false
+	return ""
 }
 
 // settle brings a plan's state up to the document: a changed plan waits again; a waiting plan is approved,

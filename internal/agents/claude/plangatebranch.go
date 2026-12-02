@@ -52,8 +52,9 @@ func planDocuments(cwd string, st map[string]planApproval) []string {
 
 // resolvePlan returns the task document whose plan applies to cwd's branch: the document that owns the
 // branch by name; else, unless the user released the branch, the one it is bound to; else the one owning
-// the branch it was born from, which binds it (inherited). bound is true when the branch belongs to the
-// plan by binding rather than by name.
+// the branch it was born from, which binds it (inherited). A plan reached by binding or birth is read from
+// the worktree's own copy of its document when there is one, so a change made in that copy waits for the
+// user. bound is true when the branch belongs to the plan by binding rather than by name.
 func resolvePlan(cwd string, st map[string]planApproval) (doc string, bound, inherited bool) {
 	branch, err := gitOutput(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil || branch == "" {
@@ -69,7 +70,7 @@ func resolvePlan(cwd string, st map[string]planApproval) (doc string, bound, inh
 		}
 	}
 	if d := ownerByBinding(st, branch); d != "" {
-		return d, true, false
+		return ownCopy(cwd, d), true, false
 	}
 	if len(st) == 0 {
 		return "", false, false
@@ -82,13 +83,55 @@ func resolvePlan(cwd string, st map[string]planApproval) (doc string, bound, inh
 	if d == "" {
 		d = ownerByBinding(st, from)
 	}
-	if _, known := st[d]; d == "" || !known {
+	// The binding goes to a document the state knows, such as the main checkout's when d is an unrecorded
+	// worktree copy of it.
+	key := knownOf(st, d)
+	if key == "" {
 		return "", false, false
 	}
-	a := st[d]
+	a := st[key]
 	a.Branches = appendCapped(a.Branches, branch)
-	st[d] = a
-	return d, true, true
+	st[key] = a
+	return ownCopy(cwd, key), true, true
+}
+
+// knownOf is doc when the gate state knows it, else a document it knows of the same task; empty when none.
+func knownOf(st map[string]planApproval, doc string) string {
+	if _, ok := st[doc]; ok || doc == "" {
+		return doc
+	}
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		return ""
+	}
+	return sameTask(st, taskdoc.FrontmatterValue(src, "task"))
+}
+
+// ownCopy is the worktree's own task document of doc's task, or doc when the worktree holds none.
+func ownCopy(cwd, doc string) string {
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return doc
+	}
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		return doc
+	}
+	task := taskdoc.FrontmatterValue(src, "task")
+	if task == "" {
+		return doc
+	}
+	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+	for _, p := range paths {
+		p = realPath(p)
+		if p == doc {
+			return doc
+		}
+		if own, err := os.ReadFile(p); err == nil && taskdoc.FrontmatterValue(own, "task") == task {
+			return p
+		}
+	}
+	return doc
 }
 
 func ownerByName(docs []string, branch string) string {
@@ -253,8 +296,12 @@ func releaseBranch(cwd string, st map[string]planApproval) bool {
 	if err != nil {
 		return false
 	}
-	doc, bound, _ := resolvePlan(cwd, st)
-	if doc == "" || !bound {
+	if doc, bound, _ := resolvePlan(cwd, st); doc == "" || !bound {
+		return false
+	}
+	// The binding may belong to the document the worktree's own copy stands in for.
+	doc := ownerByBinding(st, branch)
+	if doc == "" {
 		return false
 	}
 	a := st[doc]
