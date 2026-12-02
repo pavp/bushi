@@ -139,8 +139,9 @@ Commands:
                                 run-dir's name and an empty item meaning none
   evidence isolation <transcript.jsonl> [--repo <dir>]
                                 Report whether a walk's transcript read the implementation: files
-                                the repository tracks (Markdown docs aside), searches inside it, or
-                                diffs; a call that starts with cd <absolute path> && into a directory
+                                the repository tracks (Markdown docs aside) that a reading command
+                                such as cat or sed names, searches inside it, or diffs, REPL values
+                                taken from the string constants its code defines; a call that starts with cd <absolute path> && into a directory
                                 that is not the repository, a worktree or a clone of it, and changes
                                 directory nowhere else, is listed as outside repository and not
                                 counted; exits 1, listing each read, when it did, 0 when it did not

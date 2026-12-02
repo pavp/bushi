@@ -278,3 +278,58 @@ func TestAnUnreadableTranscriptIsAnError(t *testing.T) {
 		t.Error("missing transcript gave no error")
 	}
 }
+
+// The false alarms walks raised: prose that names a diff, a tracked path run or piped rather than read,
+// copies outside the repository that share no history with it, and constants built across calls.
+func TestIsolationPassesWhatOnlyLooksLikeARead(t *testing.T) {
+	repo := isoRepo(t)
+	fx := fxRepo(t)
+	sub := filepath.Join(fx, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	export := filepath.Join(t.TempDir(), "export")
+	for _, c := range []struct {
+		name  string
+		calls [][2]any
+	}{
+		{"prose", [][2]any{{"REPL", map[string]any{"code": "const prompt = `Never run git diff or cat cmd/app/main.go`;\nawait $`ls /tmp`"}}}},
+		{"run", [][2]any{{"Bash", map[string]any{"command": "/tmp/copy/cmd/app/main.go --help | head -3"}}}},
+		{"argument", [][2]any{{"Bash", map[string]any{"command": "tail -1 /tmp/log; /tmp/bin/app score cmd/app/main.go"}}}},
+		{"export", [][2]any{{"Bash", map[string]any{"command": "cat '" + export + "'/cmd/app/main.go"}}}},
+		{"constants", [][2]any{
+			{"REPL", map[string]any{"code": "const EV = '" + fx + "';\nconst FX = EV + '/sub', W = EV;"}},
+			{"REPL", map[string]any{"code": "await $`cd ${FX} && git diff`.text()"}},
+		}},
+	} {
+		r, err := Isolation(transcriptIn(t, repo, c.calls...), repo)
+		if err != nil || !r.Isolated() {
+			t.Errorf("%s: report %+v, err %v", c.name, r, err)
+		}
+	}
+}
+
+func TestIsolationFlagsReadsThroughCopiesAndUnknownValues(t *testing.T) {
+	repo := isoRepo(t)
+	clone := filepath.Join(t.TempDir(), "clone")
+	if out, err := exec.Command("git", "clone", "-q", repo, clone).CombinedOutput(); err != nil {
+		t.Fatalf("git clone: %v %s", err, out)
+	}
+	for _, c := range []struct {
+		name  string
+		calls [][2]any
+	}{
+		{"clone", [][2]any{{"Bash", map[string]any{"command": "cat " + clone + "/cmd/app/main.go"}}}},
+		{"unknown", [][2]any{{"Bash", map[string]any{"command": "cat $R/cmd/app/main.go"}}}},
+		{"repo constant", [][2]any{{"REPL", map[string]any{"code": "const R = '" + repo + "';\nawait $(`sed -n 1,9p ${R}/cmd/app/main.go`)"}}}},
+		{"redefined", [][2]any{
+			{"REPL", map[string]any{"code": "const FX = '/tmp';"}},
+			{"REPL", map[string]any{"code": "const FX = '" + repo + "';\nawait $`cd ${FX} && git diff`"}},
+		}},
+	} {
+		r, err := Isolation(transcriptIn(t, repo, c.calls...), repo)
+		if err != nil || r.Isolated() {
+			t.Errorf("%s: report %+v, err %v", c.name, r, err)
+		}
+	}
+}
