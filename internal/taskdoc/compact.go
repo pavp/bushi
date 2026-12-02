@@ -14,9 +14,11 @@ const keepEntries = 10
 
 // Compact moves Log entries L2 through the tenth-last, with their continuation lines, to
 // .bushi/tasks/archive/<name>.md, keeping L1 and the last ten, and never an open checkpoint or what
-// follows it: SessionStart reads checkpoints from the document only. The archive is written before
-// the document, so an interrupted run never loses an entry; a rerun skips the entries the archive
-// already holds, by number, instead of appending them twice.
+// follows it: SessionStart reads checkpoints from the document only. The entries task check reads as
+// proof (see provingEntries) also stay, with their numbers, below the archive line, so compacting
+// never changes its warnings. The archive is written before the document, so an interrupted run never
+// loses an entry; a rerun skips the entries the archive already holds, by number, instead of
+// appending them twice.
 func Compact(repo, path string) (int, string, error) {
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
 	archive := filepath.Join(filepath.Dir(path), "archive", name+".md")
@@ -67,8 +69,19 @@ func Compact(repo, path string) (int, string, error) {
 	if keepFrom <= 1 {
 		return 0, archive, nil
 	}
-	moved := entries[1:keepFrom]
-	from, to := moved[0].start, moved[len(moved)-1].end
+	proving := provingEntries(docBody(src))
+	var moved, kept []span
+	for i, e := range entries[1:keepFrom] {
+		if proving[ids[i+1]] {
+			kept = append(kept, e)
+		} else {
+			moved = append(moved, e)
+		}
+	}
+	if len(moved) == 0 {
+		return 0, archive, nil
+	}
+	from, to := entries[1].start, entries[keepFrom-1].end
 	l1 := entries[0]
 	marker := -1
 	for i := l1.start + 1; i < l1.end; i++ {
@@ -76,14 +89,20 @@ func Compact(repo, path string) (int, string, error) {
 			marker = i
 		}
 	}
-	var lastMoved int
-	fmt.Sscanf(strings.TrimPrefix(lines[moved[len(moved)-1].start], "- "), "L%d", &lastMoved)
-	markLine := fmt.Sprintf("  L2-L%d are archived in .bushi/tasks/archive/%s.md\n", lastMoved, name)
+	var archivedTo int
+	fmt.Sscanf(ids[keepFrom-1], "L%d", &archivedTo)
+	markLine := fmt.Sprintf("  L2-L%d are archived in .bushi/tasks/archive/%s.md\n", archivedTo, name)
+	if len(kept) > 0 {
+		markLine = strings.TrimSuffix(markLine, "\n") + keptBelow + "\n"
+	}
 	head := append([]string{}, lines[:from]...)
 	if marker >= 0 {
 		head[marker] = markLine
 	} else {
 		head = append(head[:l1.end], append([]string{markLine}, head[l1.end:]...)...)
+	}
+	for _, e := range kept {
+		head = append(head, lines[e.start:e.end]...)
 	}
 	doc := []byte(strings.Join(head, "") + strings.Join(lines[to:], ""))
 	if r := Check(name, doc); len(r.Errors) > 0 {
@@ -95,11 +114,11 @@ func Compact(repo, path string) (int, string, error) {
 	} else {
 		out = []byte("# Archived Log of " + name + "\n\n")
 	}
-	archivedTo := lastEntry(out)
+	archived := archivedEntries(out)
 	for _, e := range moved {
 		var n int
 		fmt.Sscanf(strings.TrimPrefix(lines[e.start], "- "), "L%d", &n)
-		if n > archivedTo {
+		if !archived[n] {
 			out = append(out, strings.Join(lines[e.start:e.end], "")...)
 		}
 	}
@@ -116,9 +135,10 @@ func Compact(repo, path string) (int, string, error) {
 	return len(moved), archive, nil
 }
 
-// lastEntry returns the highest Log entry number in an archive, ignoring fenced lines.
-func lastEntry(archive []byte) int {
-	last, fenced := 0, false
+// archivedEntries returns the Log entry numbers an archive holds, ignoring fenced lines; a kept entry
+// archived later lands after higher numbers, so the archive is not in order.
+func archivedEntries(archive []byte) map[int]bool {
+	archived, fenced := map[int]bool{}, false
 	for _, l := range strings.Split(string(archive), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(l), "```") {
 			fenced = !fenced
@@ -127,8 +147,8 @@ func lastEntry(archive []byte) int {
 		if m := logLine.FindStringSubmatch(l); m != nil && !fenced {
 			var n int
 			fmt.Sscanf(m[1], "L%d", &n)
-			last = max(last, n)
+			archived[n] = true
 		}
 	}
-	return last
+	return archived
 }

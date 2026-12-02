@@ -38,8 +38,8 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 	}
 	evidenced := map[string]bool{}
 	for _, l := range body["Log"] {
-		if m := logLine.FindStringSubmatch(l.text); m != nil && m[3] == "evidence" {
-			for _, ref := range strings.Split(m[4], ",") {
+		if _, refs, ok := evidenceEntry(l.text); ok {
+			for _, ref := range refs {
 				evidenced[ref] = true
 			}
 		}
@@ -63,7 +63,7 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			}
 		}
 	}
-	if tasks > 0 && done == tasks {
+	if everyTaskDone(body["Tasks"]) {
 		lastKind, lastLine := "", 0
 		for _, l := range body["Log"] {
 			if m := logLine.FindStringSubmatch(l.text); m != nil {
@@ -74,6 +74,55 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			r.warnf(lastLine, "every task is [x] but the closing proof is missing; append an evidence entry with the observed result (command, exit code, counts)")
 		}
 	}
+}
+
+// evidenceEntry returns the ID and refs of an evidence Log entry; ok is false for any other line.
+func evidenceEntry(text string) (id string, refs []string, ok bool) {
+	m := logLine.FindStringSubmatch(text)
+	if m == nil || m[3] != "evidence" {
+		return "", nil, false
+	}
+	return m[1], strings.Split(m[4], ","), true
+}
+
+func everyTaskDone(lines []bodyLine) bool {
+	tasks, done := 0, 0
+	for _, l := range lines {
+		if m := taskLine.FindStringSubmatch(l.text); m != nil {
+			tasks++
+			if m[1] == "x" {
+				done++
+			}
+		}
+	}
+	return tasks > 0 && done == tasks
+}
+
+// provingEntries returns the IDs of the Log entries task check reads as proof: the latest evidence
+// entry tagged with each spec and, once every task is done, the closing proof, the last evidence entry.
+func provingEntries(body map[string][]bodyLine) map[string]bool {
+	latest := map[string]string{}
+	last := ""
+	for _, l := range body["Log"] {
+		id, refs, ok := evidenceEntry(l.text)
+		if !ok || l.fenced {
+			continue
+		}
+		last = id
+		for _, ref := range refs {
+			if strings.HasPrefix(ref, "S") {
+				latest[ref] = id
+			}
+		}
+	}
+	proving := map[string]bool{}
+	for _, id := range latest {
+		proving[id] = true
+	}
+	if last != "" && everyTaskDone(body["Tasks"]) {
+		proving[last] = true
+	}
+	return proving
 }
 
 // Report renders the errors for the agent; a structural error adds the whole skeleton, since the agent may have no grammar in its prompt.

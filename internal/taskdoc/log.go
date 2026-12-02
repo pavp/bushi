@@ -12,6 +12,7 @@ var (
 	taskShaped    = regexp.MustCompile(`^- \[.\] T[1-9]\d* `)
 	logShaped     = regexp.MustCompile(`^- L[1-9]\d* \(?\d{4}-\d{2}-\d{2}`)
 	archiveMarker = regexp.MustCompile(`^\s+L2-L(\d+) are archived in \.bushi/tasks/archive/`)
+	keptBelow     = ", except entries kept below"
 	closesEntry   = regexp.MustCompile(`(?i)\bclos(?:e|es|ed|ing)\s+L[1-9]\d*(?:\s*(?:,|and)\s*L[1-9]\d*)*\b`)
 	entryID       = regexp.MustCompile(`(?i)\bL[1-9]\d*\b`)
 	logKinds      = map[string]bool{"user": true, "decision": true, "evidence": true, "change": true, "blocker": true, "checkpoint": true, "note": true}
@@ -29,14 +30,16 @@ func DecisionMentions(src []byte, word string) bool {
 	return false
 }
 
-// logIndex holds the Log's entries by ID and the last ID bushi task compact archived.
+// logIndex holds the Log's entries by ID, the last ID bushi task compact archived, and the document
+// lines of the entries it kept live below the archive line.
 type logIndex struct {
 	entries    map[string]logEntry
 	archivedTo int
+	kept       map[int]bool
 }
 
 func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) logIndex {
-	index := logIndex{entries: map[string]logEntry{}}
+	index := logIndex{entries: map[string]logEntry{}, kept: map[int]bool{}}
 	type outlived struct {
 		line     int
 		cp, user string
@@ -44,11 +47,12 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) logInde
 	var open []string
 	var pending []outlived
 	prevNum, prevDate := 0, ""
-	first, second, archivedTo := true, false, 0
+	first, archivedTo, keeps := true, 0, false
 	for _, l := range lines {
 		if l.fenced || strings.HasPrefix(l.text, " ") || strings.HasPrefix(l.text, "\t") {
 			if m := archiveMarker.FindStringSubmatch(l.text); prevNum == 1 && !l.fenced && m != nil {
 				fmt.Sscanf(m[1], "%d", &archivedTo)
+				keeps = strings.HasSuffix(l.text, keptBelow)
 			}
 			continue
 		}
@@ -67,8 +71,10 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) logInde
 		if first && kind != "user" {
 			r.errorf(l.n, "%s has kind %s; L1 is the user's original request, verbatim, with kind user", id, kind)
 		}
-		afterMarker := second && archivedTo > 0 && prevNum == 1
-		if afterMarker && num != archivedTo+1 {
+		afterMarker := !first && archivedTo > 0 && prevNum <= archivedTo
+		if afterMarker && keeps && num > prevNum && num <= archivedTo {
+			index.kept[l.n] = true
+		} else if afterMarker && num != archivedTo+1 {
 			r.errorf(l.n, "%s follows the line 'L2-L%d are archived in' under L1; the first entry after the archived range is L%d (if the archive was written but the document was not, run bushi task compact again)", id, archivedTo, archivedTo+1)
 		} else if !first && num != prevNum+1 && !afterMarker {
 			r.errorf(l.n, "%s follows L%d; number entries consecutively and never renumber or delete one (only bushi task compact leaves a gap, right after L1, with its 'L2-L<n> are archived in' line under L1)", id, prevNum)
@@ -98,7 +104,6 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) logInde
 		if kind == "checkpoint" {
 			open = append(open, id)
 		}
-		second = first
 		prevNum, prevDate, first = num, date, false
 	}
 	for _, o := range pending {

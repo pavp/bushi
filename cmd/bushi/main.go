@@ -94,8 +94,9 @@ Commands:
   task compact [<name> | <path>]
                                 Move the Log entries L2 to the tenth-last of the current branch's
                                 task document, .bushi/tasks/<name>.md or the given file into
-                                .bushi/tasks/archive/<name>.md, keeping L1, the last ten and an open
-                                checkpoint with what follows it; exits 1 when the document has errors
+                                .bushi/tasks/archive/<name>.md, keeping L1, the last ten, an open
+                                checkpoint with what follows it, and the latest evidence entry of each
+                                spec with the closing proof; exits 1 when the document has errors
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin a Bushi agent's model, effort or both (agent: writer, explorer
                                 or verifier), replacing its previous override, and apply it like
@@ -613,7 +614,7 @@ func runTaskCompact(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if moved == 0 {
-		fmt.Fprintf(stdout, "%s: nothing to compact; L1 and the last 10 Log entries always stay\n", path)
+		fmt.Fprintf(stdout, "%s: nothing to compact; L1, the last 10 Log entries and the latest evidence of each spec always stay\n", path)
 		return 0
 	}
 	fmt.Fprintf(stdout, "%s: moved %d Log entries to %s\n", path, moved, archive)

@@ -1,6 +1,8 @@
 package taskdoc
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,5 +219,226 @@ func TestTheArchiveLineMustMatchTheGap(t *testing.T) {
 	}
 	if r := Check("x", []byte(base+"  L2-L6 are archived in .bushi/tasks/archive/x.md\n- L2 2026-11-28 note: kept\n")); len(r.Errors) == 0 {
 		t.Error("an archive line followed by L2 is accepted")
+	}
+}
+
+// evidenceDoc has 40 Log entries, every task done, the evidence of S1-S3 and the closing proof inside
+// L2-L10; without s2, S2's evidence entry is a note instead.
+func evidenceDoc(s2 bool) []byte {
+	src := string(sizedDoc(40, 0))
+	src = strings.Replace(src, "## Specs\n", "## Specs\n\n- S1 [walk]: one\n- S2 [walk]: two\n- S3 [demo]: three\n", 1)
+	src = strings.Replace(src, "## Scope\n", "## Scope\n\n- In: all\n", 1)
+	src = strings.Replace(src, "## Tasks\n", "## Tasks\n\n- [x] T1 S1,S2 a: a. Route: inline. Commit abcdef1\n- [x] T2 S3 b: b. Route: inline. Commit abcdef2\n", 1)
+	s2Kind := "evidence [S2]"
+	if !s2 {
+		s2Kind = "note"
+	}
+	for from, to := range map[string]string{
+		"- L2 2026-11-28 note:":  "- L2 2026-11-28 evidence [S1]:",
+		"- L3 2026-11-28 note:":  "- L3 2026-11-28 " + s2Kind + ":",
+		"- L5 2026-11-28 note:":  "- L5 2026-11-28 evidence [S3,T2]:",
+		"- L6 2026-11-28 note:":  "- L6 2026-11-28 evidence [S1]:",
+		"- L8 2026-11-28 note:":  "- L8 2026-11-28 evidence:",
+		"- L40 2026-11-28 note:": "- L40 2026-11-28 user:",
+	} {
+		src = strings.Replace(src, from+" entry", to+" entry", 1)
+	}
+	src = strings.Replace(src, "- L6 2026-11-28 evidence [S1]: entry 6\n", "- L6 2026-11-28 evidence [S1]: entry 6\n  continued\n", 1)
+	return []byte(src)
+}
+
+func writeTaskDoc(t *testing.T, src []byte) (repo, path string) {
+	t.Helper()
+	repo = repoOnFeature(t, "feat/x")
+	path = filepath.Join(repo, Dir, "x.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return repo, path
+}
+
+// logEntries returns each Log entry, with its continuation lines, by number, failing on a duplicate.
+func logEntries(t *testing.T, srcs ...[]byte) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, src := range srcs {
+		id := ""
+		for _, l := range strings.SplitAfter(string(src), "\n") {
+			if m := logLine.FindStringSubmatch(strings.TrimRight(l, "\n")); m != nil {
+				id = m[1]
+				if _, dup := out[id]; dup {
+					t.Errorf("%s appears twice", id)
+				}
+				out[id] = l
+			} else if id != "" && strings.HasPrefix(l, "  ") && !archiveMarker.MatchString(l) {
+				out[id] += l
+			} else {
+				id = ""
+			}
+		}
+	}
+	return out
+}
+
+var noLogLimit = Limits{DocTokensK: 100, LogEntries: 100, NotesLines: 60}
+
+func TestCompactKeepsTheLatestEvidenceOfEachSpecAndTheClosingProof(t *testing.T) {
+	src := evidenceDoc(true)
+	repo, path := writeTaskDoc(t, src)
+	before := CheckWith("x", src, noLogLimit)
+	if len(before.Errors) > 0 {
+		t.Fatalf("fixture invalid: %v", before.Errors)
+	}
+	if strings.Contains(texts(before.Warnings), "evidence") {
+		t.Fatalf("fixture warns about evidence: %v", before.Warnings)
+	}
+	moved, _, err := Compact(repo, path)
+	if err != nil || moved != 25 {
+		t.Fatalf("Compact moved %d, %v; want 25", moved, err)
+	}
+	got, _ := os.ReadFile(path)
+	after := CheckWith("x", got, noLogLimit)
+	if len(after.Errors) > 0 || texts(after.Warnings) != texts(before.Warnings) {
+		t.Errorf("task check changed: before %v, after %v %v\n%s", before.Warnings, after.Warnings, after.Errors, got)
+	}
+	_, log, _ := strings.Cut(string(got), "## Log\n")
+	var ids []string
+	for _, l := range strings.Split(log, "\n") {
+		if m := logLine.FindStringSubmatch(l); m != nil {
+			ids = append(ids, m[1])
+		}
+	}
+	if want := "L1 L3 L5 L6 L8 L31 L32 L33 L34 L35 L36 L37 L38 L39 L40"; strings.Join(ids, " ") != want {
+		t.Errorf("live entries %v, want %s", ids, want)
+	}
+	if !strings.Contains(string(got), "\n  L2-L30 are archived in .bushi/tasks/archive/x.md, except entries kept below\n- L3 ") {
+		t.Errorf("the archive line is not under L1 with the kept-entries wording:\n%s", got)
+	}
+	if !strings.Contains(string(got), "- L6 2026-11-28 evidence [S1]: entry 6\n  continued\n") {
+		t.Errorf("a kept entry lost its continuation line:\n%s", got)
+	}
+}
+
+func TestCompactTwiceChangesNothing(t *testing.T) {
+	repo, path := writeTaskDoc(t, evidenceDoc(true))
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := os.ReadFile(path)
+	archive := filepath.Join(repo, Dir, "archive", "x.md")
+	arch, _ := os.ReadFile(archive)
+	moved, _, err := Compact(repo, path)
+	if moved != 0 || err != nil {
+		t.Errorf("a second compact moved %d, %v", moved, err)
+	}
+	doc2, _ := os.ReadFile(path)
+	arch2, _ := os.ReadFile(archive)
+	if string(doc2) != string(doc) || string(arch2) != string(arch) {
+		t.Errorf("a second compact rewrote the document or the archive:\n%s\n---\n%s", doc2, arch2)
+	}
+	if !strings.Contains(string(doc2), "- L3 ") || !strings.Contains(string(doc2), "- L8 ") {
+		t.Errorf("the kept entries left the document:\n%s", doc2)
+	}
+}
+
+func TestCompactNeitherLosesNorDuplicatesAnEntry(t *testing.T) {
+	src := evidenceDoc(true)
+	repo, path := writeTaskDoc(t, src)
+	archive := filepath.Join(repo, Dir, "archive", "x.md")
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := os.ReadFile(path)
+	arch, _ := os.ReadFile(archive)
+	if got, want := logEntries(t, doc, arch), logEntries(t, src); !maps.Equal(got, want) {
+		t.Errorf("live plus archive differs from the original:\n%v\nwant\n%v", got, want)
+	}
+	// A newer S1 entry supersedes L6 and becomes the closing proof in place of L8; a later compact
+	// archives both after L30.
+	var more strings.Builder
+	more.WriteString("- L41 2026-11-29 evidence [S1]: entry 41\n")
+	for i := 42; i <= 50; i++ {
+		fmt.Fprintf(&more, "- L%d 2026-11-29 note: entry %d\n", i, i)
+	}
+	more.WriteString("- L51 2026-11-29 user: entry 51\n")
+	grown := string(doc) + more.String()
+	if err := os.WriteFile(path, []byte(grown), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	moved, _, err := Compact(repo, path)
+	if err != nil || moved != 12 {
+		t.Fatalf("the later compact moved %d, %v; want L6, L8 and L31-L40", moved, err)
+	}
+	doc, _ = os.ReadFile(path)
+	arch2, _ := os.ReadFile(archive)
+	if !strings.HasPrefix(string(arch2), string(arch)) {
+		t.Error("the archive was rewritten, not appended to")
+	}
+	if got, want := logEntries(t, doc, arch2), logEntries(t, src, []byte(more.String())); !maps.Equal(got, want) {
+		t.Errorf("live plus archive differs from the original after a second compact")
+	}
+	if strings.Contains(string(doc), "- L6 ") || strings.Contains(string(doc), "- L8 ") || !strings.Contains(string(doc), "  L2-L41 are archived in .bushi/tasks/archive/x.md, except entries kept below\n") {
+		t.Errorf("document after the later compact:\n%s", doc)
+	}
+	if r := Check("x", doc); len(r.Errors) > 0 {
+		t.Errorf("the twice-compacted document is invalid: %v", r.Errors)
+	}
+}
+
+func TestCompactKeepsAMissingEvidenceWarning(t *testing.T) {
+	src := evidenceDoc(false)
+	repo, path := writeTaskDoc(t, src)
+	const want = "S2 is [walk] and T1, its last task, is done, but no evidence entry is tagged [S2]"
+	if !strings.Contains(texts(Check("x", src).Warnings), want) {
+		t.Fatalf("fixture lacks the S2 warning: %v", Check("x", src).Warnings)
+	}
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	before, after := CheckWith("x", src, noLogLimit), CheckWith("x", got, noLogLimit)
+	if !strings.Contains(texts(after.Warnings), want) || texts(after.Warnings) != texts(before.Warnings) {
+		t.Errorf("warnings changed by compact: before %v, after %v", before.Warnings, after.Warnings)
+	}
+}
+
+func TestKeptEntriesDoNotCountTowardTheLogLimit(t *testing.T) {
+	repo, path := writeTaskDoc(t, evidenceDoc(true))
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if strings.Count(string(got), "\n- L") != 15 {
+		t.Fatalf("want L1, four kept entries and the last ten:\n%s", got)
+	}
+	lim := Limits{DocTokensK: 100, LogEntries: 11, NotesLines: 60}
+	if warningsWith(t, got, lim, "taskLogEntries") {
+		t.Error("L1, four kept entries and the last ten warn over taskLogEntries (11)")
+	}
+	if !warningsWith(t, []byte(string(got)+"- L41 2026-11-28 user: one more\n"), lim, "the Log has 12 entries, over taskLogEntries (11)") {
+		t.Error("twelve entries besides the kept ones did not warn")
+	}
+}
+
+func TestCompactWithoutEvidenceEntriesIsUnchanged(t *testing.T) {
+	src := strings.Replace(string(sizedDoc(14, 0)), "## Tasks\n", "## Tasks\n\n- [x] T1 S1 a: a. Route: inline. Commit abcdef1\n", 1)
+	src = strings.Replace(src, "## Specs\n", "## Specs\n\n- S1 [test]: one\n", 1)
+	src = strings.Replace(src, "- L14 2026-11-28 note:", "- L14 2026-11-28 user:", 1)
+	repo, path := writeTaskDoc(t, []byte(src))
+	moved, archive, err := Compact(repo, path)
+	if err != nil || moved != 3 {
+		t.Fatalf("Compact moved %d, %v; want 3", moved, err)
+	}
+	got, _ := os.ReadFile(path)
+	want := strings.Replace(src, "- L2 2026-11-28 note: entry 2\n- L3 2026-11-28 note: entry 3\n- L4 2026-11-28 note: entry 4\n", "  L2-L4 are archived in .bushi/tasks/archive/x.md\n", 1)
+	if string(got) != want {
+		t.Errorf("document:\n%s\nwant\n%s", got, want)
+	}
+	arch, _ := os.ReadFile(archive)
+	if want := "# Archived Log of x\n\n- L2 2026-11-28 note: entry 2\n- L3 2026-11-28 note: entry 3\n- L4 2026-11-28 note: entry 4\n"; string(arch) != want {
+		t.Errorf("archive = %q, want %q", arch, want)
 	}
 }
