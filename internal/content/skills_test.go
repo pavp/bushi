@@ -235,4 +235,9 @@ func TestEvidenceSkillNeverBansWhatItsTemplateAsks(t *testing.T) {
 	if strings.Contains(text, "fail without the change") && strings.Contains(text, "the new test failed first") {
 		t.Error("bushi-evidence bans the base failure its template asks for")
 	}
+	for _, banned := range []string{"by whom", "failed first"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("bushi-evidence brings back the ban on %q", banned)
+		}
+	}
 }
