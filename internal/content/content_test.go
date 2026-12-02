@@ -66,7 +66,7 @@ func TestThePlanAnnouncementNamesCheckKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, "say in one line which document you created, with each spec's check kind, and continue") {
+	if !strings.Contains(got, "Otherwise name the document by its plain title, each spec's check kind below, and continue") {
 		t.Error("the one-line plan announcement does not name each spec's check kind")
 	}
 }
