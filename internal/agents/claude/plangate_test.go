@@ -304,3 +304,41 @@ func TestANewFileInAMissingDirectoryUnderASymlinkedRepositoryIsGated(t *testing.
 		t.Errorf("a new file through the symlink: %q", got)
 	}
 }
+
+func TestAnApprovedPlanThatGainsOnlyATaskWaits(t *testing.T) {
+	repo, doc := gateRepo(t, "stacked")
+	userSays(t, repo, "ok stacked")
+	grown := strings.Replace(strings.Replace(gateDoc, "DELIVERY", "stacked", 1), "- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T9 S1 nine: c. Route: inline.\n", 1)
+	writeGateDoc(t, repo, doc, grown)
+	src := filepath.Join(repo, "a.go")
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "what changed in it") {
+		t.Errorf("after a task alone was added: %q", got)
+	}
+	userSays(t, repo, "si")
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Errorf("after the yes: %q", got)
+	}
+}
+
+func TestADotDotPathThroughBushiIsGated(t *testing.T) {
+	repo, _ := gateRepo(t, "")
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, ".bushi", "..", "a.go")); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("a path leaving .bushi/: %q", got)
+	}
+}
+
+func TestAPromptOnACorruptStateSetsItAside(t *testing.T) {
+	repo, doc := gateRepo(t, "stacked")
+	file, _ := planGateFile(repo)
+	if err := os.WriteFile(file, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	userSays(t, repo, "si, stacked")
+	if _, err := os.Stat(file + ".corrupt"); err != nil {
+		t.Errorf("the corrupt state was not set aside on a prompt: %v", err)
+	}
+	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "stacked", 1))
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("after the next document write: %q", got)
+	}
+}
