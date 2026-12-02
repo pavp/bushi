@@ -259,6 +259,19 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent\"}"
   },
   {
+    "ID": "settings.hooks.PreToolUse.Edit",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook pre-tool-use-edit",
+    "Hash": "36d46da58a00677629930cbd6a72e5c2ac3013876ae996031b7a38c69c4de3e3",
+    "OnForeign": "overwrite-if",
+    "JSONPath": [
+      "hooks",
+      "PreToolUse"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-edit\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Edit|Write|NotebookEdit\"}"
+  },
+  {
     "ID": "settings.hooks.SubagentStart",
     "Kind": "json-element",
     "File": "/cfg/settings.json",

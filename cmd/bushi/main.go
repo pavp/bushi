@@ -225,6 +225,7 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 	"post-tool-batch":    claude.PostToolBatch,
 	"pre-compact":        claude.PreCompact,
 	"pre-tool-use-agent": claude.PreToolUseAgent,
+	"pre-tool-use-edit":  claude.PreToolUseEdit,
 	"pre-tool-use-bash":  claude.PreToolUseBash,
 	"stop":               claude.Stop,
 	"session-start":      claude.SessionStart,

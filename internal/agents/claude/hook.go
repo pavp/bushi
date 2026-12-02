@@ -38,8 +38,10 @@ type hookInput struct {
 	TranscriptPath string `json:"transcript_path"`
 	ToolUseID      string `json:"tool_use_id"`
 	Source         string `json:"source"`
+	Prompt         string `json:"prompt"`
 	ToolInput      struct {
 		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
 		Command      string `json:"command"`
 		SubagentType string `json:"subagent_type"`
 		Prompt       string `json:"prompt"`
@@ -79,6 +81,9 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
+	if err := recordPlan(input.Cwd, path); err != nil {
+		logGate("post-tool-use", err)
+	}
 	results, err := risk.CheckDir(dir, docLimits())
 	if err != nil {
 		return err

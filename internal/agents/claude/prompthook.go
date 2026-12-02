@@ -22,6 +22,9 @@ func UserPromptSubmit(in io.Reader, out io.Writer) error {
 	if input.AgentType != "" {
 		return nil
 	}
+	if err := answerPlan(input.Cwd, input.Prompt); err != nil {
+		logGate("user-prompt-submit", err)
+	}
 	dir, err := configDir()
 	if err != nil {
 		return err
