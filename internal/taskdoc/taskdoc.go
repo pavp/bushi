@@ -144,13 +144,15 @@ func checkFrontmatter(r *Result, name string, lines []string, first int) {
 // checkSubstacks validates the slices each substack ends after, and asks a long plan to answer.
 func checkSubstacks(r *Result, v map[string]string, line map[string]int, slices int) {
 	val := v["substacks"]
-	if val == "" {
-		if slices > content.SubstackSlices {
-			r.warnf(line["slices"], "this slice plan has more than %d slices and no substacks answer; load bushi-slice-plan and answer by its substack rule; write substacks: with the slices each substack ends after (for example 2,4) or none, and the reason as a decision line in ## Log", content.SubstackSlices)
-		}
-		return
+	if val == "" && slices > content.SubstackSlices {
+		r.warnf(line["slices"], "this slice plan has more than %d slices and no substacks answer; load bushi-slice-plan and answer by its substack rule; write substacks: with the slices each substack ends after (for example 2,4) or none, and the reason as a decision line in ## Log", content.SubstackSlices)
 	}
-	if val == "none" {
+	if v["publish"] == "substack" {
+		if _, ok := SubstackCuts(val, slices); !ok {
+			r.errorf(line["publish"], "publish: substack needs substacks to list the slices each substack ends after (for example 2,4); write end or slice, or cut the plan into substacks first")
+		}
+	}
+	if val == "" || val == "none" {
 		return
 	}
 	if _, ok := SubstackCuts(val, slices); !ok {
@@ -199,8 +201,8 @@ func checkValues(r *Result, name string, v map[string]string, line map[string]in
 		hi, _ := strconv.Atoi(m[2])
 		return lo <= hi
 	}, "write the forecast as low-high changed lines, for example 300-500, or leave it empty until you show it")
-	check("delivery", func(s string) bool { return s == "" || s == "stacked" || s == "chain" }, "write stacked or chain, or leave it empty until the user wants to deliver")
-	check("publish", func(s string) bool { return s == "" || s == "end" || s == "slice" }, "write end or slice, or leave it empty, which means end; write slice only when the user asked for each PR to open as its slice passes, with their words in ## Log")
+	check("delivery", func(s string) bool { return s == "" || s == "stacked" || s == "chain" }, "write stacked or chain, or leave it empty until the user approves the slice plan and picks its strategy")
+	check("publish", func(s string) bool { return s == "" || s == "end" || s == "slice" || s == "substack" }, "write end, slice or substack, or leave it empty, which means substack when substacks lists cuts and end otherwise; write slice only when the user asked for each PR to open as its slice passes, with their words in ## Log")
 	check("slices", func(s string) bool { return s == "" }, "leave the slices value empty and write one row per slice below it")
 	if val, ok := v["test"]; ok && val == "" {
 		r.warnf(line["test"], "test is empty; write the command that runs the test suite")
