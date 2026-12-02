@@ -57,13 +57,15 @@ func TestNewAnalysisRefusals(t *testing.T) {
 	if got, _ := os.ReadFile(path); string(got) != "kept" {
 		t.Errorf("second run overwrote the analysis: %q", got)
 	}
-	for _, name := range []string{"export", "export-csv-file-format", "Export-CSV", "export_csv", "-export-csv", "export--csv", "../export-csv"} {
+	for _, name := range []string{"export", "export-csv-file-format", "Export-CSV", "export_csv", "-export-csv", "export--csv", "../export-csv", "x-y/../z", "", "a-b-", "é-b"} {
 		if _, err := NewAnalysis(dir, name, "2026-12-02"); !errors.Is(err, ErrAnalysisName) {
 			t.Errorf("%q: err = %v, want ErrAnalysisName", name, err)
 		}
 	}
-	if _, err := NewAnalysis(dir, "csv-file-format", "2026-12-02"); err != nil {
-		t.Errorf("three words: %v", err)
+	for _, name := range []string{"csv-file-format", "v2-api-x"} {
+		if _, err := NewAnalysis(dir, name, "2026-12-02"); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
 	}
 	for err, next := range map[error]string{ErrAnalysisName: "as in analysis-document", ErrAnalysisExists: "keep adding to it"} {
 		if !strings.Contains(err.Error(), next) {

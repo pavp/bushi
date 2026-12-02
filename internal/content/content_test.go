@@ -1,8 +1,11 @@
 package content
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -109,6 +112,12 @@ func TestReadOnlyRuleNamesTheAnalysisException(t *testing.T) {
 		if !strings.Contains(rule, want) {
 			t.Errorf("the read-only rule lacks %q", want)
 		}
+	}
+}
+
+func TestNoAnalysisSkillShipsYet(t *testing.T) {
+	if _, err := os.Stat(filepath.Join("skills", "bushi-analysis")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("skills/bushi-analysis exists (err %v); the analysis format lives in the bushi analysis new scaffold", err)
 	}
 }
 

@@ -56,6 +56,8 @@ func TestRun(t *testing.T) {
 		{"analysis without a subcommand fails with usage", []string{"analysis"}, 2, "", "bushi analysis: use analysis new <name>"},
 		{"analysis new without a name fails", []string{"analysis", "new"}, 2, "", "analysis new <name>"},
 		{"analysis new with two names fails", []string{"analysis", "new", "a-b", "c-d"}, 2, "", "analysis new <name>"},
+		{"analysis new with a flag-like name fails", []string{"analysis", "new", "-a-b"}, 2, "", "bushi analysis: use analysis new <name>"},
+		{"analysis with an unknown subcommand fails", []string{"analysis", "list"}, 2, "", "analysis new <name>"},
 		{"task without a subcommand fails with usage", []string{"task"}, 2, "", "bushi task: unknown subcommand"},
 		{"task check of a missing file fails", []string{"task", "check", "missing.md"}, 2, "", "missing.md"},
 		{"usage documents config set", []string{"help"}, 0, "config set <agent> [--model <model>] [--effort <level>] [--dry-run]", ""},
@@ -665,6 +667,27 @@ func TestAnalysisNew(t *testing.T) {
 	stderr.Reset()
 	if code := run([]string{"task", "new", "export-csv"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "the current branch is the base branch") {
 		t.Errorf("task new on the base branch: exit %d, stderr %q", code, stderr.String())
+	}
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	if code := run([]string{"analysis", "new", "from-sub"}, &stdout, &stderr); code != 0 {
+		t.Errorf("from a subdirectory: exit %d, stderr %q", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".bushi", "analysis", "from-sub.md")); err != nil {
+		t.Errorf("from a subdirectory: not at the repository root: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, ".bushi", "analysis")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".bushi", "analysis"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := run([]string{"analysis", "new", "export-csv"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "not a directory") {
+		t.Errorf("analysis dir is a file: exit %d, stderr %q", code, stderr.String())
 	}
 }
 
