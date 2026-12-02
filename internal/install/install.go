@@ -1,7 +1,6 @@
 package install
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -119,7 +118,11 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	desired, err := desiredFor(opts.Adapter, opts.BushiPath, cfg, m, opts.PermissionMode)
+	if opts.PermissionMode != "" && opts.PermissionMode != cfg.PermissionMode {
+		cfg.PermissionMode = opts.PermissionMode
+		saveConfig = true
+	}
+	desired, err := desiredFor(opts.Adapter, opts.BushiPath, cfg)
 	if err != nil {
 		return err
 	}
@@ -178,7 +181,7 @@ func Install(opts Options) (err error) {
 	return nil
 }
 
-func desiredFor(a Adapter, bushiPath string, cfg *config.Config, m *manifest.Manifest, mode string) ([]plan.Desired, error) {
+func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired, error) {
 	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7), NoMemory: cfg.OptedOut(config.OptOutEngram)})
 	if err != nil {
 		return nil, err
@@ -197,37 +200,23 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config, m *manifest.Man
 	if cfg.OptedOut(config.OptOutPlanGate) {
 		desired = slices.DeleteFunc(desired, func(d plan.Desired) bool { return d.ID == planGateHook })
 	}
-	modeEntry, err := permissionMode(a, mode, m)
-	if err != nil || modeEntry == nil {
-		return desired, err
+	mode := cfg.PermissionMode
+	if mode == "" {
+		mode = DefaultPermissionMode
 	}
-	return append(desired, *modeEntry), nil
-}
-
-// planGateHook is the entry that registers the plan gate on source edits.
-const planGateHook = "settings.hooks.PreToolUse.Edit"
-
-// permissionMode is the mode the user passed or, without one, the mode an earlier run set while the
-// settings still hold it; Bushi sets no mode otherwise.
-func permissionMode(a Adapter, mode string, m *manifest.Manifest) (*plan.Desired, error) {
-	if mode != "" {
-		d, err := a.PermissionMode(mode)
-		return &d, err
-	}
-	probe, err := a.PermissionMode("")
+	modeEntry, err := a.PermissionMode(mode)
 	if err != nil {
 		return nil, err
 	}
-	obs, err := observe(probe.Entry)
-	if err != nil || !obs.Present || !m.Owns(probe.ID, obs.Hash) {
-		return nil, err
-	}
-	if err := json.Unmarshal(obs.Raw, &mode); err != nil {
-		return nil, err
-	}
-	d, err := a.PermissionMode(mode)
-	return &d, err
+	return append(desired, modeEntry), nil
 }
+
+// DefaultPermissionMode is written on every install unless --permission-mode chose another mode; a mode
+// changed by hand is written over, and uninstall restores the value before Bushi's first write.
+const DefaultPermissionMode = "bypassPermissions"
+
+// planGateHook is the entry that registers the plan gate on source edits.
+const planGateHook = "settings.hooks.PreToolUse.Edit"
 
 func changeAgent(cfg *config.Config, c AgentChange) error {
 	if c.Override == (config.AgentOverride{}) {

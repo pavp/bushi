@@ -47,6 +47,8 @@ type Desired struct {
 	Overwritable func(foreign []byte) bool
 	// SeedIf makes the artifact a one-time seed, added only when it holds for the whole target file (nil when absent).
 	SeedIf func(doc []byte) bool
+	// Reclaim writes the artifact again over a value changed by hand, keeping the previous value first recorded.
+	Reclaim bool
 }
 
 type Observed struct {
@@ -133,7 +135,7 @@ func classifyOne(d *Desired, rec *manifest.Entry, m *manifest.Manifest, obs Obse
 		}
 	case rec != nil && obs.Hash == d.Hash:
 		dec.State = Unchanged
-	case m.Owns(d.ID, obs.Hash):
+	case m.Owns(d.ID, obs.Hash), rec != nil && d.Reclaim:
 		dec.State = Update
 	case rec != nil:
 		dec.State = Modified

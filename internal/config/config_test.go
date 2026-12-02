@@ -66,7 +66,8 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 		"unknown opt":   {`{"schema": 1, "optOuts": ["engram-typo"]}`, ErrInvalid, "engram-typo"},
 		"no schema":     {`{"optOuts": ["context7"]}`, ErrInvalid, "schema"},
 		"trailing data": {`{"schema": 1} {}`, ErrInvalid, "after top-level value"},
-		"newer schema":  {`{"schema": 5, "future": true}`, ErrNewerSchema, ""},
+		"newer schema":  {`{"schema": 6, "future": true}`, ErrNewerSchema, ""},
+		"unknown mode":  {`{"schema": 5, "permissionMode": "yolo"}`, ErrInvalid, "yolo"},
 		"unknown agent": {`{"schema": 3, "agents": {"bushi-reviewer": {"model": "opus"}}}`, ErrInvalid, "bushi-reviewer"},
 		"empty agent":   {`{"schema": 3, "agents": {"bushi-writer": {}}}`, ErrInvalid, "bushi-writer"},
 		"unsafe model":  {`{"schema": 3, "agents": {"bushi-writer": {"model": "opus\nmodel: haiku"}}}`, ErrInvalid, "model"},
@@ -88,9 +89,9 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 }
 
 func TestNewerSchemaNamesTheFileAndTheSchemas(t *testing.T) {
-	dir := writeConfig(t, `{"schema": 5}`)
+	dir := writeConfig(t, `{"schema": 6}`)
 	_, err := Load(dir)
-	want := Path(dir) + " has schema 5, this bushi reads up to 4"
+	want := Path(dir) + " has schema 6, this bushi reads up to 5"
 	if !errors.Is(err, ErrNewerSchema) || !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %v, want it to mention %q", err, want)
 	}
@@ -159,8 +160,8 @@ func TestAgentOverridePersistsAndResets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Schema != 4 || got.Agents["bushi-verifier"] != want {
-		t.Fatalf("reloaded = %+v, want schema 4 and %+v", got, want)
+	if got.Schema != 5 || got.Agents["bushi-verifier"] != want {
+		t.Fatalf("reloaded = %+v, want schema 5 and %+v", got, want)
 	}
 
 	if err := got.ResetAgent("bushi-verifier"); err != nil {
@@ -224,9 +225,10 @@ func TestAutoCompactWindowFallback(t *testing.T) {
 
 func TestLoadRejectsAKeyNewerThanTheDeclaredSchema(t *testing.T) {
 	cases := map[string]struct{ body, msg string }{
-		"M7 threshold at schema 1":  {`{"schema": 1, "thresholds": {"taskLogEntries": 50}}`, "thresholds.taskLogEntries needs schema 2 or later, but the file declares schema 1; set \"schema\": 4"},
-		"agents at schema 2":        {`{"schema": 2, "agents": {"bushi-writer": {"model": "opus"}}}`, "agents needs schema 3 or later, but the file declares schema 2"},
-		"M13 threshold at schema 3": {`{"schema": 3, "thresholds": {"autoCompactWindowTokensK": 200}}`, "thresholds.autoCompactWindowTokensK needs schema 4 or later, but the file declares schema 3"},
+		"M7 threshold at schema 1":   {`{"schema": 1, "thresholds": {"taskLogEntries": 50}}`, "thresholds.taskLogEntries needs schema 2 or later, but the file declares schema 1; set \"schema\": 5"},
+		"agents at schema 2":         {`{"schema": 2, "agents": {"bushi-writer": {"model": "opus"}}}`, "agents needs schema 3 or later, but the file declares schema 2"},
+		"M13 threshold at schema 3":  {`{"schema": 3, "thresholds": {"autoCompactWindowTokensK": 200}}`, "thresholds.autoCompactWindowTokensK needs schema 4 or later, but the file declares schema 3"},
+		"permissionMode at schema 4": {`{"schema": 4, "permissionMode": "auto"}`, "permissionMode needs schema 5 or later, but the file declares schema 4"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -243,6 +245,7 @@ func TestLoadAcceptsKeysAtOrBelowTheDeclaredSchema(t *testing.T) {
 		`{"schema": 1, "thresholds": {"sliceBudget": 600}, "optOuts": ["context7"]}`,
 		`{"schema": 2, "thresholds": {"taskLogEntries": 50}}`,
 		`{"schema": 4, "thresholds": {"autoCompactWindowTokensK": 200}, "agents": {"bushi-writer": {"model": "opus"}}}`,
+		`{"schema": 5, "permissionMode": "acceptEdits"}`,
 	} {
 		if _, err := Load(writeConfig(t, body)); err != nil {
 			t.Errorf("Load(%s) = %v", body, err)

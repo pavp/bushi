@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"github.com/pavp/bushi/internal/config"
 	"path/filepath"
 
 	"github.com/pavp/bushi/internal/content"
@@ -279,9 +280,8 @@ func onlyBushiHooks(foreign []byte) bool {
 	return true
 }
 
-// PermissionModes are the values Claude Code takes for permissions.defaultMode; its manual alias for
-// default is left out because Claude Code before 2.1.200 does not know it.
-var PermissionModes = []string{"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"}
+// PermissionModes are the values Claude Code takes for permissions.defaultMode.
+var PermissionModes = config.PermissionModes
 
 // PermissionMode sets permissions.defaultMode, keeping the value it replaces for uninstall.
 func (a Adapter) PermissionMode(mode string) (plan.Desired, error) {
@@ -291,6 +291,7 @@ func (a Adapter) PermissionMode(mode string) (plan.Desired, error) {
 	}
 	d, err := jsonEntry("settings.permissions.defaultMode", manifest.KindJSON, filepath.Join(a.Root.Dir, "settings.json"), []string{"permissions", "defaultMode"}, "", value)
 	d.OnForeign = plan.OverwritePrevious
+	d.Reclaim = true
 	return d, err
 }
 

@@ -69,10 +69,11 @@ Commands:
                                 --no-context7 skips the Context7 docs server, --no-engram
                                 skips Engram memory and --no-plan-gate lets edits, writer
                                 launches and commits run before the user approves the task's
-                                plan, and each choice is kept; --permission-mode
-                                sets permissions.defaultMode (default, acceptEdits, plan, auto,
-                                dontAsk or bypassPermissions), kept by later installs and restored
-                                by uninstall; without it install leaves the mode as it is
+                                plan, and each choice is kept; every install sets
+                                permissions.defaultMode to bypassPermissions, writing it again over a
+                                change made by hand, or to the mode --permission-mode chose (default,
+                                acceptEdits, plan, auto, dontAsk or bypassPermissions), which later
+                                installs keep; uninstall restores the value from before the first install
   uninstall [--dry-run] [--yes] [--remove-engram]
                                 Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given;

@@ -64,7 +64,7 @@ func Check(a Adapter, bushiPath string) []check.Finding {
 }
 
 func artifactFindings(a Adapter, bushiPath string, cfg *config.Config, m *manifest.Manifest) []check.Finding {
-	desired, err := desiredFor(a, bushiPath, cfg, m, "")
+	desired, err := desiredFor(a, bushiPath, cfg)
 	if err != nil {
 		return []check.Finding{finding("artifacts", check.Fail, err.Error(), "report this as a Bushi bug")}
 	}

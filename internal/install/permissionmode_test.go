@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
 )
@@ -37,10 +38,16 @@ func defaultMode(t *testing.T, settings string) string {
 	return string(v)
 }
 
-func TestInstallWithoutAPermissionModeLeavesDefaultModeAsItIs(t *testing.T) {
+func TestADefaultInstallSetsBypassPermissionsAndUninstallRestoresThePreviousValue(t *testing.T) {
 	for _, previous := range []string{"", "acceptEdits"} {
 		opts, settings := setupMode(t, previous)
 		if err := Install(opts); err != nil {
+			t.Fatal(err)
+		}
+		if got := defaultMode(t, settings); got != `"bypassPermissions"` {
+			t.Errorf("previous %q: defaultMode after install = %s", previous, got)
+		}
+		if err := Uninstall(opts); err != nil {
 			t.Fatal(err)
 		}
 		want := ""
@@ -48,17 +55,68 @@ func TestInstallWithoutAPermissionModeLeavesDefaultModeAsItIs(t *testing.T) {
 			want = `"` + previous + `"`
 		}
 		if got := defaultMode(t, settings); got != want {
-			t.Errorf("previous %q: defaultMode = %s, want %q", previous, got, want)
+			t.Errorf("previous %q: defaultMode after uninstall = %s, want %q", previous, got, want)
 		}
-		m, err := manifest.Load(opts.Adapter.ConfigDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range m.Artifacts {
-			if e.ID == "settings.permissions.defaultMode" {
-				t.Errorf("previous %q: manifest records %+v", previous, e)
-			}
-		}
+	}
+}
+
+func setDefaultMode(t *testing.T, settings, mode string) {
+	t.Helper()
+	doc, err := jsonedit.Set(read(t, settings), []string{"permissions", "defaultMode"}, []byte(`"`+mode+`"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, doc, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAReinstallPutsTheModeBackAfterAHandChange(t *testing.T) {
+	opts, settings := setupMode(t, "acceptEdits")
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	setDefaultMode(t, settings, "default")
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"bypassPermissions"` {
+		t.Errorf("defaultMode after a reinstall over a hand change = %s", got)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"acceptEdits"` {
+		t.Errorf("defaultMode after uninstall = %s, want the value before the first install", got)
+	}
+}
+
+func TestTheModeChosenWithTheFlagIsKeptOverAHandChange(t *testing.T) {
+	opts, settings := setupMode(t, "auto")
+	opts.PermissionMode = "acceptEdits"
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.PermissionMode = ""
+	setDefaultMode(t, settings, "plan")
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"acceptEdits"` {
+		t.Errorf("defaultMode after a reinstall without the flag = %s, want the chosen acceptEdits", got)
+	}
+	cfg, err := config.Load(opts.Adapter.ConfigDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PermissionMode != "acceptEdits" {
+		t.Errorf("config permissionMode = %q", cfg.PermissionMode)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"auto"` {
+		t.Errorf("defaultMode after uninstall = %s, want auto", got)
 	}
 }
 
