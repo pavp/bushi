@@ -38,7 +38,6 @@ var (
 	// gitOpts matches the global options git takes before its subcommand, such as -C <dir>, -P or --no-pager.
 	gitOpts     = `\bgit(?:\s+(?:-[Cc]\s+\S+|-\S+))*\s+`
 	diffCommand = regexp.MustCompile(gitOpts + `(?:diff|show)\b|` + gitOpts + `log\b[^\n]*\s(?:-p|--patch)\b|\bdiff(?:\s+-\S+)*\s+(?:-\w*r\w*|--recursive)\b`)
-	reader      = regexp.MustCompile(`\b(?:cat|sed|head|tail|less|more|rg|grep|awk|nl|bat)\b`)
 	searcher    = regexp.MustCompile(`^(?:rg|grep|egrep|fgrep|ag|ack|find)$`)
 	separator   = regexp.MustCompile("[|;&\n`()]+")
 	testPath    = regexp.MustCompile(`(?:_test\.|\.test\.|\.spec\.)|(?:^|/)(?:tests?|__tests__)/`)
@@ -53,8 +52,27 @@ var (
 	operand = regexp.MustCompile(`[\s|;&<>=,:]+`)
 	// shellOut matches the REPL calls that reach the shell or files other than through a $ template.
 	shellOut = regexp.MustCompile(`\b(?:file|Read|Grep|Glob|Bash)\s*\(|\btools\.|\$\s*\(|\.(?:cwd|env)\s*\(`)
-	constLit = regexp.MustCompile(`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:'([^'\\\n]*)'|"([^"\\\n]*)")\s*(?:;|\n|$)`)
-	ident    = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)\s*$`)
+	// commandOut matches the REPL calls that hand the shell or files text outside a $ template; .cwd and
+	// .env only change where a template runs, which elsewhere judges.
+	commandOut = regexp.MustCompile(`\b(?:file|Read|Grep|Glob|Bash)\s*\(|\btools\.|\$\s*\(`)
+	// declarator matches one const declarator whose value joins string literals and names with +.
+	declarator = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)\s*=\s*((?:'[^'\\\n]*'|"[^"\\\n]*"|[A-Za-z_$][\w$]*)(?:\s*\+\s*(?:'[^'\\\n]*'|"[^"\\\n]*"|[A-Za-z_$][\w$]*))*)\s*(,|;|\n|$)`)
+	declName   = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)`)
+	constKey   = regexp.MustCompile(`\bconst\s+`)
+	otherDecl  = regexp.MustCompile(`\b(?:let|var|function|class)\s+([A-Za-z_$][\w$]*)`)
+	term       = regexp.MustCompile(`'([^']*)'|"([^"]*)"|([A-Za-z_$][\w$]*)`)
+	ident      = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)\s*$`)
+	reader     = regexp.MustCompile(`\b(?:cat|sed|head|tail|less|more|rg|grep|awk|nl|bat)\b`)
+	expansion  = regexp.MustCompile(`^\$\{([A-Za-z_$][\w$]*)\}|^\$([A-Za-z_]\w*)`)
+)
+
+const (
+	// pathBoundary holds what can come right before a path the shell hands a reader.
+	pathBoundary = " \t\n'\"/=:<>(`$"
+	// tokenEnd holds what ends the shell word a path is part of.
+	tokenEnd = " \t\n|;&<>()`="
+	// unresolved holds what leaves a path to the shell to expand.
+	unresolved = "$`~*?[{}"
 )
 
 // Isolation scans a walk's JSONL transcript for reads of files repo tracks (Markdown docs aside, text an
@@ -101,7 +119,11 @@ func Isolation(transcript, repo string) (Report, error) {
 		return Report{}, err
 	}
 	defer f.Close()
-	var r Report
+	type call struct {
+		name, cwd string
+		input     map[string]any
+	}
+	var calls []call
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -123,22 +145,32 @@ func Isolation(transcript, repo string) (Report, error) {
 			continue
 		}
 		for _, p := range parts {
-			if p.Type != "tool_use" {
-				continue
-			}
-			r.Calls++
-			if l, ok := leakOf(p.Name, p.Input, entry.Cwd, roots, code, dirs); ok {
-				l.Tool, l.Call = p.Name, r.Calls
-				if dir, ok := h.elsewhere(p.Name, p.Input, entry.Cwd, roots, code, dirs); ok {
-					r.Outside = append(r.Outside, Leak{Kind: "outside", Target: dir, Tool: p.Name, Call: r.Calls})
-				} else {
-					r.Leaks = append(r.Leaks, l)
-				}
+			if p.Type == "tool_use" {
+				calls = append(calls, call{p.Name, entry.Cwd, p.Input})
 			}
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return Report{}, err
+	}
+	var repl []string
+	for _, c := range calls {
+		if s, _ := c.input["code"].(string); c.name == "REPL" {
+			repl = append(repl, s)
+		}
+	}
+	h.code, h.dirs, h.vals = code, dirs, constants(repl)
+	var r Report
+	for _, c := range calls {
+		r.Calls++
+		if l, ok := h.leakOf(c.name, c.input, c.cwd); ok {
+			l.Tool, l.Call = c.name, r.Calls
+			if dir, ok := h.elsewhere(c.name, c.input, c.cwd); ok {
+				r.Outside = append(r.Outside, Leak{Kind: "outside", Target: dir, Tool: c.name, Call: r.Calls})
+			} else {
+				r.Leaks = append(r.Leaks, l)
+			}
+		}
 	}
 	if r.Calls == 0 {
 		return Report{}, fmt.Errorf("%s is not a transcript: it records no tool call", transcript)
@@ -146,35 +178,100 @@ func Isolation(transcript, repo string) (Report, error) {
 	return r, nil
 }
 
-func leakOf(tool string, input map[string]any, cwd string, roots, code []string, dirs map[string]bool) (Leak, bool) {
+func (h home) leakOf(tool string, input map[string]any, cwd string) (Leak, bool) {
 	str := func(k string) string { s, _ := input[k].(string); return s }
 	switch tool {
 	case "Read":
-		rel, ok := inside(roots, str("file_path"))
-		if ok && contains(code, rel) {
+		rel, ok := inside(h.roots, str("file_path"))
+		if ok && contains(h.code, rel) {
 			return Leak{Kind: kindOf(rel), Target: rel}, true
 		}
 	case "Grep":
-		if rel, ok := inside(roots, str("path")); ok {
+		if rel, ok := inside(h.roots, str("path")); ok {
 			return Leak{Kind: "source", Target: rel}, true
 		}
 	case "Bash", "REPL":
-		text := str("command") + str("code")
+		text := str("command")
+		if tool == "REPL" {
+			text = h.shellText(str("code"))
+		}
 		if m := diffCommand.FindString(text); m != "" {
 			return Leak{Kind: "diff", Target: lineOf(text, m)}, true
 		}
-		if reader.MatchString(text) {
-			for _, c := range code {
-				if strings.Contains(text, c) {
-					return Leak{Kind: kindOf(c), Target: c}, true
-				}
-			}
+		if rel, ok := h.readOf(text); ok {
+			return Leak{Kind: kindOf(rel), Target: rel}, true
 		}
-		if rel, ok := searchInside(text, cwd, roots, code, dirs); ok {
+		if rel, ok := searchInside(text, cwd, h.roots, h.code, h.dirs); ok {
 			return Leak{Kind: kindOf(rel), Target: rel}, true
 		}
 	}
 	return Leak{}, false
+}
+
+// shellText returns what REPL code hands the shell: its $ templates when it reaches the shell or files only
+// through them, so prose in other strings, such as a prompt that names git diff, is not read as a command;
+// the whole code otherwise.
+func (h home) shellText(code string) string {
+	tpls, rest, ok := templates(code, h.vals)
+	if !ok || commandOut.MatchString(rest) {
+		return code
+	}
+	return strings.Join(tpls, "\n")
+}
+
+// readOf returns the tracked file shell text that holds a reader word reads: any occurrence of a tracked
+// path at a path boundary, since quotes, pipes, substitutions and values set elsewhere hide which operand
+// a reader gets, except one whose path is a file outside the repository that is not the tracked one.
+func (h home) readOf(text string) (string, bool) {
+	if !reader.MatchString(text) {
+		return "", false
+	}
+	for _, c := range h.code {
+		for i := 0; ; {
+			j := strings.Index(text[i:], c)
+			if j < 0 {
+				break
+			}
+			at := i + j
+			i = at + 1
+			if (at == 0 || strings.ContainsRune(pathBoundary, rune(text[at-1]))) && !h.elsewhereCopy(text, at, c) {
+				return c, true
+			}
+		}
+	}
+	return "", false
+}
+
+// elsewhereCopy reports whether the occurrence of tracked path c at index at of text ends a path token
+// that names a file outside the repository, its worktrees and its clones, and that is gone or no longer
+// holds the tracked content, as a walk's own scratch copy or a stale export would.
+func (h home) elsewhereCopy(text string, at int, c string) bool {
+	start := strings.LastIndexAny(text[:at], tokenEnd) + 1
+	tok := unquote.Replace(text[start:at]) + c
+	if m := expansion.FindStringSubmatch(tok); m != nil {
+		v, known := h.vals[m[1]+m[2]]
+		if !known || m[1]+m[2] == "HOME" {
+			return false
+		}
+		tok = v + tok[len(m[0]):]
+	}
+	if !filepath.IsAbs(tok) || strings.ContainsAny(tok, unresolved) {
+		return false
+	}
+	prefix := strings.TrimSuffix(tok, c)
+	if prefix = strings.TrimRight(prefix, "/"); prefix == "" {
+		prefix = "/"
+	}
+	if h.reaches(tok) || h.reaches(prefix) || h.sameHistory(prefix) {
+		return false
+	}
+	// A file gone since the walk cannot be told apart from one read through a removed link or worktree.
+	if _, err := os.Stat(tok); err != nil {
+		return false
+	}
+	copied, err1 := exec.Command("git", "hash-object", "--", tok).Output()
+	tracked, err2 := gitOut(h.root, "rev-parse", "HEAD:"+c)
+	return err1 == nil && err2 == nil && strings.TrimSpace(string(copied)) != tracked
 }
 
 // searchInside returns the first path operand of a search command that names the repository, one of
@@ -271,12 +368,15 @@ type home struct {
 	roots  []string
 	common string
 	firsts []string
+	code   []string
+	dirs   map[string]bool
+	vals   map[string]string
 }
 
 // elsewhere returns the directory a flagged Bash or REPL call ran in when the call is in the one form
 // trusted to run outside the repository. For REPL code every $ template is a shell of its own: each one
 // that would be a leak alone must be in that form, and the code around them must reach nothing.
-func (h home) elsewhere(tool string, input map[string]any, cwd string, roots, code []string, dirs map[string]bool) (string, bool) {
+func (h home) elsewhere(tool string, input map[string]any, cwd string) (string, bool) {
 	text, _ := input["command"].(string)
 	if tool == "Bash" {
 		return h.startsOutside(text)
@@ -285,11 +385,11 @@ func (h home) elsewhere(tool string, input map[string]any, cwd string, roots, co
 		return "", false
 	}
 	text, _ = input["code"].(string)
-	tpls, rest, ok := templates(text)
+	tpls, rest, ok := templates(text, h.vals)
 	if !ok || shellOut.MatchString(rest) {
 		return "", false
 	}
-	if _, leak := leakOf("Bash", map[string]any{"command": rest}, cwd, roots, code, dirs); leak {
+	if _, leak := h.leakOf("Bash", map[string]any{"command": rest}, cwd); leak {
 		return "", false
 	}
 	dir := ""
@@ -298,7 +398,7 @@ func (h home) elsewhere(tool string, input map[string]any, cwd string, roots, co
 			if dir == "" {
 				dir = d
 			}
-		} else if _, leak := leakOf("Bash", map[string]any{"command": t}, cwd, roots, code, dirs); leak {
+		} else if _, leak := h.leakOf("Bash", map[string]any{"command": t}, cwd); leak {
 			return "", false
 		}
 	}
@@ -382,22 +482,81 @@ func (h home) sameHistory(dir string) bool {
 	return err == nil
 }
 
-// templates returns the shell text of each $ template of REPL code, every ${NAME} replaced by the value
-// of a string-literal const NAME of the same code, quoted as $ quotes it, and the code around them. ok is
-// false when a template interpolates anything else or does not end.
-func templates(code string) (tpls []string, rest string, ok bool) {
-	consts, seen := map[string]string{}, map[string]int{}
-	for _, m := range constLit.FindAllStringSubmatch(code, -1) {
-		consts[m[1]] = m[2] + m[3]
-		seen[m[1]]++
+// constants returns the string value of each const the REPL code of a transcript declares exactly once,
+// across all its calls (again with the same value counts once, as a REPL rerun does), as string literals
+// and other such constants joined with +; a name also declared with let, var, function or class, or with
+// two values, has none.
+func constants(codes []string) map[string]string {
+	exprs, seen := map[string]string{}, map[string]int{}
+	for _, code := range codes {
+		for _, m := range otherDecl.FindAllStringSubmatch(code, -1) {
+			seen[m[1]] += 2
+		}
+		for _, at := range constKey.FindAllStringIndex(code, -1) {
+			for i := at[1]; ; {
+				m := declarator.FindStringSubmatchIndex(code[i:])
+				if m == nil {
+					if n := declName.FindStringSubmatch(code[i:]); n != nil {
+						seen[n[1]] += 2
+					}
+					break
+				}
+				name, expr := code[i+m[2]:i+m[3]], code[i+m[4]:i+m[5]]
+				if old, ok := exprs[name]; !ok || old != expr {
+					seen[name]++
+				}
+				exprs[name] = expr
+				if code[i+m[6]:i+m[7]] != "," {
+					break
+				}
+				i += m[1]
+			}
+		}
 	}
-	literal := func(expr string) (string, bool) {
-		m := ident.FindStringSubmatch(expr)
-		if m == nil || seen[m[1]] != 1 || strings.Contains(consts[m[1]], "'") ||
-			regexp.MustCompile(`\b(?:let|var|function|class)\s+`+regexp.QuoteMeta(m[1])+`\b`).MatchString(code) {
+	vals := map[string]string{}
+	var value func(name string, depth int) (string, bool)
+	value = func(name string, depth int) (string, bool) {
+		if v, ok := vals[name]; ok {
+			return v, true
+		}
+		if seen[name] != 1 || depth > 20 {
 			return "", false
 		}
-		return "'" + consts[m[1]] + "'", true
+		var b strings.Builder
+		for _, t := range term.FindAllStringSubmatch(exprs[name], -1) {
+			if t[3] == "" {
+				b.WriteString(t[1] + t[2])
+				continue
+			}
+			v, ok := value(t[3], depth+1)
+			if !ok {
+				return "", false
+			}
+			b.WriteString(v)
+		}
+		vals[name] = b.String()
+		return vals[name], true
+	}
+	for name := range exprs {
+		value(name, 0)
+	}
+	return vals
+}
+
+// templates returns the shell text of each $ template of REPL code, every ${NAME} replaced by the value
+// vals gives NAME, quoted as $ quotes it, and the code around them. ok is false when a template
+// interpolates anything else or does not end.
+func templates(code string, vals map[string]string) (tpls []string, rest string, ok bool) {
+	literal := func(expr string) (string, bool) {
+		m := ident.FindStringSubmatch(expr)
+		if m == nil {
+			return "", false
+		}
+		v, ok := vals[m[1]]
+		if !ok || strings.Contains(v, "'") {
+			return "", false
+		}
+		return "'" + v + "'", true
 	}
 	var around strings.Builder
 	for i := 0; i < len(code); i++ {

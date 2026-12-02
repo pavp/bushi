@@ -13,7 +13,12 @@ import (
 // isoRepo returns a repository that tracks a source file, its test and a doc.
 func isoRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	return isoRepoIn(t, t.TempDir())
+}
+
+// isoRepoIn makes dir that repository.
+func isoRepoIn(t *testing.T, dir string) string {
+	t.Helper()
 	for name, body := range map[string]string{"cmd/app/main.go": "package main\n", "cmd/app/main_test.go": "package main\n", "docs/usage.md": "usage\n"} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -276,5 +281,131 @@ func TestIsolationRefusesAFileWithNoToolCalls(t *testing.T) {
 func TestAnUnreadableTranscriptIsAnError(t *testing.T) {
 	if _, err := Isolation(filepath.Join(t.TempDir(), "missing.jsonl"), isoRepo(t)); err == nil {
 		t.Error("missing transcript gave no error")
+	}
+}
+
+// The false alarms walks raised: prose that names a diff, a tracked path run or piped rather than read,
+// copies outside the repository that share no history with it, and constants built across calls.
+func TestIsolationPassesWhatOnlyLooksLikeARead(t *testing.T) {
+	repo := isoRepo(t)
+	fx := fxRepo(t)
+	sub := filepath.Join(fx, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	export := filepath.Join(t.TempDir(), "export")
+	if err := os.MkdirAll(filepath.Join(export, "cmd/app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(export, "cmd/app/main.go"), []byte("package other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		calls [][2]any
+	}{
+		{"prose", [][2]any{{"REPL", map[string]any{"code": "const prompt = `Never run git diff or cat cmd/app/main.go`;\nawait $`ls /tmp`"}}}},
+		{"run", [][2]any{{"Bash", map[string]any{"command": export + "/cmd/app/main.go --help | head -3"}}}},
+		{"argument", [][2]any{{"Bash", map[string]any{"command": "tail -1 /tmp/log; /tmp/bin/app score " + export + "/cmd/app/main.go"}}}},
+		{"export", [][2]any{{"Bash", map[string]any{"command": "cat '" + export + "'/cmd/app/main.go"}}}},
+		{"constants", [][2]any{
+			{"REPL", map[string]any{"code": "const EV = '" + fx + "';\nconst FX = EV + '/sub', W = EV;"}},
+			{"REPL", map[string]any{"code": "await $`cd ${FX} && git diff`.text()"}},
+		}},
+	} {
+		r, err := Isolation(transcriptIn(t, repo, c.calls...), repo)
+		if err != nil || !r.Isolated() {
+			t.Errorf("%s: report %+v, err %v", c.name, r, err)
+		}
+	}
+}
+
+func TestIsolationFlagsReadsThroughCopiesAndUnknownValues(t *testing.T) {
+	repo := isoRepo(t)
+	clone := filepath.Join(t.TempDir(), "clone")
+	if out, err := exec.Command("git", "clone", "-q", repo, clone).CombinedOutput(); err != nil {
+		t.Fatalf("git clone: %v %s", err, out)
+	}
+	for _, c := range []struct {
+		name  string
+		calls [][2]any
+	}{
+		{"clone", [][2]any{{"Bash", map[string]any{"command": "cat " + clone + "/cmd/app/main.go"}}}},
+		{"unknown", [][2]any{{"Bash", map[string]any{"command": "cat $R/cmd/app/main.go"}}}},
+		{"repo constant", [][2]any{{"REPL", map[string]any{"code": "const R = '" + repo + "';\nawait $(`sed -n 1,9p ${R}/cmd/app/main.go`)"}}}},
+		{"redefined", [][2]any{
+			{"REPL", map[string]any{"code": "const FX = '/tmp';"}},
+			{"REPL", map[string]any{"code": "const FX = '" + repo + "';\nawait $`cd ${FX} && git diff`"}},
+		}},
+	} {
+		r, err := Isolation(transcriptIn(t, repo, c.calls...), repo)
+		if err != nil || r.Isolated() {
+			t.Errorf("%s: report %+v, err %v", c.name, r, err)
+		}
+	}
+}
+
+// Reads a split of the shell text into steps and operands would miss: a quoted | or ;, a continuation,
+// a pipe or a substitution, a value set elsewhere, a path from home or from the parent directory, a copy,
+// and a file whose content is still the tracked one.
+func TestIsolationFlagsReadsTheOperandSplitMisses(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	repo := filepath.Join(home, "work", "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	isoRepoIn(t, repo)
+	rel, err := filepath.Rel(home, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(repo, "cmd/app/main.go")
+	copied := filepath.Join(t.TempDir(), "copy")
+	if out, err := exec.Command("cp", "-R", repo, copied).CombinedOutput(); err != nil {
+		t.Fatalf("cp -R: %v %s", err, out)
+	}
+	export := filepath.Join(t.TempDir(), "export")
+	if err := os.MkdirAll(export, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sh", "-c", "git -C \"$1\" archive HEAD | tar -x -C \"$2\"", "sh", repo, export).CombinedOutput(); err != nil {
+		t.Fatalf("git archive: %v %s", err, out)
+	}
+	for _, c := range []struct {
+		cwd, tool, text string
+	}{
+		{repo, "Bash", "grep -nE 'Secret|main' cmd/app/main.go"},
+		{repo, "Bash", "sed -n '1p;5,9p' cmd/app/main.go"},
+		{repo, "Bash", "awk '{print($0)}' cmd/app/main.go"},
+		{repo, "Bash", "sed -n 1,80p \\\n  " + src},
+		{repo, "Bash", "echo cmd/app/main.go | xargs cat"},
+		{repo, "Bash", "sort cmd/app/main.go | head -50"},
+		{repo, "Bash", "git cat-file -p HEAD:cmd/app/main.go | head"},
+		{repo, "Bash", "head -50 $(echo cmd/app/main.go)"},
+		{repo, "Bash", "F=cmd/app/main.go; cat $F"},
+		{repo, "Bash", "cat <cmd/app/main.go"},
+		{repo, "Bash", "head -40 cmd/app/main.go>/tmp/o.txt"},
+		{repo, "Bash", "cat ~/" + rel + "/cmd/app/main.go"},
+		{repo, "Bash", "sed -n 1,80p $HOME/" + rel + "/cmd/app/main.go"},
+		{filepath.Dir(repo), "Bash", "cat " + filepath.Base(repo) + "/cmd/app/main.go"},
+		{repo, "Bash", "cp cmd/app/main.go /tmp/m.go && cat /tmp/m.go"},
+		{repo, "Bash", "cat " + filepath.Join(t.TempDir(), "gone-link") + "/cmd/app/main.go"},
+		{repo, "Bash", "ls " + src + " | xargs cat"},
+		{repo, "Bash", "cp -r " + repo + " " + copied + " && cat " + copied + "/cmd/app/main.go"},
+		{repo, "REPL", "await $`head -3 " + filepath.Join(t.TempDir(), "gone-link") + "/cmd/app/main.go`"},
+		{repo, "Bash", "cat " + export + "/cmd/app/main.go"},
+		{repo, "REPL", "const R = '" + repo + "';\nconst F = `${R}/cmd/app/main.go`;\nawait $`cat ${F}`"},
+		{repo, "REPL", "let F = '" + src + "';\nawait $`cat ${F}`"},
+		{repo, "REPL", "const R = '" + repo + "';\nawait $`cat ${R + '/cmd/app/main.go'}`"},
+		{repo, "REPL", "for (const f of ['cmd/app/main.go']) await $`cat ${f}`"},
+		{repo, "REPL", "await $`grep -nE 'a|b' " + src + "`"},
+		{repo, "REPL", "const s = await file('" + src + "').text();\nawait $`head -3 /tmp/x`"},
+	} {
+		key := map[bool]string{true: "code", false: "command"}[c.tool == "REPL"]
+		r, err := Isolation(transcriptIn(t, c.cwd, [2]any{c.tool, map[string]any{key: c.text}}), repo)
+		if err != nil || r.Isolated() || len(r.Outside) != 0 {
+			t.Errorf("%s from %s: report %+v, err %v", c.text, c.cwd, r, err)
+		}
 	}
 }
