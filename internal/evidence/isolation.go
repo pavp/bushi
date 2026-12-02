@@ -62,8 +62,17 @@ var (
 	otherDecl  = regexp.MustCompile(`\b(?:let|var|function|class)\s+([A-Za-z_$][\w$]*)`)
 	term       = regexp.MustCompile(`'([^']*)'|"([^"]*)"|([A-Za-z_$][\w$]*)`)
 	ident      = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)\s*$`)
-	readerWord = regexp.MustCompile(`^(?:cat|sed|head|tail|less|more|rg|grep|awk|nl|bat)$`)
+	reader     = regexp.MustCompile(`\b(?:cat|sed|head|tail|less|more|rg|grep|awk|nl|bat)\b`)
 	expansion  = regexp.MustCompile(`^\$\{([A-Za-z_$][\w$]*)\}|^\$([A-Za-z_]\w*)`)
+)
+
+const (
+	// pathBoundary holds what can come right before a path the shell hands a reader.
+	pathBoundary = " \t\n'\"/=:<>(`$"
+	// tokenEnd holds what ends the shell word a path is part of.
+	tokenEnd = " \t\n|;&<>()`="
+	// unresolved holds what leaves a path to the shell to expand.
+	unresolved = "$`~*?[{}"
 )
 
 // Isolation scans a walk's JSONL transcript for reads of files repo tracks (Markdown docs aside, text an
@@ -210,61 +219,59 @@ func (h home) shellText(code string) string {
 	return strings.Join(tpls, "\n")
 }
 
-// readOf returns the tracked file a reading command names as an operand in the same shell step: a
-// relative path, a path inside the repository, a copy of it in a worktree or clone, or a path behind a
-// value the transcript never defines. Running a tracked file or passing it to another program is not a read.
+// readOf returns the tracked file shell text that holds a reader word reads: any occurrence of a tracked
+// path at a path boundary, since quotes, pipes, substitutions and values set elsewhere hide which operand
+// a reader gets, except one whose path is a file outside the repository that is not the tracked one.
 func (h home) readOf(text string) (string, bool) {
-	for _, segment := range separator.Split(text, -1) {
-		args := strings.Fields(segment)
-		reads := false
-		for _, a := range args {
-			if readerWord.MatchString(filepath.Base(strings.Trim(a, `'"`))) {
-				reads = true
+	if !reader.MatchString(text) {
+		return "", false
+	}
+	for _, c := range h.code {
+		for i := 0; ; {
+			j := strings.Index(text[i:], c)
+			if j < 0 {
 				break
 			}
-		}
-		if !reads {
-			continue
-		}
-		for _, a := range args {
-			if rel, ok := h.trackedOperand(strings.TrimRight(unquote.Replace(a), ",;")); ok {
-				return rel, true
+			at := i + j
+			i = at + 1
+			if (at == 0 || strings.ContainsRune(pathBoundary, rune(text[at-1]))) && !h.elsewhereCopy(text, at, c) {
+				return c, true
 			}
 		}
 	}
 	return "", false
 }
 
-func (h home) trackedOperand(a string) (string, bool) {
-	if m := expansion.FindStringSubmatch(a); m != nil {
+// elsewhereCopy reports whether the occurrence of tracked path c at index at of text ends a path token
+// that names a file outside the repository, its worktrees and its clones, and that is gone or no longer
+// holds the tracked content, as a walk's own scratch copy or a stale export would.
+func (h home) elsewhereCopy(text string, at int, c string) bool {
+	start := strings.LastIndexAny(text[:at], tokenEnd) + 1
+	tok := unquote.Replace(text[start:at]) + c
+	if m := expansion.FindStringSubmatch(tok); m != nil {
 		v, known := h.vals[m[1]+m[2]]
-		if !known {
-			rel := strings.TrimPrefix(a[len(m[0]):], "/")
-			return rel, rel != "" && contains(h.code, rel)
+		if !known || m[1]+m[2] == "HOME" {
+			return false
 		}
-		a = v + a[len(m[0]):]
+		tok = v + tok[len(m[0]):]
 	}
-	if !filepath.IsAbs(a) {
-		rel := filepath.ToSlash(filepath.Clean(a))
-		if strings.HasPrefix(rel, "../") {
-			// A path that climbs out of the working directory can land in the repository from anywhere.
-			for _, c := range h.code {
-				if strings.HasSuffix(rel, "/"+c) {
-					return c, true
-				}
-			}
-		}
-		return rel, contains(h.code, rel)
+	if !filepath.IsAbs(tok) || strings.ContainsAny(tok, unresolved) {
+		return false
 	}
-	if rel, ok := inside(h.roots, a); ok {
-		return rel, contains(h.code, rel)
+	prefix := strings.TrimSuffix(tok, c)
+	if prefix = strings.TrimRight(prefix, "/"); prefix == "" {
+		prefix = "/"
 	}
-	for _, c := range h.code {
-		if prefix, ok := strings.CutSuffix(filepath.ToSlash(a), "/"+c); ok && (h.reaches(prefix) || h.sameHistory(prefix)) {
-			return c, true
-		}
+	if h.reaches(tok) || h.reaches(prefix) || h.sameHistory(prefix) {
+		return false
 	}
-	return "", false
+	// A file gone since the walk cannot be told apart from one read through a removed link or worktree.
+	if _, err := os.Stat(tok); err != nil {
+		return false
+	}
+	copied, err1 := exec.Command("git", "hash-object", "--", tok).Output()
+	tracked, err2 := gitOut(h.root, "rev-parse", "HEAD:"+c)
+	return err1 == nil && err2 == nil && strings.TrimSpace(string(copied)) != tracked
 }
 
 // searchInside returns the first path operand of a search command that names the repository, one of
