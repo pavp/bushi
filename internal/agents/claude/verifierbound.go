@@ -23,9 +23,11 @@ const (
 )
 
 type verifierState struct {
-	// Verified holds HEAD at the start of each bushi-verifier whose report ended in a passing verdict, newest last.
-	// The key is not "verified": M13 wrote that one at every launch, whatever the verdict, so it must not carry over.
+	// Verified holds the passing heads recorded before verdicts had ranges; each credits its whole history.
+	// The key is not "verified": an older build wrote that one at every launch, whatever the verdict, so it must not carry over.
 	Verified []string `json:"passed"`
+	// Verdicts holds each passing or blocked verdict with the range its report named, newest last.
+	Verdicts []verdict `json:"verdicts,omitempty"`
 	// Started holds HEAD when each bushi-verifier started, by agent ID, until SubagentStop reads its verdict.
 	Started []startedVerifier `json:"started,omitempty"`
 	// Blocked maps a branch to the boundary Stop last blocked at, so it blocks once per stretch of
@@ -55,6 +57,22 @@ func saveVerifier(file string, st verifierState) {
 		return
 	}
 	_, _ = atomicfile.Write(file, data, 0o644)
+}
+
+// verdict is one bushi-verifier result over Base..Head; an empty Base covers Head's whole history.
+type verdict struct {
+	Base string `json:"base,omitempty"`
+	Head string `json:"head"`
+	Pass bool   `json:"pass"`
+}
+
+// verdicts returns every recorded verdict, oldest first, the range-less passes first.
+func (st verifierState) verdicts() []verdict {
+	var out []verdict
+	for _, head := range st.Verified {
+		out = append(out, verdict{Head: head, Pass: true})
+	}
+	return append(out, st.Verdicts...)
 }
 
 type startedVerifier struct {
@@ -99,19 +117,23 @@ func worktreeHeads(cwd, head string) []string {
 
 var (
 	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked)[ \t*_`.]*\r?$")
-	verifiedLine = regexp.MustCompile("(?im)^[ \t*_`]*verified:[ \t*_`]*([0-9a-f]{7,40})[ \t*_`.]*\r?$")
+	verifiedLine = regexp.MustCompile("(?im)^[ \t*_`]*verified:[ \t*_`]*(?:([0-9a-f]{7,40})\\.\\.)?([0-9a-f]{7,40})[ \t*_`.]*\r?$")
 )
 
-// passed reports whether the last verdict line of a bushi-verifier report is a pass.
-func passed(report string) bool {
+// finalVerdict returns the last verdict line of a bushi-verifier report: pass, blocked, or empty.
+func finalVerdict(report string) string {
 	m := verdictLine.FindAllStringSubmatch(report, -1)
-	return len(m) > 0 && strings.EqualFold(m[len(m)-1][1], "pass")
+	if len(m) == 0 {
+		return ""
+	}
+	return strings.ToLower(m[len(m)-1][1])
 }
 
-// recordVerdict closes the verifier's start and, only on a passing verdict, makes a commit it started on the
-// newest verified one: the commit its last `Verified: <sha>` line names, which must be a worktree HEAD at the
-// start; without that line, the start HEAD when every worktree sat on it. Without a start (it began before this
-// hook was installed) nothing counts, since commits made while it ran would otherwise pass as verified.
+// recordVerdict closes the verifier's start and records a passing or blocked verdict over the range its last
+// `Verified: [<base>..]<head>` line names: head must be a worktree HEAD at the start, base a strict ancestor of
+// it, clamped to head's merge-base with the default branch. Without that line, head is the start HEAD when every
+// worktree sat on it and the range is its whole history. Without a start (it began before this hook was
+// installed) nothing counts, since commits made while it ran would otherwise pass as verified.
 func recordVerdict(cwd, id, report string) {
 	file, ok := verifierFile(cwd)
 	if !ok || id == "" {
@@ -126,25 +148,49 @@ func recordVerdict(cwd, id, report string) {
 		}
 		return false
 	})
-	if start != nil && passed(report) {
-		credited, why := "", uncreditedUnnamed
-		if m := verifiedLine.FindAllStringSubmatch(report, -1); len(m) > 0 {
-			why = uncreditedNotAtStart
-			if sha, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", m[len(m)-1][1]+"^{commit}"); err == nil && slices.Contains(start.heads(), sha) {
-				credited = sha
-			}
-		} else if len(start.heads()) == 1 {
-			credited = start.Head
-		}
-		st.Uncredited = ""
-		if credited == "" {
+	result := finalVerdict(report)
+	if start != nil && result != "" {
+		v, why := verdictRange(cwd, *start, report)
+		v.Pass = result == "pass"
+		if v.Pass {
 			st.Uncredited = why
 		}
-		if credited != "" {
-			st.Verified = lastN(append(st.Verified, credited), verifiedKept)
+		if v.Head != "" {
+			st.Verdicts = lastN(append(st.Verdicts, v), verifiedKept)
 		}
 	}
 	saveVerifier(file, st)
+}
+
+// verdictRange resolves the range a report names, or says why it credits no commit.
+func verdictRange(cwd string, start startedVerifier, report string) (verdict, uncreditedReason) {
+	m := verifiedLine.FindAllStringSubmatch(report, -1)
+	if len(m) == 0 {
+		if len(start.heads()) == 1 {
+			return verdict{Head: start.Head}, ""
+		}
+		return verdict{}, uncreditedUnnamed
+	}
+	head, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", m[len(m)-1][2]+"^{commit}")
+	if err != nil || !slices.Contains(start.heads(), head) {
+		return verdict{}, uncreditedNotAtStart
+	}
+	if m[len(m)-1][1] == "" {
+		return verdict{Head: head}, ""
+	}
+	base, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", m[len(m)-1][1]+"^{commit}")
+	if err != nil || base == head || !isAncestor(cwd, base, head) {
+		return verdict{}, uncreditedBadBase
+	}
+	if mb, err := gitOutput(cwd, "merge-base", head, taskdoc.DefaultBranch(cwd)); err == nil && isAncestor(cwd, base, mb) {
+		base = mb
+	}
+	return verdict{Base: base, Head: head}, ""
+}
+
+func isAncestor(dir, a, b string) bool {
+	_, err := gitOutput(dir, "merge-base", "--is-ancestor", a, b)
+	return err == nil
 }
 
 func lastN[T any](s []T, n int) []T {
@@ -159,31 +205,55 @@ type riskCommit struct {
 	items          []int
 }
 
-// unverified returns the newest verified commit in HEAD's history, else the risk base, and the branch's
-// own commits after it (see ownCommits) whose paths risk.Classify raises or whose Risk trailer
-// declares an item, oldest first.
-func unverified(root string, st verifierState, ref string) (string, []riskCommit) {
-	boundary := ""
-	for i := len(st.Verified) - 1; i >= 0 && boundary == ""; i-- {
-		if _, err := gitOutput(root, "merge-base", "--is-ancestor", st.Verified[i], ref); err == nil {
-			boundary = st.Verified[i]
+// unverified returns the newest passing head in ref's history, else the risk base, and the branch's own
+// commits up to ref (see ownCommits) whose paths risk.Classify raises or whose Risk trailer declares an item and
+// that no passing verdict's range holds, oldest first; blocker names a blocked verdict in ref's history with no
+// passing verdict at or above it within ref.
+func unverified(root string, st verifierState, ref string) (boundary string, commits []riskCommit, blocker string) {
+	all := st.verdicts()
+	for i := len(all) - 1; i >= 0 && boundary == ""; i-- {
+		if all[i].Pass && isAncestor(root, all[i].Head, ref) {
+			boundary = all[i].Head
 		}
 	}
-	if boundary == "" && ref != "HEAD" {
-		boundary, _ = gitOutput(root, "merge-base", ref, taskdoc.DefaultBranch(root))
+	from := ""
+	if ref != "HEAD" {
+		from, _ = gitOutput(root, "merge-base", ref, taskdoc.DefaultBranch(root))
+	}
+	if from == "" {
+		from = risk.Base(root)
 	}
 	if boundary == "" {
-		boundary = risk.Base(root)
+		boundary = from
 	}
-	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%h%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, boundary, ref)...)...)
+	covered := map[string]bool{}
+	for _, v := range all {
+		if !v.Pass {
+			continue
+		}
+		span := []string{"rev-list", v.Head, "^" + from}
+		if v.Base != "" {
+			span = []string{"rev-list", v.Base + ".." + v.Head}
+		}
+		if out, err := gitOutput(root, span...); err == nil {
+			for _, sha := range strings.Fields(out) {
+				covered[sha] = true
+			}
+		}
+	}
+	blocker = openBlocker(root, all, ref)
+	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
 	if err != nil {
-		return boundary, nil
+		return boundary, nil, blocker
 	}
-	var commits []riskCommit
 	for _, entry := range strings.Split(out, "\x00")[1:] {
 		head, files, _ := strings.Cut(entry, "\x1e")
 		head, message, _ := strings.Cut(head, "\x1f")
+		full, head, _ := strings.Cut(head, "\t")
 		short, subject, _ := strings.Cut(head, "\t")
+		if covered[full] {
+			continue
+		}
 		items := map[int]bool{}
 		for _, f := range risk.Classify(strings.Fields(files)) {
 			items[f.Item] = true
@@ -196,7 +266,49 @@ func unverified(root string, st verifierState, ref string) (string, []riskCommit
 			commits = append(commits, riskCommit{short, subject, slices.Sorted(maps.Keys(items))})
 		}
 	}
-	return boundary, commits
+	return boundary, commits, blocker
+}
+
+// openBlocker names the first blocked verdict on the branch's own commits in ref's history that no passing
+// verdict at or above it, and within ref, follows, with the passing verdict above it that holds the fix, if
+// any. A blocked commit the default branch already holds is that branch's history, not this one's work.
+func openBlocker(root string, all []verdict, ref string) string {
+	def := taskdoc.DefaultBranch(root)
+	onDefault := func(sha string) bool {
+		for _, r := range []string{"refs/heads/" + def, "refs/remotes/origin/" + def} {
+			if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", r); err == nil && isAncestor(root, sha, r) {
+				return true
+			}
+		}
+		return false
+	}
+	for i, b := range all {
+		if b.Pass || !isAncestor(root, b.Head, ref) || onDefault(b.Head) {
+			continue
+		}
+		fix := ""
+		resolved := slices.ContainsFunc(all[i+1:], func(p verdict) bool {
+			if !p.Pass || !isAncestor(root, b.Head, p.Head) {
+				return false
+			}
+			if fix == "" {
+				fix = p.Head
+			}
+			return isAncestor(root, p.Head, ref)
+		})
+		if resolved {
+			continue
+		}
+		short := func(sha string) string {
+			s, _ := gitOutput(root, "rev-parse", "--short", sha)
+			return s
+		}
+		if fix == "" {
+			return fmt.Sprintf("bushi-verifier blocker found at %s and no passing verdict covers a fix yet: fix what it blocked, launch a bushi-verifier on the fix, then publish again", short(b.Head))
+		}
+		return fmt.Sprintf("bushi-verifier blocker found at %s, fixed by %s: merge through the slice containing %s, whose verdict passed, instead of a slice below it", short(b.Head), short(fix), short(fix))
+	}
+	return ""
 }
 
 // verifierReason asks for a bushi-verifier once the high-risk commits since the last passing verdict
@@ -209,7 +321,7 @@ func verifierReason(root string, background bool) string {
 	}
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	boundary, commits := unverified(root, st, "HEAD")
+	boundary, commits, _ := unverified(root, st, "HEAD")
 	early := slices.ContainsFunc(commits, func(c riskCommit) bool {
 		return slices.Contains(c.items, content.RiskData) || slices.Contains(c.items, content.RiskSecurity)
 	})
@@ -241,15 +353,22 @@ func unverifiedProblem(dir, ref string) string {
 		return ""
 	}
 	st := loadVerifier(file)
-	_, commits := unverified(root, st, ref)
+	_, commits, blocker := unverified(root, st, ref)
 	if len(commits) == 0 {
-		return ""
+		return blocker
 	}
 	plural := ""
 	if len(commits) > 1 {
 		plural = "s"
 	}
-	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s%s", len(commits), plural, listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st), "\n"))
+	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s%s", len(commits), plural, listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker), "\n"))
+}
+
+func blockerLine(blocker string) string {
+	if blocker == "" {
+		return ""
+	}
+	return blocker + "\n"
 }
 
 type uncreditedReason string
@@ -257,12 +376,15 @@ type uncreditedReason string
 const (
 	uncreditedUnnamed    uncreditedReason = "unnamed"
 	uncreditedNotAtStart uncreditedReason = "not-at-start"
+	uncreditedBadBase    uncreditedReason = "bad-base"
 )
 
 func uncreditedHint(st verifierState) string {
 	switch st.Uncredited {
 	case uncreditedUnnamed:
 		return "The last passing bushi-verifier credited no commit: its report must end with `Verified: <sha>` naming the HEAD it checked, as that HEAD stood when it started (worktrees sat at different commits, so Bushi cannot infer it). Launch it again naming the worktree path; never switch the user's checkout.\n"
+	case uncreditedBadBase:
+		return "The last passing bushi-verifier credited no commit: the base of its `Verified: <base>..<head>` line is not a strict ancestor of its head. Launch it again with the baseline commit it checks from as the base.\n"
 	case uncreditedNotAtStart:
 		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit that was no worktree's HEAD when it started, such as one made while it ran. Launch it again on the current HEAD; never switch the user's checkout.\n"
 	}
