@@ -15,7 +15,8 @@ import (
 // Raised by 183 for the bushi-evidence and bushi-pr-description descriptions, provisionally until the start-up
 // measurement replaces the instance CLAUDE.md snippet and skill links they move out of (pr-evidence, 2026-12-01).
 // Raised by 87 for the trigger line that loads them, provisionally on the same terms (pr-evidence, 2026-12-01).
-const startupBudgetEstimate = 6177
+// Raised by 8 for the line that makes an approved plan's delta wait for the user (plan-gates, 2026-12-02).
+const startupBudgetEstimate = 6185
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -65,7 +66,7 @@ func TestThePlanAnnouncementNamesCheckKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, "say in one line which document you created, with each spec's check kind, and continue") {
+	if !strings.Contains(got, "Otherwise name the document by its plain title, each spec's check kind below, and continue") {
 		t.Error("the one-line plan announcement does not name each spec's check kind")
 	}
 }
@@ -400,6 +401,28 @@ func TestEveryBulletStartsItsOwnLine(t *testing.T) {
 			if strings.Contains(line, ".- ") {
 				t.Errorf("%s: a bullet is joined to the previous one: %q", name, line)
 			}
+		}
+	}
+}
+
+func TestInstructionsTeachNoMilestoneCodes(t *testing.T) {
+	code := regexp.MustCompile(`\bM([0-9]{1,2}|[A-E])\b`)
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{"output style": style}
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range skills {
+		texts[s.Name] = skillText(s)
+	}
+	for name, text := range texts {
+		text = strings.ReplaceAll(text, "Never put codes (M1, MB)", "")
+		if m := code.FindString(text); m != "" {
+			t.Errorf("%s names the milestone code %q; name milestones by their plain title", name, m)
 		}
 	}
 }
