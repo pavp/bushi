@@ -217,7 +217,7 @@ Status: decided.
 - Plan before apply. Every Bushi-owned artifact (whole files, JSON entries, env var) is classified against manifest and disk:
   - create; update (disk matches manifest); unchanged;
   - user-modified (disk differs from manifest): skipped and reported;
-  - foreign (exists, not in manifest): skipped and reported, except the overwrites decided per feature (env var) and `outputStyle`, which follows the env var rule: overwritten, previous value recorded and reported; and, only for entries whose command is a Bushi hook command, a hook entry running nothing but Bushi hook commands (M14, see Hooks): overwritten, previous value recorded;
+  - foreign (exists, not in manifest): skipped and reported (doctor stays quiet when the value is already exactly Bushi's, such as a deny list that predates a skipped seed; 2026-12-02), except the overwrites decided per feature (env var) and `outputStyle`, which follows the env var rule: overwritten, previous value recorded and reported; and, only for entries whose command is a Bushi hook command, a hook entry running nothing but Bushi hook commands (M14, see Hooks): overwritten, previous value recorded;
   - retired (in manifest, no longer desired): removed when unmodified, else reported;
   - missing (in manifest, deleted on disk): recreated; this is also how a user resets a modified artifact.
   - A foreign entry identical to Bushi's (for example a permission rule the user already had) is never claimed, hook entries included.

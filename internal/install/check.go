@@ -82,7 +82,7 @@ func artifactFindings(a Adapter, bushiPath string, cfg *config.Config, m *manife
 			}
 		}
 		level, text, remedy := artifactState(d.State)
-		if level == check.OK {
+		if level == check.OK || d.State == plan.Foreign && matchesDesired(*d.Desired) {
 			ok++
 			continue
 		}
@@ -116,6 +116,13 @@ func hookFinding(d plan.Decision, bushiPath string) (check.Finding, bool) {
 		return finding("hook-path", check.Fail, fmt.Sprintf("%s runs %s, which does not exist, so the hook fails", d.ID(), recorded), "run bushi install with the bushi you use now"), true
 	}
 	return finding("hook-path", check.Warn, fmt.Sprintf("%s runs %s, not this bushi (%s)", d.ID(), recorded, bushiPath), "run bushi install with the bushi you want the hooks to run"), true
+}
+
+// matchesDesired reports a value Bushi did not record but that is already exactly Bushi's, such as a
+// deny rule present before a seed was skipped: nothing would change, so there is nothing to fix.
+func matchesDesired(d plan.Desired) bool {
+	obs, err := observe(d.Entry)
+	return err == nil && obs.Present && obs.Hash == d.Hash
 }
 
 func artifactState(s plan.State) (check.Level, string, string) {
