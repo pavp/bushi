@@ -43,8 +43,11 @@ func evidenceWarning(cwd string, now time.Time) string {
 		return ""
 	}
 	var freed int64
-	prunable := 0
+	prunable, folders := 0, 0
 	for _, e := range r.Entries {
+		if info, err := os.Lstat(e.Path); err == nil && info.IsDir() {
+			folders++
+		}
 		if e.Remove {
 			prunable++
 			freed += e.Freed
@@ -56,7 +59,7 @@ func evidenceWarning(cwd string, now time.Time) string {
 	if err := os.WriteFile(shown, []byte(now.UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
 		return ""
 	}
-	return fmt.Sprintf("Bushi: \"bushi evidence prune\" can free %s of check evidence in this repository, from %d of %d branch folders. Run it to list what can go; it deletes nothing without --yes.", roundedUp(freed), prunable, len(r.Entries))
+	return fmt.Sprintf("Bushi: \"bushi evidence prune\" can free %s of check evidence in this repository, from %d of %d branch folders. Run it to list what can go; it deletes nothing without --yes.", roundedUp(freed), prunable, folders)
 }
 
 // roundedUp names a byte count in B, KB or MB, rounded up so an amount over a limit never reads as the limit.

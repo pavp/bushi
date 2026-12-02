@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -227,5 +228,70 @@ func TestSessionStartEvidenceWarningIsWeeklyAndReadOnly(t *testing.T) {
 		if after[p] != body {
 			t.Errorf("%s changed: %q, was %q", p, after[p], body)
 		}
+	}
+}
+
+func TestEvidenceWarningCountsOnlyRealBranchFolders(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	root := filepath.Join(repo, ".git", "bushi", "evidence")
+	for i := 0; i <= 50; i++ {
+		evidenceFolder(t, repo, fmt.Sprintf("gone-%d", i), 10, 40)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".DS_Store"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "gone-link")); err != nil {
+		t.Fatal(err)
+	}
+	got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"})
+	if !strings.Contains(got.SystemMessage, "from 51 of 51 branch folders") {
+		t.Errorf("systemMessage %q, want 51 of 51 branch folders", got.SystemMessage)
+	}
+}
+
+func TestEvidenceWarningIgnoresWhatPruneKeeps(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, args := range [][]string{
+		{"switch", "-q", "-c", "feat/unmerged", "main"}, {"commit", "-q", "--allow-empty", "-m", "unmerged"}, {"switch", "-q", "feat/x"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	for i := 0; i < 60; i++ {
+		evidenceFolder(t, repo, fmt.Sprintf("text-%d", i), -1, 40)
+	}
+	evidenceFolder(t, repo, "feat-unmerged", 200<<20, 40)
+	if got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"}); got.SystemMessage != "" || offersPrune(got) {
+		t.Errorf("60 text-only folders and 200 MB on an unmerged branch warned: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", "evidence-warned")); err == nil {
+		t.Error("a silent start-up wrote evidence-warned")
+	}
+}
+
+func TestEvidenceWarningNeverAsksTheForge(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	if out, err := exec.Command("git", "-C", repo, "remote", "add", "origin", "https://example.invalid/r.git").CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v %s", err, out)
+	}
+	for i := 0; i <= 50; i++ {
+		evidenceFolder(t, repo, fmt.Sprintf("gone-%d", i), 10, 40)
+	}
+	// A fake gh on PATH that leaves a mark when called, so the test never reaches a forge.
+	bin, called := t.TempDir(), filepath.Join(t.TempDir(), "gh-called")
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ntouch '"+called+"'\necho '[]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got := sessionStartOutput(t, map[string]any{"cwd": repo, "source": "startup", "session_id": "s1"})
+	if !strings.Contains(got.SystemMessage, "can free 510 B") {
+		t.Errorf("systemMessage %q, want can free 510 B", got.SystemMessage)
+	}
+	if _, err := os.Stat(called); err == nil {
+		t.Error("the start-up notice asked the forge")
 	}
 }
