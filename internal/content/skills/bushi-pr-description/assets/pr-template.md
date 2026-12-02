@@ -6,7 +6,7 @@ What problem this solves, for whom, and how it showed up. One paragraph.
 
 ## 🔍 Evidence
 
-<!-- Required for every change: what was seen working.
+<!-- First line: what was proven, in one plain sentence. Required for every change.
      A change to existing behavior shows before and after: same input, viewport and crop on both sides.
      UI: screenshots; video for motion, hover or a multi-step flow.
      CLI/API: the real output of the same command on both sides.

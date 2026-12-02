@@ -34,7 +34,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-verifier.md",
     "Match": "",
-    "Hash": "97db120b7d511a11f47399d67f93abe71f4f900e7c3c24c11135db9a1597538a",
+    "Hash": "112a449d8544c10af9e6bb401c701685b18dbcb566421e149ef121f6f85965cc",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -44,7 +44,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/capture-web.md",
     "Match": "",
-    "Hash": "9678746953529c86431433a35bb40b8afa4ad1e762ac00ab13ed571cf9bc579f",
+    "Hash": "8ca251791b131c5f34d7b07f821fbeb8d1378f4d42b09891b9161133ea9cd1db",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -54,7 +54,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/same.md",
     "Match": "",
-    "Hash": "3b42793071e69dbd2da9035e704f866edf301f338f00c6d3855291a75b110d46",
+    "Hash": "570e66424d5013b6f2db9d0595342a2463ad9d14624e997a56c32d89e9f8c8a6",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -64,7 +64,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/walking.md",
     "Match": "",
-    "Hash": "14ceccc99ebeef77cb03f266b6c091983e061c3d1f3a7f9d7327a22059a41f36",
+    "Hash": "443d57c26aa1f81a7d908765d6b6ae1170939cbe17a22deb4727750d60fe936b",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -74,7 +74,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/scripts/capture-web.mjs",
     "Match": "",
-    "Hash": "7ebe2ddb805ad2e2bf3886e4d3d33247fff34d554ad8489d76a4661d6c66b426",
+    "Hash": "eef5d48202e5bd7642542148e7c2c90de3ae9c9fbce887902c3bf99e3040a912",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -104,7 +104,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/SKILL.md",
     "Match": "",
-    "Hash": "d2b65c2d7136f70d49439dcd88c80afa38776d37984bfce380ecfa059e470d2e",
+    "Hash": "70143c5e066f4f6bb576b1a0fff6b48ac4b0f060bdbae8aa92cb6747bbda5519",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -114,7 +114,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-pr-description/assets/pr-template.md",
     "Match": "",
-    "Hash": "98705cfbf0d8f230c094c996c21bc3a3c03c749c8e3194e587726ac5ed96bf52",
+    "Hash": "5f3d0278f01d803ca01b6aa3ad83cec38656c49568ed60928e0090f8b1003419",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -124,7 +124,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-pr-description/SKILL.md",
     "Match": "",
-    "Hash": "ed34920f1f6ec5cb6e81514000546f6860ab63242dac96ed9a7e0bf5c77215f9",
+    "Hash": "3253d0a702c18fcb1c293f901a91dbe5de4c06ebb4bc0eac6e11433588b4e4f1",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

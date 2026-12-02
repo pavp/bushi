@@ -32,5 +32,3 @@ sh <skill folder>/scripts/same-compare.sh <base folder> <branch folder> [--masks
 
 - Calibrate once: compare the base against a second capture of the base. Anything that differs there needs a mask, or the signal is too noisy to use.
 - A requested difference (the criterion names it) is shown as a before and after pair; the rest still count as identical.
-- An unrequested difference is a regression: it goes back to whoever builds.
-- A test that pins preserved behavior passes on both sides by design; it is not a test that must fail on the base.

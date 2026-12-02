@@ -26,7 +26,6 @@ await context.addInitScript(() => {
 let failed = false;
 for (const { flow, screens } of spec.flows) {
   mkdirSync(join(out, flow), { recursive: true });
-  const shots = [];
   for (const screen of screens) {
     const page = await context.newPage();
     if (spec.time) await page.clock.install({ time: new Date(spec.time) });
@@ -52,14 +51,8 @@ for (const { flow, screens } of spec.flows) {
     writeFileSync(base + ".aria.txt", aria + "\n");
     writeFileSync(base + ".requests.txt", [...new Set(requests)].sort().join("\n") + "\n");
     await page.screenshot({ path: base + ".png" });
-    shots.push(base + ".png");
     await page.close();
   }
-  const sheet = await context.newPage();
-  const tiles = shots.map((p) => '<figure><img src="file://' + p + '"><figcaption>' + p.split("/").pop() + "</figcaption></figure>").join("");
-  await sheet.setContent('<style>body{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px;font:12px sans-serif}img{display:block;max-width:320px}</style>' + tiles);
-  await sheet.screenshot({ path: join(out, flow + "-sheet.png"), fullPage: true });
-  await sheet.close();
 }
 await browser.close();
 process.exit(failed ? 2 : 0);
