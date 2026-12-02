@@ -16,7 +16,10 @@ const (
 	// releaseWords, typed by the user alone, release the current branch from the plan it was bound to.
 	releaseWords = "bushi release"
 	// bornWindow is how many seconds may separate a branch's creation from the checkout that created it.
-	bornWindow  = 2
+	bornWindow = 2
+	// chainWindow is how many seconds before a branch's creation a checkout of a skipped branch may be
+	// crossed when walking back to the branch it was entered from.
+	chainWindow = 600
 	reflogDepth = "300"
 )
 
@@ -26,8 +29,9 @@ var (
 	detachedSha = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 )
 
-// planDocuments lists the task documents the gate may apply: the worktree's own and every document the
-// gate state knows, so a linked worktree, which has no .bushi/tasks, still finds the main checkout's.
+// planDocuments lists the task documents the gate may apply: the worktree's own first, so a linked
+// worktree's copy wins over the main checkout's for the same branch, then every other document the gate
+// state knows, so a linked worktree without .bushi/tasks still finds the main checkout's.
 func planDocuments(cwd string, st map[string]planApproval) []string {
 	var docs []string
 	if root, err := gitOutput(cwd, "rev-parse", "--show-toplevel"); err == nil {
@@ -36,11 +40,14 @@ func planDocuments(cwd string, st map[string]planApproval) []string {
 			docs = append(docs, realPath(p))
 		}
 	}
+	known := make([]string, 0, len(st))
 	for k := range st {
-		docs = append(docs, k)
+		if !slices.Contains(docs, k) {
+			known = append(known, k)
+		}
 	}
-	slices.Sort(docs)
-	return slices.Compact(docs)
+	slices.Sort(known)
+	return append(docs, known...)
 }
 
 // resolvePlan returns the task document whose plan applies to cwd's branch: the document that owns the
@@ -139,7 +146,8 @@ func gateDocument(cwd string) string {
 
 // bornFrom names the branch the current one was created from: the start point its own reflog records,
 // or, when that is HEAD or a branch to skip, the branch HEAD left in the checkout that created it,
-// walking back over checkouts of skipped branches. Empty when the reflogs do not reach its creation.
+// walking back over a chain of checkouts of skipped branches made within chainWindow of its creation.
+// Empty when the reflogs do not reach its creation or the walk stops on a skipped branch.
 func bornFrom(cwd, branch string, skip func(string) bool) string {
 	lines, err := reflog(cwd, "refs/heads/"+branch)
 	if err != nil || len(lines) == 0 {
@@ -150,7 +158,7 @@ func bornFrom(cwd, branch string, skip func(string) bool) string {
 	if !ok {
 		return ""
 	}
-	if !skip(start) {
+	if start = localName(cwd, start, skip); !skip(start) {
 		return start
 	}
 	head, err := reflog(cwd, "HEAD")
@@ -163,10 +171,15 @@ func bornFrom(cwd, branch string, skip func(string) bool) string {
 			continue
 		}
 		from := m[1]
-		for j := i + 1; skip(from) && j < len(head); j++ {
-			if older := checkoutMsg.FindStringSubmatch(head[j].msg); older != nil {
-				from = older[1]
+		for j := i + 1; skip(from) && j < len(head) && head[j].at >= at-chainWindow; j++ {
+			older := checkoutMsg.FindStringSubmatch(head[j].msg)
+			if older == nil {
+				continue
 			}
+			if older[2] != from {
+				break
+			}
+			from = older[1]
 		}
 		if skip(from) {
 			return ""
@@ -174,6 +187,25 @@ func bornFrom(cwd, branch string, skip func(string) bool) string {
 		return from
 	}
 	return ""
+}
+
+// localName reads a start point given as refs/heads/<b>, or as refs/remotes/<remote>/<b> or <remote>/<b>
+// naming a skipped branch, as <b>, so a branch cut from origin/main counts as cut from main.
+func localName(cwd, start string, skip func(string) bool) string {
+	if b, ok := strings.CutPrefix(start, "refs/heads/"); ok {
+		return b
+	}
+	remote, ok := strings.CutPrefix(start, "refs/remotes/")
+	if !ok {
+		if _, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", "refs/remotes/"+start); err != nil {
+			return start
+		}
+		remote = start
+	}
+	if _, b, ok := strings.Cut(remote, "/"); ok && skip(b) {
+		return b
+	}
+	return start
 }
 
 type reflogEntry struct {

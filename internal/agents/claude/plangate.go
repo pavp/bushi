@@ -66,6 +66,9 @@ func loadPlanGate(file string) (map[string]planApproval, error) {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return nil, fmt.Errorf("%s: %v", file, err)
 	}
+	if st == nil {
+		st = map[string]planApproval{}
+	}
 	return st, nil
 }
 
@@ -122,7 +125,7 @@ func recordPlan(cwd, doc string) error {
 		return nil
 	}
 	st := loadForWrite(file, "post-tool-use")
-	prev, known := st[doc]
+	prev, known, seeded := planState(st, doc, src)
 	a, keep := settle(prev, known, src)
 	if keep {
 		a = bindBranch(cwd, doc, st, a)
@@ -132,12 +135,38 @@ func recordPlan(cwd, doc string) error {
 		return nil
 	case !keep:
 		delete(st, doc)
-	case known && equalApproval(prev, a):
+	case known && !seeded && equalApproval(prev, a):
 		return nil
 	default:
 		st[doc] = a
 	}
 	return savePlanGate(file, st)
+}
+
+// planState is the gate state of doc's plan. A document the state does not know, such as a linked
+// worktree's copy, starts from the state of another document of the same task (seeded), so its plan is
+// approved where the copy's plan matches and changed since approval where it does not.
+func planState(st map[string]planApproval, doc string, src []byte) (a planApproval, known, seeded bool) {
+	if a, ok := st[doc]; ok {
+		return a, true, false
+	}
+	task := taskdoc.FrontmatterValue(src, "task")
+	if task == "" {
+		return planApproval{}, false, false
+	}
+	keys := make([]string, 0, len(st))
+	for k := range st {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if other, err := os.ReadFile(k); err == nil && taskdoc.FrontmatterValue(other, "task") == task {
+			a = st[k]
+			a.Branches, a.Released = nil, nil
+			return a, true, true
+		}
+	}
+	return planApproval{}, false, false
 }
 
 // settle brings a plan's state up to the document: a changed plan waits again; a waiting plan is approved,
@@ -313,17 +342,20 @@ func planRefusal(cwd, path string) (string, error) {
 		return "", err
 	}
 	doc, bound, inherited := resolvePlan(cwd, st)
-	prev, known := st[doc]
-	if !known {
+	if doc == "" {
 		return "", nil
 	}
 	src, err := os.ReadFile(doc)
 	if err != nil {
 		return "", err
 	}
+	prev, known, seeded := planState(st, doc, src)
+	if !known {
+		return "", nil
+	}
 	// A document written by other means than an Edit or Write is settled here.
 	a, keep := settle(prev, known, src)
-	if inherited || !equalApproval(prev, a) {
+	if inherited || seeded || !equalApproval(prev, a) {
 		if keep {
 			st[doc] = a
 		} else {

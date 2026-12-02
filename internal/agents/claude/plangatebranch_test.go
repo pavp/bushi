@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pavp/bushi/internal/zones"
 )
 
 const releasePhrase = "bushi release"
@@ -204,5 +206,107 @@ func TestAWriterLaunchOnABranchBornFromTheTaskBranchNamesItsDocument(t *testing.
 	gitIn(t, repo, "switch", "-q", "-c", "other")
 	if got := launchDecision(t, repo, "bushi-writer", "T1\n\n## Edit surfaces\na.go\n"); !strings.Contains(got, "x.md") {
 		t.Errorf("a writer launch without the task document: %q", got)
+	}
+}
+
+// Probes from the independent check of the branch resolver.
+
+func TestALinkedWorktreeWithItsOwnDocumentUsesIt(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	gitIn(t, repo, "add", "-f", ".bushi/tasks/x.md")
+	gitIn(t, repo, "commit", "-q", "-m", "docs: task")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
+	wdoc := filepath.Join(wt, ".bushi", "tasks", "x.md")
+	writeGateDocFrom(t, wt, wdoc, addTask3(withLog("stacked", approval(2, "si, stacked"))))
+	if got := editRefusal(t, wt, "Edit", filepath.Join(wt, "a.go")); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("the worktree's own changed copy: %q", got)
+	}
+	if got := gateDocument(wt); got != realPath(wdoc) {
+		t.Errorf("gateDocument = %q, want the worktree's copy", got)
+	}
+}
+
+func TestALinkedWorktreeCopyOfAnApprovedPlanPasses(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	gitIn(t, repo, "add", "-f", ".bushi/tasks/x.md")
+	gitIn(t, repo, "commit", "-q", "-m", "docs: task")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	gitIn(t, repo, "commit", "-q", "-am", "docs: approval")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
+	if got := editRefusal(t, wt, "Edit", filepath.Join(wt, "a.go")); got != "" {
+		t.Errorf("the worktree's unchanged copy of the approved plan: %q", got)
+	}
+}
+
+func TestASliceCutFromTheBaseByAnyRefNameInherits(t *testing.T) {
+	for _, start := range []string{"origin/main", "refs/heads/main", "refs/remotes/origin/main"} {
+		t.Run(start, func(t *testing.T) {
+			repo, _ := gateRepo(t, "")
+			gitIn(t, repo, "update-ref", "refs/remotes/origin/main", "main")
+			gitIn(t, repo, "switch", "-q", "-c", "s2", start)
+			if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") {
+				t.Errorf("refusal %q", got)
+			}
+		})
+	}
+}
+
+func TestAHotfixFromTheBaseLongAfterLeavingTheTaskBranchPasses(t *testing.T) {
+	repo, _ := gateRepo(t, "")
+	cmd := exec.Command("git", "-C", repo, "switch", "-q", "main")
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=@"+strconv.FormatInt(time.Now().Add(-5*time.Hour).Unix(), 10)+" +0000")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	gitIn(t, repo, "switch", "-q", "-c", "hotfix")
+	if got := refused(t, repo); got != "" {
+		t.Errorf("a hotfix made from the base 5 hours after leaving the task branch: %q", got)
+	}
+}
+
+func TestANullGateStateIsRepaired(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	file, _ := planGateFile(repo)
+	if err := os.WriteFile(file, []byte("null"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeGateDoc(t, repo, doc, withLog(""))
+	if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("after a write over a null state: %q", got)
+	}
+}
+
+func TestAStaleDocumentIsMeasuredInTheWorktreeThatEdits(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	dir, _ := configDir()
+	if _, err := zones.Record(dir, zones.Observation{Time: time.Now(), Session: "s1", Zone: zones.High}); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
+	if err := os.WriteFile(filepath.Join(wt, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The main checkout's own source edits are older than the document; only the worktree's is newer.
+	if err := filepath.WalkDir(repo, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == ".bushi") {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() {
+			touch(t, p, time.Now().Add(-2*time.Hour))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, doc, time.Now().Add(-time.Hour))
+	if got := launchDecision(t, wt, "bushi-writer", "Spec: .bushi/tasks/x.md, T1.\n\n## Edit surfaces\na.go\n"); !strings.Contains(got, "zone high") {
+		t.Errorf("a document older than the worktree's edit: %q", got)
 	}
 }

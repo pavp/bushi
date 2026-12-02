@@ -57,7 +57,7 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	if agent == "bushi-writer" {
 		doc := gateDocument(input.Cwd)
 		problems = promptProblems(input.ToolInput.Prompt, doc)
-		if doc != "" && zone.AtLeast(zones.High) && staleDocument(doc) {
+		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
 			problems = append(problems, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc))
 		}
 	}
@@ -123,33 +123,19 @@ func editsNothing(body string) bool {
 	return strings.EqualFold(strings.Trim(body, " \t\n`*."), "none")
 }
 
-func branchDocument(cwd string) string {
-	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return ""
-	}
-	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return ""
-	}
-	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
-	for _, path := range paths {
-		if _, ok := ownedBy(path, branch); ok {
-			return path
-		}
-	}
-	return ""
-}
-
 // staleDocument reports whether the last source edit is newer than the task document. The last source
 // edit is the newest modification time on disk among the files HEAD changed and the modified, staged and
-// untracked files, outside .bushi/; a commit made after the Log update does not count as an edit.
-func staleDocument(doc string) bool {
+// untracked files, outside .bushi/, in cwd's worktree, which may not be the one holding the document; a
+// commit made after the Log update does not count as an edit.
+func staleDocument(cwd, doc string) bool {
 	info, err := os.Stat(doc)
 	if err != nil {
 		return false
 	}
-	root := filepath.Dir(filepath.Dir(filepath.Dir(doc)))
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false
+	}
 	last, ok := lastSourceEdit(root)
 	return ok && last.After(info.ModTime())
 }
