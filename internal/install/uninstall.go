@@ -48,6 +48,11 @@ func Uninstall(opts Options) error {
 
 	var changes, prunes []jsonChange
 	var files []manifest.Entry
+	// The permission mode is Bushi's even after a hand change, so uninstall restores the value before Bushi.
+	reclaimed := ""
+	if d, err := opts.Adapter.PermissionMode(DefaultPermissionMode); err == nil && d.Reclaim {
+		reclaimed = d.ID
+	}
 	newFiles := map[string]bool{}
 	known := m.Known()
 	for i := len(known) - 1; i >= 0; i-- {
@@ -69,7 +74,7 @@ func Uninstall(opts Options) error {
 			// Containers are not pruned here: an empty one may be the user's own, recreated after the entry went.
 			action = "gone"
 		case e.Outcome == manifest.OutcomeSeedRemoved:
-		case !m.Owns(e.ID, obs.Hash):
+		case !m.Owns(e.ID, obs.Hash) && e.ID != reclaimed:
 		case e.Kind == manifest.KindFile:
 			action = "remove"
 			files = append(files, e)

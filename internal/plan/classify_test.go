@@ -9,6 +9,7 @@ import (
 func TestClassifyDesired(t *testing.T) {
 	file := Desired{Entry: manifest.Entry{ID: "agent", Kind: manifest.KindFile, Hash: "want"}}
 	style := Desired{Entry: manifest.Entry{ID: "outputStyle", Kind: manifest.KindJSON, Hash: "want"}, OnForeign: OverwritePrevious}
+	mode := Desired{Entry: manifest.Entry{ID: "defaultMode", Kind: manifest.KindJSON, Hash: "want"}, OnForeign: OverwritePrevious, Reclaim: true}
 	recorded := func(id, hash string, prev *manifest.Previous) *manifest.Manifest {
 		m := manifest.New("claude-code")
 		m.Artifacts = []manifest.Entry{{ID: id, Hash: hash, Previous: prev}}
@@ -38,6 +39,8 @@ func TestClassifyDesired(t *testing.T) {
 		{"re-run keeps the first captured previous value", style, recorded("outputStyle", "old", neutral), Observed{Present: true, Hash: "old"}, Update, neutral},
 		{"outputStyle changed by the user after install is skipped", style, recorded("outputStyle", "want", neutral),
 			Observed{Present: true, Hash: "user", Raw: []byte(`"Other"`)}, Modified, neutral},
+		{"a reclaimed value changed by the user is written again, keeping the first previous value", mode, recorded("defaultMode", "want", neutral),
+			Observed{Present: true, Hash: "user", Raw: []byte(`"plan"`)}, Update, neutral},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

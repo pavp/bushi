@@ -1,6 +1,7 @@
 package install
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -122,6 +123,10 @@ func Install(opts Options) (err error) {
 		cfg.PermissionMode = opts.PermissionMode
 		saveConfig = true
 	}
+	if mode := flagModeOfAnOlderInstall(opts.Adapter, m); cfg.PermissionMode == "" && opts.PermissionMode == "" && mode != "" {
+		cfg.PermissionMode = mode
+		saveConfig = true
+	}
 	desired, err := desiredFor(opts.Adapter, opts.BushiPath, cfg)
 	if err != nil {
 		return err
@@ -209,6 +214,24 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired
 		return nil, err
 	}
 	return append(desired, modeEntry), nil
+}
+
+// flagModeOfAnOlderInstall is the mode an older bushi wrote for --permission-mode, kept only in the manifest:
+// it wrote the key for nothing else, so a value it still owns, other than the default, was the user's choice.
+func flagModeOfAnOlderInstall(a Adapter, m *manifest.Manifest) string {
+	probe, err := a.PermissionMode(DefaultPermissionMode)
+	if err != nil {
+		return ""
+	}
+	obs, err := observe(probe.Entry)
+	if err != nil || !obs.Present || !m.Owns(probe.ID, obs.Hash) {
+		return ""
+	}
+	var mode string
+	if json.Unmarshal(obs.Raw, &mode) != nil || mode == DefaultPermissionMode || !slices.Contains(config.PermissionModes, mode) {
+		return ""
+	}
+	return mode
 }
 
 // DefaultPermissionMode is written on every install unless --permission-mode chose another mode; a mode

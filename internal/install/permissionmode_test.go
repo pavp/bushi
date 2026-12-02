@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pavp/bushi/internal/check"
@@ -190,5 +191,128 @@ func TestADryRunWithAPermissionModeWritesNothing(t *testing.T) {
 	}
 	if !bytes.Contains(out.Bytes(), []byte("settings.permissions.defaultMode")) {
 		t.Errorf("plan does not show the mode:\n%s", out)
+	}
+}
+
+func TestAModeSetByAnOlderFlagInstallIsKeptAfterUpgrade(t *testing.T) {
+	opts, settings := setupMode(t, "acceptEdits")
+	opts.PermissionMode = "plan"
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	// An older bushi kept a flag-chosen mode only in the manifest; drop it from the config the same way.
+	if err := os.Remove(config.Path(opts.Adapter.ConfigDir())); err != nil {
+		t.Fatal(err)
+	}
+	opts.PermissionMode = ""
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"plan"` {
+		t.Errorf("defaultMode after the upgrade = %s, want the chosen plan", got)
+	}
+	cfg, err := config.Load(opts.Adapter.ConfigDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PermissionMode != "plan" {
+		t.Errorf("config permissionMode = %q, want plan carried over", cfg.PermissionMode)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"acceptEdits"` {
+		t.Errorf("defaultMode after uninstall = %s, want acceptEdits", got)
+	}
+}
+
+func TestABypassInstallCarriesNoModeIntoTheConfig(t *testing.T) {
+	opts, _ := setupMode(t, "")
+	for range 2 {
+		if err := Install(opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := config.Load(opts.Adapter.ConfigDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PermissionMode != "" {
+		t.Errorf("config permissionMode = %q, want none for the default", cfg.PermissionMode)
+	}
+}
+
+func TestUninstallAfterAHandChangeWithoutReinstallRestoresTheFirstValue(t *testing.T) {
+	for _, previous := range []string{"", "acceptEdits"} {
+		opts, settings := setupMode(t, previous)
+		if err := Install(opts); err != nil {
+			t.Fatal(err)
+		}
+		setDefaultMode(t, settings, "plan")
+		if err := Uninstall(opts); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if previous != "" {
+			want = `"` + previous + `"`
+		}
+		if got := defaultMode(t, settings); got != want {
+			t.Errorf("previous %q: defaultMode after uninstall = %s, want %q", previous, got, want)
+		}
+	}
+}
+
+func TestReinstallAfterTheModeIsDeletedByHand(t *testing.T) {
+	opts, settings := setupMode(t, "acceptEdits")
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	doc, _, err := jsonedit.Delete(read(t, settings), []string{"permissions", "defaultMode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, doc, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"bypassPermissions"` {
+		t.Errorf("defaultMode after a reinstall = %s", got)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultMode(t, settings); got != `"acceptEdits"` {
+		t.Errorf("defaultMode after uninstall = %s, want acceptEdits", got)
+	}
+}
+
+func TestADryRunWithTheFlagSavesNoConfig(t *testing.T) {
+	opts, _ := setupMode(t, "acceptEdits")
+	opts.PermissionMode = "plan"
+	opts.DryRun = true
+	opts.Out = &bytes.Buffer{}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(config.Path(opts.Adapter.ConfigDir())); !os.IsNotExist(err) {
+		t.Errorf("config written by a dry run: %v", err)
+	}
+}
+
+func TestDoctorNamesAHandChangedModeAsWrittenAgainOnInstall(t *testing.T) {
+	opts, settings := setupMode(t, "")
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	setDefaultMode(t, settings, "plan")
+	for _, f := range Check(opts.Adapter, opts.BushiPath) {
+		if f.ID != "artifacts" {
+			continue
+		}
+		if text := f.Text(); !strings.Contains(text, "changed by hand; the next bushi install writes it again") || strings.Contains(text, "outdated") {
+			t.Errorf("doctor: %s", text)
+		}
 	}
 }
