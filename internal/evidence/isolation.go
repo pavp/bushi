@@ -27,6 +27,9 @@ type Leak struct {
 type Report struct {
 	Calls int
 	Leaks []Leak
+	// Outside holds the calls that would be leaks but start with a cd to a directory that is neither the
+	// repository nor shares its history, Target naming that directory. They leave a walk isolated.
+	Outside []Leak
 }
 
 func (r Report) Isolated() bool { return len(r.Leaks) == 0 }
@@ -39,6 +42,18 @@ var (
 	searcher    = regexp.MustCompile(`^(?:rg|grep|egrep|fgrep|ag|ack|find)$`)
 	separator   = regexp.MustCompile("[|;&\n`()]+")
 	testPath    = regexp.MustCompile(`(?:_test\.|\.test\.|\.spec\.)|(?:^|/)(?:tests?|__tests__)/`)
+	// startCd matches a command whose first step is cd to one literal word, followed by &&; wordPart
+	// matches the quoted and bare pieces such a word is made of.
+	startCd  = regexp.MustCompile(`^cd\s+((?:'[^']*'|"[^"$\x60\\]*"|[^\s'"$\x60\\~*?\[\]{}();&|<>]+)+)\s*&&`)
+	wordPart = regexp.MustCompile(`'([^']*)'|"([^"]*)"|([^'"]+)`)
+	// moves matches what, after that first step, could change the directory or the repository git reads,
+	// or hide a path from the operand check: another cd, a subshell, an expansion, a -C option.
+	moves   = regexp.MustCompile(`(?:^|[\s;&|{'"])(?:cd|pushd|popd)(?:$|[\s;&|}'"])|[()$~\x60]|\s-C|--(?:git-dir|work-tree|chdir|directory|cwd)\b|\bGIT_(?:DIR|WORK_TREE)\b`)
+	operand = regexp.MustCompile(`[\s|;&<>=,:'"]+`)
+	// shellOut matches the REPL calls that reach the shell or files other than through a $ template.
+	shellOut = regexp.MustCompile(`\b(?:file|Read|Grep|Glob|Bash)\s*\(|\btools\.|\$\s*\(|\.(?:cwd|env)\s*\(`)
+	constLit = regexp.MustCompile(`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:'([^'\\\n]*)'|"([^"\\\n]*)")\s*(?:;|\n|$)`)
+	ident    = regexp.MustCompile(`^\s*([A-Za-z_$][\w$]*)\s*$`)
 )
 
 // Isolation scans a walk's JSONL transcript for reads of files repo tracks (Markdown docs aside, text an
@@ -69,6 +84,17 @@ func Isolation(transcript, repo string) (Report, error) {
 	if abs, err := filepath.Abs(repo); err == nil && abs != root {
 		roots = append(roots, abs)
 	}
+	h := home{root: root, roots: append([]string(nil), roots...)}
+	for _, p := range roots {
+		if real, err := filepath.EvalSymlinks(p); err == nil && !contains(h.roots, real) {
+			h.roots = append(h.roots, real)
+		}
+	}
+	if common, err := gitOut(root, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
+		h.common, _ = filepath.EvalSymlinks(common)
+	}
+	firsts, _ := gitOut(root, "rev-list", "--max-parents=0", "HEAD")
+	h.firsts = strings.Fields(firsts)
 	f, err := os.Open(transcript)
 	if err != nil {
 		return Report{}, err
@@ -102,7 +128,11 @@ func Isolation(transcript, repo string) (Report, error) {
 			r.Calls++
 			if l, ok := leakOf(p.Name, p.Input, entry.Cwd, roots, code, dirs); ok {
 				l.Tool, l.Call = p.Name, r.Calls
-				r.Leaks = append(r.Leaks, l)
+				if dir, ok := h.elsewhere(p.Name, p.Input, entry.Cwd, roots, code, dirs); ok {
+					r.Outside = append(r.Outside, Leak{Kind: "outside", Target: dir, Tool: p.Name, Call: r.Calls})
+				} else {
+					r.Leaks = append(r.Leaks, l)
+				}
 			}
 		}
 	}
@@ -129,12 +159,6 @@ func leakOf(tool string, input map[string]any, cwd string, roots, code []string,
 		}
 	case "Bash", "REPL":
 		text := str("command") + str("code")
-		if dir := runDir(text, cwd); filepath.IsAbs(dir) && !namesRoot(text, roots) {
-			if _, in := inside(roots, dir); !in {
-				// It runs elsewhere (a fixture repository) and names no path into this one.
-				return Leak{}, false
-			}
-		}
 		if m := diffCommand.FindString(text); m != "" {
 			return Leak{Kind: "diff", Target: lineOf(text, m)}, true
 		}
@@ -239,29 +263,182 @@ func gitOut(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// runDir returns the directory a command runs in: the last absolute cd or git -C target it names, or the
-// call's working directory. A relative or unexpanded target (cd ${X}) is not followed.
-func runDir(text, cwd string) string {
-	dir := cwd
-	for _, segment := range separator.Split(text, -1) {
-		args := strings.Fields(segment)
-		for i := 0; i+1 < len(args); i++ {
-			if (args[i] == "cd" && i == 0) || (args[i] == "-C" && i > 0 && args[0] == "git") {
-				if a := strings.Trim(args[i+1], `'"`); filepath.IsAbs(a) {
-					dir = a
-				}
-			}
-		}
-	}
-	return dir
+// home tells the repository apart from other directories: its root under every spelling, its git common
+// directory, which its worktrees share, and its root commits, which its clones share.
+type home struct {
+	root   string
+	roots  []string
+	common string
+	firsts []string
 }
 
-// namesRoot reports whether a command spells out a path into the repository.
-func namesRoot(text string, roots []string) bool {
-	for _, root := range roots {
-		if strings.Contains(text, root) {
+// elsewhere returns the directory a flagged Bash or REPL call ran in when the call is in the one form
+// trusted to run outside the repository. For REPL code every $ template is a shell of its own: each one
+// that would be a leak alone must be in that form, and the code around them must reach nothing.
+func (h home) elsewhere(tool string, input map[string]any, cwd string, roots, code []string, dirs map[string]bool) (string, bool) {
+	text, _ := input["command"].(string)
+	if tool == "Bash" {
+		return h.startsOutside(text)
+	}
+	if tool != "REPL" {
+		return "", false
+	}
+	text, _ = input["code"].(string)
+	tpls, rest, ok := templates(text)
+	if !ok || shellOut.MatchString(rest) {
+		return "", false
+	}
+	if _, leak := leakOf("Bash", map[string]any{"command": rest}, cwd, roots, code, dirs); leak {
+		return "", false
+	}
+	dir := ""
+	for _, t := range tpls {
+		if d, ok := h.startsOutside(t); ok {
+			if dir == "" {
+				dir = d
+			}
+		} else if _, leak := leakOf("Bash", map[string]any{"command": t}, cwd, roots, code, dirs); leak {
+			return "", false
+		}
+	}
+	return dir, dir != ""
+}
+
+// startsOutside returns the directory of a command that starts with cd to a literal absolute path and &&,
+// changes directory nowhere after that, runs in a directory that is not the repository, one of its
+// worktrees or a clone, and names no operand that resolves into the repository or holds it.
+func (h home) startsOutside(command string) (string, bool) {
+	command = strings.TrimSpace(command)
+	m := startCd.FindStringSubmatchIndex(command)
+	if m == nil {
+		return "", false
+	}
+	var dir string
+	for _, p := range wordPart.FindAllStringSubmatch(command[m[2]:m[3]], -1) {
+		dir += p[1] + p[2] + p[3]
+	}
+	// A backslash only quotes the character after it, which is then read as written.
+	rest := strings.ReplaceAll(command[m[1]:], `\`, "")
+	if !filepath.IsAbs(dir) || moves.MatchString(rest) {
+		return "", false
+	}
+	// A directory gone since the walk cannot be told apart from a removed worktree of the repository.
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil || h.reaches(real) || h.sameHistory(real) {
+		return "", false
+	}
+	for _, a := range operand.Split(rest, -1) {
+		if a == "" {
+			continue
+		}
+		if !filepath.IsAbs(a) {
+			a = filepath.Join(real, a)
+		}
+		if h.reaches(a) {
+			return "", false
+		}
+	}
+	return dir, true
+}
+
+// reaches reports whether p, its symlinks resolved when it exists, is in the repository or holds it.
+func (h home) reaches(p string) bool {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	p = filepath.Clean(p)
+	for _, root := range h.roots {
+		if _, in := inside([]string{root}, p); in {
+			return true
+		}
+		if _, in := inside([]string{p}, root); in {
 			return true
 		}
 	}
 	return false
+}
+
+// sameHistory reports whether dir is in a worktree or a clone of the repository: the same common
+// directory, a shared root commit, or a HEAD the repository has (a shallow clone keeps no root).
+func (h home) sameHistory(dir string) bool {
+	if common, err := gitOut(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
+		if real, err := filepath.EvalSymlinks(common); err == nil && real == h.common {
+			return true
+		}
+	}
+	firsts, _ := gitOut(dir, "rev-list", "--max-parents=0", "HEAD")
+	for _, f := range strings.Fields(firsts) {
+		if contains(h.firsts, f) {
+			return true
+		}
+	}
+	head, err := gitOut(dir, "rev-parse", "--verify", "-q", "HEAD")
+	if err != nil {
+		return false
+	}
+	_, err = gitOut(h.root, "cat-file", "-e", head+"^{commit}")
+	return err == nil
+}
+
+// templates returns the shell text of each $ template of REPL code, every ${NAME} replaced by the value
+// of a string-literal const NAME of the same code, quoted as $ quotes it, and the code around them. ok is
+// false when a template interpolates anything else or does not end.
+func templates(code string) (tpls []string, rest string, ok bool) {
+	consts, seen := map[string]string{}, map[string]int{}
+	for _, m := range constLit.FindAllStringSubmatch(code, -1) {
+		consts[m[1]] = m[2] + m[3]
+		seen[m[1]]++
+	}
+	literal := func(expr string) (string, bool) {
+		m := ident.FindStringSubmatch(expr)
+		if m == nil || seen[m[1]] != 1 || strings.Contains(consts[m[1]], "'") ||
+			regexp.MustCompile(`\b(?:let|var|function|class)\s+`+regexp.QuoteMeta(m[1])+`\b`).MatchString(code) {
+			return "", false
+		}
+		return "'" + consts[m[1]] + "'", true
+	}
+	var around strings.Builder
+	for i := 0; i < len(code); i++ {
+		if code[i] != '$' || i+1 == len(code) || code[i+1] != '\x60' || i > 0 && identByte(code[i-1]) {
+			around.WriteByte(code[i])
+			continue
+		}
+		var t strings.Builder
+		j := i + 2
+		for ; j < len(code) && code[j] != '\x60'; j++ {
+			switch {
+			case code[j] == '\\' && j+1 < len(code):
+				j++
+				// \` and \$ lose their backslash in a template.
+				if code[j] != '\x60' && code[j] != '$' {
+					t.WriteByte('\\')
+				}
+				t.WriteByte(code[j])
+			case strings.HasPrefix(code[j:], "${"):
+				end := strings.IndexByte(code[j:], '}')
+				if end < 0 {
+					return nil, "", false
+				}
+				v, ok := literal(code[j+2 : j+end])
+				if !ok {
+					return nil, "", false
+				}
+				t.WriteString(v)
+				j += end
+			default:
+				t.WriteByte(code[j])
+			}
+		}
+		if j == len(code) {
+			return nil, "", false
+		}
+		tpls = append(tpls, t.String())
+		around.WriteByte(' ')
+		i = j
+	}
+	return tpls, around.String(), true
+}
+
+func identByte(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }

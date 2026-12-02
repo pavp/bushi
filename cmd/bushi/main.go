@@ -135,8 +135,9 @@ Commands:
   evidence isolation <transcript.jsonl> [--repo <dir>]
                                 Report whether a walk's transcript read the implementation: files
                                 the repository tracks (Markdown docs aside), searches inside it, or
-                                diffs; a command run outside the repository (its working directory
-                                or an absolute cd or git -C) that names no path into it is not
+                                diffs; a call that starts with cd <absolute path> && into a directory
+                                that is not the repository, a worktree or a clone of it, and changes
+                                directory nowhere else, is listed as outside repository and not
                                 counted; exits 1, listing each read, when it did, 0 when it did not
   evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]
                                 List the evidence folders under <git common dir>/bushi/evidence
@@ -687,14 +688,21 @@ func runEvidence(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bushi evidence isolation: %v\n", err)
 		return 2
 	}
+	outside := func() {
+		for _, o := range r.Outside {
+			fmt.Fprintf(stdout, "  outside repository: %s (%s, call %d)\n", o.Target, o.Tool, o.Call)
+		}
+	}
 	if r.Isolated() {
 		fmt.Fprintf(stdout, "%s: isolated (%d tool call%s)\n", rest[1], r.Calls, plural(r.Calls))
+		outside()
 		return 0
 	}
 	fmt.Fprintf(stdout, "%s: NOT isolated: %d read%s of the implementation, tests or diffs\n", rest[1], len(r.Leaks), plural(len(r.Leaks)))
 	for _, l := range r.Leaks {
 		fmt.Fprintf(stdout, "  - %s %s (%s, call %d)\n", l.Kind, l.Target, l.Tool, l.Call)
 	}
+	outside()
 	return 1
 }
 

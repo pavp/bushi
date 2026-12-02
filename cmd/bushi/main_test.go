@@ -188,6 +188,11 @@ func TestEvidenceIsolation(t *testing.T) {
 		t.Errorf("clean: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
+	fx := t.TempDir()
+	if code := run([]string{"evidence", "isolation", write("outside.jsonl", "cd "+fx+" && git diff")}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "isolated (1 tool call)") || !strings.Contains(stdout.String(), "  outside repository: "+fx+" (Bash, call 1)") {
+		t.Errorf("outside: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
 	if code := run([]string{"evidence", "isolation", write("leak.jsonl", "cat main.go")}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "NOT isolated: 1 read of the implementation, tests or diffs") || !strings.Contains(stdout.String(), "source main.go") {
 		t.Errorf("leak: exit %d, stdout %q", code, stdout.String())
 	}

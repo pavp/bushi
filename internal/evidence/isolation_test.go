@@ -132,41 +132,103 @@ func transcriptIn(t *testing.T, cwd string, calls ...[2]any) string {
 	return p
 }
 
-func TestIsolationIgnoresCommandsRunOutsideTheRepository(t *testing.T) {
+// fxRepo returns a repository with its own history, outside repo, as a walk's fixture would be.
+func fxRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "fixture.txt"), []byte("fixture\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "fixture")
+	return dir
+}
+
+func TestIsolationListsCallsThatStartInAnotherDirectoryWithoutFailing(t *testing.T) {
 	repo := isoRepo(t)
-	fx := t.TempDir()
+	fx, plain := fxRepo(t), t.TempDir()
 	for _, c := range []struct {
-		cwd     string
-		command string
+		tool, key, text, dir string
 	}{
-		{repo, "cd " + fx + " && git diff main HEAD"},
-		{repo, "git -C " + fx + " diff --stat"},
-		{repo, "cd '" + fx + "' && find . -name '*.go'"},
-		{fx, "cat cmd/app/main.go"},
-		{fx, "git diff main...HEAD"},
+		{"Bash", "command", "cd " + fx + " && git diff main HEAD", fx},
+		{"Bash", "command", "cd '" + fx + "' && find . -name '*.go'", fx},
+		{"Bash", "command", "cd " + fx + " && cat cmd/app/main.go", fx},
+		{"Bash", "command", "cd \"" + plain + "\" && grep -rn Secret .", plain},
+		{"Bash", "command", "cd '" + fx + "' && export HOME='" + plain + "/home'; git diff --name-status main HEAD; git diff main HEAD -- tests", fx},
+		{"REPL", "code", "const FX = '" + fx + "';\nawait $`cd ${FX} && git diff`.text()", fx},
+		{"REPL", "code", "const FX = \"" + fx + "\";\nawait $`cd ${FX} && git diff`; await $`ls /tmp`", fx},
+		{"Bash", "command", "cd '" + filepath.Dir(fx) + "'/" + filepath.Base(fx) + " && find . -type f -exec grep -l Secret {} \\;", fx},
 	} {
-		r, err := Isolation(transcriptIn(t, c.cwd, [2]any{"Bash", map[string]any{"command": c.command}}), repo)
-		if err != nil || !r.Isolated() {
-			t.Errorf("%s from %s: report %+v, err %v", c.command, c.cwd, r, err)
+		r, err := Isolation(transcriptIn(t, repo, [2]any{c.tool, map[string]any{c.key: c.text}}), repo)
+		if err != nil || !r.Isolated() || len(r.Outside) != 1 || r.Outside[0].Target != c.dir || r.Outside[0].Call != 1 || r.Outside[0].Tool != c.tool {
+			t.Errorf("%s: report %+v, err %v", c.text, r, err)
 		}
 	}
 }
 
-func TestIsolationKeepsInRepoReadsWhoseResultNamesNoPath(t *testing.T) {
+func TestIsolationKeepsEveryCallNotInTheStrictForm(t *testing.T) {
 	repo := isoRepo(t)
-	fx := t.TempDir()
+	fx := fxRepo(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(t, repo, "worktree", "add", "-q", wt)
+	clone := filepath.Join(t.TempDir(), "clone")
+	if out, err := exec.Command("git", "clone", "-q", repo, clone).CombinedOutput(); err != nil {
+		t.Fatalf("git clone: %v %s", err, out)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	up, err := filepath.Rel(fx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(repo, "cmd/app/main.go")
 	for _, c := range []struct {
-		tool, key, text string
+		cwd, tool, key, text string
 	}{
-		{"REPL", "code", "await $`git diff`.text()"},
-		{"Bash", "command", "git show HEAD:cmd/app/main.go"},
-		{"Bash", "command", "grep -rh Secret ."},
-		{"Bash", "command", "cd ${FX} && git diff"},
-		{"Bash", "command", "cd " + fx + " && cat " + filepath.Join(repo, "cmd/app/main.go")},
+		// In-repo reads whose result names no path.
+		{repo, "REPL", "code", "await $`git diff`.text()"},
+		{repo, "Bash", "command", "git show HEAD:cmd/app/main.go"},
+		{repo, "Bash", "command", "grep -rh Secret ."},
+		{repo, "Bash", "command", "git diff > " + fx + "/out.diff"},
+		{repo, "Bash", "command", "cd ${FX} && git diff"},
+		{repo, "Bash", "command", "cd " + fx + " && cat " + src},
+		// A cd or git -C that is not the one top-level start.
+		{repo, "Bash", "command", "git -C " + fx + " log; cat cmd/app/main.go"},
+		{repo, "Bash", "command", "(cd " + fx + " && git log); cat cmd/app/main.go"},
+		{repo, "REPL", "code", "const FX = '" + fx + "';\nawait $`cd ${FX} && git log`;\nawait $`cat cmd/app/main.go`"},
+		{repo, "Bash", "command", "cd " + fx + " && cd - && cat cmd/app/main.go"},
+		{repo, "Bash", "command", "cd " + fx + " && cd " + repo + " && git diff"},
+		{repo, "Bash", "command", "cd " + fx + "; git diff"},
+		{repo, "Bash", "command", "cd " + fx + " && pushd " + repo + " && git diff"},
+		{repo, "Bash", "command", "cd " + fx + " && git --git-dir=" + repo + "/.git diff"},
+		{repo, "Bash", "command", "cd " + fx + " && GIT_DIR=" + repo + "/.git git diff"},
+		{repo, "Bash", "command", "git -C " + fx + " diff --stat"},
+		// The recorded working directory alone is not the strict form.
+		{fx, "Bash", "command", "cat cmd/app/main.go"},
+		{fx, "Bash", "command", "git diff main...HEAD"},
+		// The target is the repository under another name, or reaches it.
+		{repo, "Bash", "command", "cd " + wt + " && git diff main"},
+		{repo, "Bash", "command", "cd " + clone + " && git diff main"},
+		{repo, "Bash", "command", "cd " + link + " && git diff"},
+		{repo, "Bash", "command", "cd " + filepath.Dir(repo) + " && grep -rn Secret ."},
+		{repo, "Bash", "command", "cd " + fx + " && cat " + up + "/cmd/app/main.go"},
+		{repo, "Bash", "command", "cd " + fx + " && git diff; cat " + up + "/cmd/app/main.go"},
+		{repo, "Bash", "command", "cd " + fx + " && git diff; cat " + filepath.Dir(repo) + "/" + filepath.Base(repo)[:1] + "\\" + filepath.Base(repo)[1:] + "/cmd/app/main.go"},
+		{repo, "Bash", "command", "cd " + fx + " && find . -exec stat -f %z {} + | awk '{s+=$1} END {print s}'; git diff"},
+		// REPL values that are not a string-literal const of the same script.
+		{repo, "REPL", "code", "await $`cd ${FX} && git diff`.text()"},
+		{repo, "REPL", "code", "let FX = '" + fx + "';\nawait $`cd ${FX} && git diff`.text()"},
+		{repo, "REPL", "code", "const FX = '" + fx + "';\nawait $`cd ${FX} && git diff ${base}`.text()"},
+		{repo, "REPL", "code", "const FX = '" + fx + "';\nawait $(`cd ${FX} && git diff`)"},
+		{repo, "REPL", "code", "const FX = '" + fx + "';\nawait $`cd ${FX} && git diff`.env({GIT_DIR: G})"},
+		{repo, "REPL", "code", "const FX = '" + fx + "';\nawait $`cd ${FX} && git diff`; await file('" + src + "').text(); await $`cat x`"},
 	} {
-		r, err := Isolation(transcriptIn(t, repo, [2]any{c.tool, map[string]any{c.key: c.text}}), repo)
-		if err != nil || r.Isolated() {
-			t.Errorf("%s: report %+v, err %v", c.text, r, err)
+		r, err := Isolation(transcriptIn(t, c.cwd, [2]any{c.tool, map[string]any{c.key: c.text}}), repo)
+		if err != nil || r.Isolated() || len(r.Outside) != 0 {
+			t.Errorf("%s from %s: report %+v, err %v", c.text, c.cwd, r, err)
 		}
 	}
 }
