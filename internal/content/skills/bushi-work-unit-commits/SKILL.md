@@ -19,6 +19,9 @@ Load this skill once when tracked work starts, for a large Bushi task; its rules
 - The commit hook measures the current slice on what the commit would hold and denies it over the task's `budget` (default **{{.Thresholds.SliceBudget}}** changed lines); it also denies added conflict markers, a subject that is not a Conventional Commit, a missing or incomplete Risk trailer and the default branch while the task owns work, and asks about staged secrets. Fix what its reason names, then commit again. To size the slice before that, `git diff --numstat -M --cached <slice start>` from the slice's start sha in `slices` (or `base-commit`), skipping binaries, lockfiles, snapshots, generated files and `.bushi/`.
 - When the hook denies a slice over budget: if the unit cannot be split, write `budget: exception` with the reason in the task's Log and commit; otherwise hand the accumulated work to `bushi-slice-diff`.
 - Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits. The budget is a ceiling, never an exact-count gate.
+- Never weaken or delete an existing assertion to make a change pass.
+- Never use credentials found in the repository or `.env`; ask the user for access.
+- A commit message, PR description or PR comment names what was checked, never a skill, agent, model or workflow.
 - After committing, check the task off in the task document only with the commit's hash.
 
 ## Checklist

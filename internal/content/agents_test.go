@@ -35,6 +35,12 @@ func TestWriterLoadsAndReportsSkills(t *testing.T) {
 	}
 }
 
+func TestWriterNeverUsesRepositoryCredentials(t *testing.T) {
+	if body := agentByName(t, "bushi-writer").Body; !strings.Contains(body, "Never use credentials found in the repository or `.env`") {
+		t.Error("writer body lacks the repository credentials rule")
+	}
+}
+
 func TestWriterCannotDelegate(t *testing.T) {
 	if a := agentByName(t, "bushi-writer"); a.Access != AccessWrite {
 		t.Errorf("writer access = %q", a.Access)

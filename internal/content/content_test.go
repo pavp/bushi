@@ -174,7 +174,7 @@ func TestTaskFrontmatterGrammarIsPinned(t *testing.T) {
 	for _, f := range TaskFrontmatter {
 		got = append(got, f.Key)
 	}
-	want := []string{"task", "branch", "base", "base-commit", "test", "created", "budget", "budget-source", "forecast", "delivery", "substacks", "slices"}
+	want := []string{"task", "branch", "base", "base-commit", "test", "created", "budget", "budget-source", "forecast", "delivery", "publish", "substacks", "slices"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("task frontmatter keys = %v, want %v", got, want)
 	}

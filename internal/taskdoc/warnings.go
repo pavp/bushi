@@ -81,6 +81,7 @@ budget: %s
 budget-source: %s
 forecast:
 delivery:
+publish:
 substacks:
 slices:
 ---

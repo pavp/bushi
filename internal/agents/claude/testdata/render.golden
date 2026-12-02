@@ -14,7 +14,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-writer.md",
     "Match": "",
-    "Hash": "7b56c54f9bf187da0f5172f14c10ee8f9035a4a6a5299ec8082bd107fde6c095",
+    "Hash": "f9edfd0ce2f060772fe9833f71de6cd5f198411ef8ca41c4f2709928a70ce6d8",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -54,7 +54,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/SKILL.md",
     "Match": "",
-    "Hash": "0453382ef7f8f5e37f0d5f60c30323a744e2207afd4191a725cdbb03c39ecaf2",
+    "Hash": "ed4ac412170dd2c2a7064eb6d42637f045ae2fab39c64581a41b43e7f6353cfb",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -64,7 +64,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
     "Match": "",
-    "Hash": "9e6d6af30c573be1729169a5f115c202523574f43ebeb17e7a035ffc6218968a",
+    "Hash": "32e6688537b8404e79764788e8c60b627874c669475e936f7bcccee8b2536266",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -74,7 +74,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-work-unit-commits/SKILL.md",
     "Match": "",
-    "Hash": "94e56f2fa3fb7f48161bee6d41c636215538ea0a64afc82725091afa6bdafa99",
+    "Hash": "749cb65fbd3fdd0c272be9808c4226252462eb779bd6405d076ffd53f54831e7",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

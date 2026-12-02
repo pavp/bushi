@@ -198,6 +198,7 @@ func checkValues(r *Result, name string, v map[string]string, line map[string]in
 		return lo <= hi
 	}, "write the forecast as low-high changed lines, for example 300-500, or leave it empty until you show it")
 	check("delivery", func(s string) bool { return s == "" || s == "stacked" || s == "chain" }, "write stacked or chain, or leave it empty until the user wants to deliver")
+	check("publish", func(s string) bool { return s == "" || s == "end" || s == "slice" }, "write end or slice, or leave it empty, which means end; write slice only when the user asked for each PR to open as its slice passes, with their words in ## Log")
 	check("slices", func(s string) bool { return s == "" }, "leave the slices value empty and write one row per slice below it")
 	if val, ok := v["test"]; ok && val == "" {
 		r.warnf(line["test"], "test is empty; write the command that runs the test suite")
