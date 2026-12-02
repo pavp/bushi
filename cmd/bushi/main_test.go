@@ -31,6 +31,7 @@ func TestRun(t *testing.T) {
 		{"unknown command fails with usage", []string{"frobnicate"}, 2, "", "unknown command \"frobnicate\""},
 		{"install rejects unknown flags", []string{"install", "--force"}, 2, "", "unknown flag \"--force\""},
 		{"usage documents --no-context7", []string{"help"}, 0, "--no-context7", ""},
+		{"usage documents --no-plan-gate", []string{"help"}, 0, "[--no-plan-gate]", ""},
 		{"uninstall without a terminal requires --yes", []string{"uninstall"}, 2, "", "confirm with --yes"},
 		{"doctor rejects unknown flags", []string{"doctor", "--everything"}, 2, "", "unknown flag \"--everything\""},
 		{"upgrade rejects unknown flags", []string{"upgrade", "--force"}, 2, "", "unknown flag \"--force\""},

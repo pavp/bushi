@@ -64,9 +64,12 @@ Run bushi with no command in a terminal to open the menu.
 
 Commands:
   install [--dry-run] [--no-context7] [--no-engram] [--permission-mode <mode>]
+          [--no-plan-gate]
                                 Install or converge Bushi in the Claude Code config directory;
-                                --no-context7 skips the Context7 docs server and --no-engram
-                                skips Engram memory, and each choice is kept; --permission-mode
+                                --no-context7 skips the Context7 docs server, --no-engram
+                                skips Engram memory and --no-plan-gate lets edits, writer
+                                launches and commits run before the user approves the task's
+                                plan, and each choice is kept; --permission-mode
                                 sets permissions.defaultMode (default, acceptEdits, plan, auto,
                                 dontAsk or bypassPermissions), kept by later installs and restored
                                 by uninstall; without it install leaves the mode as it is
@@ -285,11 +288,11 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 		i++
 		mode = args[i]
 	}
-	flags, ok := parseFlags("install", rest, stderr, "--dry-run", "--no-context7", "--no-engram")
+	flags, ok := parseFlags("install", rest, stderr, "--dry-run", "--no-context7", "--no-engram", "--no-plan-gate")
 	if !ok {
 		return 2
 	}
-	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], PermissionMode: mode}, stdout, stderr)
+	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {

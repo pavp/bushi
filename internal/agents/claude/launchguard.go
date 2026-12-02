@@ -38,7 +38,8 @@ var definitionRules = map[string][2]string{
 // PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
 // definition; for bushi-writer also one whose prompt does not name the branch's task document, a task ID
 // or its edit surfaces, and, from zone high on, one whose task document is older than the last source
-// edit. Other agents pass. Each deny is also written to the zone log.
+// edit, and while the branch's plan waits for the user, as the edit gate refuses edits. Other agents pass.
+// Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -59,6 +60,11 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 		problems = promptProblems(input.ToolInput.Prompt, doc)
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
 			problems = append(problems, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc))
+		}
+		if reason, err := planWaits(input.Cwd, "launch", "pre-tool-use-agent"); err != nil {
+			logGate("pre-tool-use-agent", err)
+		} else if reason != "" {
+			problems = append(problems, reason)
 		}
 	}
 	problems = append(problems, contradictions(agent, input.ToolInput.Prompt)...)

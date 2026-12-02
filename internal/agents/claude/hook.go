@@ -165,7 +165,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			announcement += s + "\n"
 		}
 	}
-	if input.Cwd != "" && !engramOptedOut() {
+	if input.Cwd != "" && !optedOut(config.OptOutEngram) {
 		// Engram's own SessionStart hook does not run on compact, so nothing is starting the server to wait for.
 		wait := 2 * time.Second
 		if input.Source == "compact" {
@@ -195,14 +195,14 @@ func instanceLine() string {
 // engramIndex lists the project's Engram decisions within max bytes, or nothing when Engram cannot answer.
 var engramIndex = defaultEngramIndex
 
-// engramOptedOut reads the --no-engram opt-out; an unreadable config falls back to the defaults, as other hooks do.
-func engramOptedOut() bool {
+// optedOut reads a persisted opt-out; an unreadable config falls back to the defaults, as other hooks do.
+func optedOut(name string) bool {
 	dir, err := configDir()
 	if err != nil {
 		return false
 	}
 	cfg, err := config.Load(dir)
-	return err == nil && cfg.OptedOut(config.OptOutEngram)
+	return err == nil && cfg.OptedOut(name)
 }
 
 func defaultEngramIndex(cwd string, max int, wait time.Duration) string {
