@@ -9,6 +9,7 @@ import (
 
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/manifest"
 )
 
 const planGate = "/opt/bin/bushi hook pre-tool-use-edit"
@@ -51,6 +52,27 @@ func TestNoPlanGateUnregistersTheGateKeepsTheOtherHooksAndUninstallRestores(t *t
 	}
 	if got := read(t, filepath.Join(dir, "settings.json")); !bytes.Equal(got, seed) {
 		t.Errorf("uninstall did not restore the seeded settings:\n%s", got)
+	}
+}
+
+func TestDefaultInstallSettingsMatchWithoutTheOptOut(t *testing.T) {
+	opts := setup(t)
+	dir := opts.Adapter.ConfigDir()
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(m.Artifacts, func(e manifest.Entry) bool { return e.ID == "settings.hooks.PreToolUse.Edit" }) {
+		t.Error("default install did not register settings.hooks.PreToolUse.Edit")
+	}
+	if got := hookCommands(t, dir, "PreToolUse"); !slices.Contains(got, planGate) {
+		t.Errorf("default install PreToolUse = %q; want the plan gate", got)
+	}
+	if cfg, err := config.Load(dir); err != nil || cfg.OptedOut(config.OptOutPlanGate) {
+		t.Errorf("default install saved the plan-gate opt-out (err %v)", err)
 	}
 }
 

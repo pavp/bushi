@@ -2,9 +2,12 @@ package claude
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -117,5 +120,57 @@ func TestTheBackstopsFollowThePlanGateOptOut(t *testing.T) {
 	}
 	if got := refused(t, repo); got != "" {
 		t.Errorf("edit with the plan gate opted out: %q", got)
+	}
+}
+
+func TestBackstopsFailOpenOnACorruptGateState(t *testing.T) {
+	repo, _ := gateRepo(t, "")
+	common, err := exec.Command("git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(strings.TrimSpace(string(common)), "bushi", "plan-gate.json"), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stage(t, repo, "a.go", "package a\n")
+	if got := runPreToolUseBash(t, repo, commitA, ""); got != "" {
+		t.Errorf("commit with a corrupt gate state: %q", got)
+	}
+	if got := launchDecision(t, repo, "bushi-writer", writerPrompt); got != "" {
+		t.Errorf("writer launch with a corrupt gate state: %q", got)
+	}
+}
+
+func TestAWaitingPlanRefusesCommitVariants(t *testing.T) {
+	repo, _ := gateRepo(t, "")
+	stage(t, repo, "a.go", "package a\n")
+	elsewhere := t.TempDir()
+	for _, c := range []struct{ cwd, command string }{
+		{repo, `git -c core.editor=true commit -m "feat: a" -m "Risk: none"`},
+		{repo, "env FOO=1 " + commitA},
+		{elsewhere, "git -C '" + repo + "'" + ` commit -m "feat: a" -m "Risk: none"`},
+		{repo, "git commit --amend --no-edit"},
+	} {
+		if got := runPreToolUseBash(t, c.cwd, c.command, ""); !strings.Contains(got, "then commit again") {
+			t.Errorf("%q from %s while the plan waits: %q", c.command, c.cwd, got)
+		}
+	}
+}
+
+func TestAWriterLaunchOnAnUnplannedBranchPasses(t *testing.T) {
+	repo, _ := gateRepo(t, "")
+	// A branch cut from main within chainWindow of leaving feat/x inherits its plan, so main is entered hours earlier.
+	cmd := exec.Command("git", "-C", repo, "switch", "-q", "main")
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=@"+strconv.FormatInt(time.Now().Add(-5*time.Hour).Unix(), 10)+" +0000")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	gitIn(t, repo, "switch", "-q", "-c", "hotfix/y")
+	if got := launchDecision(t, repo, "bushi-writer", writerPrompt); got != "" {
+		t.Errorf("writer launch on hotfix/y: %q", got)
+	}
+	stage(t, repo, "a.go", "package a\n")
+	if got := runPreToolUseBash(t, repo, commitA, ""); got != "" {
+		t.Errorf("commit on hotfix/y: %q", got)
 	}
 }
