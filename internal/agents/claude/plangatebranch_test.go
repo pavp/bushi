@@ -354,6 +354,9 @@ func TestALinkedWorktreeCopyChangedByEditWaitsForTheUsersYesThere(t *testing.T) 
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
 	wdoc := filepath.Join(wt, ".bushi", "tasks", "x.md")
+	if gd := gateDocument(wt); gd != realPath(wdoc) {
+		t.Errorf("gate document %q, want the worktree's copy", gd)
+	}
 	writeGateDocFrom(t, wt, wdoc, grownPlan())
 	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") || !strings.Contains(got, ".bushi/tasks/x.md") {
 		t.Fatalf("worktree copy changed by Edit: %q", got)
@@ -368,23 +371,78 @@ func TestALinkedWorktreeCopyChangedByEditWaitsForTheUsersYesThere(t *testing.T) 
 	}
 }
 
-// F1 on a freely named branch bound to the main document before the worktree got it.
+// F1 on a freely named branch bound to the main document before the worktree got it;
+// the user's yes typed in the worktree approves the copy and leaves the main document and its binding alone.
 func TestALinkedWorktreeCopyOnABranchBoundToTheMainDocumentWaitsWhenChanged(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", approvedReply)
-	commitGateDoc(t, repo)
-	gitIn(t, repo, "switch", "-q", "-c", "free")
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, approvedReply))) // binds free to the main doc
-	gitIn(t, repo, "switch", "-q", "feat/x")
-	wt := filepath.Join(t.TempDir(), "wt")
-	gitIn(t, repo, "worktree", "add", "-q", wt, "free")
-	wdoc := filepath.Join(wt, ".bushi", "tasks", "x.md")
+	repo, doc, wt, wdoc := boundWorktree(t)
 	if _, err := os.Stat(wdoc); err != nil {
 		t.Fatal(err)
 	}
+	if gd := gateDocument(wt); gd != realPath(wdoc) {
+		t.Errorf("gate document %q, want the worktree's copy %q", gd, realPath(wdoc))
+	}
+	before, _ := os.ReadFile(doc)
 	writeGateDocFrom(t, wt, wdoc, grownPlan())
 	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
-		t.Errorf("worktree copy on a bound free branch changed by Edit: %q (gate document %q)", got, gateDocument(wt))
+		t.Fatalf("worktree copy on a bound free branch changed by Edit: %q (gate document %q)", got, gateDocument(wt))
+	}
+	if got := refused(t, repo); got != "" {
+		t.Errorf("main checkout's unchanged approved plan: %q", got)
+	}
+	userSays(t, wt, "si, agrega T3 al plan")
+	writeGateDocFrom(t, wt, wdoc, grownPlan()+approval(3, "si, agrega T3 al plan")+"\n")
+	if got := refused(t, wt); got != "" {
+		t.Errorf("after the user's yes in the worktree: %q", got)
+	}
+	if after, _ := os.ReadFile(doc); string(before) != string(after) {
+		t.Errorf("the main document changed")
+	}
+	st := gateState(t, repo)
+	if b := st[realPath(wdoc)].Branches; len(b) != 0 {
+		t.Errorf("the copy took a binding: %v", b)
+	}
+	if !strings.Contains(strings.Join(st[realPath(doc)].Branches, ","), "free") {
+		t.Errorf("the main document lost its binding: %+v", st[realPath(doc)])
+	}
+}
+
+func TestAnUnchangedLinkedWorktreeCopyOnABoundBranchPasses(t *testing.T) {
+	repo, doc, wt, _ := boundWorktree(t)
+	if st := gateState(t, repo); !strings.Contains(strings.Join(st[realPath(doc)].Branches, ","), "free") {
+		t.Fatalf("free is not bound to the main document: %+v", st)
+	}
+	if got := refused(t, wt); got != "" {
+		t.Errorf("unchanged copy on a bound branch: %q", got)
+	}
+}
+
+func TestALinkedWorktreeCopyOnABoundBranchChangedByBashWaits(t *testing.T) {
+	_, _, wt, wdoc := boundWorktree(t)
+	writeGateDocRaw(t, wt, wdoc, grownPlan())
+	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("worktree copy on a bound branch changed by Bash: %q", got)
+	}
+}
+
+func TestALinkedWorktreeCopyOnABoundBranchWithAnUnquotedApprovalWaits(t *testing.T) {
+	_, _, wt, wdoc := boundWorktree(t)
+	writeGateDocFrom(t, wt, wdoc, grownPlan()+approval(3, "si, agrega T3 al plan")+"\n")
+	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("an approval entry quoting nothing the user typed: %q", got)
+	}
+}
+
+func TestABoundBranchInTheMainCheckoutReadsTheMainDocument(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", approvedReply)
+	gitIn(t, repo, "switch", "-q", "-c", "free")
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, approvedReply)))
+	if gd := gateDocument(repo); gd != realPath(doc) {
+		t.Errorf("gate document %q, want %q", gd, realPath(doc))
+	}
+	writeGateDoc(t, repo, doc, grownPlan())
+	if got := refused(t, repo); !strings.Contains(got, "changed since") {
+		t.Errorf("a changed plan on a bound branch in the main checkout: %q", got)
 	}
 }
 
@@ -502,33 +560,71 @@ func TestAnUnrelatedBranchBetweenTheTaskBranchAndTheBaseBreaksTheChain(t *testin
 }
 
 // boundWorktree is a linked worktree on the branch free, bound to the main checkout's approved document
-// before the worktree got its own copy; it returns the worktree and the copy.
-func boundWorktree(t *testing.T) (wt, wdoc string) {
+// before the worktree got its own copy; it returns the main checkout, its document, the worktree and the copy.
+func boundWorktree(t *testing.T) (repo, doc, wt, wdoc string) {
 	t.Helper()
-	repo, doc := gateRepo(t, "")
+	repo, doc = gateRepo(t, "")
 	approve(t, repo, doc, "stacked", approvedReply)
 	commitGateDoc(t, repo)
 	gitIn(t, repo, "switch", "-q", "-c", "free")
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, approvedReply)))
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, approvedReply))) // binds free to the main doc
 	gitIn(t, repo, "switch", "-q", "feat/x")
 	wt = filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", wt, "free")
-	return wt, filepath.Join(wt, ".bushi", "tasks", "x.md")
+	return repo, doc, wt, filepath.Join(wt, ".bushi", "tasks", "x.md")
+}
+
+// gateState reads the plan gate state shared by every worktree of cwd's repository.
+func gateState(t *testing.T, cwd string) map[string]planApproval {
+	t.Helper()
+	file, _ := planGateFile(cwd)
+	st, err := loadPlanGate(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
 }
 
 func TestReleasingABoundBranchWithAWorktreeCopyLeavesTheCopyUnrecorded(t *testing.T) {
-	wt, wdoc := boundWorktree(t)
+	_, _, wt, wdoc := boundWorktree(t)
 	writeGateDocRaw(t, wt, wdoc, grownPlan())
 	promptFrom(t, wt, releasePhrase, map[string]any{})
 	if got := refused(t, wt); got != "" {
 		t.Errorf("after the release: %q", got)
 	}
-	file, _ := planGateFile(wt)
-	st, err := loadPlanGate(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a, ok := st[realPath(wdoc)]; ok && a.Fingerprint == "" {
+	if a, ok := gateState(t, wt)[realPath(wdoc)]; ok && a.Fingerprint == "" {
 		t.Errorf("the release recorded the copy without a plan: %+v", a)
+	}
+}
+
+func TestReleasingABoundBranchAfterAnEditedCopyLastsPastLaterWrites(t *testing.T) {
+	repo, doc, wt, wdoc := boundWorktree(t)
+	writeGateDocFrom(t, wt, wdoc, grownPlan())
+	if got := refused(t, wt); !strings.Contains(got, releasePhrase) {
+		t.Logf("the refusal does not name the release phrase: %q", got)
+	}
+	promptFrom(t, wt, releasePhrase, map[string]any{})
+	if got := refused(t, wt); got != "" {
+		t.Errorf("after the release: %q", got)
+	}
+	if st := gateState(t, repo); !strings.Contains(strings.Join(st[realPath(doc)].Released, ","), "free") {
+		t.Errorf("the main document does not record the release: %+v", st[realPath(doc)])
+	}
+	writeGateDocFrom(t, wt, wdoc, grownPlan()+"\n")
+	if got := refused(t, wt); got != "" {
+		t.Errorf("a document write after the release gated the branch again: %q", got)
+	}
+	if got := refused(t, repo); got != "" {
+		t.Errorf("main checkout after the release: %q", got)
+	}
+}
+
+func TestReleaseDoesNotFreeABranchItsDocumentNames(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", approvedReply)
+	writeGateDoc(t, repo, doc, grownPlan())
+	promptFrom(t, repo, releasePhrase, map[string]any{})
+	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("the release freed the branch its document names: %q", got)
 	}
 }
