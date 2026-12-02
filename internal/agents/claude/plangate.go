@@ -206,6 +206,17 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	return a, true
 }
 
+// finished reports a plan whose tasks are all done: its work is over, so it holds nothing back.
+func finished(src []byte) bool {
+	tasks := taskdoc.Tasks(src)
+	for _, t := range tasks {
+		if !t.Done {
+			return false
+		}
+	}
+	return len(tasks) > 0
+}
+
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
 		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
@@ -402,6 +413,9 @@ func planWaits(cwd, again, event string) (string, error) {
 	src, err := os.ReadFile(doc)
 	if err != nil {
 		return "", err
+	}
+	if finished(src) {
+		return "", nil
 	}
 	prev, known, seeded := planState(st, doc, src)
 	if !known {
