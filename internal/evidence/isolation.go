@@ -48,8 +48,9 @@ var (
 	wordPart = regexp.MustCompile(`'([^']*)'|"([^"]*)"|([^'"]+)`)
 	// moves matches what, after that first step, could change the directory or the repository git reads,
 	// or hide a path from the operand check: another cd, a subshell, an expansion, a -C option.
-	moves   = regexp.MustCompile(`(?:^|[\s;&|{'"])(?:cd|pushd|popd)(?:$|[\s;&|}'"])|[()$~\x60]|\s-C|--(?:git-dir|work-tree|chdir|directory|cwd)\b|\bGIT_(?:DIR|WORK_TREE)\b`)
-	operand = regexp.MustCompile(`[\s|;&<>=,:'"]+`)
+	moves   = regexp.MustCompile(`(?:^|[\s;&|{])(?:cd|pushd|popd)(?:$|[\s;&|}])|[()$~\x60]|\s-C|--(?:git-dir|work-tree|chdir|directory|cwd)\b|\bGIT_(?:DIR|WORK_TREE)\b`)
+	unquote = strings.NewReplacer(`\`, "", "'", "", `"`, "")
+	operand = regexp.MustCompile(`[\s|;&<>=,:]+`)
 	// shellOut matches the REPL calls that reach the shell or files other than through a $ template.
 	shellOut = regexp.MustCompile(`\b(?:file|Read|Grep|Glob|Bash)\s*\(|\btools\.|\$\s*\(|\.(?:cwd|env)\s*\(`)
 	constLit = regexp.MustCompile(`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:'([^'\\\n]*)'|"([^"\\\n]*)")\s*(?:;|\n|$)`)
@@ -317,8 +318,9 @@ func (h home) startsOutside(command string) (string, bool) {
 	for _, p := range wordPart.FindAllStringSubmatch(command[m[2]:m[3]], -1) {
 		dir += p[1] + p[2] + p[3]
 	}
-	// A backslash only quotes the character after it, which is then read as written.
-	rest := strings.ReplaceAll(command[m[1]:], `\`, "")
+	// A backslash only quotes the character after it, and quotes only join what they hold to the word
+	// around them, so dropping both shows a quote-split word such as c''d as the command it runs.
+	rest := unquote.Replace(command[m[1]:])
 	if !filepath.IsAbs(dir) || moves.MatchString(rest) {
 		return "", false
 	}

@@ -1,6 +1,7 @@
 package taskdoc
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -100,5 +101,36 @@ func TestCheckWarnsWhenACheckpointOutlivesAUserEntry(t *testing.T) {
 	}
 	if warned(doc("- L1 2026-11-29 user: a", "- L2 2026-11-29 checkpoint: stop after T1", "- L3 2026-11-29 note: T1 tests pass")) {
 		t.Error("warned without a later user entry")
+	}
+}
+
+func TestEntriesKeptBelowTheArchiveLine(t *testing.T) {
+	doc := func(marker string, nums ...int) []byte {
+		var b strings.Builder
+		b.WriteString(string(sizedDoc(1, 0)))
+		b.WriteString("  L2-L30 are archived in .bushi/tasks/archive/x.md" + marker + "\n")
+		for _, n := range nums {
+			fmt.Fprintf(&b, "- L%d 2026-11-28 note: entry %d\n", n, n)
+		}
+		return []byte(b.String())
+	}
+	for _, tt := range []struct {
+		marker string
+		nums   []int
+		valid  bool
+	}{
+		{keptBelow, []int{5, 9, 31, 32, 33, 34, 35}, true},
+		{keptBelow, []int{30, 31, 32, 33}, true},
+		{keptBelow, []int{5, 32}, false},
+		{keptBelow, []int{7, 5, 31}, false},
+		{keptBelow, []int{5, 5, 31}, false},
+		{keptBelow, []int{31, 32, 5, 33}, false},
+		{keptBelow, []int{5, 31, 33}, false},
+		{"", []int{5, 31}, false},
+	} {
+		r := Check("x", doc(tt.marker, tt.nums...))
+		if valid := len(r.Errors) == 0; valid != tt.valid {
+			t.Errorf("%v under %q: errors %v, want valid %v", tt.nums, "L2-L30 are archived in ..."+tt.marker, r.Errors, tt.valid)
+		}
 	}
 }

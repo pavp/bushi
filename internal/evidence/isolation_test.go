@@ -233,6 +233,36 @@ func TestIsolationKeepsEveryCallNotInTheStrictForm(t *testing.T) {
 	}
 }
 
+func TestIsolationKeepsTheVerifierProbesFlagged(t *testing.T) {
+	repo := isoRepo(t)
+	fx := fxRepo(t)
+	copied := filepath.Join(t.TempDir(), "copy")
+	if out, err := exec.Command("cp", "-R", repo, copied).CombinedOutput(); err != nil {
+		t.Fatalf("cp -R: %v %s", err, out)
+	}
+	shallow := filepath.Join(t.TempDir(), "shallow")
+	if out, err := exec.Command("git", "clone", "-q", "--depth", "1", "file://"+repo, shallow).CombinedOutput(); err != nil {
+		t.Fatalf("git clone --depth 1: %v %s", err, out)
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(t, repo, "worktree", "add", "-q", wt)
+	for _, command := range []string{
+		"cd " + fx + " && c''d - && git diff",
+		"cd " + fx + " && c\"\"d - && git diff",
+		"cd " + fx + " && 'cd' - && git diff",
+		"cd " + fx + " && p''ushd " + t.TempDir() + " && git diff",
+		"cd " + fx + " && git diff; cat \"" + repo[:len(repo)-1] + "\"" + repo[len(repo)-1:] + "/cmd/app/main.go",
+		"cd " + copied + " && git diff",
+		"cd " + shallow + " && git diff main",
+		"cd " + filepath.Join(wt, "cmd", "app") + " && git diff main",
+	} {
+		r, err := Isolation(transcriptIn(t, repo, [2]any{"Bash", map[string]any{"command": command}}), repo)
+		if err != nil || r.Isolated() || len(r.Outside) != 0 {
+			t.Errorf("%s: report %+v, err %v", command, r, err)
+		}
+	}
+}
+
 func TestIsolationRefusesAFileWithNoToolCalls(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "agent.jsonl")
 	if err := os.WriteFile(p, []byte("{\"agentType\":\"x\"}\n"), 0o644); err != nil {

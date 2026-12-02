@@ -442,3 +442,113 @@ func TestCompactWithoutEvidenceEntriesIsUnchanged(t *testing.T) {
 		t.Errorf("archive = %q, want %q", arch, want)
 	}
 }
+
+// roundsDoc has 40 Log entries, every task done, evidence [S1] at L3 and L8, [S2] at L5, [S3] at L7 and
+// [T1] at L9, the closing proof; roundsMore is L41-L60, whose evidence at L45 and L50 supersedes L8, L5
+// and L9.
+func roundsDoc() (src, more []byte) {
+	s := string(sizedDoc(40, 0))
+	s = strings.Replace(s, "## Specs\n", "## Specs\n\n- S1 [walk]: one\n- S2 [walk]: two\n- S3 [demo]: three\n", 1)
+	s = strings.Replace(s, "## Scope\n", "## Scope\n\n- In: all\n", 1)
+	s = strings.Replace(s, "## Tasks\n", "## Tasks\n\n- [x] T1 S1,S2 a: a. Route: inline. Commit abcdef1\n- [x] T2 S3 b: b. Route: inline. Commit abcdef2\n", 1)
+	for n, refs := range map[int]string{3: "S1", 5: "S2", 7: "S3", 8: "S1", 9: "T1"} {
+		s = strings.Replace(s, fmt.Sprintf("- L%d 2026-11-28 note:", n), fmt.Sprintf("- L%d 2026-11-28 evidence [%s]:", n, refs), 1)
+	}
+	var m strings.Builder
+	for i := 41; i <= 60; i++ {
+		kind := "note"
+		switch i {
+		case 45:
+			kind = "evidence [S1]"
+		case 50:
+			kind = "evidence [S2]"
+		}
+		fmt.Fprintf(&m, "- L%d 2026-11-29 %s: entry %d\n", i, kind, i)
+	}
+	return []byte(s), []byte(m.String())
+}
+
+func TestCompactKeepsEveryEntryAcrossRounds(t *testing.T) {
+	src, more := roundsDoc()
+	repo, path := writeTaskDoc(t, src)
+	archive := filepath.Join(repo, Dir, "archive", "x.md")
+	compactTwice := func(round int) (doc, arch []byte) {
+		t.Helper()
+		if _, _, err := Compact(repo, path); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		doc, _ = os.ReadFile(path)
+		arch, _ = os.ReadFile(archive)
+		moved, _, err := Compact(repo, path)
+		doc2, _ := os.ReadFile(path)
+		arch2, _ := os.ReadFile(archive)
+		if moved != 0 || err != nil || string(doc2) != string(doc) || string(arch2) != string(arch) {
+			t.Errorf("round %d: the second compact moved %d, %v, or rewrote a file", round, moved, err)
+		}
+		if r := Check("x", doc); len(r.Errors) > 0 {
+			t.Errorf("round %d: the compacted document is invalid: %v", round, r.Errors)
+		}
+		return doc, arch
+	}
+	doc, arch1 := compactTwice(1)
+	if got, want := logEntries(t, doc, arch1), logEntries(t, src); !maps.Equal(got, want) {
+		t.Errorf("round 1: live plus archive differs from the original:\n%v\nwant\n%v", got, want)
+	}
+	if err := os.WriteFile(path, append(doc, more...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc, arch2 := compactTwice(2)
+	if got, want := logEntries(t, doc, arch2), logEntries(t, src, more); !maps.Equal(got, want) {
+		t.Errorf("round 2: live plus archive differs from the original:\n%v\nwant\n%v", got, want)
+	}
+	live, inArch1, inArch2 := logEntries(t, doc), logEntries(t, arch1), logEntries(t, arch2)
+	for _, id := range []string{"L5", "L8", "L9"} {
+		if _, ok := inArch1[id]; ok {
+			t.Errorf("%s was archived in round 1", id)
+		}
+		if _, ok := inArch2[id]; !ok {
+			t.Errorf("%s was not archived in round 2", id)
+		}
+		if _, ok := live[id]; ok {
+			t.Errorf("%s is still live after round 2", id)
+		}
+	}
+	for _, id := range []string{"L7", "L45", "L50"} {
+		if _, ok := live[id]; !ok {
+			t.Errorf("%s left the document in round 2:\n%s", id, doc)
+		}
+	}
+}
+
+func TestCompactRerunAfterArchiveWriteInSecondRound(t *testing.T) {
+	src, more := roundsDoc()
+	repo, path := writeTaskDoc(t, src)
+	archive := filepath.Join(repo, Dir, "archive", "x.md")
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := os.ReadFile(path)
+	grown := append(doc, more...)
+	if err := os.WriteFile(path, grown, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := os.ReadFile(path)
+	// The archive was written but the document write failed: the document is as before that compact.
+	if err := os.WriteFile(path, grown, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	arch, _ := os.ReadFile(archive)
+	if string(got) != string(want) {
+		t.Errorf("the rerun left a different document:\n%s\nwant\n%s", got, want)
+	}
+	if got, want := logEntries(t, got, arch), logEntries(t, src, more); !maps.Equal(got, want) {
+		t.Errorf("live plus archive differs from the original:\n%v\nwant\n%v", got, want)
+	}
+}
