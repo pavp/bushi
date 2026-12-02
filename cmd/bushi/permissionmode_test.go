@@ -139,7 +139,7 @@ func TestUninstallRestoresTheModeFromBeforeTheFirstPermissionModeAcrossReinstall
 	}
 }
 
-func TestUninstallLeavesADefaultModeTheUserEditedAfterThePermissionMode(t *testing.T) {
+func TestAReinstallWritesTheModeOverAHandEditAndUninstallRestoresTheFirstValue(t *testing.T) {
 	dir := isolate(t)
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(acceptEdits), 0o644); err != nil {
 		t.Fatal(err)
@@ -158,8 +158,11 @@ func TestUninstallLeavesADefaultModeTheUserEditedAfterThePermissionMode(t *testi
 		t.Fatal(err)
 	}
 	runOK(t, "install", "--no-engram")
+	if got := cliDefaultMode(t, dir); got != "bypassPermissions" {
+		t.Errorf("after a reinstall: defaultMode = %q, want bypassPermissions back", got)
+	}
 	runOK(t, "uninstall", "--yes")
-	if got := cliDefaultMode(t, dir); got != "dontAsk" {
-		t.Errorf("after uninstall: defaultMode = %q, want the user's dontAsk", got)
+	if got := cliDefaultMode(t, dir); got != "acceptEdits" {
+		t.Errorf("after uninstall: defaultMode = %q, want acceptEdits, the value before the first install", got)
 	}
 }

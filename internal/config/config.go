@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -35,6 +35,10 @@ const OptOutEngram = "engram"
 const OptOutPlanGate = "plan-gate"
 
 var knownOptOuts = []string{OptOutContext7, OptOutEngram, OptOutPlanGate}
+
+// PermissionModes are the values Claude Code takes for permissions.defaultMode; its manual alias for
+// default is left out because Claude Code before 2.1.200 does not know it.
+var PermissionModes = []string{"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"}
 
 // Thresholds overrides built-in thresholds; a nil field keeps the value of the layer below.
 type Thresholds struct {
@@ -66,6 +70,8 @@ type Config struct {
 	Thresholds Thresholds               `json:"thresholds,omitzero"`
 	OptOuts    []string                 `json:"optOuts,omitempty"`
 	Agents     map[string]AgentOverride `json:"agents,omitempty"`
+	// PermissionMode is the mode --permission-mode chose; later installs write it instead of the default.
+	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
 // modelID keeps a free-text ID from breaking out of its frontmatter line.
@@ -135,6 +141,9 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
+	if c.PermissionMode != "" && !slices.Contains(PermissionModes, c.PermissionMode) {
+		return fmt.Errorf("permissionMode %q is not one of %s", c.PermissionMode, strings.Join(PermissionModes, ", "))
+	}
 	return nil
 }
 
@@ -152,6 +161,7 @@ func (c *Config) newestKey() (string, int) {
 		{"thresholds.taskNotesLines", c.Thresholds.TaskNotesLines != nil, 2},
 		{"agents", len(c.Agents) > 0, 3},
 		{"thresholds.autoCompactWindowTokensK", c.Thresholds.AutoCompactWindowTokensK != nil, 4},
+		{"permissionMode", c.PermissionMode != "", 5},
 	} {
 		if k.set && k.schema > need {
 			key, need = k.name, k.schema
@@ -285,7 +295,7 @@ func (c *Config) isDefault() bool {
 			return false
 		}
 	}
-	return len(c.OptOuts) == 0 && len(c.Agents) == 0
+	return len(c.OptOuts) == 0 && len(c.Agents) == 0 && c.PermissionMode == ""
 }
 
 // Save writes the config, but never creates the file just to hold defaults.

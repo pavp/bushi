@@ -64,7 +64,7 @@ func Check(a Adapter, bushiPath string) []check.Finding {
 }
 
 func artifactFindings(a Adapter, bushiPath string, cfg *config.Config, m *manifest.Manifest) []check.Finding {
-	desired, err := desiredFor(a, bushiPath, cfg, m, "")
+	desired, err := desiredFor(a, bushiPath, cfg)
 	if err != nil {
 		return []check.Finding{finding("artifacts", check.Fail, err.Error(), "report this as a Bushi bug")}
 	}
@@ -82,6 +82,9 @@ func artifactFindings(a Adapter, bushiPath string, cfg *config.Config, m *manife
 			}
 		}
 		level, text, remedy := artifactState(d.State)
+		if d.State == plan.Update && d.Desired.Reclaim && handChanged(d, m) {
+			text = "changed by hand; the next bushi install writes it again"
+		}
 		if level == check.OK || d.State == plan.Foreign && matchesDesired(*d.Desired) {
 			ok++
 			continue
@@ -123,6 +126,12 @@ func hookFinding(d plan.Decision, bushiPath string) (check.Finding, bool) {
 func matchesDesired(d plan.Desired) bool {
 	obs, err := observe(d.Entry)
 	return err == nil && obs.Present && obs.Hash == d.Hash
+}
+
+// handChanged reports a recorded value that differs from what Bushi wrote, rather than one Bushi's new version changes.
+func handChanged(d plan.Decision, m *manifest.Manifest) bool {
+	obs, err := observe(d.Desired.Entry)
+	return err == nil && obs.Present && !m.Owns(d.ID(), obs.Hash)
 }
 
 func artifactState(s plan.State) (check.Level, string, string) {

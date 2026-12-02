@@ -53,6 +53,7 @@ var wantIDs = []string{
 	"settings.hooks.SubagentStop",
 	"settings.hooks.UserPromptSubmit",
 	"settings.outputStyle",
+	"settings.permissions.defaultMode",
 	"skill.bushi-evidence/SKILL.md",
 	"skill.bushi-evidence/references/capture-web.md",
 	"skill.bushi-evidence/references/same.md",
