@@ -87,3 +87,24 @@ func TestScaffoldShowsTheCheckKinds(t *testing.T) {
 		t.Errorf("scaffold lacks the check kinds:\n%s", src)
 	}
 }
+
+func TestAnEvidenceTagOnANoteDoesNotCount(t *testing.T) {
+	r := Check("demo", kindDoc("- S1 [test]: \"words\"", doneTask, "- L2 2026-11-28 note [S1]: TestParse asserts it, ok", "- L3 2026-11-28 evidence [T1]: go test ./... ok"))
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].Text, "S1 is [test] and T1, its last task, is done, but no evidence entry is tagged [S1]") {
+		t.Errorf("errors %v, warnings %v", r.Errors, r.Warnings)
+	}
+}
+
+func TestEachDoneTestSpecOfATaskNeedsItsOwnEntry(t *testing.T) {
+	r := Check("demo", kindDoc("- S1 [test]: \"one\"\n- S2 [test]: \"two\"", "- [x] T1 S1,S2 parse: parse the document. Route: inline. Commit 1a2b3c4", "- L2 2026-11-28 evidence [T1,S2]: TestTwo asserts it, ok"))
+	if len(r.Errors) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].Text, "S1 is [test] and T1, its last task, is done, but no evidence entry is tagged [S1]") {
+		t.Errorf("errors %v, warnings %v", r.Errors, r.Warnings)
+	}
+}
+
+func TestATestSpecWithAnOpenTaskNeedsNoEvidenceYet(t *testing.T) {
+	r := Check("demo", kindDoc("- S1 [test]: \"words\"", doneTask+"\n- [ ] T2 S1 more: finish it. Route: inline."))
+	if len(r.Errors) != 0 || len(r.Warnings) != 0 {
+		t.Errorf("errors %v, warnings %v", r.Errors, r.Warnings)
+	}
+}

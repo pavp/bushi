@@ -700,3 +700,124 @@ func TestEvidencePruneFallsBackWhenGhFails(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidencePruneOnEveryKindOfFolder(t *testing.T) {
+	dir := t.TempDir()
+	tree := filepath.Join(t.TempDir(), "tree")
+	gitIn := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "base"},
+		{"remote", "add", "origin", "https://example.invalid/r.git"},
+		{"checkout", "-q", "-b", "feat/merged"}, {"commit", "-q", "--allow-empty", "-m", "merged"},
+		{"checkout", "-q", "-b", "feat/squash", "main"}, {"commit", "-q", "--allow-empty", "-m", "squash"},
+		{"checkout", "-q", "-b", "feat/unmerged", "main"}, {"commit", "-q", "--allow-empty", "-m", "unmerged"},
+		{"checkout", "-q", "-b", "feat/ff", "main"}, {"commit", "-q", "--allow-empty", "-m", "ff"},
+		{"checkout", "-q", "main"}, {"merge", "-q", "--ff-only", "feat/ff"},
+		{"merge", "-q", "--no-ff", "-m", "merge feat/merged", "feat/merged"},
+		{"merge", "-q", "--squash", "feat/squash"}, {"commit", "-q", "--allow-empty", "-m", "squashed"},
+		{"branch", "feat/tree"}, {"worktree", "add", "-q", tree, "feat/tree"},
+		{"checkout", "-q", "-b", "feat/cur"},
+	} {
+		gitIn(args...)
+	}
+	root := filepath.Join(dir, ".git", "bushi", "evidence")
+	folder := func(name string, media bool, days int) {
+		files := map[string]string{"abc1234/evidence.md": "# e\n"}
+		if media {
+			files["abc1234/shot.png"] = "png"
+		}
+		for f, body := range files {
+			p := filepath.Join(root, name, f)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		when := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+		err := filepath.WalkDir(filepath.Join(root, name), func(p string, _ os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Chtimes(p, when, when)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"feat-merged", "feat-squash", "feat-unmerged", "feat-ff", "feat-tree", "feat-cur", "main", "gone-old", "gone-open"} {
+		folder(f, true, 40)
+	}
+	folder("gone-young", true, 5)
+	folder("gone-text", false, 40)
+	if err := os.WriteFile(filepath.Join(root, ".DS_Store"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "gone-link")); err != nil {
+		t.Fatal(err)
+	}
+	// A fake gh on PATH, so the test never reaches a forge.
+	bin := t.TempDir()
+	prs := fmt.Sprintf(`[{"number":1,"state":"MERGED","headRefName":"feat/squash","headRefOid":"%s","isCrossRepository":false},`+
+		`{"number":2,"state":"OPEN","headRefName":"gone-open","headRefOid":"abc","isCrossRepository":false},`+
+		`{"number":3,"state":"CLOSED","headRefName":"feat/unmerged","headRefOid":"%s","isCrossRepository":false}]`,
+		gitIn("rev-parse", "feat/squash"), gitIn("rev-parse", "feat/unmerged"))
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s' '"+prs+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realTree, err := filepath.EvalSymlinks(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing := func(unmerged, total string) string {
+		return "Evidence folders under " + realRoot + ":\n" +
+			"Pull request states: read from gh, 3 pull requests.\n" +
+			"  keep .DS_Store (0 B): not a folder\n" +
+			"  keep feat-cur (7 B): current branch feat/cur\n" +
+			"  keep feat-ff (7 B): feat/ff has no commits beyond main\n" +
+			"  prune feat-merged (7 B): feat/merged merged into main\n" +
+			"      3 B: 1 media file and 0 scratch folders; keeps 4 B of text\n" +
+			"  prune feat-squash (7 B): PR #1 merged\n" +
+			"      3 B: 1 media file and 0 scratch folders; keeps 4 B of text\n" +
+			"  keep feat-tree (7 B): checked out in worktree " + realTree + "\n" +
+			unmerged +
+			"  refused gone-link (0 B): symlink, not followed\n" +
+			"  prune gone-old (7 B): branch gone, last written 40 days ago (older than 30 days)\n" +
+			"      3 B: 1 media file and 0 scratch folders; keeps 4 B of text\n" +
+			"  keep gone-open (7 B): PR #2 open\n" +
+			"  keep gone-text (4 B): branch gone, last written 40 days ago (older than 30 days); no media or scratch left\n" +
+			"  keep gone-young (7 B): branch gone, last written 5 days ago (not older than 30 days)\n" +
+			"  keep main (7 B): default branch main\n" +
+			"Would delete the media and scratch of " + total + "; run with --yes to delete.\n"
+	}
+	for _, c := range []struct {
+		args           []string
+		code           int
+		stdout, stderr string
+	}{
+		{nil, 0, listing("  keep feat-unmerged (7 B): PR #3 closed without merging; --closed removes it\n", "3 folders, 9 B"), ""},
+		{[]string{"--closed"}, 0, listing("  prune feat-unmerged (7 B): PR #3 closed without merging\n      3 B: 1 media file and 0 scratch folders; keeps 4 B of text\n", "4 folders, 12 B"), ""},
+		{[]string{"--older-than", "x"}, 2, "", "bushi evidence prune: --older-than takes a whole number of days, not \"x\"\nusage: bushi evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]\n"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(append([]string{"evidence", "prune", "--repo", dir}, c.args...), &stdout, &stderr)
+		if code != c.code || stdout.String() != c.stdout || stderr.String() != c.stderr {
+			t.Errorf("%v: exit %d, want %d\nstdout:\n%s\nwant:\n%s\nstderr %q, want %q", c.args, code, c.code, stdout.String(), c.stdout, stderr.String(), c.stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "feat-merged", "abc1234", "shot.png")); err != nil {
+		t.Errorf("a dry run deleted media: %v", err)
+	}
+}
