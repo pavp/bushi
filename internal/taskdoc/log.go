@@ -15,7 +15,7 @@ var (
 	keptBelow     = ", except entries kept below"
 	closesEntry   = regexp.MustCompile(`(?i)\bclos(?:e|es|ed|ing)\s+L[1-9]\d*(?:\s*(?:,|and)\s*L[1-9]\d*)*\b`)
 	entryID       = regexp.MustCompile(`(?i)\bL[1-9]\d*\b`)
-	logKinds      = map[string]bool{"user": true, "decision": true, "evidence": true, "change": true, "blocker": true, "checkpoint": true, "note": true}
+	logKinds      = map[string]bool{"user": true, "decision": true, "evidence": true, "change": true, "blocker": true, "checkpoint": true, "note": true, "approval": true}
 )
 
 type logEntry struct{ kind, refs string }
@@ -66,7 +66,7 @@ func checkLog(r *Result, lines []bodyLine, specs, tasks map[string]bool) logInde
 		var num int
 		fmt.Sscanf(id, "L%d", &num)
 		if !logKinds[kind] {
-			r.errorf(l.n, "%s has kind %q; the kind is user, decision, evidence, change, blocker, checkpoint or note", id, kind)
+			r.errorf(l.n, "%s has kind %q; the kind is user, decision, evidence, change, blocker, checkpoint, note or approval", id, kind)
 		}
 		if first && kind != "user" {
 			r.errorf(l.n, "%s has kind %s; L1 is the user's original request, verbatim, with kind user", id, kind)

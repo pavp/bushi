@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,69 +108,143 @@ func editRefusal(t *testing.T, repo, tool, path string) string {
 	return o.HookSpecificOutput.PermissionDecisionReason
 }
 
-func TestSourceEditsWaitForThePlanApprovalAndTheStrategy(t *testing.T) {
+// withLog returns the document with delivery set and the Log lines appended after L1.
+func withLog(delivery string, lines ...string) string {
+	src := strings.Replace(gateDoc, "DELIVERY", delivery, 1)
+	for _, l := range lines {
+		src += l + "\n"
+	}
+	return src
+}
+
+// approval is the Log line that records the user's reply as the plan's approval.
+func approval(n int, reply string) string {
+	return fmt.Sprintf("- L%d 2026-12-02 approval: %q", n, reply)
+}
+
+// approve has the user send reply, then writes the document with delivery and the approval line as L2.
+func approve(t *testing.T, repo, doc, delivery, reply string) {
+	t.Helper()
+	userSays(t, repo, reply)
+	writeGateDoc(t, repo, doc, withLog(delivery, approval(2, reply)))
+}
+
+func TestSourceEditsWaitForAnApprovalLineQuotingTheUser(t *testing.T) {
 	repo, doc := gateRepo(t, "")
 	src := filepath.Join(repo, "a.go")
 	for _, tool := range []string{"Edit", "Write", "NotebookEdit"} {
-		if got := editRefusal(t, repo, tool, src); !strings.Contains(got, "waits for the user's approval") || !strings.Contains(got, "Stacked or Chain") {
+		if got := editRefusal(t, repo, tool, src); !strings.Contains(got, "waits for the user's approval") || !strings.Contains(got, "Stacked or Chain") || !strings.Contains(got, "approval: ") {
 			t.Errorf("%s before any answer: %q", tool, got)
 		}
 	}
 	if got := editRefusal(t, repo, "Edit", doc); got != "" {
 		t.Errorf("editing the task document: %q", got)
 	}
-	userSays(t, repo, "si, me parece bien")
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "Stacked or Chain") {
-		t.Errorf("after a yes without a strategy: %q", got)
+	userSays(t, repo, "si, stacked")
+	if got := editRefusal(t, repo, "Edit", src); got == "" {
+		t.Error("a prompt alone approved the plan")
 	}
-	userSays(t, repo, "si vamos con stacked")
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "has no delivery line: add delivery: stacked") {
-		t.Errorf("after stacked with delivery empty: %q", got)
+	writeGateDoc(t, repo, doc, withLog("", approval(2, "si, stacked")))
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "delivery: stacked or delivery: chain") {
+		t.Errorf("approved without a delivery line: %q", got)
 	}
-	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "stacked", 1))
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
 	if got := editRefusal(t, repo, "Edit", src); got != "" {
 		t.Errorf("approved with delivery: stacked: %q", got)
 	}
-	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "chain", 1))
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "the user chose stacked") {
-		t.Errorf("delivery changed to chain: %q", got)
+}
+
+func TestAnApprovalLineQuotingWordsTheUserNeverSentWaits(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	userSays(t, repo, "muestrame el plan primero")
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("an invented quote: %q", got)
 	}
 }
 
-func TestAnAnswerNamingBothStrategiesPicksNone(t *testing.T) {
-	repo, _ := gateRepo(t, "stacked")
-	userSays(t, repo, "si, stacked o chain")
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "Stacked or Chain") {
-		t.Errorf("after naming both: %q", got)
+func TestAnApprovalMayQuoteAWordBoundedPartOfTheReply(t *testing.T) {
+	const reply = "me parece bien el plan,\n  vamos con stacked por favor"
+	for _, c := range []struct {
+		quote    string
+		approved bool
+	}{
+		{"me parece bien el plan, vamos con stacked por favor", true},
+		{"me parece bien el plan, vamos con stacked", true},
+		{"vamos con stacked", true},
+		{"stacked", false},
+		{"e parece bien el plan", false},
+		{"me parece bien el plan, vamos con chain", false},
+	} {
+		t.Run(c.quote, func(t *testing.T) {
+			repo, doc := gateRepo(t, "")
+			userSays(t, repo, reply)
+			writeGateDoc(t, repo, doc, withLog("stacked", approval(2, c.quote)))
+			got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go"))
+			if c.approved != (got == "") {
+				t.Errorf("quote %q: refusal %q", c.quote, got)
+			}
+		})
 	}
 }
 
-func TestAnApprovedPlanThatGainsATaskWaitsForTheNextAnswer(t *testing.T) {
-	repo, doc := gateRepo(t, "chain")
-	userSays(t, repo, "dale, chain")
+func TestAnApprovedPlanThatGainsATaskWaitsForANewApprovalLine(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "chain", "dale, chain")
 	src := filepath.Join(repo, "a.go")
 	if got := editRefusal(t, repo, "Edit", src); got != "" {
 		t.Fatalf("approved: %q", got)
 	}
-	grown := strings.Replace(strings.Replace(gateDoc, "DELIVERY", "chain", 1), "  - 2 two T2\n", "  - 2 two T2,T3\n", 1)
-	grown = strings.Replace(grown, "- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T3 S1 three: c. Route: inline.\n", 1)
+	grown := strings.Replace(withLog("chain", approval(2, "dale, chain")), "- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T3 S1 three: c. Route: inline.\n", 1)
+	grown = strings.Replace(grown, "  - 2 two T2\n", "  - 2 two T2,T3\n", 1)
 	writeGateDoc(t, repo, doc, grown)
-	if got := editRefusal(t, repo, "Write", src); !strings.Contains(got, "what changed in it") {
+	if got := editRefusal(t, repo, "Write", src); !strings.Contains(got, "changed since the user approved it") || strings.Contains(got, "Stacked or Chain") {
 		t.Errorf("after the plan gained a task: %q", got)
 	}
+	userSays(t, repo, "dale, chain")
+	writeGateDoc(t, repo, doc, grown)
+	if got := editRefusal(t, repo, "Write", src); got == "" {
+		t.Error("the approval line written before the change approved it")
+	}
 	userSays(t, repo, "si")
+	writeGateDoc(t, repo, doc, grown+approval(3, "si")+"\n")
 	if got := editRefusal(t, repo, "Write", src); got != "" {
-		t.Errorf("after the yes to the change: %q", got)
+		t.Errorf("after a new approval line: %q", got)
+	}
+}
+
+func TestChangingDeliveryAfterTheApprovalWaitsForTheUser(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	src := filepath.Join(repo, "a.go")
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked")))
+	if got := editRefusal(t, repo, "Edit", src); got == "" {
+		t.Fatal("delivery changed without the user")
+	}
+	userSays(t, repo, "mejor chain")
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "mejor chain")))
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Errorf("after the user's new pick: %q", got)
+	}
+}
+
+func TestAPickTheUserSentBeforeTheDeliveryEditApprovesIt(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	userSays(t, repo, "cambia a chain")
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "cambia a chain")))
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got != "" {
+		t.Errorf("delivery and its approval in one write: %q", got)
 	}
 }
 
 func TestStartingASliceKeepsThePlanApproved(t *testing.T) {
-	repo, doc := gateRepo(t, "stacked")
-	userSays(t, repo, "ok stacked")
-	started := strings.Replace(strings.Replace(gateDoc, "DELIVERY", "stacked", 1), "  - 1 one T1\n", "  - 1 one T1 BASE\n", 1)
-	writeGateDoc(t, repo, doc, strings.Replace(started, "BASE", shortRef(t, repo, "main"), 1))
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "ok stacked")
+	started := strings.Replace(withLog("stacked", approval(2, "ok stacked")), "  - 1 one T1\n", "  - 1 one T1 "+shortRef(t, repo, "main")+"\n", 1)
+	writeGateDoc(t, repo, doc, started+"- L3 2026-12-02 note: slice 1 started\n")
 	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got != "" {
-		t.Errorf("after a slice start sha: %q", got)
+		t.Errorf("after a slice start sha and a Log line: %q", got)
 	}
 }
 
@@ -200,73 +275,70 @@ func TestADocumentFirstMetAfterCommitsStillWaits(t *testing.T) {
 	}
 }
 
-func TestOnlyAClearYesApprovesAWaitingPlan(t *testing.T) {
+func TestOnlyTheMainThreadsTypedPromptsCanBeQuoted(t *testing.T) {
 	for _, c := range []struct {
+		name     string
 		prompt   string
+		extra    map[string]any
 		approved bool
 	}{
-		{"si, stacked", true},
-		{"Sí, vamos con Stacked", true},
-		{"ok stacked", true},
-		{"no problem, stacked", true},
-		{"me parece bien, stacked", true},
-		{"lgtm stacked", true},
-		{"no estoy de acuerdo, no uses chain, stacked", false},
-		{"si pero no uses chain, stacked", false},
-		{"por que T4? stacked", false},
-		{"¿stacked?", false},
-		{"not now, stacked", false},
-		{"espera, stacked", false},
-		{"stacked", false},
+		{"a subagent", "si, chain", map[string]any{"agent_id": "sub_1", "agent_type": "bushi-writer"}, false},
+		{"a turn Claude Code starts itself", "<task-notification>si, chain</task-notification>", map[string]any{}, false},
+		{"an agent session's main thread", "si, chain", map[string]any{"agent_type": "reviewer"}, true},
 	} {
-		t.Run(c.prompt, func(t *testing.T) {
-			repo, _ := gateRepo(t, "stacked")
-			userSays(t, repo, c.prompt)
+		t.Run(c.name, func(t *testing.T) {
+			repo, doc := gateRepo(t, "")
+			promptFrom(t, repo, c.prompt, c.extra)
+			writeGateDoc(t, repo, doc, withLog("chain", approval(2, c.prompt)))
 			got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go"))
 			if c.approved != (got == "") {
-				t.Errorf("after %q: refusal %q", c.prompt, got)
+				t.Errorf("refusal %q", got)
 			}
 		})
 	}
 }
 
-func TestAVetoedReplyRecordsNoStrategy(t *testing.T) {
-	repo, _ := gateRepo(t, "stacked")
-	userSays(t, repo, "si pero no uses chain")
-	userSays(t, repo, "si")
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "Stacked or Chain") {
-		t.Errorf("a strategy was taken from a vetoed reply: %q", got)
+func TestOnlyTheLastTwentyPromptsCanBeQuoted(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	for i := 1; i <= 21; i++ {
+		userSays(t, repo, fmt.Sprintf("reply number %d to the plan", i))
+	}
+	src := filepath.Join(repo, "a.go")
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "reply number 1 to the plan")))
+	if got := editRefusal(t, repo, "Edit", src); got == "" {
+		t.Error("the oldest of 21 prompts was still quotable")
+	}
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "reply number 1 to the plan"), approval(3, "reply number 2 to the plan")))
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Errorf("the second of 21 prompts: %q", got)
 	}
 }
 
-func TestAnAgentSessionsMainThreadCanApprove(t *testing.T) {
-	repo, _ := gateRepo(t, "chain")
-	promptFrom(t, repo, "si, chain", map[string]any{"agent_id": "sub_1", "agent_type": "bushi-writer"})
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got == "" {
-		t.Fatal("a subagent's prompt approved the plan")
+func TestALongPromptIsQuotableByItsStart(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	long := "si, stacked, " + strings.Repeat("y una explicacion larga ", 150)
+	userSays(t, repo, long)
+	src := filepath.Join(repo, "a.go")
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, strings.TrimSpace(long))))
+	if got := editRefusal(t, repo, "Edit", src); got == "" {
+		t.Error("a quote past the stored 2,000 characters approved the plan")
 	}
-	promptFrom(t, repo, "si, chain", map[string]any{"agent_type": "reviewer"})
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got != "" {
-		t.Errorf("the main thread of an agent session: %q", got)
-	}
-}
-
-func TestATurnClaudeCodeStartsItselfNeverApproves(t *testing.T) {
-	repo, _ := gateRepo(t, "stacked")
-	userSays(t, repo, "<task-notification>ok, stacked</task-notification>")
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got == "" {
-		t.Error("a system-started turn approved the plan")
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, strings.TrimSpace(long)), approval(3, "si, stacked, y una explicacion larga")))
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Errorf("a quote of the start: %q", got)
 	}
 }
 
 func TestDeletingTheGateStateDoesNotApproveAStartedPlan(t *testing.T) {
-	repo, doc := gateRepo(t, "stacked")
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
 	commitFile(t, repo, "a.go", "package x\n", "feat: a")
 	file, _ := planGateFile(repo)
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "stacked", 1))
+	userSays(t, repo, "si, stacked")
+	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
 	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "b.go")); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("after deleting the state: %q", got)
 	}
@@ -302,21 +374,6 @@ func TestANewFileInAMissingDirectoryUnderASymlinkedRepositoryIsGated(t *testing.
 	}
 	if got := editRefusal(t, repo, "Write", filepath.Join(link, "newpkg", "deeper", "x.go")); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("a new file through the symlink: %q", got)
-	}
-}
-
-func TestAnApprovedPlanThatGainsOnlyATaskWaits(t *testing.T) {
-	repo, doc := gateRepo(t, "stacked")
-	userSays(t, repo, "ok stacked")
-	grown := strings.Replace(strings.Replace(gateDoc, "DELIVERY", "stacked", 1), "- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T9 S1 nine: c. Route: inline.\n", 1)
-	writeGateDoc(t, repo, doc, grown)
-	src := filepath.Join(repo, "a.go")
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "what changed in it") {
-		t.Errorf("after a task alone was added: %q", got)
-	}
-	userSays(t, repo, "si")
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Errorf("after the yes: %q", got)
 	}
 }
 
