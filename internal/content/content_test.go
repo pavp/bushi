@@ -16,7 +16,8 @@ import (
 // measurement replaces the instance CLAUDE.md snippet and skill links they move out of (pr-evidence, 2026-12-01).
 // Raised by 87 for the trigger line that loads them, provisionally on the same terms (pr-evidence, 2026-12-01).
 // Raised by 8 for the line that makes an approved plan's delta wait for the user (plan-gates, 2026-12-02).
-const startupBudgetEstimate = 6185
+// Raised by 74 for the read-only rule's exception that creates an analysis document (analysis-document, 2026-12-02).
+const startupBudgetEstimate = 6259
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -94,6 +95,20 @@ func TestStartupContentFitsTheBudget(t *testing.T) {
 	t.Logf("start-up content: about %d estimated tokens", chars/4)
 	if tokens := chars / 4; tokens > startupBudgetEstimate {
 		t.Errorf("start-up content is about %d estimated tokens, budget %d", tokens, startupBudgetEstimate)
+	}
+}
+
+func TestReadOnlyRuleNamesTheAnalysisException(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rule, _ := strings.Cut(got, "- Establish change authorization first.")
+	rule, _, _ = strings.Cut(rule, "\n")
+	for _, want := range []string{"Exception: when the user asks for an analysis, or for a second report on the same question, run `bushi analysis new <name>` without asking and say so in one line; never for a one-turn question.", "That document is the only write allowed: it never authorizes a task document, a branch or source edits."} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the read-only rule lacks %q", want)
+		}
 	}
 }
 
