@@ -269,11 +269,21 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	return boundary, commits, blocker
 }
 
-// openBlocker names the first blocked verdict in ref's history that no passing verdict at or above it, and
-// within ref, follows, with the passing verdict above it that holds the fix, if any.
+// openBlocker names the first blocked verdict on the branch's own commits in ref's history that no passing
+// verdict at or above it, and within ref, follows, with the passing verdict above it that holds the fix, if
+// any. A blocked commit the default branch already holds is that branch's history, not this one's work.
 func openBlocker(root string, all []verdict, ref string) string {
+	def := taskdoc.DefaultBranch(root)
+	onDefault := func(sha string) bool {
+		for _, r := range []string{"refs/heads/" + def, "refs/remotes/origin/" + def} {
+			if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", r); err == nil && isAncestor(root, sha, r) {
+				return true
+			}
+		}
+		return false
+	}
 	for i, b := range all {
-		if b.Pass || !isAncestor(root, b.Head, ref) {
+		if b.Pass || !isAncestor(root, b.Head, ref) || onDefault(b.Head) {
 			continue
 		}
 		fix := ""
