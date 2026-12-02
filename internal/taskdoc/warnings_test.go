@@ -93,7 +93,7 @@ func TestAllDoneWithoutClosingEvidenceWarns(t *testing.T) {
 }
 
 func TestClosingEvidenceSilencesTheWarning(t *testing.T) {
-	src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [x] T1 S1 parse: parse the document. Route: inline. Commit 1a2b3c4.", 1) + "- L2 2026-11-28 evidence [T1]: go test ./... ok\n"
+	src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [x] T1 S1 parse: parse the document. Route: inline. Commit 1a2b3c4.", 1) + "- L2 2026-11-28 evidence [T1,S1]: go test ./... ok\n"
 	if r := Check("demo", []byte(src)); len(r.Errors) != 0 || len(r.Warnings) != 0 {
 		t.Fatalf("errors %v warnings %v", r.Errors, r.Warnings)
 	}

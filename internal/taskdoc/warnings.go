@@ -52,8 +52,12 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 		switch kind := m[2]; {
 		case kind == "" && tasks > done:
 			r.warnf(l.n, "%s has no check kind; tag it as \"- %s [test]: ...\" with none, test, same, demo or walk by how its criterion is checked (bushi-slice-plan), raising it freely and lowering it only on the user's word", m[1], m[1])
-		case (kind == "same" || kind == "demo" || kind == "walk") && lastDone[m[1]] != "" && !open[m[1]] && !evidenced[m[1]]:
-			r.warnf(l.n, "%s is [%s] and %s, its last task, is done, but no evidence entry is tagged [%s]; append \"- L<n> <date> evidence [%s]: <what was checked and the result>\"", m[1], kind, lastDone[m[1]], m[1], m[1])
+		case kind != "" && kind != "none" && lastDone[m[1]] != "" && !open[m[1]] && !evidenced[m[1]]:
+			proof := "what was checked and the result"
+			if kind == "test" {
+				proof = "the test that asserts it and its result"
+			}
+			r.warnf(l.n, "%s is [%s] and %s, its last task, is done, but no evidence entry is tagged [%s]; append \"- L<n> <date> evidence [%s]: <%s>\"", m[1], kind, lastDone[m[1]], m[1], m[1], proof)
 		}
 	}
 	if tasks > 0 {

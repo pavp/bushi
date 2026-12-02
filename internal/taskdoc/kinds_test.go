@@ -59,10 +59,19 @@ func TestADoneTaskOnAShownKindNeedsItsEvidence(t *testing.T) {
 			t.Errorf("[%s] with evidence: errors %v, warnings %v", k, r.Errors, r.Warnings)
 		}
 	}
-	for _, k := range []string{"none", "test"} {
-		if r := Check("demo", kindDoc("- S1 ["+k+"]: \"words\"", doneTask, "- L2 2026-11-28 evidence [T1]: go test ./... ok")); len(r.Warnings) != 0 {
-			t.Errorf("[%s]: warnings %v", k, r.Warnings)
-		}
+	if r := Check("demo", kindDoc("- S1 [none]: \"words\"", doneTask, "- L2 2026-11-28 evidence [T1]: go test ./... ok")); len(r.Warnings) != 0 {
+		t.Errorf("[none]: warnings %v", r.Warnings)
+	}
+}
+
+func TestADoneTestSpecNeedsTheEntryNamingItsTest(t *testing.T) {
+	r := Check("demo", kindDoc("- S1 [test]: \"words\"", doneTask, "- L2 2026-11-28 evidence [T1]: go test ./... ok"))
+	if len(r.Errors) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].Text, "S1 is [test] and T1, its last task, is done, but no evidence entry is tagged [S1]") || !strings.Contains(r.Warnings[0].Text, "the test that asserts it") {
+		t.Errorf("errors %v, warnings %v", r.Errors, r.Warnings)
+	}
+	r = Check("demo", kindDoc("- S1 [test]: \"words\"", doneTask, "- L2 2026-11-28 evidence [T1,S1]: TestParse asserts it, ok"))
+	if len(r.Errors) != 0 || len(r.Warnings) != 0 {
+		t.Errorf("with evidence: errors %v, warnings %v", r.Errors, r.Warnings)
 	}
 }
 
