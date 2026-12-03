@@ -350,6 +350,19 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-compact\",\"timeout\":5,\"type\":\"command\"}]}"
   },
   {
+    "ID": "settings.hooks.Notification",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook notification",
+    "Hash": "86cdd819849a7143431727936d3f3240148e0253168d7aebaeadea9261742a20",
+    "OnForeign": "overwrite-if",
+    "JSONPath": [
+      "hooks",
+      "Notification"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook notification\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"permission_prompt|elicitation_dialog\"}"
+  },
+  {
     "ID": "settings.permissions.deny.Bash(rm -rf /)",
     "Kind": "json-element",
     "File": "/cfg/settings.json",

@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -98,4 +100,21 @@ func hasEvidence(common, branch, head string) bool {
 		}
 	}
 	return false
+}
+
+// Notification records the thread as blocked when Claude Code shows a prompt only the user can answer: a
+// permission request or a question dialog. Its message is the reason; an idle reminder changes nothing.
+func Notification(in io.Reader, out io.Writer) error {
+	var input struct {
+		hookInput
+		Type    string `json:"notification_type"`
+		Message string `json:"message"`
+	}
+	if err := json.NewDecoder(in).Decode(&input); err != nil {
+		return err
+	}
+	if input.Type == "permission_prompt" || input.Type == "elicitation_dialog" {
+		markThread(input.Cwd, threads.Blocked, input.Message)
+	}
+	return nil
 }

@@ -144,6 +144,18 @@ func TestAThreadWithUnverifiedHighRiskWorkIsNotReady(t *testing.T) {
 	}
 }
 
+func TestAPromptOnScreenBlocksTheThreadWithItsMessage(t *testing.T) {
+	wt, _, common := startedThread(t)
+	runHook(t, Notification, map[string]any{"session_id": "s1", "cwd": wt, "notification_type": "idle_prompt", "message": "Claude is waiting for your input"})
+	if got := threadState(t, common); got.State != threads.Starting {
+		t.Fatalf("an idle notice changed the thread to %q", got.State)
+	}
+	runHook(t, Notification, map[string]any{"session_id": "s1", "cwd": wt, "notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash"})
+	if got := threadState(t, common); got.State != threads.Blocked || got.Reason != "Claude needs your permission to use Bash" {
+		t.Fatalf("after a permission prompt: %+v", got)
+	}
+}
+
 func TestAStopOutsideARecordedThreadWritesNoState(t *testing.T) {
 	wt, _, _ := threadWorktree(t, "2 two T2", true)
 	stopIn(t, wt, false)
