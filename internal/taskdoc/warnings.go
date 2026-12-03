@@ -38,12 +38,9 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 	}
 	evidenced, logged := map[string]bool{}, map[string]bool{}
 	for _, l := range body["Log"] {
-		if l.fenced {
-			continue
-		}
 		// A decision entry tagged with a spec, the one that drops it, accounts for a spec no task cites.
 		for _, ref := range decisionRefs(l.text) {
-			logged[ref] = true
+			logged[ref] = !l.fenced || logged[ref]
 		}
 		if _, refs, ok := evidenceEntry(l.text); ok {
 			for _, ref := range refs {
