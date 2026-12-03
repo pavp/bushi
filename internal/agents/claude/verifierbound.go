@@ -221,7 +221,7 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		from, _ = gitOutput(root, "merge-base", ref, taskdoc.DefaultBranch(root))
 	}
 	if from == "" {
-		from = risk.Base(root)
+		from = taskBase(root)
 	}
 	if boundary == "" {
 		boundary = from

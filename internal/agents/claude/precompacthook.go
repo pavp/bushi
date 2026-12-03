@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"path/filepath"
+	"os"
 
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -27,10 +27,9 @@ func PreCompact(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return nil
 	}
-	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
-	for _, path := range paths {
-		src, ok := ownedBy(path, branch)
-		if !ok {
+	for _, path := range branchDocuments(root, branch) {
+		src, err := os.ReadFile(path)
+		if err != nil {
 			continue
 		}
 		current, next := "none open", "read the task document's last Log entries for what remains"
@@ -42,7 +41,7 @@ func PreCompact(in io.Reader, out io.Writer) error {
 		if id, text, open := taskdoc.OpenCheckpoint(src); open {
 			checkpoint = fmt.Sprintf("the open checkpoint %s: %s (the user asked to stop there: wait for the user's next message before continuing)", id, text)
 		}
-		_, err := fmt.Fprintf(out, "Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)
+		_, err = fmt.Fprintf(out, "Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)
 		return err
 	}
 	return nil

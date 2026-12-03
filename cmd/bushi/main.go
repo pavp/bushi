@@ -98,13 +98,15 @@ Commands:
                                 file: tasks done, the next task, the current slice's committed size
                                 against its budget, the slices that land together (substacks) with
                                 the last one ready to deliver when PRs open by substack, and the
-                                check result; exits 1 when it has errors
+                                check result; exits 1 when it has errors; the current branch's
+                                document is also found in another worktree, as the hooks find it
   task compact [<name> | <path>]
                                 Move the Log entries L2 to the tenth-last of the current branch's
                                 task document, .bushi/tasks/<name>.md or the given file into
                                 .bushi/tasks/archive/<name>.md, keeping L1, the last ten, an open
                                 checkpoint with what follows it, and the latest evidence entry of each
-                                spec with the closing proof; exits 1 when the document has errors
+                                spec with the closing proof; exits 1 when the document has errors;
+                                the archive is written beside the document, in whichever worktree holds it
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin a Bushi agent's model, effort or both (agent: writer, explorer
                                 or verifier), replacing its previous override, and apply it like
@@ -112,8 +114,8 @@ Commands:
   config reset <agent> [--dry-run]
                                 Remove an agent's override so it inherits the session model again
   risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
-                                CI, dependency manifests) since the task document's base-commit,
-                                or the merge-base with the default branch
+                                CI, dependency manifests) since the base-commit of the branch's task
+                                document, found in any worktree, or the merge-base with the default branch
   trial analyze <transcript.jsonl>
                                 Experimental: report, per session of a Claude Code transcript and its
                                 subagent transcripts, each commit's branch, subject, context tokens
@@ -617,11 +619,13 @@ func branchDocument(args []string, stderr io.Writer) (root, branch, path string,
 	}
 	// risk.CheckDir adds the path-floor warnings, so status counts what task check reports.
 	results, err = risk.CheckDir(filepath.Join(root, taskdoc.Dir), taskLimits(stderr))
-	for _, p := range slices.Sorted(maps.Keys(results)) {
-		src, _ := os.ReadFile(p)
-		if taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch) {
-			return root, branch, p, results, err
+	if docs := claude.BranchDocuments(root, branch); len(docs) > 0 {
+		p := docs[0]
+		if _, ok := results[p]; !ok {
+			// A document from another worktree is checked in its own directory, beside its siblings.
+			results, err = risk.CheckDir(filepath.Dir(p), taskLimits(stderr))
 		}
+		return root, branch, p, results, err
 	}
 	if err == nil {
 		err = fmt.Errorf("no task document in %s owns branch %s", taskdoc.Dir, branch)
@@ -858,7 +862,8 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 	}
 	root := repoRoot()
 	if base == "" {
-		base = risk.Base(root)
+		out, _ := exec.Command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD").Output()
+		base = risk.Base(root, claude.BranchDocuments(root, strings.TrimSpace(string(out)))...)
 	}
 	paths, err := risk.ChangedPaths(root, base)
 	if err != nil {

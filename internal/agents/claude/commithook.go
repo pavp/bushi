@@ -152,10 +152,9 @@ func sizeProblem(root string, c commitCall) string {
 	if err != nil {
 		return ""
 	}
-	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
-	for _, path := range paths {
-		src, ok := ownedBy(path, branch)
-		if !ok {
+	for _, path := range branchDocuments(root, branch) {
+		src, err := os.ReadFile(path)
+		if err != nil {
 			continue
 		}
 		budget, err := strconv.Atoi(taskdoc.FrontmatterValue(src, "budget"))
