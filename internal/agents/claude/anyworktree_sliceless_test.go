@@ -83,17 +83,60 @@ func TestASlicelessLookupWritesNoGateState(t *testing.T) {
 	}
 }
 
-func TestASlicelessLookupReturnsOtherWorktreesInWorktreeOrder(t *testing.T) {
-	repo, doc := slicelessRepo(t)
+func TestASlicelessLookupPrefersTheDocumentWhoseBranchIsCheckedOut(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/q")
+	stale := putDoc(t, repo, "stale", "---\ntask: stale\nbranch: feat/x\nbase: main\nslices:\n---\n")
 	w2 := filepath.Join(t.TempDir(), "w2")
-	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/q", w2, "main")
-	d2 := putDoc(t, w2, "x2", "---\ntask: x2\nbranch: feat/x\nbase: main\nslices:\n---\n")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x", w2, "main")
+	doc := putDoc(t, w2, "x", "---\ntask: x\nbranch: feat/x\nbase: main\nslices:\n---\n")
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
-	got := branchDocuments(wt, "feat/x-2-two")
-	// Both are returned in worktree order, the main checkout first, so its document is the one used.
-	if !slices.Equal(got, []string{realPath(doc), realPath(d2)}) {
-		t.Errorf("two other worktrees: %v", got)
+	if got := branchDocuments(wt, "feat/x-2-two"); !slices.Equal(got, []string{realPath(doc)}) {
+		t.Errorf("docs %v, want only the document of the worktree on feat/x", got)
+	}
+	got := runSessionStart(t, map[string]any{"cwd": wt, "session_id": "s", "source": "startup"})
+	if strings.Count(got, "Active task document") != 1 || !strings.Contains(got, realPath(doc)) || !strings.Contains(got, "ignored: "+realPath(stale)) {
+		t.Errorf("announcement:\n%s", got)
+	}
+}
+
+func TestASlicelessLookupSkipsTheDefaultBranchAndADocumentsBase(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/q")
+	w2 := filepath.Join(t.TempDir(), "w2")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/w", w2, "main")
+	putDoc(t, w2, "m", "---\ntask: m\nbranch: main\nbase: main\nbase-commit: abc1234\nslices:\n---\n")
+	putDoc(t, w2, "x", "---\ntask: x\nbranch: feat/x\nbase: feat/x-2-two\nslices:\n---\n")
+	gitIn(t, repo, "switch", "-q", "main")
+	if got := branchDocuments(repo, "main"); len(got) != 0 {
+		t.Errorf("the default branch got %v", got)
+	}
+	if got := runSessionStart(t, map[string]any{"cwd": repo, "session_id": "s", "source": "startup"}); strings.Contains(got, "Active task document") {
+		t.Errorf("the default branch announced a document:\n%s", got)
+	}
+	if got := taskBase(repo); got == "abc1234" {
+		t.Errorf("the default branch took a stray document's base-commit")
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "main")
+	if got := branchDocuments(wt, "feat/x-2-two"); len(got) != 0 {
+		t.Errorf("a document whose base is the branch got %v", got)
+	}
+}
+
+func TestASlicelessDocumentInAnotherWorktreeGivesTheBranchItsBaseAndBudget(t *testing.T) {
+	repo, _ := slicelessRepo(t)
+	base := shortRef(t, repo, "HEAD")
+	putDoc(t, repo, "x", "---\ntask: x\nbranch: feat/x\nbase: main\nbase-commit: "+base+"\nbudget: 5\nslices:\n---\n")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
+	if got := taskBase(wt); got != base {
+		t.Errorf("base %q, want the document's base-commit %q", got, base)
+	}
+	stage(t, wt, "a.go", strings.Repeat("x\n", 10))
+	if got := runPreToolUseBash(t, wt, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "budget of 5") {
+		t.Errorf("commit over the document's budget: %q", got)
 	}
 }
 
