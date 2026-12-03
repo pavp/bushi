@@ -3,8 +3,10 @@ package claude
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -60,7 +62,11 @@ func sameSlices(parent, worker []byte) error {
 	if len(rows) == 0 {
 		return errors.New("the thread's document has no slices")
 	}
+	listed := map[string]bool{}
 	for i, r := range rows {
+		for _, id := range wtasks[i] {
+			listed[id] = true
+		}
 		if plan[r.Number] != r.Name+" "+strings.Join(wtasks[i], ",") {
 			return fmt.Errorf("slice %d differs from the coordinator's plan", r.Number)
 		}
@@ -68,6 +74,12 @@ func sameSlices(parent, worker []byte) error {
 			if w, ok := wlines[id]; !ok || w != plines[id] {
 				return fmt.Errorf("task %s of slice %d differs from the coordinator's plan", id, r.Number)
 			}
+		}
+	}
+	// A task outside the thread's slices would enter its approved plan without the coordinator's.
+	for _, id := range slices.Sorted(maps.Keys(wlines)) {
+		if !listed[id] {
+			return fmt.Errorf("task %s is in none of the thread's slices", id)
 		}
 	}
 	return nil

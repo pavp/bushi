@@ -36,8 +36,15 @@ func TestAThreadDocumentsSlicesAscend(t *testing.T) {
 	}
 }
 
+func TestAThreadDocumentRejectsARepeatedSliceNumber(t *testing.T) {
+	r := Check("demo", threadPlan("thread: 2", "3 parse T1 1a2b3c4", "3 rules T2,T3"))
+	if len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Text, "ascending") {
+		t.Fatalf("errors %v, want one error asking for ascending numbers", r.Errors)
+	}
+}
+
 func TestThreadIsAPositiveNumber(t *testing.T) {
-	for _, v := range []string{"thread: x", "thread: 0"} {
+	for _, v := range []string{"thread: x", "thread: 0", "thread:"} {
 		r := Check("demo", threadPlan(v, "1 parse T1 1a2b3c4", "2 rules T2,T3"))
 		if len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Text, "thread:") {
 			t.Errorf("%s: errors %v, want one thread error", v, r.Errors)
