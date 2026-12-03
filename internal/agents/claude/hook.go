@@ -389,6 +389,12 @@ func branchDocuments(root, branch string) []string {
 	return docs
 }
 
+// BranchDocuments lists the task documents for the branch checked out at root as the hooks find them: the
+// worktree's own that own it by name, then the one the plan gate resolves.
+func BranchDocuments(root, branch string) []string {
+	return branchDocuments(root, branch)
+}
+
 func ownedBy(path, branch string) ([]byte, bool) {
 	src, err := os.ReadFile(path)
 	return src, err == nil && taskdoc.Owns(taskdoc.FrontmatterValue(src, "branch"), branch)

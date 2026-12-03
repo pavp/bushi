@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/hooklog"
 )
 
@@ -876,5 +878,76 @@ func TestEvidencePruneOnEveryKindOfFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "feat-merged", "abc1234", "shot.png")); err != nil {
 		t.Errorf("a dry run deleted media: %v", err)
+	}
+}
+
+func TestTaskCommandsAndRiskInALinkedWorktreeUseTheMainCheckoutsDocument(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	gitIn("init", "-q", "-b", "main")
+	gitIn("commit", "-q", "--allow-empty", "-m", "base")
+	gitIn("switch", "-q", "-c", "feat/x")
+	if err := os.MkdirAll(filepath.Join(dir, "db", "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "db", "migrations", "001.sql"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn("add", ".")
+	gitIn("commit", "-q", "-m", "migration before the task")
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	doc, err := filepath.EvalSymlinks(filepath.Join(dir, ".bushi", "tasks", "x.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := exec.Command("git", "-C", dir, "rev-parse", "--short", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = regexp.MustCompile(`(?m)^base-commit: .*$`).ReplaceAll(src, []byte("base-commit: "+strings.TrimSpace(string(head))))
+	// The plan gate records only a document with slices, and the CLI finds another worktree's through it.
+	src = []byte(strings.Replace(strings.Replace(string(src), "slices:\n", "slices:\n  - 1 one T1\n", 1), "## Tasks\n", "## Tasks\n\n- [ ] T1 S1 one: a. Route: inline.\n", 1))
+	src = []byte(strings.Replace(string(src), "## Specs\n", "## Specs\n\n- S1 [test]: \"x\"\n", 1))
+	if err := os.WriteFile(doc, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"cwd": dir, "session_id": "s1", "tool_name": "Edit", "tool_input": map[string]any{"file_path": doc}})
+	if err := claude.PostToolUse(bytes.NewReader(raw), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn("worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
+	t.Chdir(wt)
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"task", "status"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "tasks: 0 of 1 done") {
+		t.Errorf("task status: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"task", "compact"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), doc+": nothing to compact") {
+		t.Errorf("task compact: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"risk"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "no high-risk paths since "+strings.TrimSpace(string(head))) {
+		t.Errorf("risk measured from before the task's base-commit: exit %d, stdout %q", code, stdout.String())
 	}
 }
