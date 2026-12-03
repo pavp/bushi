@@ -154,6 +154,18 @@ func TestAPromptOnScreenBlocksTheThreadWithItsMessage(t *testing.T) {
 	if got := threadState(t, common); got.State != threads.Blocked || got.Reason != "Claude needs your permission to use Bash" {
 		t.Fatalf("after a permission prompt: %+v", got)
 	}
+	runPrompt(t, map[string]any{"session_id": "s1", "cwd": wt, "prompt": "go on"})
+	runHook(t, Notification, map[string]any{"session_id": "s1", "cwd": wt, "notification_type": "elicitation_dialog", "message": "Pick one"})
+	if got := threadState(t, common); got.State != threads.Blocked || got.Reason != "Pick one" {
+		t.Fatalf("after a question dialog: %+v", got)
+	}
+	runPrompt(t, map[string]any{"session_id": "s1", "cwd": wt, "prompt": "go on"})
+	for _, kind := range []string{"auth_success", "", "PERMISSION_PROMPT"} {
+		runHook(t, Notification, map[string]any{"session_id": "s1", "cwd": wt, "notification_type": kind, "message": "m"})
+		if got := threadState(t, common); got.State != threads.Working {
+			t.Fatalf("notification %q changed the thread: %+v", kind, got)
+		}
+	}
 }
 
 func TestAStopOutsideARecordedThreadWritesNoState(t *testing.T) {
