@@ -951,3 +951,40 @@ func TestTaskCommandsAndRiskInALinkedWorktreeUseTheMainCheckoutsDocument(t *test
 		t.Errorf("risk measured from before the task's base-commit: exit %d, stdout %q", code, stdout.String())
 	}
 }
+
+func TestTaskStatusAndCompactInALinkedWorktreeFindASlicelessDocument(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	gitIn("init", "-q", "-b", "main")
+	gitIn("commit", "-q", "--allow-empty", "-m", "base")
+	gitIn("switch", "-q", "-c", "feat/x")
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	doc, err := filepath.EvalSymlinks(filepath.Join(dir, ".bushi", "tasks", "x.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn("worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
+	t.Chdir(wt)
+	stdout.Reset()
+	if code := run([]string{"task", "status"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), doc) {
+		t.Errorf("task status: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"task", "compact"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), doc+": nothing to compact") {
+		t.Errorf("task compact: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}

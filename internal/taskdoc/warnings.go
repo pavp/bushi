@@ -36,8 +36,12 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			}
 		}
 	}
-	evidenced := map[string]bool{}
+	evidenced, logged := map[string]bool{}, map[string]bool{}
 	for _, l := range body["Log"] {
+		// A decision entry tagged with a spec, the one that drops it, accounts for a spec no task cites.
+		for _, ref := range decisionRefs(l.text) {
+			logged[ref] = !l.fenced || logged[ref]
+		}
 		if _, refs, ok := evidenceEntry(l.text); ok {
 			for _, ref := range refs {
 				evidenced[ref] = true
@@ -62,8 +66,8 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 	}
 	if tasks > 0 {
 		for _, l := range body["Specs"] {
-			if m := specLine.FindStringSubmatch(l.text); m != nil && !l.fenced && !referenced[m[1]] {
-				r.warnf(l.n, "%s is not referenced by any task; reference it from a task or record in ## Log why it is dropped", m[1])
+			if m := specLine.FindStringSubmatch(l.text); m != nil && !l.fenced && !referenced[m[1]] && !logged[m[1]] {
+				r.warnf(l.n, "%s is not referenced by any task; reference it from a task, or append \"- L<n> <date> decision [%s]: <why it is dropped>\"", m[1], m[1])
 			}
 		}
 	}
@@ -89,6 +93,15 @@ func evidenceEntry(text string) (id string, refs []string, ok bool) {
 	return m[1], strings.Split(m[4], ","), true
 }
 
+// decisionRefs returns the refs of a decision Log entry, empty for any other line.
+func decisionRefs(text string) []string {
+	m := logLine.FindStringSubmatch(text)
+	if m == nil || m[3] != "decision" || m[4] == "" {
+		return nil
+	}
+	return strings.Split(m[4], ",")
+}
+
 func everyTaskDone(lines []bodyLine) bool {
 	tasks, done := 0, 0
 	for _, l := range lines {
@@ -103,11 +116,29 @@ func everyTaskDone(lines []bodyLine) bool {
 }
 
 // provingEntries returns the IDs of the Log entries task check reads as proof: the latest evidence
-// entry tagged with each spec and, once every task is done, the closing proof, the last evidence entry.
+// entry tagged with each spec, the latest decision entry tagged with a spec no task cites (why it was
+// dropped) and, once every task is done, the closing proof, the last evidence entry.
 func provingEntries(body map[string][]bodyLine) map[string]bool {
-	latest := map[string]string{}
+	cited := map[string]bool{}
+	for _, l := range body["Tasks"] {
+		if m := taskLine.FindStringSubmatch(l.text); m != nil {
+			for _, s := range specRefs(m[3]) {
+				cited[s] = true
+			}
+		}
+	}
+	latest, dropped := map[string]string{}, map[string]string{}
 	last := ""
 	for _, l := range body["Log"] {
+		if !l.fenced {
+			if m := logLine.FindStringSubmatch(l.text); m != nil {
+				for _, ref := range decisionRefs(l.text) {
+					if strings.HasPrefix(ref, "S") && !cited[ref] {
+						dropped[ref] = m[1]
+					}
+				}
+			}
+		}
 		id, refs, ok := evidenceEntry(l.text)
 		if !ok || l.fenced {
 			continue
@@ -121,6 +152,9 @@ func provingEntries(body map[string][]bodyLine) map[string]bool {
 	}
 	proving := map[string]bool{}
 	for _, id := range latest {
+		proving[id] = true
+	}
+	for _, id := range dropped {
 		proving[id] = true
 	}
 	if last != "" && everyTaskDone(body["Tasks"]) {

@@ -98,3 +98,71 @@ func TestClosingEvidenceSilencesTheWarning(t *testing.T) {
 		t.Fatalf("errors %v warnings %v", r.Errors, r.Warnings)
 	}
 }
+
+func TestASpecDroppedInTheLogIsNotReportedAsUnreferenced(t *testing.T) {
+	src := strings.Replace(validFrontmatter+validBody, "- S1 [test]: \"the user's words\"", "- S1 [test]: \"the user's words\"\n- S2 [test]: \"more words\"", 1)
+	src = strings.Replace(src, "- L1 2026-11-28 user: \"the user's words\"\n", "- L1 2026-11-28 user: \"the user's words\"\n- L2 2026-11-28 decision [S2]: dropped, the user moved it to another milestone\n", 1)
+	r := Check("demo", []byte(src))
+	if len(r.Errors) != 0 {
+		t.Fatalf("errors %v", r.Errors)
+	}
+	if strings.Contains(texts(r.Warnings), "S2 is not referenced") {
+		t.Errorf("a spec whose drop is recorded in the Log is still reported: %v", r.Warnings)
+	}
+	for _, other := range []string{"decision:", "note [S2]:", "change [S2]:", "evidence [S2]:"} {
+		changed := strings.Replace(src, "decision [S2]:", other, 1)
+		if r := Check("demo", []byte(changed)); !strings.Contains(texts(r.Warnings), "decision [S2]: <why it is dropped>") {
+			t.Errorf("a %q entry silenced the warning: %v", other, r.Warnings)
+		}
+	}
+}
+
+func dropSrc(extraLog string) string {
+	src := strings.Replace(validFrontmatter+validBody, "- S1 [test]: \"the user's words\"", "- S1 [test]: \"the user's words\"\n- S2 [test]: \"more words\"", 1)
+	return strings.Replace(src, "- L1 2026-11-28 user: \"the user's words\"\n", "- L1 2026-11-28 user: \"the user's words\"\n"+extraLog, 1)
+}
+
+func dropWarnings(t *testing.T, src string) string {
+	t.Helper()
+	r := Check("demo", []byte(src))
+	if len(r.Errors) != 0 {
+		t.Fatalf("errors %v", r.Errors)
+	}
+	return texts(r.Warnings)
+}
+
+func TestADropDecisionVariants(t *testing.T) {
+	cases := []struct {
+		log      string
+		silenced bool
+	}{
+		{"- L2 2026-11-28 decision [S2]: dropped\n", true},
+		{"- L2 2026-11-28 decision [S1,S2]: dropped\n", true},
+		{"- L2 2026-11-28 decision [T1]: S2 dropped\n", false},
+		{"- L2 2026-11-28 decision: S2 dropped\n", false},
+		{"- L2 2026-11-28 note [S2]: dropped\n", false},
+		{"\n```\n- L2 2026-11-28 decision [S2]: dropped\n```\n", false},
+	}
+	for _, c := range cases {
+		w := dropWarnings(t, dropSrc(c.log))
+		has := strings.Contains(w, "S2 is not referenced")
+		if has == c.silenced {
+			t.Errorf("log %q: warnings %s", c.log, w)
+		}
+		if has && !strings.Contains(w, "decision [S2]: <why it is dropped>") {
+			t.Errorf("message lacks copyable form: %s", w)
+		}
+	}
+}
+
+// Out-of-scope check: fenced evidence and the "no evidence entry" warning.
+// Evidence inside a code fence counts as it did before the drop rule.
+func TestFencedEvidenceStillCountsForADoneSpec(t *testing.T) {
+	src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse", "- [x] T1 S1 parse", 1)
+	src = strings.Replace(src, "Route: inline.", "Route: inline. Commit abcdef1.", 1)
+	src += "\n```\n- L2 2026-11-28 evidence [S1]: go test ok\n```\n"
+	r := Check("demo", []byte(src))
+	if strings.Contains(texts(r.Warnings), "no evidence entry is tagged [S1]") {
+		t.Errorf("fenced evidence no longer counts: %s", texts(r.Warnings))
+	}
+}

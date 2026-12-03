@@ -163,3 +163,21 @@ func TestVerifierCoverageInALinkedWorktreeStartsAtTheTaskDocumentsBaseCommit(t *
 		t.Errorf("boundary %q, want the document's base-commit %q", boundary, base)
 	}
 }
+
+func TestSessionStartInALinkedWorktreeFindsASlicelessDocumentInTheMainCheckout(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	doc := putDoc(t, repo, "x", "---\ntask: x\nbranch: feat/x\nbase: main\nslices:\n---\n")
+	putDoc(t, repo, "y", "---\ntask: y\nbranch: feat/y\nbase: main\nslices:\n---\n")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
+	got := runSessionStart(t, map[string]any{"cwd": wt, "session_id": "s2", "source": "startup"})
+	if !strings.Contains(got, "Active task document for branch feat/x-2-two: "+realPath(doc)) || strings.Contains(got, "y.md") {
+		t.Errorf("want only the main checkout's slice-less document for the branch:\n%s", got)
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/z", other, "main")
+	if got := runSessionStart(t, map[string]any{"cwd": other, "session_id": "s3", "source": "startup"}); strings.Contains(got, "Active task document") {
+		t.Errorf("a branch no document owns announced one:\n%s", got)
+	}
+}

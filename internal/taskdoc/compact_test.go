@@ -574,3 +574,70 @@ func TestCompactKeepsTheOnlyEvidenceOfADoneTestSpec(t *testing.T) {
 		t.Errorf("after compact: errors %v, warnings %v\n%s", r.Errors, r.Warnings, got)
 	}
 }
+
+func TestCompactKeepsTheDecisionThatDropsASpec(t *testing.T) {
+	repo := repoOnFeature(t, "feat/x")
+	src := string(sizedDoc(15, 0))
+	src = strings.Replace(src, "## Specs\n", "## Specs\n\n- S1 [test]: \"a\"\n- S2 [test]: \"b\"\n", 1)
+	src = strings.Replace(src, "## Tasks\n", "## Tasks\n\n- [ ] T1 S1 one: a. Route: inline.\n", 1)
+	src = strings.Replace(src, "- L2 2026-11-28 note: entry 2\n", "- L2 2026-11-28 decision [S2]: dropped, moved to another milestone\n", 1)
+	path := filepath.Join(repo, Dir, "x.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(texts(Check("x", []byte(src)).Warnings), "S2 is not referenced") {
+		t.Fatal("fixture: the drop decision does not account for S2")
+	}
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "- L2 2026-11-28 decision [S2]: dropped") || strings.Contains(texts(Check("x", got).Warnings), "S2 is not referenced") {
+		t.Errorf("compaction archived the decision that drops S2:\n%s", got)
+	}
+}
+
+func compactSrc(t *testing.T, src string) string {
+	t.Helper()
+	repo := repoOnFeature(t, "feat/x")
+	path := filepath.Join(repo, Dir, "x.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Compact(repo, path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got)
+}
+
+func TestCompactKeepsOnlyTheLatestDecisionOfAnUncitedSpec(t *testing.T) {
+	src := string(sizedDoc(20, 0))
+	src = strings.Replace(src, "## Specs\n", "## Specs\n\n- S1 [test]: \"a\"\n- S2 [test]: \"b\"\n", 1)
+	src = strings.Replace(src, "## Tasks\n", "## Tasks\n\n- [ ] T1 S1 one: a. Route: inline.\n", 1)
+	src = strings.Replace(src, "- L2 2026-11-28 note: entry 2\n", "- L2 2026-11-28 decision [S2]: first\n", 1)
+	src = strings.Replace(src, "- L3 2026-11-28 note: entry 3\n", "- L3 2026-11-28 decision [S1]: cited spec decision\n", 1)
+	src = strings.Replace(src, "- L4 2026-11-28 note: entry 4\n", "- L4 2026-11-28 decision [S2]: latest\n", 1)
+	src = strings.Replace(src, "- L5 2026-11-28 note: entry 5\n", "- L5 2026-11-28 evidence [S1]: go test ok\n", 1)
+	got := compactSrc(t, src)
+	if strings.Contains(got, "decision [S2]: first") || !strings.Contains(got, "- L4 2026-11-28 decision [S2]: latest") ||
+		strings.Contains(got, "cited spec decision") || !strings.Contains(got, "- L5 2026-11-28 evidence [S1]: go test ok") {
+		t.Errorf("unexpected compaction")
+	}
+	r := Check("x", []byte(got))
+	if len(r.Errors) != 0 || strings.Contains(texts(r.Warnings), "S2 is not referenced") {
+		t.Errorf("after compact: %v %s", r.Errors, texts(r.Warnings))
+	}
+}

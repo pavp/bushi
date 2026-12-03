@@ -237,7 +237,7 @@ func announce(input hookInput, reserve int) (string, error) {
 		seedFingerprint(root, input.SessionID, nil)
 		return "", nil
 	}
-	docs := branchDocuments(root, branch)
+	docs, ignored := branchDocumentsIgnoring(root, branch)
 	seedFingerprint(root, input.SessionID, docs)
 	results, err := taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), docLimits())
 	if err != nil {
@@ -272,6 +272,9 @@ func announce(input hookInput, reserve int) (string, error) {
 		}
 		for _, w := range r.Warnings {
 			fmt.Fprintf(&b, "warning: %s\n", w)
+		}
+		if len(ignored) > 0 {
+			fmt.Fprintf(&b, "warning: other worktrees also hold task documents for branch %s, ignored: %s; keep one task document per feature branch\n", branch, strings.Join(ignored, ", "))
 		}
 	}
 	if b.Len() > 0 {
@@ -374,23 +377,84 @@ func relTo(root, path string) string {
 
 // branchDocuments lists the task documents for root's branch: the worktree's own that own it by name, then
 // the one the plan gate resolves for it when that is another, such as the main checkout's seen from a linked
-// worktree without .bushi/tasks, or the plan a bound or born branch belongs to.
+// worktree without .bushi/tasks, or the plan a bound or born branch belongs to; when neither finds one, the
+// one document another worktree holds for it (otherWorktreeDocument).
 func branchDocuments(root, branch string) []string {
+	docs, _ := branchDocumentsIgnoring(root, branch)
+	return docs
+}
+
+// branchDocumentsIgnoring is branchDocuments plus the other worktrees' documents it passed over.
+func branchDocumentsIgnoring(root, branch string) (docs, ignored []string) {
 	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
-	var docs []string
 	for _, p := range paths {
 		if _, ok := ownedBy(p, branch); ok {
 			docs = append(docs, p)
 		}
 	}
-	if d := gateDocument(root); d != "" && !slices.ContainsFunc(docs, func(p string) bool { return realPath(p) == d }) {
+	d := gateDocument(root)
+	if d != "" && !slices.ContainsFunc(docs, func(p string) bool { return realPath(p) == d }) {
 		docs = append(docs, d)
 	}
-	return docs
+	if d == "" && len(docs) == 0 {
+		var other string
+		if other, ignored = otherWorktreeDocument(root, branch); other != "" {
+			docs = []string{other}
+		}
+	}
+	return docs, ignored
+}
+
+// otherWorktreeDocument picks, among the documents in the repository's other worktrees that own branch by
+// name, such as a main checkout's document without slices, which the plan gate never records, the one
+// whose worktree has its own branch checked out, else the first in worktree order; ignored are the rest.
+// The default branch and a document's base never take a document this way, as the plan gate never lets
+// them inherit one.
+func otherWorktreeDocument(root, branch string) (doc string, ignored []string) {
+	if branch == taskdoc.DefaultBranch(root) {
+		return "", nil
+	}
+	out, err := gitOutput(root, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", nil
+	}
+	var docs []string
+	checkedOut := map[string]string{}
+	for _, block := range strings.Split(out, "\n\n") {
+		var wt, head string
+		for _, line := range strings.Split(block, "\n") {
+			if p, ok := strings.CutPrefix(line, "worktree "); ok {
+				wt = p
+			} else if b, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+				head = b
+			}
+		}
+		if wt == "" || realPath(wt) == realPath(root) {
+			continue
+		}
+		paths, _ := filepath.Glob(filepath.Join(wt, taskdoc.Dir, "*.md"))
+		for _, p := range paths {
+			if src, ok := ownedBy(p, branch); ok && taskdoc.FrontmatterValue(src, "base") != branch {
+				docs = append(docs, realPath(p))
+				checkedOut[realPath(p)] = head
+			}
+		}
+	}
+	if len(docs) == 0 {
+		return "", nil
+	}
+	pick := 0
+	for i, p := range docs {
+		if src, err := os.ReadFile(p); err == nil && checkedOut[p] == taskdoc.FrontmatterValue(src, "branch") {
+			pick = i
+			break
+		}
+	}
+	return docs[pick], slices.Delete(slices.Clone(docs), pick, pick+1)
 }
 
 // BranchDocuments lists the task documents for the branch checked out at root as the hooks find them: the
-// worktree's own that own it by name, then the one the plan gate resolves.
+// worktree's own that own it by name, then the one the plan gate resolves, else one from another worktree.
 func BranchDocuments(root, branch string) []string {
 	return branchDocuments(root, branch)
 }
