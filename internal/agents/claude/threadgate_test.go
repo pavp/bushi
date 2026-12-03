@@ -110,6 +110,9 @@ func TestAThreadPlanTheCoordinatorsPlanDoesNotHoldIsNotApproved(t *testing.T) {
 		{"a task in no slice", "task T9", func(s string) string {
 			return strings.Replace(s, "## Log", "- [ ] T9 S1 nine: not in the coordinator's plan. Route: inline.\n\n## Log", 1)
 		}},
+		{"a task in no slice with an upper-case box", "task T9", func(s string) string {
+			return strings.Replace(s, "## Log", "- [X] T9 S1 nine: x. Route: inline.\n\n## Log", 1)
+		}},
 		{"a changed task line", "task T2", func(s string) string { return strings.Replace(s, "T2 S1 two: b.", "T2 S1 two: something else.", 1) }},
 		{"a slice the coordinator lacks", "slice 3", func(s string) string {
 			s = strings.Replace(s, "  - 2 two T2\n", "  - 2 two T2\n  - 3 three T3\n", 1)

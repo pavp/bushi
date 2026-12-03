@@ -3,10 +3,8 @@ package claude
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -76,9 +74,10 @@ func sameSlices(parent, worker []byte) error {
 			}
 		}
 	}
-	// A task outside the thread's slices would enter its approved plan without the coordinator's.
-	for _, id := range slices.Sorted(maps.Keys(wlines)) {
-		if !listed[id] {
+	// A task outside the thread's slices would enter its approved plan without the coordinator's; the IDs come
+	// from the same reading the plan's fingerprint uses, so no task line form escapes the check.
+	for _, task := range taskdoc.Tasks(worker) {
+		if id := task.ID; !listed[id] {
 			return fmt.Errorf("task %s is in none of the thread's slices", id)
 		}
 	}
