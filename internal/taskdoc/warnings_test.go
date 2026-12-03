@@ -26,7 +26,8 @@ func TestScaffoldPassesUnfilled(t *testing.T) {
 func TestScaffoldCarriesTheWholeGrammar(t *testing.T) {
 	src := Scaffold{Name: "demo"}.Render()
 	for _, f := range content.TaskFrontmatter {
-		if !strings.Contains(src, "\n"+f.Key+":") {
+		// thread: is written only into a thread's own document, never by bushi task new.
+		if f.Key != "thread" && !strings.Contains(src, "\n"+f.Key+":") {
 			t.Errorf("scaffold lacks frontmatter key %q", f.Key)
 		}
 	}
