@@ -383,8 +383,35 @@ func branchDocuments(root, branch string) []string {
 			docs = append(docs, p)
 		}
 	}
-	if d := gateDocument(root); d != "" && !slices.ContainsFunc(docs, func(p string) bool { return realPath(p) == d }) {
+	d := gateDocument(root)
+	if d != "" && !slices.ContainsFunc(docs, func(p string) bool { return realPath(p) == d }) {
 		docs = append(docs, d)
+	}
+	if d == "" && len(docs) == 0 {
+		docs = otherWorktreeDocuments(root, branch)
+	}
+	return docs
+}
+
+// otherWorktreeDocuments lists the documents in the repository's other worktrees that own branch by name,
+// such as a main checkout's document without slices, which the plan gate never records.
+func otherWorktreeDocuments(root, branch string) []string {
+	out, err := gitOutput(root, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil
+	}
+	var docs []string
+	for _, line := range strings.Split(out, "\n") {
+		wt, ok := strings.CutPrefix(line, "worktree ")
+		if !ok || realPath(wt) == realPath(root) {
+			continue
+		}
+		paths, _ := filepath.Glob(filepath.Join(wt, taskdoc.Dir, "*.md"))
+		for _, p := range paths {
+			if _, ok := ownedBy(p, branch); ok {
+				docs = append(docs, realPath(p))
+			}
+		}
 	}
 	return docs
 }
