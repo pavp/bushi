@@ -98,3 +98,21 @@ func TestClosingEvidenceSilencesTheWarning(t *testing.T) {
 		t.Fatalf("errors %v warnings %v", r.Errors, r.Warnings)
 	}
 }
+
+func TestASpecDroppedInTheLogIsNotReportedAsUnreferenced(t *testing.T) {
+	src := strings.Replace(validFrontmatter+validBody, "- S1 [test]: \"the user's words\"", "- S1 [test]: \"the user's words\"\n- S2 [test]: \"more words\"", 1)
+	src = strings.Replace(src, "- L1 2026-11-28 user: \"the user's words\"\n", "- L1 2026-11-28 user: \"the user's words\"\n- L2 2026-11-28 decision [S2]: dropped, the user moved it to another milestone\n", 1)
+	r := Check("demo", []byte(src))
+	if len(r.Errors) != 0 {
+		t.Fatalf("errors %v", r.Errors)
+	}
+	if strings.Contains(texts(r.Warnings), "S2 is not referenced") {
+		t.Errorf("a spec whose drop is recorded in the Log is still reported: %v", r.Warnings)
+	}
+	for _, other := range []string{"decision:", "note [S2]:", "change [S2]:", "evidence [S2]:"} {
+		changed := strings.Replace(src, "decision [S2]:", other, 1)
+		if r := Check("demo", []byte(changed)); !strings.Contains(texts(r.Warnings), "decision [S2]: <why it is dropped>") {
+			t.Errorf("a %q entry silenced the warning: %v", other, r.Warnings)
+		}
+	}
+}
