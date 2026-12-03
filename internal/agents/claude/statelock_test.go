@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestStateWriterProcess is the child process of the concurrent-writer tests; it does nothing on its own.
@@ -27,9 +28,29 @@ func TestStateWriterProcess(t *testing.T) {
 		if err := answerPlan(cwd, os.Getenv("BUSHI_TEST_WRITER_PROMPT")); err != nil {
 			t.Fatal(err)
 		}
+	case "gate":
+		if _, err := planWaits(cwd, "edit", "pre-tool-use-edit"); err != nil {
+			t.Fatal(err)
+		}
+	case "stop":
+		verifierReason(cwd, false)
 	default:
 		t.Skip("child process only")
 	}
+}
+
+// planDoc writes the gate test plan as task name under dir and returns its path.
+func planDoc(t *testing.T, dir, name string) string {
+	t.Helper()
+	doc := filepath.Join(dir, ".bushi", "tasks", name+".md")
+	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Replace(strings.Replace(gateDoc, "DELIVERY", "Stacked", 1), "task: x", "task: "+name, 1)
+	if err := os.WriteFile(doc, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return doc
 }
 
 // writeConcurrently runs one child process per env set, all at once, the way hooks of several worktrees do.
@@ -155,22 +176,72 @@ func TestALockThatCannotBeTakenStillWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
-	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(doc, []byte(strings.Replace(gateDoc, "DELIVERY", "Stacked", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	doc := planDoc(t, repo, "x")
 	if err := recordPlan(repo, doc); err != nil {
 		t.Fatal(err)
 	}
-	recordVerifierStart(repo, "agent-1")
-	if st, err := loadPlanGate(gate); err != nil || len(st) != 1 {
-		t.Fatalf("plan gate state holds %d plans (%v), want 1", len(st), err)
+	if err := answerPlan(repo, "hello there"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planWaits(repo, "edit", "pre-tool-use-edit"); err != nil {
+		t.Fatal(err)
+	}
+	recordVerifierStart(repo, "running")
+	head := passOn(t, repo, "a")
+	if st, err := loadPlanGate(gate); err != nil || len(st) != 1 || len(st[realPath(doc)].Prompts) != 1 {
+		t.Fatalf("plan gate state %v (%v), want one plan keeping one prompt", st, err)
+	}
+	if !slices.Contains(verdictHeads(t, repo), head) {
+		t.Fatal("the verdict was not recorded")
 	}
 	if got := len(loadVerifier(verifier).Started); got != 1 {
-		t.Fatalf("verifier state holds %d starts, want 1", got)
+		t.Fatalf("verifier state holds %d running verifiers, want 1", got)
+	}
+}
+
+func TestEveryWriterInTwoWorktreesAtOnceKeepsEveryEntry(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt)
+	main := planDoc(t, repo, "main")
+	if err := recordPlan(repo, main); err != nil {
+		t.Fatal(err)
+	}
+	heads := map[string]string{repo: passOn(t, repo, "a"), wt: passOn(t, wt, "b")}
+	var envs [][]string
+	for i := range 8 {
+		for j, d := range []string{repo, wt} {
+			envs = append(envs,
+				[]string{"BUSHI_TEST_WRITER=plan", "BUSHI_TEST_WRITER_CWD=" + d, "BUSHI_TEST_WRITER_DOC=" + planDoc(t, d, fmt.Sprintf("p%d-%d", i, j))},
+				[]string{"BUSHI_TEST_WRITER=gate", "BUSHI_TEST_WRITER_CWD=" + d},
+				[]string{"BUSHI_TEST_WRITER=stop", "BUSHI_TEST_WRITER_CWD=" + d})
+			id := fmt.Sprintf("v-%d-%d", i, j)
+			recordVerifierStart(d, id)
+			envs = append(envs, []string{"BUSHI_TEST_WRITER=verdict", "BUSHI_TEST_WRITER_CWD=" + d, "BUSHI_TEST_WRITER_ID=" + id, "BUSHI_TEST_WRITER_REPORT=Verified: " + heads[d] + "\nVerdict: pass\n"})
+		}
+		envs = append(envs,
+			[]string{"BUSHI_TEST_WRITER=prompt", "BUSHI_TEST_WRITER_CWD=" + repo, fmt.Sprintf("BUSHI_TEST_WRITER_PROMPT=prompt %d", i)},
+			[]string{"BUSHI_TEST_WRITER=verifier", "BUSHI_TEST_WRITER_CWD=" + repo, fmt.Sprintf("BUSHI_TEST_WRITER_ID=s-%d", i)})
+	}
+	done := make(chan struct{})
+	go func() { writeConcurrently(t, envs); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(90 * time.Second):
+		t.Fatal("the writers did not finish within 90s; a lock is held twice")
+	}
+	gate, _ := planGateFile(repo)
+	st, err := loadPlanGate(gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st) != 17 || len(st[realPath(main)].Prompts) != 8 {
+		t.Fatalf("plan gate state holds %d plans and %d prompts, want 17 and 8", len(st), len(st[realPath(main)].Prompts))
+	}
+	verifier, _ := verifierFile(repo)
+	if vs := loadVerifier(verifier); len(vs.Verdicts) != 18 || len(vs.Started) != 8 {
+		t.Fatalf("verifier state holds %d verdicts and %d running verifiers, want 18 and 8", len(vs.Verdicts), len(vs.Started))
 	}
 }
 
@@ -227,6 +298,10 @@ func TestAVerdictOfABranchOpenInAWorktreeOutlivesTheOverallCap(t *testing.T) {
 	heads := verdictHeads(t, repo)
 	if !slices.Contains(heads, kept) {
 		t.Fatal("the open thread's verdict was dropped by the overall cap")
+	}
+	verifier, _ := verifierFile(thread)
+	if _, commits, _ := unverified(thread, loadVerifier(verifier), "HEAD"); len(commits) != 0 {
+		t.Fatalf("the open thread has %d unverified commits after a pass on its HEAD", len(commits))
 	}
 	if len(heads) != verdictsKept {
 		t.Fatalf("kept %d verdicts, want %d", len(heads), verdictsKept)
