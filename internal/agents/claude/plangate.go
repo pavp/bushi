@@ -212,7 +212,9 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released}
 	}
 	a.Seen = last
-	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
+	// A thread's plan is approved only from the coordinator's (ApproveThread), never from a reply typed in the thread.
+	thread := taskdoc.FrontmatterValue(src, "thread") != ""
+	if !thread && (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
 		a.Approved, a.Delivery, a.Prompts, a.Mark = true, delivery, nil, last
 	}
 	return a, true
@@ -369,7 +371,8 @@ func skipPlan(cwd string, st map[string]planApproval) bool {
 		return false
 	}
 	src, err := os.ReadFile(doc)
-	if err != nil {
+	// Only the coordinator approves a thread's plan, so the user's skip is refused there too.
+	if err != nil || taskdoc.FrontmatterValue(src, "thread") != "" {
 		return false
 	}
 	prev, known, _ := planState(st, doc, src)
@@ -460,6 +463,8 @@ func planWaits(cwd, again, event string) (string, error) {
 	case finished(src) && (a.Approved || a.Delivery == ""):
 		// A plan that changed since its approval still waits, done or not: its new tasks may be marked done.
 		return "", nil
+	case taskdoc.FrontmatterValue(src, "thread") != "":
+		return fmt.Sprintf("the plan in %s belongs to a thread, and only the coordinator approves a thread's plan; a thread never approves a change to it: log the user's request word for word, stop, and tell the user it goes to the coordinator, which shows the change and asks them.", name), nil
 	case a.Approved && delivery == "":
 		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then %s again.%s", a.Delivery, name, a.Delivery, again, release), nil
 	case a.Approved:
