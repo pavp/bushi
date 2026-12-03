@@ -89,6 +89,17 @@ func loadForWrite(file, event string) map[string]planApproval {
 	return map[string]planApproval{}
 }
 
+// lockState holds the lock on a state file shared by every worktree for the rest of a read, change and
+// write; without it, hooks running at once in two worktrees drop each other's entries. A lock that cannot be
+// taken leaves the write as it was before locks existed.
+func lockState(file string) func() {
+	unlock, err := atomicfile.Lock(file)
+	if err != nil {
+		return func() {}
+	}
+	return unlock
+}
+
 func savePlanGate(file string, st map[string]planApproval) error {
 	data, err := json.Marshal(st)
 	if err != nil {
@@ -129,6 +140,7 @@ func recordPlan(cwd, doc string) error {
 	if !ok {
 		return nil
 	}
+	defer lockState(file)()
 	st := loadForWrite(file, "post-tool-use")
 	prev, known, seeded := planState(st, doc, src)
 	a, keep := settle(prev, known, src)
@@ -317,6 +329,7 @@ func answerPlan(cwd, prompt string) error {
 	if !ok {
 		return nil
 	}
+	defer lockState(file)()
 	st := loadForWrite(file, "user-prompt-submit")
 	switch words := collapse(prompt); {
 	case strings.EqualFold(words, releaseWords):
@@ -403,6 +416,7 @@ func planWaits(cwd, again, event string) (string, error) {
 	if !ok {
 		return "", nil
 	}
+	defer lockState(file)()
 	st, err := loadPlanGate(file)
 	if err != nil {
 		return "", err

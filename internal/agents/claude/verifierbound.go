@@ -19,7 +19,9 @@ import (
 
 const (
 	verifierBound = 3
-	verifiedKept  = 20
+	// verifiedKept is shared by every worktree: threads record verdicts at once, and one still waiting to be
+	// integrated must not be pushed out by the others'.
+	verifiedKept = 100
 )
 
 type verifierState struct {
@@ -96,6 +98,7 @@ func recordVerifierStart(cwd, id string) {
 	if !ok || err != nil || id == "" {
 		return
 	}
+	defer lockState(file)()
 	st := loadVerifier(file)
 	st.Started = lastN(append(st.Started, startedVerifier{id, head, worktreeHeads(cwd, head)}), verifiedKept)
 	saveVerifier(file, st)
@@ -139,6 +142,7 @@ func recordVerdict(cwd, id, report string) {
 	if !ok || id == "" {
 		return
 	}
+	defer lockState(file)()
 	st := loadVerifier(file)
 	var start *startedVerifier
 	st.Started = slices.DeleteFunc(st.Started, func(s startedVerifier) bool {
@@ -319,6 +323,7 @@ func verifierReason(root string, background bool) string {
 	if !ok {
 		return ""
 	}
+	defer lockState(file)()
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	boundary, commits, _ := unverified(root, st, "HEAD")
