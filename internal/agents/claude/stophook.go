@@ -59,7 +59,7 @@ func Stop(in io.Reader, out io.Writer) error {
 // work, when the work changed since the last check. A commit's Risk trailer declares committed work only, so
 // uncommitted paths answer to the reply's Risk line alone.
 func riskLine(root string, input stopInput) (block, notice string, err error) {
-	base := risk.Base(root)
+	base := taskBase(root)
 	changed, err := workChanged(root, base, input.SessionID)
 	if err != nil || !changed {
 		return "", "", err
@@ -147,12 +147,19 @@ func workChanged(root, base, session string) (bool, error) {
 	return ok, sessionstate.Put(dir, "stop", session, fp, time.Now())
 }
 
-func seedFingerprint(root, session string) {
+// taskBase is the base-commit of the task document root's branch resolves to, else the merge-base with the
+// default branch.
+func taskBase(root string) string {
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	return risk.Base(root, branchDocuments(root, branch)...)
+}
+
+func seedFingerprint(root, session string, docs []string) {
 	dir, err := configDir()
 	if err != nil {
 		return
 	}
-	if fp, err := risk.Fingerprint(root, risk.Base(root)); err == nil {
+	if fp, err := risk.Fingerprint(root, risk.Base(root, docs...)); err == nil {
 		_ = sessionstate.Put(dir, "stop", session, fp, time.Now())
 	}
 }

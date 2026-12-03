@@ -3,6 +3,7 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -116,5 +117,49 @@ func TestACommitOnTheDefaultBranchIgnoresOpenWorkInAnotherWorktree(t *testing.T)
 	stage(t, repo, "b.go", "x\n")
 	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b" -m "Risk: none"`, ""); got != "" {
 		t.Errorf("commit on main refused for another worktree's work: %q", got)
+	}
+}
+
+// slicedWorktree is linkedWorktreeWithoutDocument with a CI change committed on the task branch before the
+// document's base-commit, which then points past it.
+func slicedWorktree(t *testing.T) (wt, base string) {
+	t.Helper()
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", approvedReply)
+	if err := os.MkdirAll(filepath.Join(repo, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stage(t, repo, ".github/workflows/ci.yml", "on: push\n")
+	gitIn(t, repo, "commit", "-q", "-m", "ci: add workflow")
+	base = shortRef(t, repo, "HEAD")
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := regexp.MustCompile(`(?m)^base-commit: .*$`).ReplaceAllString(string(src), "base-commit: "+base)
+	if err := os.WriteFile(doc, []byte(moved), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt = filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
+	return wt, base
+}
+
+func TestStopInALinkedWorktreeMeasuresFromTheTaskDocumentsBaseCommit(t *testing.T) {
+	wt, _ := slicedWorktree(t)
+	runSessionStart(t, map[string]any{"session_id": "s9", "cwd": wt, "source": "startup"})
+	if err := os.WriteFile(filepath.Join(wt, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := runStop(t, map[string]any{"session_id": "s9", "cwd": wt, "last_assistant_message": "Fixed it; Risk: none, nothing shared.", "stop_hook_active": false})
+	if got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("work before the task's base-commit was checked: %+v", got)
+	}
+}
+
+func TestVerifierCoverageInALinkedWorktreeStartsAtTheTaskDocumentsBaseCommit(t *testing.T) {
+	wt, base := slicedWorktree(t)
+	if boundary, _, _ := unverified(wt, verifierState{}, "HEAD"); boundary != base {
+		t.Errorf("boundary %q, want the document's base-commit %q", boundary, base)
 	}
 }

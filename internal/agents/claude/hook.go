@@ -232,16 +232,17 @@ func announce(input hookInput, reserve int) (string, error) {
 	if err != nil {
 		return "", nil
 	}
-	seedFingerprint(root, input.SessionID)
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
+		seedFingerprint(root, input.SessionID, nil)
 		return "", nil
 	}
+	docs := branchDocuments(root, branch)
+	seedFingerprint(root, input.SessionID, docs)
 	results, err := taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), docLimits())
 	if err != nil {
 		return "", err
 	}
-	docs := branchDocuments(root, branch)
 	var b strings.Builder
 	for _, m := range taskdoc.MissingWithCopy(root, branch) {
 		if slices.ContainsFunc(docs, func(d string) bool { return filepath.Base(d) == filepath.Base(m.Doc) }) {
