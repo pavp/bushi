@@ -623,7 +623,7 @@ func compactSrc(t *testing.T, src string) string {
 	return string(got)
 }
 
-func TestCompactCompactKeepsOnlyLatestDecisionOfUncitedSpec(t *testing.T) {
+func TestCompactKeepsOnlyTheLatestDecisionOfAnUncitedSpec(t *testing.T) {
 	src := string(sizedDoc(20, 0))
 	src = strings.Replace(src, "## Specs\n", "## Specs\n\n- S1 [test]: \"a\"\n- S2 [test]: \"b\"\n", 1)
 	src = strings.Replace(src, "## Tasks\n", "## Tasks\n\n- [ ] T1 S1 one: a. Route: inline.\n", 1)
