@@ -325,10 +325,9 @@ func sizeReport(input hookInput) (string, error) {
 	if err != nil {
 		return "", nil
 	}
-	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
-	for _, path := range paths {
-		src, ok := ownedBy(path, branch)
-		if !ok {
+	for _, path := range branchDocuments(root, branch) {
+		src, err := os.ReadFile(path)
+		if err != nil {
 			continue
 		}
 		r, over, err := size.Observe(root, src, branch)

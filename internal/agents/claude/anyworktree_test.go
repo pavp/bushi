@@ -71,3 +71,50 @@ func TestPreCompactInALinkedWorktreeKeepsTheMainCheckoutsDocument(t *testing.T) 
 		t.Errorf("PreCompact in a linked worktree:\n%s", got)
 	}
 }
+
+func TestTheCommitHookMeasuresASliceInALinkedWorktreeAgainstTheMainCheckoutsDocument(t *testing.T) {
+	_, doc, wt := linkedWorktreeWithoutDocument(t)
+	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
+	got := runPreToolUseBash(t, wt, `git commit -m "feat: a" -m "Risk: none"`, "")
+	for _, want := range []string{"410 changed lines", "budget of 400", realPath(doc), "bushi-slice-diff"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason lacks %q: %q", want, got)
+		}
+	}
+}
+
+func TestTheSizeReportInALinkedWorktreeNamesTheMainCheckoutsDocument(t *testing.T) {
+	_, doc, wt := linkedWorktreeWithoutDocument(t)
+	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
+	recordPreCheck(wt, false)
+	gitIn(t, wt, "commit", "-q", "-m", "feat: a")
+	got := runSizeHook(t, map[string]any{"cwd": wt, "tool_name": "Bash", "tool_input": map[string]any{"command": "git commit -m a"}})
+	for _, want := range []string{"410 changed lines", "budget of 400", realPath(doc)} {
+		if !strings.Contains(got, want) {
+			t.Errorf("report lacks %q: %q", want, got)
+		}
+	}
+}
+
+// The default-branch check stays with the checkout's own documents: open work held in another worktree
+// does not refuse a commit on the default branch.
+func TestACommitOnTheDefaultBranchIgnoresOpenWorkInAnotherWorktree(t *testing.T) {
+	repo, doc, wt := linkedWorktreeWithoutDocument(t)
+	wdoc := filepath.Join(wt, ".bushi", "tasks", "x.md")
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(wdoc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeGateDocFrom(t, wt, wdoc, string(src))
+	if err := os.Remove(doc); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "switch", "-q", "main")
+	stage(t, repo, "b.go", "x\n")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b" -m "Risk: none"`, ""); got != "" {
+		t.Errorf("commit on main refused for another worktree's work: %q", got)
+	}
+}
