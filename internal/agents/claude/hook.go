@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -242,16 +241,25 @@ func announce(input hookInput, reserve int) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	docs := branchDocuments(root, branch)
 	var b strings.Builder
 	for _, m := range taskdoc.MissingWithCopy(root, branch) {
+		if slices.ContainsFunc(docs, func(d string) bool { return filepath.Base(d) == filepath.Base(m.Doc) }) {
+			continue
+		}
 		doc, cp := relTo(root, m.Doc), relTo(root, m.Copy)
 		fmt.Fprintf(&b, "Task document %s for branch %s is missing (git worktree remove and git clean -fdx delete .bushi/); restore its last valid copy from the repository root: mkdir -p %s && cp %s %s\n", doc, branch, filepath.Dir(doc), cp, doc)
 	}
-	for _, path := range slices.Sorted(maps.Keys(results)) {
-		if _, ok := ownedBy(path, branch); !ok {
-			continue
+	for _, path := range docs {
+		r, ok := results[path]
+		if !ok {
+			// A document from another worktree is checked in its own directory, beside the documents it may clash with.
+			more, err := taskdoc.CheckDirWith(filepath.Dir(path), docLimits())
+			if err != nil {
+				continue
+			}
+			r = more[path]
 		}
-		r := results[path]
 		fmt.Fprintf(&b, "Active task document for branch %s: %s. Read it and reconcile it with the code and the evidence before continuing the next unfinished task.\n", branch, path)
 		if src, err := os.ReadFile(path); err == nil {
 			if id, text, open := taskdoc.OpenCheckpoint(src); open {
@@ -362,6 +370,23 @@ func relTo(root, path string) string {
 		return rel
 	}
 	return path
+}
+
+// branchDocuments lists the task documents for root's branch: the worktree's own that own it by name, then
+// the one the plan gate resolves for it when that is another, such as the main checkout's seen from a linked
+// worktree without .bushi/tasks, or the plan a bound or born branch belongs to.
+func branchDocuments(root, branch string) []string {
+	paths, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+	var docs []string
+	for _, p := range paths {
+		if _, ok := ownedBy(p, branch); ok {
+			docs = append(docs, p)
+		}
+	}
+	if d := gateDocument(root); d != "" && !slices.ContainsFunc(docs, func(p string) bool { return realPath(p) == d }) {
+		docs = append(docs, d)
+	}
+	return docs
 }
 
 func ownedBy(path, branch string) ([]byte, bool) {
