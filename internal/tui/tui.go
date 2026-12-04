@@ -68,6 +68,8 @@ type Model struct {
 	height    int
 	width     int
 	st        styles
+	// moved records that the user moved the cursor, so a late update check no longer places it.
+	moved bool
 	// agents is the home screen's summary of each agent's override.
 	agents []ops.Agent
 	// removeEngram is the one-shot --remove-engram box, cleared each time Uninstall opens.
@@ -97,6 +99,7 @@ func New(o ops.Ops) Model {
 	m := Model{ops: o, st: newStyles(true)}
 	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
 	m.refresh()
+	m.cursor = m.suggestedIndex()
 	return m
 }
 
@@ -145,6 +148,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.update = updateAvailable
 		default:
 			m.update = updateCurrent
+		}
+		if !m.moved {
+			m.cursor = m.suggestedIndex()
 		}
 	case tea.BackgroundColorMsg:
 		m.st = newStyles(msg.IsDark())
@@ -206,9 +212,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "q", "ctrl+c", "esc":
 		return m.quit()
 	case "up", "k":
-		m.cursor = max(m.cursor-1, 0)
+		m.cursor, m.moved = max(m.cursor-1, 0), true
 	case "down", "j":
-		m.cursor = min(m.cursor+1, len(menu)-1)
+		m.cursor, m.moved = min(m.cursor+1, len(menu)-1), true
 	case "enter":
 		return m.choose(menu[m.cursor])
 	}
@@ -303,6 +309,13 @@ func (m Model) viewMenu(b *strings.Builder) {
 	s, w := m.st, m.contentWidth()
 	b.WriteString(spread(w, s.bold.Render("bushi")+" "+s.dim.Render(m.status.Version), m.updateBadge()) + "\n\n")
 	b.WriteString(m.statusPanel(w) + "\n")
+	if label, item, ok := m.suggestion(); ok {
+		b.WriteString("\n" + s.dim.Render("Suggested") + "\n" + s.primary.Render("▸ "+label))
+		if menu[m.cursor] == item {
+			b.WriteString("  " + s.dim.Render("enter"))
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("\n")
 	for i, item := range menu {
 		b.WriteString(s.row(w, i == m.cursor, item, m.describe(item), labelWidth) + "\n")
@@ -371,6 +384,32 @@ func (m Model) overrideText(o config.AgentOverride) string {
 	return m.st.accent.Render(text)
 }
 
+// suggestion is the one action the install's state calls for, if any, and the menu item that runs it.
+func (m Model) suggestion() (label, item string, ok bool) {
+	switch {
+	case m.statusErr != nil:
+		return "", "", false
+	case !m.status.Installed:
+		return "Install Bushi in " + home(m.status.ConfigDir), "Install", true
+	case !m.status.Current:
+		return "Re-install: written by another bushi version", "Install", true
+	case m.update == updateAvailable:
+		return fmt.Sprintf("Upgrade to %s", m.report.Latest), "Upgrade", true
+	}
+	return "", "", false
+}
+
+func (m Model) suggestedIndex() int {
+	if _, item, ok := m.suggestion(); ok {
+		for i, it := range menu {
+			if it == item {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
 func (m Model) describe(item string) string {
 	dir := home(m.status.ConfigDir)
 	switch item {
@@ -380,7 +419,17 @@ func (m Model) describe(item string) string {
 		}
 		return "Install Bushi in " + dir
 	case "Upgrade":
-		return "Replace bushi with the latest release"
+		if m.update != updateAvailable {
+			return "Replace bushi with the latest release"
+		}
+		via := ""
+		switch m.report.Installed.Method {
+		case selfupdate.Brew:
+			via = " via Homebrew"
+		case selfupdate.Release:
+			via = " via a release download"
+		}
+		return fmt.Sprintf("%s → %s%s; Bushi restarts itself", m.report.Version, m.report.Latest, via)
 	case "Models":
 		return "Model and effort for writer, explorer and verifier"
 	case "Doctor":

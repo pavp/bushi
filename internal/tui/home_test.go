@@ -35,6 +35,62 @@ func TestHomeDescribesEveryItemAndItsKeys(t *testing.T) {
 	}
 }
 
+func TestHomeSuggestsTheActionTheStateCallsFor(t *testing.T) {
+	stale := installed()
+	stale.status.Current = false
+	tests := []struct {
+		name   string
+		fake   fakeOps
+		update bool
+		want   string
+		cursor string
+	}{
+		{"not installed", fakeOps{status: ops.Status{ConfigDir: "/c", Version: "0.2.0"}}, false, "▸ Install Bushi in /c", "Install"},
+		{"another version", stale, false, "▸ Re-install: written by another bushi version", "Install"},
+		{"update available", installed(), true, "▸ Upgrade to 0.3.0", "Upgrade"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.fake.update = selfupdate.Report{Version: "0.2.0", Latest: selfupdate.Version{Minor: 3}, Installed: selfupdate.Installed{Method: selfupdate.Brew}}
+			var m tea.Model = New(&tt.fake)
+			if tt.update {
+				m = settle(t, m, m.Init())
+			}
+			view := plain(m)
+			if !strings.Contains(view, "Suggested\n    "+tt.want+"   enter") {
+				t.Errorf("home lacks the suggestion %q:\n%s", tt.want, view)
+			}
+			if got := menu[m.(Model).cursor]; got != tt.cursor {
+				t.Errorf("cursor on %s, want %s", got, tt.cursor)
+			}
+			if tt.update && !strings.Contains(view, "0.2.0 → 0.3.0 via Homebrew; Bushi restarts itself") {
+				t.Errorf("Upgrade lacks the version change and method:\n%s", view)
+			}
+		})
+	}
+}
+
+func TestHomeShowsNoSuggestionWhenNothingIsDue(t *testing.T) {
+	f := installed()
+	f.update = selfupdate.Report{Version: "0.3.0", Latest: selfupdate.Version{Minor: 3}}
+	m := New(&f)
+	view := plain(settle(t, m, m.Init()))
+	if strings.Contains(view, "Suggested") || !strings.Contains(view, "up to date") {
+		t.Errorf("current install:\n%s", view)
+	}
+}
+
+func TestALateUpdateCheckLeavesAMovedCursor(t *testing.T) {
+	f := installed()
+	f.update = selfupdate.Report{Version: "0.2.0", Latest: selfupdate.Version{Minor: 3}}
+	m := New(&f)
+	cmd := m.Init()
+	moved, _ := press(t, m, "down", "down")
+	if got := menu[settle(t, moved, cmd).(Model).cursor]; got != "Models" {
+		t.Errorf("cursor on %s after the check, want Models where the user left it", got)
+	}
+}
+
 func TestHomeSummarizesEachAgentsModel(t *testing.T) {
 	f := installed()
 	f.models = ops.Models{Agents: []ops.Agent{
