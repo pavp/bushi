@@ -71,6 +71,50 @@ func TestPostToolBatchRecordsZoneChangesAndKeepsTheBackstopWarning(t *testing.T)
 	}
 }
 
+func TestPostToolBatchResolvesAutoFromClaudeCodesCachedWindow(t *testing.T) {
+	writeFile := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cached := `{"cachedGrowthBookFeatures": {"tengu_glimmering_blanket": {"windows": {"claude-opus-5-5": 400000}}}}`
+	auto := `{"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}`
+	batch := func(dir string) zones.Observation {
+		t.Helper()
+		if _, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": transcript(t, assistantOn("claude-opus-5-5[1m]", 230_000))}); err != nil {
+			t.Fatal(err)
+		}
+		log := zoneLog(t, dir)
+		if len(log) == 0 {
+			t.Fatal("no zone recorded")
+		}
+		return log[len(log)-1]
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	t.Setenv(zones.EnvWindow, "")
+
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	writeFile(filepath.Join(dir, "settings.json"), auto)
+	writeFile(filepath.Join(dir, ".claude.json"), cached)
+	if o := batch(dir); o.Window.Tokens != 400_000 || o.Zone != zones.High || !strings.Contains(o.Window.Source, filepath.Join(dir, ".claude.json")) {
+		t.Errorf(".claude.json inside CLAUDE_CONFIG_DIR: %+v", o)
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	writeFile(filepath.Join(home, ".claude", "settings.json"), auto)
+	writeFile(filepath.Join(home, ".claude.json"), cached)
+	if o := batch(filepath.Join(home, ".claude")); o.Window.Tokens != 400_000 || !strings.Contains(o.Window.Source, filepath.Join(home, ".claude.json")) {
+		t.Errorf(".claude.json in the home directory: %+v", o)
+	}
+}
+
 func TestPostToolBatchReadsTheWindowWithoutWritingIt(t *testing.T) {
 	dir, project := t.TempDir(), t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)

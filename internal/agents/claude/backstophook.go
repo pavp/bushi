@@ -82,10 +82,22 @@ func recordZone(dir string, cfg *config.Config, input hookInput, u usage, now ti
 	if project != "" {
 		files = append([]string{filepath.Join(project, ".claude", "settings.local.json"), filepath.Join(project, ".claude", "settings.json")}, files...)
 	}
-	window := zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: u.model, FallbackTokens: cfg.AutoCompactWindowTokens()})
+	window := zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: u.model, FallbackTokens: cfg.AutoCompactWindowTokens(), GlobalConfig: globalConfigPath(dir)})
 	zone := zones.Classify(u.tokens, zones.Limits{Window: window.Tokens, Backstop: cfg.Resolve(nil).ContextBackstopTokensK * 1000})
 	_, err := zones.Record(dir, zones.Observation{Time: now, Session: input.SessionID, Used: u.tokens, Window: window, Zone: zone})
 	return zone, err
+}
+
+// globalConfigPath is Claude Code's .claude.json: inside CLAUDE_CONFIG_DIR when set, else in the home directory.
+func globalConfigPath(dir string) string {
+	if os.Getenv("CLAUDE_CONFIG_DIR") != "" {
+		return filepath.Join(dir, ".claude.json")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude.json")
 }
 
 type transcriptEntry struct {

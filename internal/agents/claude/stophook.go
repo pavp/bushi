@@ -121,8 +121,6 @@ func branchTrailers(root, base string) ([]int, bool) {
 	return items, found
 }
 
-// workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
-// session with none stored (no SessionStart seed) records it and stays silent.
 // ownCommits are the git log arguments for the commits in from..to that the default branch does not hold.
 // It walks every parent, not the first only, because a chain tracker holds its slices' commits only through merges.
 func ownCommits(root, from, to string) []string {
@@ -136,6 +134,8 @@ func ownCommits(root, from, to string) []string {
 	return args
 }
 
+// workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
+// session with none stored (no SessionStart seed) records it and stays silent.
 func workChanged(root, base, session string) (bool, error) {
 	dir, err := configDir()
 	if err != nil {
@@ -156,7 +156,66 @@ func workChanged(root, base, session string) (bool, error) {
 // default branch.
 func taskBase(root string) string {
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	return risk.Base(root, branchDocuments(root, branch)...)
+	base := risk.Base(root, branchDocuments(root, branch)...)
+	if fork := heldFork(root, branch); fork != "" && isAncestor(root, base, fork) {
+		return fork
+	}
+	return base
+}
+
+// heldFork returns the commit branch was created at when its reflog still records that creation from a
+// local branch and another worktree's checked-out branch, created before that commit and not stacked on this
+// one, holds it: the commit was made on that branch, so the commits up to it are its own and this branch does
+// not answer for them. Without those records it returns "", so a branch never loses commits it cannot prove
+// another one owns.
+func heldFork(root, branch string) string {
+	tip, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err != nil {
+		return ""
+	}
+	fork, source := createdAt(root, branch)
+	if fork == "" || strings.HasPrefix(source, "refs/remotes/") || remoteRef(root, source) || !isAncestor(root, fork, tip) {
+		return ""
+	}
+	list, _ := gitOutput(root, "worktree", "list", "--porcelain")
+	for _, entry := range strings.Split(list, "\n\n") {
+		var head, other string
+		for _, line := range strings.Split(entry, "\n") {
+			if s, ok := strings.CutPrefix(line, "HEAD "); ok {
+				head = s
+			} else if s, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+				other = s
+			} else if strings.HasPrefix(line, "prunable") {
+				other = ""
+				break
+			}
+		}
+		if other == "" || other == branch || head == tip || isAncestor(root, tip, head) || !isAncestor(root, fork, head) {
+			continue
+		}
+		if start, _ := createdAt(root, other); start != "" && start != fork && isAncestor(root, start, fork) {
+			return fork
+		}
+	}
+	return ""
+}
+
+// createdAt returns the commit branch was created at and what it was created from, as its oldest reflog entry
+// records them, or "" once that entry expired.
+func createdAt(root, branch string) (sha, source string) {
+	out, _ := gitOutput(root, "reflog", "show", "--format=%H%x09%gs", "refs/heads/"+branch, "--")
+	entries := strings.Split(strings.TrimSpace(out), "\n")
+	sha, subject, _ := strings.Cut(entries[len(entries)-1], "\t")
+	if source, ok := strings.CutPrefix(subject, "branch: Created from "); ok {
+		return sha, source
+	}
+	return "", ""
+}
+
+// remoteRef reports whether name starts with one of root's remotes, as origin/feat does.
+func remoteRef(root, name string) bool {
+	remotes, _ := gitOutput(root, "remote")
+	return slices.ContainsFunc(strings.Fields(remotes), func(r string) bool { return strings.HasPrefix(name, r+"/") })
 }
 
 func seedFingerprint(root, session string, docs []string) {
