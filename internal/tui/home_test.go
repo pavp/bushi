@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/ops"
@@ -142,5 +143,20 @@ func TestHomeFollowsTheTerminalWidthAndBackground(t *testing.T) {
 	m, _ = m.Update(tea.BackgroundColorMsg{Color: color.White})
 	if m.View().Content == dark || m.(Model).st.p.ink != newPalette(false).ink {
 		t.Error("a light background keeps the dark palette")
+	}
+}
+
+func TestANarrowHomeStaysWithinTheTerminal(t *testing.T) {
+	f := installed()
+	f.update = selfupdate.Report{Version: "0.2.0", Latest: selfupdate.Version{Minor: 3}, Installed: selfupdate.Installed{Method: selfupdate.Brew}}
+	f.models = ops.Models{Agents: []ops.Agent{{Name: "bushi-writer"}, {Name: "bushi-explorer"}, {Name: "bushi-verifier"}}}
+	for _, width := range []int{40, 60} {
+		m, _ := New(&f).Update(tea.WindowSizeMsg{Width: width, Height: 30})
+		m = settle(t, m, m.Init())
+		for _, l := range strings.Split(plain(m), "\n") {
+			if w := lipgloss.Width(l); w > width {
+				t.Errorf("%d columns: a %d-column line: %q", width, w, l)
+			}
+		}
 	}
 }

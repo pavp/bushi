@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // palette follows the design canvas: one vermilion accent on ink, with light-terminal twins so text
@@ -70,6 +71,7 @@ func (s styles) footer(width int, keys ...[2]string) string {
 // row lays out one selectable line: cursor, label and a dim note, highlighted when selected. Every
 // segment carries the highlight itself, since a styled segment's reset would end an outer background.
 func (s styles) row(width int, selected bool, label, note string, labelWidth int) string {
+	note = ansi.Truncate(note, max(width-2-labelWidth, 0), "…")
 	if !selected {
 		return "  " + s.ink.Width(labelWidth).Render(label) + s.dim.Render(note)
 	}

@@ -322,7 +322,7 @@ func (m Model) contentWidth() int {
 	if m.width == 0 {
 		return 80
 	}
-	return min(max(m.width-6, 40), 100)
+	return min(max(m.width-6, 20), 100)
 }
 
 func (m Model) viewMenu(b *strings.Builder) {
@@ -488,7 +488,7 @@ const runChrome = 10
 func (m Model) room() int {
 	chrome := runChrome
 	if m.stopAsked && m.screen == runScreen {
-		chrome += 3
+		chrome += lipgloss.Height(m.stopNotice())
 	}
 	return max(m.height-chrome, 1)
 }
@@ -523,6 +523,13 @@ func (m Model) title(name, right string) string {
 	s := m.st
 	left := s.bold.Render(strings.ToUpper(name[:1])+name[1:]) + "  " + s.dim.Render(home(m.status.ConfigDir))
 	return spread(m.contentWidth(), left, s.dim.Render(right))
+}
+
+// stopNotice is the boxed answer to ctrl+c while an operation runs; it wraps on a narrow terminal.
+func (m Model) stopNotice() string {
+	s := m.st
+	notice := fmt.Sprintf("ctrl+c: the %s cannot be stopped safely; it ends on its own", m.running)
+	return s.panel.BorderForeground(s.p.warn).Width(m.contentWidth()).Render(s.warn.Render(notice))
 }
 
 func (m Model) viewUninstall() string {
@@ -577,8 +584,7 @@ func (m Model) viewRun() string {
 	}
 	out := m.title(m.running, right) + "\n\n" + status + "\n" + s.panel.Width(w).Render(strings.Join(body, "\n"))
 	if m.stopAsked && m.screen == runScreen {
-		notice := fmt.Sprintf("ctrl+c: the %s cannot be stopped safely; it ends on its own", m.running)
-		out += "\n" + s.panel.BorderForeground(s.p.warn).Width(w).Render(s.warn.Render(notice))
+		out += "\n" + m.stopNotice()
 	}
 
 	var keys [][2]string
@@ -589,7 +595,7 @@ func (m Model) viewRun() string {
 		keys = [][2]string{{"enter", "back to the menu"}}
 	}
 	if overflow {
-		keys = append(keys, [2]string{"↑/↓", "scroll"}, [2]string{"G", "follow"})
+		keys = append(keys, [2]string{"↑/↓ pgup/pgdn", "scroll"}, [2]string{"g/G", "top/follow"})
 	}
 	if m.screen == runScreen {
 		keys = append(keys, [2]string{"", "waits for the run to end"})
