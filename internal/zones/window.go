@@ -80,11 +80,14 @@ type Sources struct {
 	SettingsFiles  []string
 	Model          string
 	FallbackTokens int
+	// GlobalConfig is Claude Code's .claude.json, where it caches the window "auto" stands for.
+	GlobalConfig string
 }
 
 // ResolveWindow follows Claude Code's scope-first order: the variable, then the settings files highest
 // precedence first, each giving the model's modelSettings entry, else its top-level autoCompactWindow;
-// the first file that sets either wins, and "auto" there stops the search at Bushi's fallback.
+// the first file that sets either wins, and "auto" there stops the search at the model's window cached
+// in the global config, else at Bushi's fallback.
 func ResolveWindow(s Sources) Window {
 	if s.Getenv != nil {
 		if n, ok := parseTokens(s.Getenv(EnvWindow)); ok {
@@ -92,15 +95,21 @@ func ResolveWindow(s Sources) Window {
 		}
 	}
 	fallback := Window{Tokens: s.FallbackTokens, Source: "bushi thresholds.autoCompactWindowTokensK"}
+	auto := func() Window {
+		if w, ok := cachedAutoWindow(s.GlobalConfig, s.Model); ok {
+			return w
+		}
+		return fallback
+	}
 	for _, f := range readSettings(s.SettingsFiles) {
 		if s.Model != "" {
 			if name, raw, ok := modelEntry(f.modelEntries(), s.Model); ok {
-				if w, ok := windowFrom(raw, "modelSettings."+name+".autoCompactWindow in "+f.path, fallback); ok {
+				if w, ok := windowFrom(raw, "modelSettings."+name+".autoCompactWindow in "+f.path, auto); ok {
 					return w
 				}
 			}
 		}
-		if w, ok := windowFrom(f.AutoCompactWindow, "autoCompactWindow in "+f.path, fallback); ok {
+		if w, ok := windowFrom(f.AutoCompactWindow, "autoCompactWindow in "+f.path, auto); ok {
 			return w
 		}
 	}
@@ -164,20 +173,56 @@ func modelEntry(entries map[string]modelSettings, model string) (string, json.Ra
 }
 
 // windowFrom reads a set value: a number is the window; "auto" means the window tuned for the model,
-// which Bushi cannot know, so it decides the fallback; anything else is skipped.
-func windowFrom(raw json.RawMessage, source string, fallback Window) (Window, bool) {
+// which auto resolves; anything else is skipped.
+func windowFrom(raw json.RawMessage, source string, auto func() Window) (Window, bool) {
 	if len(raw) == 0 {
 		return Window{}, false
 	}
 	var word string
 	if json.Unmarshal(raw, &word) == nil && word == "auto" {
-		return fallback, true
+		return auto(), true
 	}
 	var n float64
 	if json.Unmarshal(raw, &n) != nil || n <= 0 {
 		return Window{}, false
 	}
 	return Window{Tokens: clamp(int(n)), Source: source}, true
+}
+
+// tunedWindows is the feature flag whose per-model windows "auto" stands for. It is an undocumented
+// cache Claude Code keeps in .claude.json (observed in 2.1.336), so any change to it falls back quietly.
+type tunedWindows struct {
+	Blanket struct {
+		Windows map[string]float64 `json:"windows"`
+	} `json:"tengu_glimmering_blanket"`
+}
+
+// cachedAutoWindow reads the model's tuned window from the GrowthBook cache, else the feature flags.
+func cachedAutoWindow(path, model string) (Window, bool) {
+	if path == "" || model == "" {
+		return Window{}, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Window{}, false
+	}
+	var cfg struct {
+		GrowthBook   tunedWindows `json:"cachedGrowthBookFeatures"`
+		FeatureFlags tunedWindows `json:"cachedFeatureFlags"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return Window{}, false
+	}
+	for _, flags := range []tunedWindows{cfg.GrowthBook, cfg.FeatureFlags} {
+		windows := flags.Blanket.Windows
+		names := append([]string{model}, slices.Sorted(maps.Keys(windows))...)
+		for _, name := range names {
+			if n, ok := windows[name]; ok && n > 0 && canonical(name) == canonical(model) {
+				return Window{Tokens: clamp(int(n)), Source: "cached auto window for " + name + " in " + path}, true
+			}
+		}
+	}
+	return Window{}, false
 }
 
 var dateSuffix = regexp.MustCompile(`-\d{8}$`)

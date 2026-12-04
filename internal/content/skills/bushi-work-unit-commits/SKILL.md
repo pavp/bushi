@@ -1,12 +1,12 @@
 ---
 name: bushi-work-unit-commits
-description: "Standing rules for work-unit commits and the slice budget. Load when tracked work starts."
+description: "Standing rules for work-unit commits and the slice budget. Load before the first commit."
 license: Apache-2.0
 ---
 
 ## Activation Contract
 
-Load this skill once when tracked work starts, for a large Bushi task; its rules stand for every work-unit commit until the task ends. Bushi's commit hook enforces the mechanical ones on each `git commit`. Splitting work that already overran the budget → `bushi-slice-diff`.
+Load this skill once before the first commit: when tracked work starts, for a large Bushi task, or on the high-risk path; its rules stand for every work-unit commit until the task ends. Bushi's commit hook enforces the mechanical ones on each `git commit`. Splitting work that already overran the budget → `bushi-slice-diff`.
 
 ## Hard Rules
 
