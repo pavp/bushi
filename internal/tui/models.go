@@ -195,12 +195,14 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m.chooseModel(o.model), nil
 			}
 		}
-	case reviewScreen:
+	case leaveScreen:
 		switch k {
-		case "enter":
-			m.planning = true
+		case "s":
+			m.planning, m.leaveAfter = true, true
 			return m.applyAgents(true)
-		case "esc", "q":
+		case "d":
+			m.screen, m.staged = menuScreen, nil
+		case "esc":
 			m.screen = agentsScreen
 		}
 	default:
@@ -211,8 +213,6 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 	n := len(m.models.Agents)
-	leaving := m.leaving
-	m.leaving = false
 	if n == 0 {
 		if k == "esc" || k == "q" {
 			m.screen = menuScreen
@@ -236,18 +236,18 @@ func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		m = m.openPicker()
-	case "a":
+	case "s":
 		if len(m.changes()) == 0 {
-			m.notice = "nothing to apply yet"
+			m.notice = "nothing to save yet"
 			return m, nil
 		}
-		m.screen = reviewScreen
+		m.planning, m.leaveAfter = true, false
+		return m.applyAgents(true)
 	case "esc", "q":
-		if c := len(m.changes()); c > 0 && !leaving {
-			m.leaving, m.notice = true, fmt.Sprintf("esc: %d staged change(s) would be lost; press esc again to leave", c)
-			return m, nil
+		m.screen, m.notice = menuScreen, ""
+		if len(m.changes()) > 0 {
+			m.screen = leaveScreen
 		}
-		m.screen = menuScreen
 	}
 	return m, nil
 }
@@ -255,7 +255,7 @@ func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 // applyAgents runs every staged change in one install, a dry run first.
 func (m Model) applyAgents(dryRun bool) (tea.Model, tea.Cmd) {
 	changes := m.changes()
-	m.question = "Apply these changes? [y/N]"
+	m.question = "Save these changes? [y/N]"
 	m.onYes = func(m Model) (tea.Model, tea.Cmd) { return m.applyAgents(false) }
 	return m.run("models", func(w *lineWriter) (string, error) {
 		return "", m.ops.Install(install.Options{DryRun: dryRun, Agents: changes, Out: w})
@@ -283,8 +283,8 @@ func (m Model) viewModels(b *strings.Builder) {
 	case agentsScreen:
 		b.WriteString(margin(m.viewTable()))
 		return
-	case reviewScreen:
-		b.WriteString(margin(m.viewReview()))
+	case leaveScreen:
+		b.WriteString(margin(m.viewLeave()))
 		return
 	case modelScreen:
 		b.WriteString(margin(m.viewPicker()))
@@ -458,15 +458,19 @@ func (m Model) viewTable() string {
 		lines = append(lines, "", s.warn.Render(ansi.Wordwrap(m.notice, w, "")))
 	}
 	lines = append(lines, "", s.footer(w, [2]string{"↑/↓", "agent"}, [2]string{"enter", "model"}, [2]string{"←/→", "effort"},
-		[2]string{"r", "reset"}, [2]string{"R", "reset all"}, [2]string{"a", "review"}, [2]string{"esc", "back"}))
+		[2]string{"r", "reset"}, [2]string{"R", "reset all"}, [2]string{"s", "save"}, [2]string{"esc", "back"}))
 	return strings.Join(lines, "\n")
 }
 
-// viewReview lists each staged change old to new, checks it against the catalog and says what the run writes.
-func (m Model) viewReview() string {
+// viewLeave asks before leaving with unsaved changes: each one old to new, checked against the catalog.
+func (m Model) viewLeave() string {
 	s, w := m.st, m.contentWidth()
 	changes := m.changes()
-	lines := []string{spread(w, s.bold.Render("Review changes"), s.accent.Render(fmt.Sprintf("%d staged", len(changes)))), ""}
+	noun := "changes"
+	if len(changes) == 1 {
+		noun = "change"
+	}
+	lines := []string{s.bold.Render(ansi.Wordwrap(fmt.Sprintf("Save %d %s before leaving?", len(changes), noun), w, "")), ""}
 	var problems []string
 	for _, c := range changes {
 		var was config.AgentOverride
@@ -497,9 +501,9 @@ func (m Model) viewReview() string {
 	}
 	dir := m.status.ConfigDir
 	lines = append(append(lines, ""), problems...)
-	lines = append(lines, s.dim.Render(ansi.Wordwrap(fmt.Sprintf("One install run rewrites the agent files in %s and saves %s.",
+	lines = append(lines, s.dim.Render(ansi.Wordwrap(fmt.Sprintf("Saving rewrites the agent files in %s and saves %s.",
 		home(filepath.Join(dir, "agents")), home(config.Path(dir))), w, "")))
-	lines = append(lines, "", s.footer(w, [2]string{"enter", "dry run"}, [2]string{"esc", "back to the table"}))
+	lines = append(lines, "", s.footer(w, [2]string{"s", "save"}, [2]string{"d", "discard"}, [2]string{"esc", "stay"}))
 	return strings.Join(lines, "\n")
 }
 

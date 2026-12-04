@@ -63,7 +63,7 @@ const (
 	agentsScreen
 	modelScreen
 	typeScreen
-	reviewScreen
+	leaveScreen
 	doctorScreen
 	upgradeScreen
 )
@@ -103,8 +103,8 @@ type Model struct {
 	staged map[string]config.AgentOverride
 	notice string
 	typed  string
-	// leaving is set by an esc that would drop staged changes; a second esc leaves.
-	leaving bool
+	// leaveAfter is set by a save chosen on the way out of Models, so its result leads to the menu.
+	leaveAfter bool
 	// pinnedOpen unfolds the picker's pinned versions.
 	pinnedOpen bool
 	// question and onYes describe the confirmation that follows a successful dry-run plan.
@@ -213,7 +213,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	switch m.screen {
-	case agentsScreen, modelScreen, typeScreen, reviewScreen:
+	case agentsScreen, modelScreen, typeScreen, leaveScreen:
 		return m.modelsKey(msg)
 	case doctorScreen:
 		return m.doctorKey(k)
@@ -228,9 +228,10 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if k == "enter" || k == "esc" || k == "q" {
 			m.screen, m.lines = menuScreen, nil
 			m.refresh()
-			if m.running == "models" && k == "enter" {
+			if m.running == "models" && k == "enter" && !m.leaveAfter {
 				m = m.backToModels()
 			}
+			m.leaveAfter = false
 		}
 		return m, nil
 	case uninstallScreen:
@@ -250,7 +251,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.screen, m.lines = menuScreen, nil
 		if m.running == "models" {
-			m.screen = agentsScreen
+			m.screen, m.leaveAfter = agentsScreen, false
 		}
 		return m, nil
 	}
@@ -314,7 +315,7 @@ func (m Model) View() tea.View {
 		var menu strings.Builder
 		m.viewMenu(&menu)
 		b.WriteString(margin(menu.String()))
-	case agentsScreen, modelScreen, typeScreen, reviewScreen:
+	case agentsScreen, modelScreen, typeScreen, leaveScreen:
 		m.viewModels(&b)
 	case uninstallScreen:
 		b.WriteString(margin(m.viewUninstall()))
@@ -678,9 +679,9 @@ func (m Model) runKeys(overflow bool) [][2]string {
 		keys = [][2]string{{"enter", "back to the menu"}}
 	}
 	if m.running == "models" && m.screen == confirmScreen {
-		keys[0][1] = "apply"
+		keys[0][1] = "save"
 	}
-	if m.running == "models" && m.screen == resultScreen {
+	if m.running == "models" && m.screen == resultScreen && !m.leaveAfter {
 		keys = [][2]string{{"enter", "back to Models"}, {"esc", "home"}}
 	}
 	if overflow {

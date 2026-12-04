@@ -72,7 +72,7 @@ func TestTheModelsTableShowsEachAgentsModelKindAndEffort(t *testing.T) {
 		"bushi-explorer  session model  default", "‹ low ›",
 		"bushi-verifier  opus  tracks latest", "‹ high ›",
 		"warning: CLAUDE_CODE_EFFORT_LEVEL",
-		"↑/↓ agent • enter model • ←/→ effort • r reset • R reset all • a review • esc back",
+		"↑/↓ agent • enter model • ←/→ effort • r reset • R reset all • s save • esc back",
 	} {
 		if !strings.Contains(view, want) {
 			t.Errorf("table lacks %q:\n%s", want, view)
@@ -188,10 +188,9 @@ func TestRechoosingTheSessionModelKeepsItsEffort(t *testing.T) {
 
 func TestTheModelsScreensFitFortyColumns(t *testing.T) {
 	screens := map[string][]string{
-		"esc warning": {"right", "down", "right", "down", "right", "esc"},
-		"picker":      {"enter"},
-		"open picker": {"enter", "down", "down", "right"},
-		"review":      {"right", "a"},
+		"leave prompt": {"right", "down", "right", "down", "right", "esc"},
+		"picker":       {"enter"},
+		"open picker":  {"enter", "down", "down", "right"},
 	}
 	for name, keys := range screens {
 		m, _ := New(modelsFake()).Update(tea.WindowSizeMsg{Width: 46, Height: 30})
