@@ -44,7 +44,8 @@ type doctorMsg struct {
 }
 
 func (m Model) openDoctor() (tea.Model, tea.Cmd) {
-	m.screen, m.doc = doctorScreen, doctorState{online: true, open: -1}
+	// run carries over so a check from an earlier visit, or another install, cannot fill this one.
+	m.screen, m.doc = doctorScreen, doctorState{online: true, open: -1, run: m.doc.run}
 	return m.checkDoctor()
 }
 
@@ -69,10 +70,14 @@ func (m Model) checkDoctor() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) doctorDone(msg doctorMsg) Model {
-	if m.screen != doctorScreen || msg.run != m.doc.run {
+	if msg.run != m.doc.run {
 		return m
 	}
-	m.doc.checking, m.doc.err, m.doc.recordPath = false, msg.err, msg.recordPath
+	m.doc.checking = false
+	if m.screen != doctorScreen {
+		return m
+	}
+	m.doc.err, m.doc.recordPath = msg.err, msg.recordPath
 	m.doc.items, m.doc.cursor, m.doc.open, m.doc.top = nil, 0, -1, 0
 	for _, r := range msg.reports {
 		items := docItems(r.Report.Findings)

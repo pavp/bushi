@@ -39,7 +39,7 @@ type updateMsg struct {
 
 var menu = []string{"Install", "Upgrade", "Models", "Doctor", "Uninstall", "Quit"}
 
-// labelWidth is the menu's label column, wide enough for its longest item.
+// labelWidth is the status panel's label column and the menu's, unless Switch install widens it.
 const labelWidth = 14
 
 type updateState int
@@ -119,8 +119,9 @@ type Model struct {
 	elapsed   time.Duration
 	stopAsked bool
 	doc       doctorState
-	// pick is the install selector's highlighted candidate.
-	pick int
+	// pick is the install selector's highlighted candidate; switching marks a selector opened from the menu.
+	pick      int
+	switching bool
 }
 
 func New(o ops.Ops) Model {
@@ -211,6 +212,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tick()
 		}
 	case doneMsg:
+		if m.screen != runScreen {
+			return m, nil
+		}
 		m.screen, m.result, m.op = resultScreen, msg, nil
 		m.elapsed = time.Since(m.started)
 		if m.planning && msg.err == nil {
@@ -281,9 +285,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		m.cursor, m.moved = max(m.cursor-1, 0), true
 	case "down", "j":
-		m.cursor, m.moved = min(m.cursor+1, len(menu)-1), true
+		m.cursor, m.moved = min(m.cursor+1, len(m.items())-1), true
 	case "enter":
-		return m.choose(menu[m.cursor])
+		return m.choose(m.items()[m.cursor])
 	}
 	return m, nil
 }
@@ -306,8 +310,23 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 		return m.install(true)
 	case "Doctor":
 		return m.openDoctor()
+	case "Switch install":
+		// The check reads the install it started on; Select would move it mid-run.
+		if m.doc.checking {
+			return m, nil
+		}
+		m.screen, m.switching, m.staged = selectScreen, true, nil
+		m.pick = max(slices.IndexFunc(m.status.Candidates, func(c ops.Candidate) bool { return c.Dir == m.status.ConfigDir }), 0)
 	}
 	return m, nil
+}
+
+// items are the menu's entries: Switch install only when the selector has another install to offer.
+func (m Model) items() []string {
+	if len(m.status.Candidates) < 2 {
+		return menu
+	}
+	return append(slices.Clone(menu[:len(menu)-1]), "Switch install", "Quit")
 }
 
 // uninstall shows the plan with a dry run and then runs for real, so no lock is held while the user reads it.
@@ -364,9 +383,13 @@ func (m Model) contentWidth() int {
 func (m Model) viewMenu(b *strings.Builder) {
 	s, w := m.st, m.contentWidth()
 	header := spread(w, s.bold.Render("bushi")+" "+s.dim.Render(m.status.Version), m.updateBadge())
-	rows := make([]string, len(menu))
-	for i, item := range menu {
-		rows[i] = s.row(w, i == m.cursor, item, m.describe(item), labelWidth)
+	items, width := m.items(), labelWidth
+	for _, item := range items {
+		width = max(width, len(item)+2)
+	}
+	rows := make([]string, len(items))
+	for i, item := range items {
+		rows[i] = s.row(w, i == m.cursor, item, m.describe(item), width)
 	}
 	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "select"}, [2]string{"q", "quit"})
 	label, item, suggested := m.suggestion()
@@ -378,7 +401,7 @@ func (m Model) viewMenu(b *strings.Builder) {
 		if suggested {
 			// The button's padding and the enter hint take 11 columns.
 			button := s.primary.Render("▸ " + ansi.Truncate(label, max(w-11, 1), "…"))
-			if menu[m.cursor] == item {
+			if items[m.cursor] == item {
 				button += "  " + s.dim.Render("enter")
 			}
 			if compact == 0 {
@@ -486,7 +509,7 @@ func (m Model) suggestion() (label, item string, ok bool) {
 // suggestedIndex is where the cursor starts: on the suggestion, if any.
 func (m Model) suggestedIndex() int {
 	_, item, _ := m.suggestion()
-	return max(slices.Index(menu, item), 0)
+	return max(slices.Index(m.items(), item), 0)
 }
 
 func (m Model) describe(item string) string {
@@ -499,7 +522,7 @@ func (m Model) describe(item string) string {
 		return "Install Bushi in " + dir
 	case "Upgrade":
 		if m.update != updateAvailable {
-			return "Replace bushi with the latest release"
+			return "Update the binary, then every recorded install (all installs)"
 		}
 		via := ""
 		switch m.report.Installed.Method {
@@ -512,9 +535,20 @@ func (m Model) describe(item string) string {
 	case "Models":
 		return "Model and effort for writer, explorer and verifier"
 	case "Doctor":
-		return "Check the install, hooks, engram and Context7"
+		return "Check this install; a toggle checks all installs"
 	case "Uninstall":
 		return "Remove Bushi from " + dir + " (shows the plan first)"
+	case "Switch install":
+		n := 0
+		for _, c := range m.status.Candidates {
+			if c.Recorded {
+				n++
+			}
+		}
+		if n == 1 {
+			return "1 install recorded; choose another"
+		}
+		return fmt.Sprintf("%d installs recorded; choose another", n)
 	}
 	return ""
 }

@@ -186,3 +186,16 @@ func TestTheUpgradeScreenFitsSixtyByTwentyInEachState(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeSaysItUpdatesAllInstalls(t *testing.T) {
+	current := brewUpdate()
+	current.update.Version = "0.11.0"
+	for f, want := range map[*fakeOps]string{
+		brewUpdate(): "Then        re-renders every recorded install (all installs)",
+		current:      "Then        updates engram and every recorded install (all installs)",
+	} {
+		if v := plain(openUpgrade(t, f, true, 0, 0)); !strings.Contains(v, want) {
+			t.Errorf("the upgrade screen lacks %q:\n%s", want, v)
+		}
+	}
+}

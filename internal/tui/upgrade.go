@@ -53,10 +53,10 @@ func (m Model) viewUpgrade() string {
 	line := func(label, v string) string {
 		return s.dim.Width(field).Render(label) + ansi.Truncate(v, valueWidth, "…")
 	}
-	action, then := "Upgrade now", "re-renders every recorded install with the new version"
+	action, then := "Upgrade now", "re-renders every recorded install (all installs)"
 	note := "Bushi closes this menu and runs the upgrade in the terminal; run bushi again to reopen the menu."
 	if m.update == updateCurrent {
-		action, then = "Refresh installs", "updates engram and re-renders every recorded install"
+		action, then = "Refresh installs", "updates engram and every recorded install (all installs)"
 		note = "Bushi is up to date. Refresh installs closes this menu and runs in the terminal; run bushi again to reopen the menu."
 	}
 	panel := s.panel.Width(w).Render(strings.Join([]string{
