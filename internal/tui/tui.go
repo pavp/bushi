@@ -574,6 +574,8 @@ func (m Model) room() int {
 	if m.stopAsked && m.screen == runScreen {
 		chrome += lipgloss.Height(m.stopNotice())
 	}
+	// runChrome counts one status line; a wrapped or two-line status takes more.
+	chrome += lipgloss.Height(m.runStatus()) - 1
 	return max(m.height-chrome, 1)
 }
 
@@ -633,29 +635,42 @@ func (m Model) viewUninstall() string {
 // verbs names what each operation is doing while it runs.
 var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "models": "Applying"}
 
+// runStatus is the line, or lines, between the run screen's title and its output box, fitted to the width.
+func (m Model) runStatus() string {
+	s, w := m.st, m.contentWidth()
+	name := strings.ToUpper(m.running[:1]) + m.running[1:]
+	switch {
+	case m.screen == runScreen:
+		return s.warn.Render(spinner[m.frame%len(spinner)]) + " " + s.ink.Render(fitWords(verbs[m.running], w-2))
+	case m.screen == confirmScreen:
+		return s.accent.Bold(true).Render(fitWords(m.question, w))
+	case m.result.err != nil:
+		return s.fail.Render(fitWords(fmt.Sprintf("✗ %s failed: %v", name, m.result.err), w))
+	case m.result.summary != "":
+		return s.accent.Render("● ") + s.ink.Render(fitWords(m.result.summary, w-2))
+	case m.running == "models":
+		return s.ok.Render(fitWords(fmt.Sprintf("✓ Models updated in %d s", int(m.elapsed.Seconds())), w)) + "\n" +
+			s.dim.Render(fitWords("Restart open Claude Code sessions so they load the new agent models.", w))
+	}
+	return s.ok.Render(fitWords(fmt.Sprintf("✓ %s finished in %d s", name, int(m.elapsed.Seconds())), w))
+}
+
+// fitWords wraps s between words to width w and ends a word longer than the line in "…".
+func fitWords(s string, w int) string {
+	lines := strings.Split(ansi.Wordwrap(s, w, ""), "\n")
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, w, "…")
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (m Model) viewRun() string {
 	s, w := m.st, m.contentWidth()
 	right := ""
 	if m.screen == runScreen {
 		right = fmt.Sprintf("%02d:%02d", int(time.Since(m.started).Minutes()), int(time.Since(m.started).Seconds())%60)
 	}
-	name := strings.ToUpper(m.running[:1]) + m.running[1:]
-	var status string
-	switch {
-	case m.screen == runScreen:
-		status = s.warn.Render(spinner[m.frame%len(spinner)]) + " " + s.ink.Render(verbs[m.running])
-	case m.screen == confirmScreen:
-		status = s.accent.Bold(true).Render(m.question)
-	case m.result.err != nil:
-		status = s.fail.Render(fmt.Sprintf("✗ %s failed: %v", name, m.result.err))
-	case m.result.summary != "":
-		status = s.accent.Render("● ") + s.ink.Render(m.result.summary)
-	case m.running == "models":
-		status = s.ok.Render(fmt.Sprintf("✓ Models updated in %d s", int(m.elapsed.Seconds()))) + "\n" +
-			s.dim.Render("Restart open Claude Code sessions so they load the new agent models.")
-	default:
-		status = s.ok.Render(fmt.Sprintf("✓ %s finished in %d s", name, int(m.elapsed.Seconds())))
-	}
+	status := m.runStatus()
 
 	lines, position, overflow := m.lines, "", m.height > 0 && len(m.lines) > m.room()
 	if overflow {
