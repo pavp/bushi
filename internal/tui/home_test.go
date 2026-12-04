@@ -72,6 +72,62 @@ func TestHomeSuggestsTheActionTheStateCallsFor(t *testing.T) {
 	}
 }
 
+func TestHomePointsToAnInstallRecordedElsewhere(t *testing.T) {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	f := fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Recorded: []string{h + "/.claude-bushi"}}}
+	m, _ := New(&f).Update(tea.WindowSizeMsg{Width: 60, Height: 40})
+	view := plain(m)
+	for _, want := range []string{"~/.claude  ● not installed", "Installed in ~/.claude-bushi\n", "CLAUDE_CONFIG_DIR=~/.claude-bushi bushi"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("home lacks %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "Suggested") || strings.Contains(view, "▸ Install") {
+		t.Errorf("home suggests Install with an install recorded elsewhere:\n%s", view)
+	}
+	if got := menu[m.(Model).cursor]; got != "Quit" {
+		t.Errorf("cursor on %s with an install recorded elsewhere, want Quit", got)
+	}
+	f.update = selfupdate.Report{Version: "0.2.0", Latest: selfupdate.Version{Minor: 3}}
+	settled := settle(t, m, m.Init())
+	if view := plain(settled); strings.Contains(view, "Suggested") || menu[settled.(Model).cursor] != "Quit" {
+		t.Errorf("an update available adds a suggestion to the install recorded elsewhere:\n%s", view)
+	}
+}
+
+func TestHomeCountsTheRecordedInstallsThatDoNotFit(t *testing.T) {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	f := fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Recorded: []string{h + "/.claude-bushi", h + "/.claude-work"}}}
+	m, _ := New(&f).Update(tea.WindowSizeMsg{Width: 60, Height: 40})
+	if view := plain(m); !strings.Contains(view, "Installed in ~/.claude-bushi, ~/.claude-work\n") {
+		t.Errorf("two installs that fit are not both listed:\n%s", view)
+	}
+	f.status.Recorded = append(f.status.Recorded, "/opt/shared/team/.claude-bushi")
+	m, _ = New(&f).Update(tea.WindowSizeMsg{Width: 60, Height: 40})
+	view := plain(m)
+	if !strings.Contains(view, "Installed in ~/.claude-bushi and 2 more\n") || !strings.Contains(view, "CLAUDE_CONFIG_DIR=~/.claude-bushi bushi") {
+		t.Errorf("three installs over 60 columns do not show the first and a count:\n%s", view)
+	}
+}
+
+func TestHomeIgnoresTheRecordWhenTheTargetIsInstalled(t *testing.T) {
+	f := installed()
+	f.status.Recorded = []string{"/elsewhere"}
+	f.update = selfupdate.Report{Version: "0.2.0", Latest: selfupdate.Version{Minor: 3}, Installed: selfupdate.Installed{Method: selfupdate.Brew}}
+	want := installed()
+	want.update = f.update
+	got, base := New(&f), New(&want)
+	if g, w := plain(settle(t, got, got.Init())), plain(settle(t, base, base.Init())); g != w {
+		t.Errorf("an installed target changes with the record:\n%s\nwant\n%s", g, w)
+	}
+}
+
 func TestHomeShowsNoSuggestionWhenNothingIsDue(t *testing.T) {
 	f := installed()
 	f.update = selfupdate.Report{Version: "0.3.0", Latest: selfupdate.Version{Minor: 3}}
@@ -178,7 +234,9 @@ func shortStates(t *testing.T) map[string]fakeOps {
 	state := func(installed, current bool) fakeOps {
 		return fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Installed: installed, Current: current}, models: agents, update: update}
 	}
-	return map[string]fakeOps{"current": state(true, true), "another version": state(true, false), "missing": state(false, false)}
+	elsewhere := state(false, false)
+	elsewhere.status.Recorded = []string{h + "/.claude-bushi", h + "/.claude-work"}
+	return map[string]fakeOps{"current": state(true, true), "another version": state(true, false), "missing": state(false, false), "elsewhere": elsewhere}
 }
 
 func TestHomeFitsShortTerminals(t *testing.T) {

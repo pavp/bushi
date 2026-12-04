@@ -17,6 +17,8 @@ type Status struct {
 	Installed bool
 	// Current reports that the install was written by this bushi's content (the manifest digest matches).
 	Current bool
+	// Recorded lists the install directories the global record holds other than ConfigDir.
+	Recorded []string
 }
 
 type DoctorAll struct {
