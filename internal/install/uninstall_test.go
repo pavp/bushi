@@ -14,6 +14,7 @@ import (
 )
 
 func TestUninstallRestoresSettingsByteForByte(t *testing.T) {
+	t.Parallel()
 	fixtures := map[string]string{
 		"style overwritten, hooks created":  fixtureSettings,
 		"no style, empty hooks object kept": "{\n  \"hooks\": {},\n  \"theme\": \"auto\"\n}\n",
@@ -43,6 +44,7 @@ func TestUninstallRestoresSettingsByteForByte(t *testing.T) {
 }
 
 func TestUninstallRemovesOnlyDirectoriesItCreated(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	dir := opts.Adapter.ConfigDir()
 	os.MkdirAll(filepath.Join(dir, "agents"), 0o755)
@@ -62,6 +64,7 @@ func TestUninstallRemovesOnlyDirectoriesItCreated(t *testing.T) {
 }
 
 func TestUninstallKeepsWhatTheUserChanged(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -91,6 +94,7 @@ func TestUninstallKeepsWhatTheUserChanged(t *testing.T) {
 }
 
 func TestUninstallDryRunWritesNothing(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -111,6 +115,7 @@ func TestUninstallDryRunWritesNothing(t *testing.T) {
 }
 
 func TestUninstallWithoutInstallIsANoOp(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	out := &bytes.Buffer{}
 	opts.Out = out
@@ -126,6 +131,7 @@ func TestUninstallWithoutInstallIsANoOp(t *testing.T) {
 }
 
 func TestUninstallByAnOlderBushiRefusesAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	for _, newer := range []string{"manifest", "record"} {
 		t.Run(newer, func(t *testing.T) {
 			opts := withRecord(t, setup(t))

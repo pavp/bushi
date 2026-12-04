@@ -17,6 +17,7 @@ func withModeFile(t *testing.T, opts *Options, mode string) string {
 }
 
 func TestTheLastUninstallRestoresTheProtocolMode(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, true)
 	file := withModeFile(t, &opts, fake.mode)
 	var out bytes.Buffer
@@ -36,6 +37,7 @@ func TestTheLastUninstallRestoresTheProtocolMode(t *testing.T) {
 }
 
 func TestAnUninstallWithInstallsLeftKeepsSlim(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, true)
 	other := setup(t)
 	other.RecordDir, other.Engram = opts.RecordDir, opts.Engram
@@ -55,6 +57,7 @@ func TestAnUninstallWithInstallsLeftKeepsSlim(t *testing.T) {
 }
 
 func TestAMissingModeFileAtTheLastUninstallWarns(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	file := filepath.Join(t.TempDir(), "protocol-mode.json")
 	opts.Engram.ModeFile = file
@@ -69,6 +72,7 @@ func TestAMissingModeFileAtTheLastUninstallWarns(t *testing.T) {
 }
 
 func TestAModeTheUserChangedIsLeftAndReported(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	file := withModeFile(t, &opts, "minimal")
 	var out bytes.Buffer

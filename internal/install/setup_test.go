@@ -14,6 +14,7 @@ import (
 const setupCall = "/b/engram setup claude-code --protocol=slim --allow-memory-writes"
 
 func TestInstallRunsEngramSetupForTheRuntime(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{present: true}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()
@@ -26,6 +27,7 @@ func TestInstallRunsEngramSetupForTheRuntime(t *testing.T) {
 }
 
 func TestAFailedEngramSetupIsAWarning(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{present: true}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()
@@ -47,6 +49,7 @@ func TestAFailedEngramSetupIsAWarning(t *testing.T) {
 }
 
 func TestNoSetupWithoutAUsableEngram(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()
@@ -60,6 +63,7 @@ func TestNoSetupWithoutAUsableEngram(t *testing.T) {
 }
 
 func TestDryRunPlansTheSetupWithoutRunningIt(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{present: true}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()

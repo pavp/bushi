@@ -31,6 +31,7 @@ func installedWithPlugin(t *testing.T, owned bool) (Options, *fakeEngram) {
 }
 
 func TestUninstallRemovesTheEngramPluginBushiInstalled(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, true)
 	var out bytes.Buffer
 	opts.Out = &out
@@ -46,6 +47,7 @@ func TestUninstallRemovesTheEngramPluginBushiInstalled(t *testing.T) {
 }
 
 func TestUninstallLeavesAPluginBushiDidNotInstall(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, false)
 	if err := Uninstall(opts); err != nil {
 		t.Fatal(err)
@@ -56,6 +58,7 @@ func TestUninstallLeavesAPluginBushiDidNotInstall(t *testing.T) {
 }
 
 func TestAFailedPluginUninstallWarnsAndFinishesTheUninstall(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	run := opts.Engram.Run
 	opts.Engram.Run = func(ctx context.Context, argv []string, timeout time.Duration) (execrun.Result, error) {
@@ -78,6 +81,7 @@ func TestAFailedPluginUninstallWarnsAndFinishesTheUninstall(t *testing.T) {
 }
 
 func TestAFailedPluginUninstallKeepsItsSettingAndTheMode(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	dir := opts.Adapter.ConfigDir()
 	settings := filepath.Join(dir, "settings.json")
@@ -117,6 +121,7 @@ func TestAFailedPluginUninstallKeepsItsSettingAndTheMode(t *testing.T) {
 }
 
 func TestUninstallDryRunPlansThePluginWithoutRemovingIt(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, true)
 	var out bytes.Buffer
 	opts.Out, opts.DryRun = &out, true

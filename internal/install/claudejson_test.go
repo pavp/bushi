@@ -32,6 +32,7 @@ func withClaudeJSONEntry(t *testing.T, opts Options) (Options, string) {
 }
 
 func TestClaudeJSONRoundTripsByteForByte(t *testing.T) {
+	t.Parallel()
 	opts, path := withClaudeJSONEntry(t, setup(t))
 	if err := os.WriteFile(path, []byte(fixtureClaudeJSON), 0o600); err != nil {
 		t.Fatal(err)
@@ -54,6 +55,7 @@ func TestClaudeJSONRoundTripsByteForByte(t *testing.T) {
 }
 
 func TestSharedJSONFileBushiCreatesIsPrivate(t *testing.T) {
+	t.Parallel()
 	opts, path := withClaudeJSONEntry(t, setup(t))
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -74,6 +76,7 @@ func TestSharedJSONFileBushiCreatesIsPrivate(t *testing.T) {
 }
 
 func TestDanglingSymlinkIsWrittenThroughNotReplaced(t *testing.T) {
+	t.Parallel()
 	opts, path := withClaudeJSONEntry(t, setup(t))
 	target := filepath.Join(t.TempDir(), "real-claude.json")
 	if err := os.Symlink(target, path); err != nil {
@@ -91,6 +94,7 @@ func TestDanglingSymlinkIsWrittenThroughNotReplaced(t *testing.T) {
 }
 
 func TestUninstallKeepsTheUsersDanglingSymlink(t *testing.T) {
+	t.Parallel()
 	opts, path := withClaudeJSONEntry(t, setup(t))
 	target := filepath.Join(t.TempDir(), "real.json")
 	if err := os.Symlink(target, path); err != nil {

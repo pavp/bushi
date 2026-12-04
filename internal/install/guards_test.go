@@ -79,6 +79,7 @@ func recordOldAskRules(t *testing.T, opts Options, userRules []string) {
 }
 
 func TestFreshInstallWritesNoAskRules(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -89,6 +90,7 @@ func TestFreshInstallWritesNoAskRules(t *testing.T) {
 }
 
 func TestInstallRemovesTheAskRulesAnOlderInstallAdded(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -123,6 +125,7 @@ func TestInstallRemovesTheAskRulesAnOlderInstallAdded(t *testing.T) {
 }
 
 func TestInstallAndUninstallKeepTheUsersOwnAskRule(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	editSettings(t, settings, jsonedit.SetOp([]string{"permissions", "ask"}, []byte(`["`+pushRule+`"]`)))

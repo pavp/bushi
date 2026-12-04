@@ -12,6 +12,7 @@ import (
 )
 
 func TestInstallWarnsAndProceeds(t *testing.T) {
+	t.Parallel()
 	for _, dry := range []bool{false, true} {
 		opts := setup(t)
 		a := opts.Adapter.(claude.Adapter)

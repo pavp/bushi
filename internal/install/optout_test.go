@@ -30,6 +30,7 @@ func installedWithSetupKeys(t *testing.T) (Options, *fakeEngram, string) {
 }
 
 func TestNoEngramOnAnExistingInstallRetiresEngram(t *testing.T) {
+	t.Parallel()
 	opts, fake, file := installedWithSetupKeys(t)
 	bin := filepath.Join(opts.RecordDir, "bin", "engram")
 	os.MkdirAll(filepath.Dir(bin), 0o755)
@@ -70,6 +71,7 @@ func TestNoEngramOnAnExistingInstallRetiresEngram(t *testing.T) {
 }
 
 func TestNoEngramAfterAFailedPluginUninstallKeepsItsSettingAndTheMode(t *testing.T) {
+	t.Parallel()
 	opts, _, file := installedWithSetupKeys(t)
 	run := opts.Engram.Run
 	opts.Engram.Run = func(ctx context.Context, argv []string, timeout time.Duration) (execrun.Result, error) {
@@ -110,6 +112,7 @@ func TestNoEngramAfterAFailedPluginUninstallKeepsItsSettingAndTheMode(t *testing
 }
 
 func TestOptingBackInAfterAFailedRetirementRunsSetupAgain(t *testing.T) {
+	t.Parallel()
 	opts, fake, _ := installedWithSetupKeys(t)
 	run := opts.Engram.Run
 	opts.Engram.Run = func(ctx context.Context, argv []string, timeout time.Duration) (execrun.Result, error) {
@@ -150,6 +153,7 @@ func TestOptingBackInAfterAFailedRetirementRunsSetupAgain(t *testing.T) {
 }
 
 func TestNoEngramWithOtherInstallsKeepsSlim(t *testing.T) {
+	t.Parallel()
 	opts, _, file := installedWithSetupKeys(t)
 	other := setup(t)
 	other.RecordDir, other.Engram = opts.RecordDir, opts.Engram
@@ -166,6 +170,7 @@ func TestNoEngramWithOtherInstallsKeepsSlim(t *testing.T) {
 }
 
 func TestNoEngramDryRunOnlyPlansTheRetirement(t *testing.T) {
+	t.Parallel()
 	opts, fake, file := installedWithSetupKeys(t)
 	before := len(fake.calls)
 	var out bytes.Buffer
@@ -185,6 +190,7 @@ func TestNoEngramDryRunOnlyPlansTheRetirement(t *testing.T) {
 }
 
 func TestEngramStaysIsPrintedOnce(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	var out bytes.Buffer
 	opts.Out, opts.RemoveEngram = &out, true

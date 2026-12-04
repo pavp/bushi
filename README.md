@@ -25,3 +25,7 @@ bushi install
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 
 Run `bushi` with no command in a terminal to open a menu for install, upgrade, uninstall, doctor and the agents' models; every action is also a command (`bushi help`).
+
+## Development
+
+`scripts/test.sh` runs the whole suite like `go test ./...`, with `go vet` first, and splits `internal/agents/claude`, whose tests run one at a time, across parallel processes (`BUSHI_TEST_SHARDS`, default 6). The release workflow runs plain `go test ./...`.

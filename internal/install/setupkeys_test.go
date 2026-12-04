@@ -82,6 +82,7 @@ func readJSON(t *testing.T, path string) map[string]any {
 }
 
 func TestUninstallRemovesTheKeysEngramSetupAdded(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	dir := opts.Adapter.ConfigDir()
 	fake := &fakeEngram{present: true, mode: "full", onSetup: func() { engramSetupWrites(t, dir) }}
@@ -112,6 +113,7 @@ func TestUninstallRemovesTheKeysEngramSetupAdded(t *testing.T) {
 }
 
 func TestUninstallLeavesNoEmptyContainerSetupOrBushiCreated(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	opts := withRecord(t, setup(t))
 	opts.Adapter = adapterAt(dir)
@@ -132,6 +134,7 @@ func TestUninstallLeavesNoEmptyContainerSetupOrBushiCreated(t *testing.T) {
 }
 
 func TestUninstallKeepsEngramKeysTheUserHadOrChanged(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	dir := opts.Adapter.ConfigDir()
 	editJSON(t, filepath.Join(dir, "settings.json"), func(d map[string]any) {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestADownloadedEngramOffPathIsReusedNotDownloadedAgain(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()

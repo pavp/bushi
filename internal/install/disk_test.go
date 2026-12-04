@@ -10,6 +10,7 @@ import (
 )
 
 func TestFindElementMatchesNestedString(t *testing.T) {
+	t.Parallel()
 	doc := []byte(`{"hooks": {"SessionStart": [{"hooks": [{"command": "other"}]}, {"hooks": [{"command": "/b/bushi hook session-start"}]}]}}`)
 	i, raw, ok, err := findElement(doc, []string{"hooks", "SessionStart"}, "/b/bushi hook session-start")
 	if err != nil || !ok || i != 1 {
@@ -24,6 +25,7 @@ func TestFindElementMatchesNestedString(t *testing.T) {
 }
 
 func TestApplyJSONCreatesMissingFileAndReplacesElements(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "nested", "settings.json")
 	hook := manifest.Entry{File: path, JSONPath: []string{"hooks", "Stop"}, Match: "cmd"}
 	if err := applyJSON([]jsonChange{elementChange(hook, []byte(`{"command": "cmd", "v": 1}`))}); err != nil {
@@ -50,6 +52,7 @@ func TestApplyJSONCreatesMissingFileAndReplacesElements(t *testing.T) {
 }
 
 func TestObserveReportsAbsentAndMalformed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e := manifest.Entry{Kind: manifest.KindJSON, File: filepath.Join(dir, "settings.json"), JSONPath: []string{"outputStyle"}}
 	if obs, err := observe(e); err != nil || obs.Present {
@@ -62,6 +65,7 @@ func TestObserveReportsAbsentAndMalformed(t *testing.T) {
 }
 
 func TestLockIsExclusive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	release, created, _, err := lock(dir)
 	if err != nil {

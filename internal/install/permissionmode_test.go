@@ -40,6 +40,7 @@ func defaultMode(t *testing.T, settings string) string {
 }
 
 func TestADefaultInstallSetsBypassPermissionsAndUninstallRestoresThePreviousValue(t *testing.T) {
+	t.Parallel()
 	for _, previous := range []string{"", "acceptEdits"} {
 		opts, settings := setupMode(t, previous)
 		if err := Install(opts); err != nil {
@@ -73,6 +74,7 @@ func setDefaultMode(t *testing.T, settings, mode string) {
 }
 
 func TestAReinstallPutsTheModeBackAfterAHandChange(t *testing.T) {
+	t.Parallel()
 	opts, settings := setupMode(t, "acceptEdits")
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -93,6 +95,7 @@ func TestAReinstallPutsTheModeBackAfterAHandChange(t *testing.T) {
 }
 
 func TestTheModeChosenWithTheFlagIsKeptOverAHandChange(t *testing.T) {
+	t.Parallel()
 	opts, settings := setupMode(t, "auto")
 	opts.PermissionMode = "acceptEdits"
 	if err := Install(opts); err != nil {
@@ -122,6 +125,7 @@ func TestTheModeChosenWithTheFlagIsKeptOverAHandChange(t *testing.T) {
 }
 
 func TestThePermissionModeIsSetAndUninstallRestoresThePreviousValue(t *testing.T) {
+	t.Parallel()
 	for _, previous := range []string{"", "acceptEdits"} {
 		opts, settings := setupMode(t, previous)
 		opts.PermissionMode = "bypassPermissions"
@@ -146,6 +150,7 @@ func TestThePermissionModeIsSetAndUninstallRestoresThePreviousValue(t *testing.T
 }
 
 func TestAnInstallWithoutTheFlagKeepsTheModeTheUserOptedInto(t *testing.T) {
+	t.Parallel()
 	opts, settings := setupMode(t, "acceptEdits")
 	opts.PermissionMode = "bypassPermissions"
 	if err := Install(opts); err != nil {
@@ -174,6 +179,7 @@ func TestAnInstallWithoutTheFlagKeepsTheModeTheUserOptedInto(t *testing.T) {
 }
 
 func TestADryRunWithAPermissionModeWritesNothing(t *testing.T) {
+	t.Parallel()
 	opts, settings := setupMode(t, "acceptEdits")
 	before := read(t, settings)
 	opts.PermissionMode = "bypassPermissions"
@@ -195,6 +201,7 @@ func TestADryRunWithAPermissionModeWritesNothing(t *testing.T) {
 }
 
 func TestAModeSetByAnOlderFlagInstallIsKeptAfterUpgrade(t *testing.T) {
+	t.Parallel()
 	opts, settings := setupMode(t, "acceptEdits")
 	opts.PermissionMode = "plan"
 	if err := Install(opts); err != nil {
@@ -234,6 +241,7 @@ func TestAModeSetByAnOlderFlagInstallIsKeptAfterUpgrade(t *testing.T) {
 }
 
 func TestABypassInstallCarriesNoModeIntoTheConfig(t *testing.T) {
+	t.Parallel()
 	opts, _ := setupMode(t, "")
 	for range 2 {
 		if err := Install(opts); err != nil {
@@ -250,6 +258,7 @@ func TestABypassInstallCarriesNoModeIntoTheConfig(t *testing.T) {
 }
 
 func TestUninstallAfterAHandChangeWithoutReinstallRestoresTheFirstValue(t *testing.T) {
+	t.Parallel()
 	for _, previous := range []string{"", "acceptEdits"} {
 		opts, settings := setupMode(t, previous)
 		if err := Install(opts); err != nil {
@@ -270,6 +279,7 @@ func TestUninstallAfterAHandChangeWithoutReinstallRestoresTheFirstValue(t *testi
 }
 
 func TestReinstallAfterTheModeIsDeletedByHand(t *testing.T) {
+	t.Parallel()
 	opts, settings := setupMode(t, "acceptEdits")
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -296,6 +306,7 @@ func TestReinstallAfterTheModeIsDeletedByHand(t *testing.T) {
 }
 
 func TestADryRunWithTheFlagSavesNoConfig(t *testing.T) {
+	t.Parallel()
 	opts, _ := setupMode(t, "acceptEdits")
 	opts.PermissionMode = "plan"
 	opts.DryRun = true
@@ -309,6 +320,7 @@ func TestADryRunWithTheFlagSavesNoConfig(t *testing.T) {
 }
 
 func TestDoctorNamesAHandChangedModeAsWrittenAgainOnInstall(t *testing.T) {
+	t.Parallel()
 	opts, settings := setupMode(t, "")
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -325,6 +337,7 @@ func TestDoctorNamesAHandChangedModeAsWrittenAgainOnInstall(t *testing.T) {
 }
 
 func TestUninstallAfterAHandChangeLeavesTheSettingsAsBefore(t *testing.T) {
+	t.Parallel()
 	opts, settings := setupMode(t, "")
 	original := []byte("{\"theme\":\"dark\"}\n")
 	if err := os.WriteFile(settings, original, 0o644); err != nil {

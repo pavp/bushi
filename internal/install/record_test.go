@@ -37,6 +37,7 @@ func loadRecord(t *testing.T, dir string) *globalrecord.Record {
 }
 
 func TestInstallRecordsTheConfigDirAndPrunesStaleInstalls(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	stale := globalrecord.New()
 	stale.Add(filepath.Join(t.TempDir(), "gone"), "claude-code")
@@ -54,6 +55,7 @@ func TestInstallRecordsTheConfigDirAndPrunesStaleInstalls(t *testing.T) {
 }
 
 func TestInstallDryRunWritesNoRecord(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	opts.DryRun = true
 	if err := Install(opts); err != nil {
@@ -82,6 +84,7 @@ func TestInstallRefusesWhileTheGlobalLockIsHeld(t *testing.T) {
 }
 
 func TestInstallRunsUnderAGlobalLockTheCallerHolds(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	release, err := globalrecord.Lock(opts.RecordDir, 0)
 	if err != nil {
@@ -101,6 +104,7 @@ func TestInstallRunsUnderAGlobalLockTheCallerHolds(t *testing.T) {
 }
 
 func TestInstallRefusesANewerRecordBeforeWriting(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	if err := os.MkdirAll(opts.RecordDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -117,6 +121,7 @@ func TestInstallRefusesANewerRecordBeforeWriting(t *testing.T) {
 }
 
 func TestUninstallDropsTheInstallAndListsTheRemainingOnes(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	other := setup(t)
 	other.RecordDir = opts.RecordDir
@@ -143,6 +148,7 @@ func TestUninstallDropsTheInstallAndListsTheRemainingOnes(t *testing.T) {
 }
 
 func TestUninstallOfTheLastInstallSuggestsRemovingTheBinary(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -161,6 +167,7 @@ func TestUninstallOfTheLastInstallSuggestsRemovingTheBinary(t *testing.T) {
 }
 
 func TestUninstallDryRunKeepsTheRecord(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	if err := Install(opts); err != nil {
 		t.Fatal(err)

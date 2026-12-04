@@ -22,6 +22,7 @@ func writeBushiConfig(t *testing.T, dir, body string) {
 }
 
 func TestInstallRendersThresholdsFromConfig(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	writeBushiConfig(t, opts.Adapter.ConfigDir(), `{"schema": 1, "thresholds": {"sliceBudget": 7777}}`)
 	if err := Install(opts); err != nil {
@@ -34,6 +35,7 @@ func TestInstallRendersThresholdsFromConfig(t *testing.T) {
 }
 
 func TestInstallFailsBeforeAnyWriteOnBadConfig(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	writeBushiConfig(t, opts.Adapter.ConfigDir(), `{"schema": 1, "thresholds": {"sliceBudegt": 600}}`)
 	err := Install(opts)
@@ -52,6 +54,7 @@ func TestInstallFailsBeforeAnyWriteOnBadConfig(t *testing.T) {
 }
 
 func TestUninstallIgnoresABadConfig(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)

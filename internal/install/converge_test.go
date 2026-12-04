@@ -15,6 +15,7 @@ func setupCalls(f *fakeEngram) int {
 }
 
 func TestTheFirstSetupRecordsThePreviousProtocolModeOnce(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	fake := &fakeEngram{present: true, mode: "full", onSetup: func() { writePluginRegistry(t, opts.Adapter.ConfigDir()) }}
 	opts.Engram = fake.deps()
@@ -35,6 +36,7 @@ func TestTheFirstSetupRecordsThePreviousProtocolModeOnce(t *testing.T) {
 }
 
 func TestAnUnreadableModeIsNotRecorded(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	fake := &fakeEngram{present: true}
 	opts.Engram = fake.deps()
@@ -47,6 +49,7 @@ func TestAnUnreadableModeIsNotRecorded(t *testing.T) {
 }
 
 func TestConvergenceSkipsSetupOnlyWhenNothingChanged(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	fake := &fakeEngram{present: true, mode: "full", onSetup: func() { writePluginRegistry(t, opts.Adapter.ConfigDir()) }}
 	opts.Engram = fake.deps()

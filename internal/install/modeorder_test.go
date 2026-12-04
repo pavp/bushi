@@ -9,6 +9,7 @@ import (
 )
 
 func TestThePreviousModeIsOnDiskBeforeSetupRuns(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	var seen string
 	fake := &fakeEngram{present: true, mode: "full", onSetup: func() {
@@ -25,6 +26,7 @@ func TestThePreviousModeIsOnDiskBeforeSetupRuns(t *testing.T) {
 }
 
 func TestDryRunOfAConvergedInstallPlansNoSetup(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	fake := &fakeEngram{present: true, mode: "full", onSetup: func() { writePluginRegistry(t, opts.Adapter.ConfigDir()) }}
 	opts.Engram = fake.deps()

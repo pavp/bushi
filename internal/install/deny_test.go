@@ -23,6 +23,7 @@ func denyRules(t *testing.T, settings string) ([]string, bool) {
 }
 
 func TestInstallSeedsTheDenyRulesWhenTheUserHasNone(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	if err := Install(opts); err != nil {
@@ -40,6 +41,7 @@ func TestInstallSeedsTheDenyRulesWhenTheUserHasNone(t *testing.T) {
 }
 
 func TestInstallNeverSeedsIntoTheUsersDenyList(t *testing.T) {
+	t.Parallel()
 	for _, deny := range []string{`[]`, `["Read(./private/**)"]`} {
 		opts := setup(t)
 		settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
@@ -62,6 +64,7 @@ func TestInstallNeverSeedsIntoTheUsersDenyList(t *testing.T) {
 }
 
 func TestDenySeedTheUserRemovedIsNotAddedBack(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	if err := Install(opts); err != nil {
