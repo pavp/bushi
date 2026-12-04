@@ -184,6 +184,10 @@ func TestNoScreenUsesCJKOrEmojiGlyphs(t *testing.T) {
 		m, _ = press(t, m, keys...)
 		screens[name] = m
 	}
+	m = openDoctor(t, doctorFake(), 80, 24)
+	screens["doctor"] = m
+	screens["doctor remedy"], _ = press(t, m, "enter")
+	screens["doctor passed"], _ = press(t, m, "down", "down", "enter")
 	m, _ = choose(t, New(f), "Uninstall")
 	screens["uninstall"] = m
 	m, cmd = m.Update(key("enter"))
