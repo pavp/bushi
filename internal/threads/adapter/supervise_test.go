@@ -100,3 +100,34 @@ func TestCleanOfAGoneOrFinishedThreadSucceeds(t *testing.T) {
 		t.Fatalf("Clean of a finished thread = %v", err)
 	}
 }
+
+// Herdr learns of a terminal hc just started a moment later, and says so; focus asks again while it does.
+func TestFocusWaitsForHerdrToKnowANewTerminal(t *testing.T) {
+	defer func(p time.Duration) { focusPause = p }(focusPause)
+	focusPause = time.Millisecond
+	notYet := []byte(`{"error": "no running terminal \"t2a0\""}`)
+	var calls int
+	h := newHC(&fakeHC{}, nil)
+	h.Run = func(name string, args ...string) ([]byte, int, error) {
+		if calls++; calls < 3 {
+			return notYet, 1, nil
+		}
+		return []byte(`{"ok": true}`), 0, nil
+	}
+	if err := h.Focus("t2a0"); err != nil || calls != 3 {
+		t.Fatalf("Focus = %v after %d calls, want nil after 3", err, calls)
+	}
+	calls = 0
+	h.Run = func(string, ...string) ([]byte, int, error) { calls++; return notYet, 1, nil }
+	if err := h.Focus("t2a0"); err == nil || !strings.Contains(err.Error(), "no running terminal") || calls != focusTries {
+		t.Fatalf("Focus = %v after %d calls, want the error after %d", err, calls, focusTries)
+	}
+	calls = 0
+	h.Run = func(string, ...string) ([]byte, int, error) {
+		calls++
+		return []byte(`{"error": "no such pane"}`), 1, nil
+	}
+	if err := h.Focus("t2a0"); err == nil || calls != 1 {
+		t.Fatalf("Focus = %v after %d calls, want another error at once", err, calls)
+	}
+}
