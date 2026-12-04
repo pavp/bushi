@@ -466,3 +466,57 @@ func TestStartVCreateFailureDropsApproval(t *testing.T) {
 		t.Errorf("left %v", e)
 	}
 }
+
+func TestStartBVDocLinkToCoordinatorKeepsApproval(t *testing.T) {
+	repo, f := startRepo(t, true)
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	before, _ := os.ReadFile(doc)
+	tmp := filepath.Join(t.TempDir(), "w")
+	gitC(t, repo, "worktree", "add", "-q", "--detach", tmp, "feat/x")
+	os.MkdirAll(filepath.Join(tmp, ".bushi", "tasks"), 0o755)
+	os.Symlink(doc, filepath.Join(tmp, ".bushi", "tasks", "x.md"))
+	gitC(t, tmp, "add", "-f", ".bushi/tasks/x.md")
+	gitC(t, tmp, "commit", "-q", "-m", "link")
+	sha := gitC(t, tmp, "rev-parse", "HEAD")
+	gitC(t, repo, "worktree", "remove", "--force", tmp)
+	gitC(t, repo, "update-ref", "refs/heads/feat/x", sha)
+	n := len(gateEntries(t, repo))
+	_, err := StartThread(repo, 2, f)
+	t.Logf("err %v", err)
+	if err == nil {
+		t.Fatal("started")
+	}
+	if !strings.Contains(err.Error(), ".bushi/tasks/x.md") {
+		t.Errorf("message does not name the document: %v", err)
+	}
+	if !vApproved(t, repo, doc) {
+		t.Error("coordinator approval dropped")
+	}
+	if got := len(gateEntries(t, repo)); got != n {
+		t.Errorf("gate entries %d -> %d", n, got)
+	}
+	if after, _ := os.ReadFile(doc); string(after) != string(before) {
+		t.Error("coordinator doc changed")
+	}
+	if e, _ := os.ReadDir(f.root); len(e) != 0 {
+		t.Errorf("left %v", e)
+	}
+}
+
+// P2: successful start then a second refused start (already recorded) keeps both approvals.
+func TestStartBVRecordedRefusalKeepsApprovals(t *testing.T) {
+	repo, f := startRepo(t, true)
+	res, err := StartThread(repo, 2, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	_, err = StartThread(repo, 2, f)
+	t.Logf("second err %v", err)
+	if err == nil {
+		t.Fatal("second start accepted")
+	}
+	if !vApproved(t, repo, doc) || !vApproved(t, repo, res.Document) {
+		t.Error("an approval was dropped")
+	}
+}
