@@ -285,7 +285,8 @@ func announce(input hookInput, reserve int) (string, error) {
 
 // PostToolUseBash reports a commit that skipped the commit checks, in every agent, and, in the main
 // thread, once per slice start and budget, a slice over its budget after a git command moved HEAD, and
-// a pending zone change on the call where a commit landed.
+// a pending zone change and, for a commit naming item 1 or 2, the verifier it makes due, on the call where
+// a commit landed.
 func PostToolUseBash(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -311,6 +312,9 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 		if landed {
 			if zone = takeZone(input.SessionID, zones.TakePending); zone != "" {
 				msgs = append(msgs, zone)
+			}
+			if s := verifierDue(input.Cwd); s != "" {
+				msgs = append(msgs, s)
 			}
 		}
 	}
