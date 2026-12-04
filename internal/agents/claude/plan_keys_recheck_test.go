@@ -137,6 +137,19 @@ func TestAThreadThatChangesItsPlanIsRefused(t *testing.T) {
 			t.Errorf("%s: approved", name)
 		}
 	}
+	// An own task fenced away would leave the thread's slice without its task line.
+	var lines []string
+	for _, l := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(l, "- [ ] T3 ") {
+			l = F + "\n" + l + "\n" + F
+		}
+		lines = append(lines, l)
+	}
+	if got := strings.Join(lines, "\n"); got == doc {
+		t.Errorf("own task fenced away: the edit did not apply")
+	} else if vApprove(t, repo, parent, got) == nil {
+		t.Errorf("own task fenced away: approved")
+	}
 }
 
 func TestBVZeros(t *testing.T) {
