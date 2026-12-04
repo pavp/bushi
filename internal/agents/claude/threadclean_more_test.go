@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -335,5 +336,91 @@ func TestThreadCleanLockedWorktreeUnderADanglingLinkRemovesNothing(t *testing.T)
 	assertNothingRemoved(t, repo, f, 1, st0, g0)
 	if list, _ := gitOutput(repo, "worktree", "list"); !strings.Contains(list, "feat-x-1-one") {
 		t.Fatalf("worktree entry gone:\n%s", list)
+	}
+}
+
+// appendBranch adds b to thread 1's recorded branches.
+func appendBranch(t *testing.T, repo, b string) {
+	t.Helper()
+	common, _ := threads.CommonDir(repo)
+	if err := threads.Update(common, "x", 1, func(s *threads.State) { s.Branches = append(s.Branches, b) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A user's own locked worktree on a thread branch, added after the thread's was deleted and pruned, is not the
+// thread's: clean goes on and leaves it.
+func TestThreadCleanLeavesAUsersLockedWorktreeOnAThreadBranch(t *testing.T) {
+	repo, f := twoThreads(t)
+	s1, _ := recorded(t, repo, 1)
+	setState(t, repo, 1, threads.Ready, "")
+	os.RemoveAll(s1.Worktree)
+	gitC(t, repo, "worktree", "prune")
+	mine := filepath.Join(t.TempDir(), "mine")
+	gitC(t, repo, "worktree", "add", "-q", mine, "feat/x-1-one")
+	gitC(t, repo, "worktree", "lock", mine)
+	got, err := CleanThread(repo, 1, f)
+	if err != nil {
+		t.Fatalf("CleanThread = %v", err)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatalf("user's worktree removed: %v", err)
+	}
+	if !slices.Contains(got.Kept, "feat/x-1-one") {
+		t.Fatalf("kept %v, want feat/x-1-one", got.Kept)
+	}
+}
+
+// With two thread branches, the deleted locked worktree is refused whatever order git lists a user's worktree on
+// the other branch in.
+func TestThreadCleanRefusesALockedDeletedWorktreeListedAfterAUsersOne(t *testing.T) {
+	repo, f := startRepo(t, true)
+	gitC(t, repo, "branch", "feat/x-1-extra")
+	f.started.Handle = "t1"
+	if _, err := StartThread(repo, 1, f); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(os.TempDir(), "0aaa-"+strings.ReplaceAll(t.Name(), "/", "-"))
+	t.Cleanup(func() { os.RemoveAll(mine) })
+	gitC(t, repo, "worktree", "add", "-q", mine, "feat/x-1-extra")
+	appendBranch(t, repo, "feat/x-1-extra")
+	s1, _ := recorded(t, repo, 1)
+	setState(t, repo, 1, threads.Ready, "")
+	gitC(t, repo, "worktree", "lock", s1.Worktree)
+	os.RemoveAll(s1.Worktree)
+	st0, g0 := cleanSnapshot(t, repo, 1)
+	_, err := CleanThread(repo, 1, f)
+	if err == nil || !strings.Contains(err.Error(), "is locked") {
+		t.Fatalf("CleanThread = %v, want a refusal naming the lock", err)
+	}
+	assertNothingRemoved(t, repo, f, 1, st0, g0)
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatalf("user's worktree removed: %v", err)
+	}
+}
+
+// A recorded worktree that exists is unaffected by a user's locked worktree on another thread branch.
+func TestThreadCleanIgnoresAUsersLockedWorktreeWhenTheThreadsExists(t *testing.T) {
+	repo, f := twoThreads(t)
+	gitC(t, repo, "branch", "feat/x-1-extra")
+	appendBranch(t, repo, "feat/x-1-extra")
+	setState(t, repo, 1, threads.Ready, "")
+	mine := filepath.Join(t.TempDir(), "mine")
+	gitC(t, repo, "worktree", "add", "-q", mine, "feat/x-1-extra")
+	gitC(t, repo, "worktree", "lock", mine)
+	if _, err := CleanThread(repo, 1, f); err != nil {
+		t.Fatalf("CleanThread = %v", err)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatalf("user's worktree removed: %v", err)
+	}
+}
+
+// The main working tree on a thread branch is never taken for a deleted thread worktree.
+func TestRemovableWorktreeNeverTakesTheMainTreeForADeletedOne(t *testing.T) {
+	repo, _ := startRepo(t, true)
+	gitC(t, repo, "checkout", "-q", "-b", "feat/x-1-one")
+	if err := removableWorktree(repo, threads.State{Worktree: filepath.Join(t.TempDir(), "gone"), Branches: []string{"feat/x-1-one"}}, false); err != nil {
+		t.Fatalf("removableWorktree = %v", err)
 	}
 }
