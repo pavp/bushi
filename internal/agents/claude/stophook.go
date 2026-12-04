@@ -121,8 +121,6 @@ func branchTrailers(root, base string) ([]int, bool) {
 	return items, found
 }
 
-// workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
-// session with none stored (no SessionStart seed) records it and stays silent.
 // ownCommits are the git log arguments for the commits in from..to that the default branch does not hold.
 // It walks every parent, not the first only, because a chain tracker holds its slices' commits only through merges.
 func ownCommits(root, from, to string) []string {
@@ -136,6 +134,8 @@ func ownCommits(root, from, to string) []string {
 	return args
 }
 
+// workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
+// session with none stored (no SessionStart seed) records it and stays silent.
 func workChanged(root, base, session string) (bool, error) {
 	dir, err := configDir()
 	if err != nil {

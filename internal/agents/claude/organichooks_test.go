@@ -143,20 +143,31 @@ func TestALowerBranchKeepsItsCommitsWithoutACreationEntry(t *testing.T) {
 			t.Errorf("feat/a lost its own commits: %q", got)
 		}
 	})
-	t.Run("checked out from a remote", func(t *testing.T) {
-		withBushiConfig(t)
-		up := repoOnBranch(t, "feat/a")
-		commitFile(t, up, "internal/auth/a.go", "package auth\n", "feat(auth): a1")
-		gitIn(t, up, "switch", "-q", "main")
-		clone := filepath.Join(t.TempDir(), "clone")
-		gitIn(t, up, "clone", "-q", up, clone)
-		gitIn(t, clone, "switch", "-q", "feat/a")
-		wt := filepath.Join(t.TempDir(), "wt")
-		gitIn(t, clone, "worktree", "add", "-q", "-b", "feat/b", wt, "feat/a")
-		if got := unverifiedProblem(clone, "HEAD"); !strings.Contains(got, "feat(auth): a1") {
-			t.Errorf("feat/a lost its own commits once feat/b stacked on it: %q", got)
-		}
-	})
+	for _, how := range [][]string{
+		{"switch", "-q", "feat/a"},
+		{"checkout", "-q", "-b", "feat/a", "origin/feat/a"},
+		{"branch", "-q", "--track", "feat/a", "origin/feat/a"},
+		{"checkout", "-q", "-b", "feat/a", "upstream/feat/a"},
+	} {
+		t.Run("created from a remote: git "+strings.Join(how, " "), func(t *testing.T) {
+			withBushiConfig(t)
+			up := repoOnBranch(t, "feat/a")
+			commitFile(t, up, "internal/auth/a.go", "package auth\n", "feat(auth): a1")
+			gitIn(t, up, "switch", "-q", "main")
+			clone := filepath.Join(t.TempDir(), "clone")
+			gitIn(t, up, "clone", "-q", up, clone)
+			if strings.HasPrefix(how[len(how)-1], "upstream/") {
+				gitIn(t, clone, "remote", "rename", "origin", "upstream")
+			}
+			gitIn(t, clone, how...)
+			gitIn(t, clone, "switch", "-q", "feat/a")
+			wt := filepath.Join(t.TempDir(), "wt")
+			gitIn(t, clone, "worktree", "add", "-q", "-b", "feat/b", wt, "feat/a")
+			if got := unverifiedProblem(clone, "HEAD"); !strings.Contains(got, "feat(auth): a1") {
+				t.Errorf("feat/a lost its own commits once feat/b stacked on it: %q", got)
+			}
+		})
+	}
 }
 
 func TestTheWorktreeListingExceptionCoversOnlyTheListCommand(t *testing.T) {
