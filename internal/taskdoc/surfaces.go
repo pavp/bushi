@@ -91,6 +91,15 @@ func rowNumbers(src []byte) []int {
 	return nums
 }
 
+// SliceSectionLines returns every non-blank line of ## Slices as written, fenced lines included.
+func SliceSectionLines(src []byte) []string {
+	var out []string
+	for _, l := range docBody(src)["Slices"] {
+		out = append(out, l.text)
+	}
+	return out
+}
+
 // SliceSurfaces returns each slice's ## Slices line by slice number; lines that do not validate are left out.
 func SliceSurfaces(src []byte) map[int]Surface {
 	out := map[int]Surface{}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -31,6 +32,9 @@ func ApproveThread(cwd, parent, worker string) error {
 	}
 	if taskdoc.FrontmatterValue(wsrc, "thread") == "" {
 		return fmt.Errorf("%s has no thread: line", worker)
+	}
+	if taskdoc.FrontmatterValue(wsrc, "threads") != "" {
+		return fmt.Errorf("%s carries threads:; a thread starts no threads", worker)
 	}
 	st, err := loadPlanGate(file)
 	if err != nil {
@@ -88,39 +92,54 @@ func sameSlices(parent, worker []byte) error {
 	return nil
 }
 
-// sameKeys names the first of worker's slices whose after: entry or ## Slices line differs from parent's,
-// or a ## Slices line of a slice the thread does not hold, which would widen the files it may edit.
+// sameKeys names the first difference between worker's after: entries and ## Slices lines and parent's
+// for worker's slices, compared as written: a thread holds exactly the coordinator's lines for its own
+// slices, so it can neither widen its files nor carry a line a reader might take differently.
 func sameKeys(parent, worker []byte, rows []taskdoc.SliceRow) error {
+	own := map[int]bool{}
 	var nums []int
-	for _, r := range taskdoc.SliceRows(parent) {
+	for _, r := range rows {
+		own[r.Number] = true
 		nums = append(nums, r.Number)
 	}
-	pafter, perr := taskdoc.AfterDeps(taskdoc.FrontmatterValue(parent, "after"), nums, false)
-	var wnums []int
-	for _, r := range rows {
-		wnums = append(wnums, r.Number)
+	if _, err := taskdoc.AfterDeps(taskdoc.FrontmatterValue(worker, "after"), nums, true); err != nil {
+		return errors.New("the thread's after: does not validate")
 	}
-	wafter, werr := taskdoc.AfterDeps(taskdoc.FrontmatterValue(worker, "after"), wnums, true)
-	if perr != nil || werr != nil {
-		return errors.New("after: does not validate in the coordinator's or the thread's document")
+	if !slices.Equal(ownLines(strings.Fields(taskdoc.FrontmatterValue(parent, "after")), own, ":"), strings.Fields(taskdoc.FrontmatterValue(worker, "after"))) {
+		return fmt.Errorf("the after entries of slice %s differ from the coordinator's plan", joinNums(nums))
 	}
-	psurf, wsurf := taskdoc.SliceSurfaces(parent), taskdoc.SliceSurfaces(worker)
-	for n := range wsurf {
-		if !slices.Contains(wnums, n) {
+	want, got := ownLines(taskdoc.SliceSectionLines(parent), own, " "), taskdoc.SliceSectionLines(worker)
+	for n := range taskdoc.SliceSurfaces(worker) {
+		if !own[n] {
 			return fmt.Errorf("## Slices names slice %d, which the thread does not hold", n)
 		}
 	}
-	for _, n := range wnums {
-		if !slices.Equal(pafter[n], wafter[n]) {
-			return fmt.Errorf("slice %d's after entry differs from the coordinator's plan", n)
-		}
-		p, pok := psurf[n]
-		w, wok := wsurf[n]
-		if pok != wok || surfaceText(p) != surfaceText(w) {
-			return fmt.Errorf("slice %d's ## Slices line differs from the coordinator's plan", n)
+	for i := range max(len(want), len(got)) {
+		if i >= len(want) || i >= len(got) || want[i] != got[i] {
+			return fmt.Errorf("the ## Slices lines of slice %s differ from the coordinator's plan", joinNums(nums))
 		}
 	}
 	return nil
+}
+
+// ownLines keeps the entries whose leading slice number, ended by sep, is one of own.
+func ownLines(entries []string, own map[int]bool, sep string) []string {
+	var out []string
+	for _, e := range entries {
+		head, _, _ := strings.Cut(strings.TrimPrefix(e, "- "), sep)
+		if n, err := strconv.Atoi(head); err == nil && own[n] && strconv.Itoa(n) == head {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func joinNums(nums []int) string {
+	f := make([]string, len(nums))
+	for i, n := range nums {
+		f[i] = strconv.Itoa(n)
+	}
+	return strings.Join(f, ",")
 }
 
 // surfaceText is a slice's forecast and files as its ## Slices line writes them.

@@ -73,7 +73,12 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 			continue
 		} else if h, ok := strings.CutPrefix(l, "## "); ok {
 			section = strings.TrimSpace(h)
-		} else if m := surfaceRow.FindStringSubmatch(l); m != nil && section == "Slices" {
+		} else if section == "Slices" && strings.TrimSpace(l) != "" {
+			// Only its own slices' lines, as written: the thread's approval compares them with the plan's.
+			m := surfaceRow.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
 			if n, _ := strconv.Atoi(m[1]); n < lo || n > hi {
 				continue
 			}
