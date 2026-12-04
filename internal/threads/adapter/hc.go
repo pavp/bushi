@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Spec is what a thread is launched with; Argv carries no prompt, the brief is sent once the session is up.
@@ -31,12 +33,26 @@ type Started struct {
 	Notes   []string
 }
 
-// Adapter launches threads; the state file is the record, the adapter only starts and reports.
+// Event is news about one thread (Handle) or about the waiter: stopped, blocked, error, gone, or, with no
+// Handle, message (someone wrote to the coordinator) and timeout.
+type Event struct {
+	Handle string
+	Kind   string
+}
+
+// ErrBlocked is a send refused because the thread shows a prompt only the user may answer.
+var ErrBlocked = errors.New("the thread waits on a prompt for the user")
+
+// Adapter launches and watches threads; the state file is the record, the adapter only starts and reports.
 type Adapter interface {
 	Name() string
 	Detect() bool
 	WorktreeDir(repo, branch string) (string, error)
 	Launch(s Spec) (Started, error)
+	Wake(handles []string, timeout time.Duration) ([]Event, error)
+	Send(handle, text string) error
+	Focus(handle string) error
+	Clean(handle string) error
 }
 
 // startupWait is how long a launch waits for Claude Code's first idle, in seconds.
@@ -102,9 +118,11 @@ type terminal struct {
 }
 
 type waitResult struct {
-	Ended  bool   `json:"ended"`
-	Reason string `json:"reason"`
-	Status string `json:"status"`
+	Terminal string       `json:"terminal"`
+	Ended    bool         `json:"ended"`
+	Reason   string       `json:"reason"`
+	Status   string       `json:"status"`
+	Children []waitResult `json:"children"`
 }
 
 // hc runs hc and decodes its JSON stdout into v; a non-zero exit is an error carrying what hc printed.
@@ -159,7 +177,7 @@ func (h HC) Launch(s Spec) (Started, error) {
 	case !w.Ended || w.Reason != "status":
 		return st, fmt.Errorf("thread %s did not settle after start-up: %s %s", t.Address, w.Reason, w.Status)
 	}
-	if code, err := h.hc(nil, "send", t.Address, s.Brief, "--json"); code == 9 {
+	if err := h.Send(t.Address, s.Brief); errors.Is(err, ErrBlocked) {
 		st.Blocked = "trust"
 		return st, nil
 	} else if err != nil {
@@ -179,4 +197,71 @@ func (h HC) nameTab(handle, name string) []string {
 		return []string{fmt.Sprintf("tab %s not renamed: %s", t.Labels["herdr.tab"], strings.TrimSpace(string(out)))}
 	}
 	return nil
+}
+
+// Wake waits for the next news of the coordinator's children and reports it for the given handles only;
+// a child still working says nothing.
+func (h HC) Wake(handles []string, timeout time.Duration) ([]Event, error) {
+	var w waitResult
+	if _, err := h.hc(&w, "wait", "--children", "any", "--json", "--timeout", strconv.Itoa(int(timeout.Seconds()))); err != nil {
+		return nil, err
+	}
+	if w.Reason == "message" || w.Reason == "timeout" {
+		return []Event{{Kind: w.Reason}}, nil
+	}
+	var out []Event
+	for _, c := range w.Children {
+		if !slices.Contains(handles, c.Terminal) {
+			continue
+		}
+		switch {
+		case c.Reason == "exit":
+			out = append(out, Event{c.Terminal, "gone"})
+		case c.Reason != "status":
+		case c.Status == "blocked" || c.Status == "error":
+			out = append(out, Event{c.Terminal, c.Status})
+		default:
+			out = append(out, Event{c.Terminal, "stopped"})
+		}
+	}
+	return out, nil
+}
+
+// Send types text into the thread and submits it, once; a thread showing a prompt refuses it with
+// ErrBlocked, and nothing forces it through.
+func (h HC) Send(handle, text string) error {
+	code, err := h.hc(nil, "send", handle, text, "--json")
+	if code == 9 {
+		return ErrBlocked
+	}
+	return err
+}
+
+// Focus shows the thread's agent to the user.
+func (h HC) Focus(handle string) error {
+	if out, code, err := h.Run("herdr-app", "do", "agent.focus", "--terminal", handle); err != nil {
+		return err
+	} else if code != 0 {
+		return fmt.Errorf("herdr-app agent.focus %s: exit %d: %s", handle, code, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// Clean ends and removes a thread's terminal, only one carrying the bushi.task label Launch gives; a terminal
+// already gone is clean.
+func (h HC) Clean(handle string) error {
+	var t terminal
+	if code, err := h.hc(&t, "get", handle, "--json"); code == 3 {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if t.Labels["bushi.task"] == "" {
+		return fmt.Errorf("terminal %s was not started by bushi thread start; left as it is", handle)
+	}
+	if code, err := h.hc(nil, "kill", handle, "--json"); err != nil && code != 11 {
+		return err
+	}
+	_, err := h.hc(nil, "rm", handle, "--json")
+	return err
 }
