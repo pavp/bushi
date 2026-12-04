@@ -302,17 +302,25 @@ func TestAVerdictOfABranchOpenInAWorktreeOutlivesTheOverallCap(t *testing.T) {
 	}
 }
 
-func TestAThreadWorktreeIsOpenAndItsPassVerifiesItsCommits(t *testing.T) {
+func TestRecordingAVerdictPastTheOverallCapKeepsTheOpenThreadsVerdict(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/base")
 	thread := filepath.Join(t.TempDir(), "thread")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/thread", thread)
 	kept := passOn(t, thread, "thread")
-	if !checkedOutBranches(repo)["feat/thread"] {
-		t.Fatal("the thread's branch is not open though its worktree has it checked out")
+	file, _ := verifierFile(repo)
+	st := loadVerifier(file)
+	for i := range verdictsKept {
+		st.Verdicts = append(st.Verdicts, verdict{Head: fmt.Sprintf("%040d", i), Pass: true, Branch: fmt.Sprintf("feat/gone-%d", i)})
 	}
-	if heads := verdictHeads(t, repo); !slices.Contains(heads, kept) {
-		t.Fatal("the thread's verdict was not recorded")
+	saveVerifier(file, st)
+	passOn(t, repo, "base")
+	heads := verdictHeads(t, repo)
+	if !slices.Contains(heads, kept) {
+		t.Fatal("recording a verdict past the overall cap dropped the open thread's verdict")
+	}
+	if len(heads) != verdictsKept {
+		t.Fatalf("kept %d verdicts, want %d", len(heads), verdictsKept)
 	}
 	verifier, _ := verifierFile(thread)
 	if _, commits, _ := unverified(thread, loadVerifier(verifier), "HEAD"); len(commits) != 0 {
