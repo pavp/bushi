@@ -141,6 +141,12 @@ func removableWorktree(root string, s threads.State, exists bool) error {
 			}
 		}
 		if path != s.Worktree && realPath(path) != realPath(s.Worktree) {
+			// git lists a worktree by its resolved path, which a deleted one, or one behind a dangling link, no
+			// longer resolves to: a locked entry on a thread branch whose folder is gone too is taken for it. A
+			// worktree that still exists is the user's, never the thread's.
+			if _, err := os.Lstat(path); !exists && i > 0 && locked && slices.Contains(s.Branches, branch) && errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("worktree %s is locked; git worktree unlock it first", path)
+			}
 			continue
 		}
 		switch {

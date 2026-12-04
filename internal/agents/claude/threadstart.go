@@ -97,8 +97,12 @@ func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
 		return undo(err)
 	}
 	env := threads.Env(root, res.Worktree, k, port)
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		env["CLAUDE_CONFIG_DIR"] = dir
+	// A Herdr terminal starts from the server's environment, not this shell's: carry over where this session
+	// keeps its Claude config, Bushi home and Engram server. Never a token: these show in the terminal's argv.
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "BUSHI_HOME", "ENGRAM_URL", "ENGRAM_SOCKET", "ENGRAM_PORT", "ENGRAM_DATA_DIR"} {
+		if v := os.Getenv(k); v != "" {
+			env[k] = v
+		}
 	}
 	st := threads.State{Task: task, Thread: k, Slices: nums, Branches: branches, Worktree: res.Worktree,
 		Document: res.Document, ParentDocument: parent, Base: start, Adapter: a.Name()}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the whole suite like `go test ./...`. internal/agents/claude runs its tests one at a time (most
 # call t.Setenv, which rules out t.Parallel), so it is split across processes of one compiled test
-# binary instead; each process has its own environment. The release workflow runs plain `go test ./...`.
+# binary instead; each process has its own environment. CI runs plain `go test ./...`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
