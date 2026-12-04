@@ -18,6 +18,9 @@ import (
 
 var operations ops.Ops = cliOps{}
 
+// shellConfigDir is CLAUDE_CONFIG_DIR as the shell set it, read before Select can change it.
+var shellConfigDir = os.Getenv("CLAUDE_CONFIG_DIR")
+
 type cliOps struct{}
 
 func (cliOps) Status() (ops.Status, error) {
@@ -28,6 +31,12 @@ func (cliOps) Status() (ops.Status, error) {
 	}
 	s.ConfigDir = adapter.ConfigDir()
 	s.Recorded = recordedElsewhere(s.ConfigDir)
+	home, _ := os.UserHomeDir()
+	shell, err := claude.ResolveRoot(shellGetenv, home)
+	if err != nil {
+		return s, err
+	}
+	s.ShellDir, s.ShellNamesDir = shell.Dir, shellConfigDir != ""
 	m, err := manifest.Load(s.ConfigDir)
 	if err != nil {
 		return s, err
@@ -36,6 +45,37 @@ func (cliOps) Status() (ops.Status, error) {
 	digest, err := content.Digest(adapter.RenderVersion())
 	s.Current = err == nil && digest == m.Digest
 	return s, nil
+}
+
+func shellGetenv(k string) string {
+	if k == "CLAUDE_CONFIG_DIR" {
+		return shellConfigDir
+	}
+	return os.Getenv(k)
+}
+
+// Select sets CLAUDE_CONFIG_DIR in this process, so install's subprocesses (engram setup, claude plugin)
+// target the same directory; the default directory unsets it, since Claude Code keys its login by the
+// variable's spelling.
+func (cliOps) Select(configDir string) error {
+	home, _ := os.UserHomeDir()
+	def, err := claude.ResolveRoot(func(string) string { return "" }, home)
+	if err != nil {
+		return err
+	}
+	if globalrecord.SameDir(configDir, def.Dir) {
+		return os.Unsetenv("CLAUDE_CONFIG_DIR")
+	}
+	return os.Setenv("CLAUDE_CONFIG_DIR", configDir)
+}
+
+// restoreShellConfigDir puts back the shell's CLAUDE_CONFIG_DIR after the menu chose another directory.
+func restoreShellConfigDir() {
+	if shellConfigDir == "" {
+		os.Unsetenv("CLAUDE_CONFIG_DIR")
+		return
+	}
+	os.Setenv("CLAUDE_CONFIG_DIR", shellConfigDir)
 }
 
 // recordedElsewhere lists the installs the global record holds other than configDir. It reads without

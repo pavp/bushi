@@ -77,7 +77,7 @@ func TestHomePointsToAnInstallRecordedElsewhere(t *testing.T) {
 	if err != nil {
 		t.Skip("no home directory")
 	}
-	f := fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Recorded: []string{h + "/.claude-bushi"}}}
+	f := fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Recorded: []string{h + "/.claude-bushi"}, ShellNamesDir: true}}
 	m, _ := New(&f).Update(tea.WindowSizeMsg{Width: 60, Height: 40})
 	view := plain(m)
 	for _, want := range []string{"~/.claude  ● not installed", "Installed in ~/.claude-bushi\n", "CLAUDE_CONFIG_DIR=~/.claude-bushi bushi"} {

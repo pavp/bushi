@@ -124,8 +124,23 @@ func New(o ops.Ops) Model {
 	m := Model{ops: o, st: newStyles(true)}
 	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
 	m.refresh()
+	m.openOnlyRecorded()
 	m.cursor = m.suggestedIndex()
 	return m
+}
+
+// openOnlyRecorded opens the one install the global record lists when the shell names no config
+// directory and its default has no Bushi; a recorded install that is gone leaves the shell's directory.
+func (m *Model) openOnlyRecorded() {
+	s := m.status
+	if m.statusErr != nil || s.Installed || s.ShellNamesDir || len(s.Recorded) != 1 || m.ops.Select(s.Recorded[0]) != nil {
+		return
+	}
+	m.refresh()
+	if m.statusErr != nil || !m.status.Installed {
+		_ = m.ops.Select(s.ConfigDir)
+		m.refresh()
+	}
 }
 
 // refresh re-reads what the home screen shows about the install.
@@ -418,6 +433,9 @@ func (m Model) statusPanel(w int, oneLine bool) string {
 		return lipgloss.JoinHorizontal(lipgloss.Top, field.Render(label), value.Render(v))
 	}
 	lines := []string{line("Target", state)}
+	if sh := m.status.ShellDir; m.statusErr == nil && sh != "" && sh != m.status.ConfigDir {
+		lines = append(lines, line("", s.warn.Render("this shell uses "+home(sh)+"; Claude Code started here does not load this install")))
+	}
 	if len(m.agents) > 0 {
 		parts := make([]string, len(m.agents))
 		for i, a := range m.agents {

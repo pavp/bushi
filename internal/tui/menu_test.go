@@ -33,6 +33,9 @@ type fakeOps struct {
 	models       ops.Models
 	installs     []install.Options
 	uninstallOut func(install.Options)
+	// selected lists the Select calls; selectStatus is the status each selected directory reads as.
+	selected     []string
+	selectStatus map[string]ops.Status
 }
 
 func (f *fakeOps) Status() (ops.Status, error) {
@@ -78,6 +81,13 @@ func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	return f.all, nil
 }
 func (f *fakeOps) Models() (ops.Models, error) { return f.models, nil }
+func (f *fakeOps) Select(configDir string) error {
+	f.selected = append(f.selected, configDir)
+	if s, ok := f.selectStatus[configDir]; ok {
+		f.status = s
+	}
+	return nil
+}
 func (f *fakeOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
 	f.calls = append(f.calls, "check-update")
 	f.checkCtx = ctx

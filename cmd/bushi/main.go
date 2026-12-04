@@ -269,6 +269,7 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 }
 
 func afterTUI(final tea.Model, stdout, stderr io.Writer) int {
+	restoreShellConfigDir()
 	if m, ok := final.(tui.Model); ok && m.UpgradeRequested() {
 		return applyUpgrade(stdout, stderr)
 	}
