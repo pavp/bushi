@@ -139,6 +139,8 @@ func (m Model) chooseModel(model string) Model {
 	o := config.AgentOverride{Model: model, Effort: m.current(m.agent).Effort}
 	ls := m.levels(model)
 	switch {
+	case model == "":
+		// The session model takes every level, and none: the effort stays as it was.
 	case len(ls) == 0:
 		o.Effort = ""
 	case !slices.Contains(ls, o.Effort):

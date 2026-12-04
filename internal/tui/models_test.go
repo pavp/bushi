@@ -172,6 +172,13 @@ func TestTheTableFitsSixtyColumns(t *testing.T) {
 	}
 }
 
+func TestRechoosingTheSessionModelOnADefaultAgentStagesNothing(t *testing.T) {
+	m, _ := press(t, models(t, modelsFake(), "bushi-writer"), "enter", "enter")
+	if got := m.(Model).changes(); len(got) != 0 {
+		t.Errorf("re-choosing the session model on a default agent staged %+v", got)
+	}
+}
+
 func TestRechoosingTheSessionModelKeepsItsEffort(t *testing.T) {
 	m, _ := press(t, models(t, modelsFake(), "bushi-explorer"), "enter", "enter")
 	if got := m.(Model).changes(); len(got) != 0 {
