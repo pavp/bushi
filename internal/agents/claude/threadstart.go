@@ -1,0 +1,198 @@
+package claude
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/threads"
+	"github.com/pavp/bushi/internal/threads/adapter"
+)
+
+// threadCap is how many of a task's threads may run at once without being ready.
+const threadCap = 2
+
+// ThreadStart is what StartThread did.
+type ThreadStart struct {
+	Thread                     int
+	Branch, Worktree, Document string
+	Handle, Blocked            string
+	Copied, Notes              []string
+}
+
+// StartThread starts substack k of the plan cwd's branch owns as thread k: a worktree on its first slice
+// branch, its own task document approved from the coordinator's, the ignored local files, its state file,
+// and a session launched through a with its brief. Nothing is pressed or answered for the user: a dialog at
+// start-up leaves the thread blocked and its tab focused.
+func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
+	res := ThreadStart{Thread: k}
+	if !a.Detect() {
+		return res, errors.New("bushi thread start runs only inside a Herdr terminal with hc on PATH")
+	}
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return res, err
+	}
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	docs := BranchDocuments(root, branch)
+	if len(docs) == 0 {
+		return res, fmt.Errorf("no task document owns branch %s", branch)
+	}
+	parent := docs[0]
+	src, err := os.ReadFile(parent)
+	if err != nil {
+		return res, err
+	}
+	common, err := threads.CommonDir(root)
+	if err != nil {
+		return res, err
+	}
+	task := taskdoc.FrontmatterValue(src, "task")
+	if s, err := threads.Read(common, task, k); err == nil && s.State == threads.Blocked && s.Reason == "trust" {
+		return resumeThread(common, s, a)
+	}
+	if err := roomForThread(common, task, k); err != nil {
+		return res, err
+	}
+	feature := taskdoc.FrontmatterValue(src, "branch")
+	start, err := gitOutput(root, "rev-parse", "--short", feature)
+	if err != nil {
+		return res, fmt.Errorf("branch %s: %w", feature, err)
+	}
+	doc, rows, err := threads.WorkerDocument(src, k, start)
+	if err != nil {
+		return res, err
+	}
+	var branches []string
+	var nums []int
+	for _, r := range rows {
+		branches = append(branches, fmt.Sprintf("%s-%d-%s", feature, r.Number, r.Name))
+		nums = append(nums, r.Number)
+	}
+	res.Branch = branches[0]
+	if res.Worktree, err = a.WorktreeDir(root, res.Branch); err != nil {
+		return res, err
+	}
+	if out, err := exec.Command("git", "-C", root, "worktree", "add", "-b", res.Branch, res.Worktree, feature).CombinedOutput(); err != nil {
+		return res, fmt.Errorf("git worktree add: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	undo := func(err error) (ThreadStart, error) {
+		exec.Command("git", "-C", root, "worktree", "remove", "--force", res.Worktree).Run()
+		exec.Command("git", "-C", root, "branch", "-D", res.Branch).Run()
+		return res, err
+	}
+	res.Document = filepath.Join(res.Worktree, taskdoc.Dir, task+".md")
+	if err := os.MkdirAll(filepath.Dir(res.Document), 0o755); err != nil {
+		return undo(err)
+	}
+	if err := os.WriteFile(res.Document, doc, 0o644); err != nil {
+		return undo(err)
+	}
+	if err := ApproveThread(root, parent, res.Document); err != nil {
+		return undo(err)
+	}
+	if res.Copied, err = threads.CopyEnvironment(root, res.Worktree); err != nil {
+		return undo(err)
+	}
+	port, err := threads.FreePortBlock(41000 + (k-1)*100)
+	if err != nil {
+		return undo(err)
+	}
+	env := threads.Env(root, res.Worktree, k, port)
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		env["CLAUDE_CONFIG_DIR"] = dir
+	}
+	st := threads.State{Task: task, Thread: k, Slices: nums, Branches: branches, Worktree: res.Worktree,
+		Document: res.Document, ParentDocument: parent, Base: start, Adapter: a.Name()}
+	if err := threads.Create(common, st); err != nil {
+		return undo(err)
+	}
+	name := hcName("bushi-" + task + "-" + strconv.Itoa(k))
+	started, err := a.Launch(adapter.Spec{Name: name, Dir: res.Worktree, Env: env, Argv: []string{"claude"},
+		Brief: brief(task, k, res.Document), Labels: map[string]string{"bushi.task": task, "bushi.thread": strconv.Itoa(k)}})
+	res.Handle, res.Blocked, res.Notes = started.Handle, started.Blocked, started.Notes
+	if err := threads.Update(common, task, k, func(s *threads.State) { s.Handle = started.Handle }); err != nil {
+		return res, err
+	}
+	if err != nil {
+		_ = threads.Set(common, task, k, threads.Failed, err.Error())
+		return res, err
+	}
+	if started.Blocked != "" {
+		if err := threads.Set(common, task, k, threads.Blocked, started.Blocked); err != nil {
+			return res, err
+		}
+		if err := a.Focus(started.Handle); err != nil {
+			res.Notes = append(res.Notes, "tab not focused: "+err.Error())
+		}
+	}
+	return res, nil
+}
+
+// resumeThread sends the brief to a thread whose start-up dialog the user has answered since.
+func resumeThread(common string, s threads.State, a adapter.Adapter) (ThreadStart, error) {
+	res := ThreadStart{Thread: s.Thread, Worktree: s.Worktree, Document: s.Document, Handle: s.Handle}
+	if len(s.Branches) > 0 {
+		res.Branch = s.Branches[0]
+	}
+	if err := a.Send(s.Handle, brief(s.Task, s.Thread, s.Document)); errors.Is(err, adapter.ErrBlocked) {
+		res.Blocked = "trust"
+		if err := a.Focus(s.Handle); err != nil {
+			res.Notes = append(res.Notes, "tab not focused: "+err.Error())
+		}
+		return res, nil
+	} else if err != nil {
+		return res, err
+	}
+	return res, threads.Set(common, s.Task, s.Thread, threads.Starting, "")
+}
+
+// roomForThread refuses a thread already recorded, and a new one while threadCap others are not ready.
+func roomForThread(common, task string, k int) error {
+	all, err := threads.List(common)
+	if err != nil {
+		return err
+	}
+	running := 0
+	for _, s := range all {
+		if s.Task != task {
+			continue
+		}
+		if s.Thread == k {
+			return fmt.Errorf("thread %d of %s is already recorded (%s); run bushi thread clean first", k, task, s.State)
+		}
+		if s.State != threads.Ready {
+			running++
+		}
+	}
+	if running >= threadCap {
+		return fmt.Errorf("%d threads of %s are not ready yet; at most %d run at once", running, task, threadCap)
+	}
+	return nil
+}
+
+var hcInvalid = regexp.MustCompile(`[^a-z0-9_-]+`)
+
+// hcName fits hc's terminal name rule: 1-32 of a-z 0-9 - _.
+func hcName(s string) string {
+	s = hcInvalid.ReplaceAllString(strings.ToLower(s), "-")
+	if len(s) > 32 {
+		s = s[:32]
+	}
+	return s
+}
+
+// brief is the thread's first message; it opens with a tag, so the plan gate never reads it as the user's.
+func brief(task string, k int, document string) string {
+	return fmt.Sprintf("<bushi-thread task=%q thread=\"%d\" coordinator=%q> You are thread %d of task %s, a Bushi session in your own worktree. "+
+		"Your task document is %s: read it up to ## Log, then build its slices in order on the branches its slice rows name, "+
+		"with Bushi's usual commits, checks and evidence. A question about scope goes to the coordinator, not the user: "+
+		"send it with hc send %s \"<question>\" and end your turn. You are done when every task is checked, each slice has its evidence "+
+		"and the tree is clean.</bushi-thread>", task, k, os.Getenv("HC_TERMINAL_ID"), k, task, document, os.Getenv("HC_TERMINAL_ID"))
+}
