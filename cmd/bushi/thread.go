@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/threads"
@@ -25,8 +26,22 @@ func runThread(args []string, stdout, stderr io.Writer) int {
 		return runThreadStart(k, stdout, stderr)
 	case len(args) == 1 && args[0] == "status":
 		return runThreadStatus(stdout, stderr)
+	case len(args) >= 1 && args[0] == "wait":
+		secs := 100
+		if len(args) == 3 && args[1] == "--timeout" {
+			n, err := strconv.Atoi(args[2])
+			if err != nil || n < 1 {
+				fmt.Fprintf(stderr, "bushi thread wait: --timeout takes a number of seconds, not %q\n", args[2])
+				return 2
+			}
+			secs = n
+		} else if len(args) != 1 {
+			fmt.Fprintf(stderr, "bushi thread wait: usage: bushi thread wait [--timeout <seconds>]\n")
+			return 2
+		}
+		return runThreadWait(time.Duration(secs)*time.Second, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "bushi thread: unknown subcommand; use thread start <k> or thread status\n")
+	fmt.Fprintf(stderr, "bushi thread: unknown subcommand; use thread start <k>, status or wait [--timeout <s>]\n")
 	return 2
 }
 
@@ -76,6 +91,36 @@ func runThreadStatus(stdout, stderr io.Writer) int {
 			}
 		}
 		fmt.Fprintf(stdout, "%s thread %d: %s; branch %s, terminal %s, worktree %s\n", s.Task, s.Thread, state, strings.Join(s.Branches, " "), s.Handle, s.Worktree)
+	}
+	return 0
+}
+
+func runThreadWait(timeout time.Duration, stdout, stderr io.Writer) int {
+	res, err := claude.WaitThreads(repoRoot(), timeout, threadAdapter())
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi thread wait: %v\n", err)
+		return 1
+	}
+	for _, n := range res.News {
+		state := n.State
+		if n.Reason != "" {
+			state += " (" + n.Reason + ")"
+		}
+		fmt.Fprintf(stdout, "thread %d: %s; now %s\n", n.Thread, n.Kind, state)
+		if n.Kind == "blocked" {
+			fmt.Fprintf(stdout, "thread %d waits on a prompt in its tab, now shown: the user answers it there\n", n.Thread)
+		}
+		for _, note := range n.Notes {
+			fmt.Fprintf(stderr, "bushi thread wait: thread %d: %s\n", n.Thread, note)
+		}
+	}
+	switch {
+	case res.Kind == "message":
+		fmt.Fprintln(stdout, "a message reached this terminal; read it, then run bushi thread wait again")
+	case res.Kind == "timeout":
+		fmt.Fprintf(stdout, "no news in %d seconds; run bushi thread wait again\n", int(timeout.Seconds()))
+	case len(res.News) == 0:
+		fmt.Fprintln(stdout, "no news from the recorded threads; run bushi thread wait again")
 	}
 	return 0
 }

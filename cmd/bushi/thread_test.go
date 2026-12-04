@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pavp/bushi/internal/threads"
+	"github.com/pavp/bushi/internal/threads/adapter"
 )
 
 func TestThreadStatusListsRecordedThreadsAndVoidsAStaleReady(t *testing.T) {
@@ -56,10 +60,70 @@ func TestThreadStatusListsRecordedThreadsAndVoidsAStaleReady(t *testing.T) {
 }
 
 func TestThreadCommandsRefuseBadArguments(t *testing.T) {
-	for _, args := range [][]string{{"thread"}, {"thread", "start"}, {"thread", "start", "two"}, {"thread", "start", "0"}, {"thread", "stop"}} {
+	for _, args := range [][]string{{"thread"}, {"thread", "start"}, {"thread", "start", "two"}, {"thread", "start", "0"}, {"thread", "stop"},
+		{"thread", "wait", "--timeout"}, {"thread", "wait", "--timeout", "0"}, {"thread", "wait", "now"}} {
 		var out, errOut bytes.Buffer
 		if code := run(args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "bushi thread") {
 			t.Errorf("%v: exit %d, %q", args, code, errOut.String())
+		}
+	}
+}
+
+type cliAdapter struct {
+	events  []adapter.Event
+	cleaned []string
+}
+
+func (c *cliAdapter) Name() string                               { return "fake" }
+func (c *cliAdapter) Detect() bool                               { return true }
+func (c *cliAdapter) WorktreeDir(string, string) (string, error) { return "", nil }
+func (c *cliAdapter) Launch(adapter.Spec) (adapter.Started, error) {
+	return adapter.Started{}, nil
+}
+func (c *cliAdapter) Wake([]string, time.Duration) ([]adapter.Event, error) { return c.events, nil }
+func (c *cliAdapter) Send(string, string) error                             { return nil }
+func (c *cliAdapter) Focus(string) error                                    { return nil }
+func (c *cliAdapter) Clean(h string) error                                  { c.cleaned = append(c.cleaned, h); return nil }
+
+func TestThreadWaitReportsWhatItSaw(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "feat/x"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".bushi", "tasks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".bushi", "tasks", "x.md"), []byte("---\ntask: x\nbranch: feat/x\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	common, err := threads.CommonDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := threads.Create(common, threads.State{Task: "x", Thread: 1, Worktree: gone, Handle: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &cliAdapter{}
+	old := threadAdapter
+	threadAdapter = func() adapter.Adapter { return fake }
+	t.Cleanup(func() { threadAdapter = old })
+	cases := []struct {
+		events []adapter.Event
+		want   string
+	}{
+		{[]adapter.Event{{Handle: "t1", Kind: "blocked"}}, "thread 1: blocked; now blocked (prompt)\nthread 1 waits on a prompt in its tab, now shown: the user answers it there\n"},
+		{[]adapter.Event{{Kind: "timeout"}}, "no news in 3 seconds; run bushi thread wait again\n"},
+		{[]adapter.Event{{Kind: "message"}}, "a message reached this terminal; read it, then run bushi thread wait again\n"},
+	}
+	for _, c := range cases {
+		fake.events = c.events
+		var out, errOut bytes.Buffer
+		if code := run([]string{"thread", "wait", "--timeout", "3"}, &out, &errOut); code != 0 || out.String() != c.want {
+			t.Fatalf("wait = %d %q %q, want %q", code, out.String(), errOut.String(), c.want)
 		}
 	}
 }

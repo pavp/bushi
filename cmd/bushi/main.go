@@ -95,6 +95,10 @@ Commands:
                                 threads of a task run at once until ready
   thread status                 List the recorded threads with their state and why, branches, terminal and
                                 worktree; a ready thread whose worktree moved since is shown as no longer ready
+  thread wait [--timeout <s>]   Wait, inside Herdr, up to <s> seconds (default 100) for news from the
+                                current task's threads: one that stopped, waits on a prompt (recorded blocked,
+                                its tab shown, never answered) or whose terminal ended (recorded failed), or a
+                                message to this terminal
   analysis new <name>           Write the unfilled analysis document .bushi/analysis/<name>.md for a
                                 long investigation, on any branch, and keep .bushi/ out of git;
                                 the name is 2-3 lowercase words joined by hyphens

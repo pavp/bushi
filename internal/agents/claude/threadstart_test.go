@@ -21,6 +21,9 @@ type fakeAdapter struct {
 	err      error
 	launched []adapter.Spec
 	focused  []string
+	events   []adapter.Event
+	waited   []string
+	cleaned  []string
 }
 
 func (f *fakeAdapter) Name() string { return "fake" }
@@ -32,13 +35,16 @@ func (f *fakeAdapter) Launch(s adapter.Spec) (adapter.Started, error) {
 	f.launched = append(f.launched, s)
 	return f.started, f.err
 }
-func (f *fakeAdapter) Wake([]string, time.Duration) ([]adapter.Event, error) { return nil, nil }
+func (f *fakeAdapter) Wake(h []string, _ time.Duration) ([]adapter.Event, error) {
+	f.waited = h
+	return f.events, nil
+}
 func (f *fakeAdapter) Send(h, text string) error {
 	f.sent = append(f.sent, h+" "+text)
 	return f.sendErr
 }
 func (f *fakeAdapter) Focus(h string) error { f.focused = append(f.focused, h); return nil }
-func (f *fakeAdapter) Clean(string) error   { return nil }
+func (f *fakeAdapter) Clean(h string) error { f.cleaned = append(f.cleaned, h); return nil }
 
 const startDoc = `---
 task: x

@@ -35,28 +35,11 @@ func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
 	if !a.Detect() {
 		return res, errors.New("bushi thread start runs only inside a Herdr terminal with hc on PATH")
 	}
-	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	c, err := findCoordinator(cwd)
 	if err != nil {
 		return res, err
 	}
-	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	docs := BranchDocuments(root, branch)
-	if len(docs) == 0 {
-		return res, fmt.Errorf("no task document owns branch %s", branch)
-	}
-	parent := docs[0]
-	src, err := os.ReadFile(parent)
-	if err != nil {
-		return res, err
-	}
-	common, err := threads.CommonDir(root)
-	if err != nil {
-		return res, err
-	}
-	task := taskdoc.FrontmatterValue(src, "task")
-	if !taskdoc.ValidName(task) || task != strings.TrimSuffix(filepath.Base(parent), ".md") {
-		return res, fmt.Errorf("task: %q in %s is not a task name matching its file", task, parent)
-	}
+	root, parent, src, common, task := c.root, c.parent, c.src, c.common, c.task
 	if s, err := threads.Read(common, task, k); err == nil && s.State == threads.Blocked && s.Reason == "trust" {
 		return resumeThread(common, s, a)
 	}
@@ -142,6 +125,39 @@ func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
 		}
 	}
 	return res, nil
+}
+
+// coordinator is the task cwd's branch owns, as the coordinator sees it.
+type coordinator struct {
+	root, parent, common, task string
+	src                        []byte
+}
+
+// findCoordinator resolves the repository root, the task document owning its branch, that task's name and the
+// git common directory the thread state files live under.
+func findCoordinator(cwd string) (coordinator, error) {
+	var c coordinator
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return c, err
+	}
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	docs := BranchDocuments(root, branch)
+	if len(docs) == 0 {
+		return c, fmt.Errorf("no task document owns branch %s", branch)
+	}
+	c.root, c.parent = root, docs[0]
+	if c.src, err = os.ReadFile(c.parent); err != nil {
+		return c, err
+	}
+	if c.common, err = threads.CommonDir(root); err != nil {
+		return c, err
+	}
+	c.task = taskdoc.FrontmatterValue(c.src, "task")
+	if !taskdoc.ValidName(c.task) || c.task != strings.TrimSuffix(filepath.Base(c.parent), ".md") {
+		return c, fmt.Errorf("task: %q in %s is not a task name matching its file", c.task, c.parent)
+	}
+	return c, nil
 }
 
 // dropPlanEntry forgets the plan-gate entry of doc, so a start that failed leaves no approval behind.
