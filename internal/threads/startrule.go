@@ -127,8 +127,9 @@ func runsBeside(k int, sets [][]int, deps map[int][]int, done map[int]bool, surf
 			continue
 		}
 		_, _, clashes := overlap(surf, sets[k-1], other)
+		_, _, holds := overlap(surf, other, coordinator)
 		_, _, migrates := migration(surf, other)
-		ok := !clashes && !migrates
+		ok := !clashes && !holds && !migrates
 		for _, s := range other {
 			if _, has := surf[s]; !has {
 				ok = false

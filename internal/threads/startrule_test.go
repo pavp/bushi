@@ -72,6 +72,14 @@ func TestTheStartRule(t *testing.T) {
 		{"another set on a migration path does not run beside", edit("threads: 1 2 3", "threads: 1 2", "- 2 400-500: b/**", "- 2 400-500: db/migrations/**", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 2, "nothing else would run beside"},
 		{"another set does not run beside under a cap of 1", edit("threads: 1 2 3", "threads: 1 2", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 1, "nothing else would run beside"},
 		{"a coordinator slice without files", edit("- 4 400-500: d/**\n", ""), 1, nil, 2, "slice 4"},
+		{"another set whose files clash with a coordinator slice does not run beside", edit("threads: 1 2 3", "threads: 1 2", "- [ ] T3", "- [x] T3", "- [ ] T5", "- [x] T5", "- 2 400-500: b/**", "- 2 400-500: d/x.go", "- 4 400-500: d/**", "- 4 10-20: d/**"), 1, nil, 2, "nothing else would run beside"},
+		{"another set whose files clash does not run beside (*.go)", edit("threads: 1 2 3", "threads: 1 2", "- 2 400-500: b/**", "- 2 400-500: *.go", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 2, "nothing else would run beside"},
+		{"another set whose files clash does not run beside (a)", edit("threads: 1 2 3", "threads: 1 2", "- 2 400-500: b/**", "- 2 400-500: a", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 2, "nothing else would run beside"},
+		{"another set whose files clash does not run beside (b/**, a/y/z.go)", edit("threads: 1 2 3", "threads: 1 2", "- 2 400-500: b/**", "- 2 400-500: b/**, a/y/z.go", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 2, "nothing else would run beside"},
+		{"another set on a migration path does not run beside (migrations)", edit("threads: 1 2 3", "threads: 1 2", "- 2 400-500: b/**", "- 2 400-500: migrations", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 2, "nothing else would run beside"},
+		{"another set on a migration path does not run beside (b/**, db/migrations/001.sql)", edit("threads: 1 2 3", "threads: 1 2", "- 2 400-500: b/**", "- 2 400-500: b/**, db/migrations/001.sql", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 2, "nothing else would run beside"},
+		{"a finished coordinator slice without a line", edit("- 4 400-500: d/**\n", "", "- [ ] T4", "- [x] T4"), 1, nil, 2, ""},
+		{"the coordinator's independent slices run beside under a cap of 1", edit("threads: 1 2 3", "threads: 1 2", "- [ ] T3", "- [x] T3"), 1, nil, 1, ""},
 	} {
 		err := StartRule([]byte(c.plan), c.k, c.states, c.cap)
 		switch {
