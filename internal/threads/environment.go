@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Env returns the per-thread variables the launch command sets, so a thread's servers, databases and
@@ -45,13 +46,19 @@ func FreePortBlock(from int) (int, error) {
 	return 0, fmt.Errorf("threads: no free block of 10 ports from %d", from)
 }
 
+// blockFree tries every local address, since a server on the wildcard or on IPv6 leaves 127.0.0.1 free; an
+// address this host lacks says nothing about the port.
 func blockFree(base int) bool {
 	for p := base; p < base+10; p++ {
-		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p))
-		if err != nil {
-			return false
+		for _, host := range []string{"127.0.0.1", "0.0.0.0", "::1", "::"} {
+			l, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(p)))
+			if errors.Is(err, syscall.EADDRINUSE) {
+				return false
+			}
+			if err == nil {
+				l.Close()
+			}
 		}
-		l.Close()
 	}
 	return true
 }
@@ -77,7 +84,7 @@ func CopyEnvironment(root, worktree string) ([]string, error) {
 		if p == "" || exec.Command("git", "-C", root, "check-ignore", "-q", "--", p).Run() != nil {
 			continue
 		}
-		ok, err := copyNew(filepath.Join(root, p), filepath.Join(worktree, p))
+		ok, err := copyNew(filepath.Join(root, p), worktree, p)
 		if err != nil {
 			return copied, err
 		}
@@ -88,16 +95,18 @@ func CopyEnvironment(root, worktree string) ([]string, error) {
 	return copied, nil
 }
 
-// copyNew copies a regular file to dst with its mode, unless dst exists.
-func copyNew(src, dst string) (bool, error) {
+// copyNew copies a regular file to rel under worktree with its exact mode, unless the destination exists or a
+// directory on the way is a symlink: the thread's branch may commit one pointing outside its worktree.
+func copyNew(src, worktree, rel string) (bool, error) {
 	fi, err := os.Lstat(src)
 	if err != nil || !fi.Mode().IsRegular() {
 		return false, err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return false, err
+	if !realDirs(worktree, filepath.Dir(rel)) {
+		return false, nil
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
+	dst := filepath.Join(worktree, rel)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return false, nil
 	} else if err != nil {
@@ -108,6 +117,9 @@ func copyNew(src, dst string) (bool, error) {
 		_, err = io.Copy(out, in)
 		in.Close()
 	}
+	if err == nil {
+		err = out.Chmod(fi.Mode().Perm())
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -116,4 +128,23 @@ func copyNew(src, dst string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// realDirs creates the directories of dir under worktree one by one and reports false when one of them is
+// already something other than a real directory.
+func realDirs(worktree, dir string) bool {
+	path := worktree
+	for _, part := range strings.Split(filepath.ToSlash(dir), "/") {
+		if part == "." || part == "" {
+			continue
+		}
+		path = filepath.Join(path, part)
+		if err := os.Mkdir(path, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			return false
+		}
+		if fi, err := os.Lstat(path); err != nil || !fi.IsDir() {
+			return false
+		}
+	}
+	return true
 }
