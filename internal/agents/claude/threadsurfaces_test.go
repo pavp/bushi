@@ -155,3 +155,68 @@ func TestAnUnapprovedThreadIsToldItsPlanWaitsBeforeItsFiles(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestAThreadPathsInAnotherCaseAndDanglingLinksAreChecked(t *testing.T) {
+	wt, _ := approvedThread(t, threadSlices)
+	x := filepath.Join(wt, "internal", "x")
+	mkdirs(t, x)
+	for _, f := range []string{"one.go", "main.go"} {
+		if err := os.WriteFile(filepath.Join(wt, f), []byte("package p\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := map[string]string{
+		"dang.go":     filepath.Join("..", "..", "two.go"),
+		"dangdeep.go": filepath.Join("..", "..", "nope", "deep", "z.go"),
+		"chain1.go":   "chain2.go",
+		"chain2.go":   filepath.Join("..", "..", "three.go"),
+		"caselink.go": filepath.Join("..", "..", "ONE.GO"),
+		"dang2.go":    "inside.go",
+		"dangout.go":  filepath.Join(t.TempDir(), "q.go"),
+		"loopa.go":    "loopb.go",
+		"loopb.go":    "loopa.go",
+	}
+	for name, target := range links {
+		symlink(t, target, filepath.Join(x, name))
+	}
+	dir, base := filepath.Split(wt)
+	upper := filepath.Join(dir, strings.ToUpper(base))
+	if _, err := os.Stat(upper); err != nil {
+		t.Skip("the file system is case-sensitive")
+	}
+	for _, tt := range []struct {
+		name, tool, path, refused string
+	}{
+		{"another slice's file under the root in upper case", "Edit", filepath.Join(upper, "one.go"), "one.go"},
+		{"a write of it", "Write", filepath.Join(upper, "one.go"), "one.go"},
+		{"a notebook under the root in upper case", "NotebookEdit", filepath.Join(upper, "nb.ipynb"), "nb.ipynb"},
+		{"a file no slice names under the root in upper case", "Write", filepath.Join(upper, "internal", "y.go"), "internal/y.go"},
+		{"another slice's file in upper case", "Edit", filepath.Join(wt, "ONE.GO"), "one.go"},
+		{"a dangling link to another slice's missing file", "Write", filepath.Join(x, "dang.go"), "two.go"},
+		{"the same link under the root in upper case", "Write", filepath.Join(upper, "internal", "x", "dang.go"), "two.go"},
+		{"a dangling link into missing directories", "Write", filepath.Join(x, "dangdeep.go"), "nope/deep/z.go"},
+		{"a chain of links to a missing file", "Write", filepath.Join(x, "chain1.go"), "three.go"},
+		{"a link to another slice's file in another case", "Write", filepath.Join(x, "caselink.go"), "one.go"},
+		{"its own file under the root in upper case", "Edit", filepath.Join(upper, "main.go"), ""},
+		{"its own file in upper case", "Edit", filepath.Join(wt, "MAIN.GO"), ""},
+		{"its glob in mixed case", "Write", filepath.Join(upper, "INTERNAL", "X", "a.go"), ""},
+		{"a new file in new directories under its glob in mixed case", "Write", filepath.Join(upper, "Internal", "X", "n", "new.go"), ""},
+		{"its task document under the root in upper case", "Edit", filepath.Join(upper, ".bushi", "tasks", "x.md"), ""},
+		{"a dangling link to a missing file inside its glob", "Write", filepath.Join(x, "dang2.go"), ""},
+		{"a dangling link out of the repository", "Write", filepath.Join(x, "dangout.go"), ""},
+		{"a loop of links", "Write", filepath.Join(x, "loopa.go"), ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := editRefusal(t, wt, tt.tool, tt.path)
+			if tt.refused == "" {
+				if got != "" {
+					t.Fatalf("refused: %s", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tt.refused+" is outside this thread's files") {
+				t.Fatalf("refusal %q does not name %s", got, tt.refused)
+			}
+		})
+	}
+}
