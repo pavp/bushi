@@ -41,13 +41,8 @@ func StartRule(src []byte, k int, states []State, limit int) error {
 	done := doneSlices(src)
 	surf := taskdoc.SliceSurfaces(src)
 
-	for _, s := range set {
-		for _, p := range surf[s].Paths {
-			// A bare path may be a directory, so it is classified as one too.
-			if f := risk.Classify([]string{p, p + "/x"}); slices.ContainsFunc(f, func(f risk.Finding) bool { return f.Class == "migration" }) {
-				return fmt.Errorf("set %d touches the migration path %s; a set touching migrations runs in sequence, so leave slice %d out of threads: and have the plan approved again", k, p, s)
-			}
-		}
+	if s, p, ok := migration(surf, set); ok {
+		return fmt.Errorf("set %d touches the migration path %s; a set touching migrations runs in sequence, so leave slice %d out of threads: and have the plan approved again", k, p, s)
 	}
 	for _, s := range set {
 		for _, d := range deps[s] {
@@ -91,6 +86,11 @@ func StartRule(src []byte, k int, states []State, limit int) error {
 			coordinator = append(coordinator, n)
 		}
 	}
+	for _, c := range coordinator {
+		if _, ok := surf[c]; !ok {
+			return fmt.Errorf("slice %d, which the coordinator does outside every thread set, has no ## Slices line, so its files cannot be shown apart from set %d's; add its ## Slices line and have the plan approved again", c, k)
+		}
+	}
 	for _, st := range working {
 		if a, b, ok := overlap(surf, set, st.Slices); ok {
 			return fmt.Errorf("slice %d's files %s overlap slice %d's %s, which thread %d is working on; wait for thread %d to be ready, then start thread %d again", a, b.mine, b.slice, b.theirs, st.Thread, st.Thread, k)
@@ -103,15 +103,16 @@ func StartRule(src []byte, k int, states []State, limit int) error {
 	if low := lowEnd(surf, set); low < MinThreadLines {
 		return fmt.Errorf("set %d forecasts at least %d lines, under the %d a thread pays off at; run its slices in sequence", k, low, MinThreadLines)
 	}
-	if !runsBeside(k, sets, deps, done, surf, working, coordinator, states, task) {
+	if !runsBeside(k, sets, deps, done, surf, working, coordinator, states, task, limit) {
 		return fmt.Errorf("nothing else would run beside set %d (no other startable set, working thread or %d lines of independent coordinator slices); one thread while the coordinator waits is slower than sequence, so run its slices in sequence", k, MinThreadLines)
 	}
 	return nil
 }
 
 // runsBeside says whether something else runs while set k does: a working thread, another set that
-// could start now, or coordinator slices outside every set, independent of set k, reaching MinThreadLines.
-func runsBeside(k int, sets [][]int, deps map[int][]int, done map[int]bool, surf map[int]taskdoc.Surface, working []State, coordinator []int, states []State, task string) bool {
+// could start now beside it under the cap, or coordinator slices outside every set, independent of set
+// k, reaching MinThreadLines.
+func runsBeside(k int, sets [][]int, deps map[int][]int, done map[int]bool, surf map[int]taskdoc.Surface, working []State, coordinator []int, states []State, task string, limit int) bool {
 	if len(working) > 0 {
 		return true
 	}
@@ -122,10 +123,12 @@ func runsBeside(k int, sets [][]int, deps map[int][]int, done map[int]bool, surf
 		}
 	}
 	for j, other := range sets {
-		if j+1 == k || started[j+1] {
+		if j+1 == k || started[j+1] || limit < 2 {
 			continue
 		}
-		ok := true
+		_, _, clashes := overlap(surf, sets[k-1], other)
+		_, _, migrates := migration(surf, other)
+		ok := !clashes && !migrates
 		for _, s := range other {
 			if _, has := surf[s]; !has {
 				ok = false
@@ -142,11 +145,24 @@ func runsBeside(k int, sets [][]int, deps map[int][]int, done map[int]bool, surf
 	}
 	var free []int
 	for _, c := range coordinator {
-		if _, has := surf[c]; has && !slices.ContainsFunc(sets[k-1], func(s int) bool { return reaches(deps, c, s) || reaches(deps, s, c) }) {
+		if !slices.ContainsFunc(sets[k-1], func(s int) bool { return reaches(deps, c, s) || reaches(deps, s, c) }) {
 			free = append(free, c)
 		}
 	}
 	return lowEnd(surf, free) >= MinThreadLines
+}
+
+// migration names the first slice of set and its path that risk.Classify takes for a migration.
+func migration(surf map[int]taskdoc.Surface, set []int) (int, string, bool) {
+	for _, s := range set {
+		for _, p := range surf[s].Paths {
+			// A bare path may be a directory, so it is classified as one too.
+			if f := risk.Classify([]string{p, p + "/x"}); slices.ContainsFunc(f, func(f risk.Finding) bool { return f.Class == "migration" }) {
+				return s, p, true
+			}
+		}
+	}
+	return 0, "", false
 }
 
 // reaches says whether slice a needs slice b, directly or through other slices.

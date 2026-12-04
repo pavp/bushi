@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/pavp/bushi/internal/config"
 	"os"
 	"path/filepath"
@@ -335,7 +337,8 @@ func TestThreadStartRefusesAThreadRecordedAsASubstack(t *testing.T) {
 }
 
 func TestThreadStartUsesTheConfiguredCap(t *testing.T) {
-	repo, f := startRepo(t, true)
+	// Under a cap of 1 only the coordinator's own slice can run beside a thread.
+	repo, f := startRepoWith(t, withSliceThree(startDoc, "- 3 400-500: c/**\n"), true)
 	cfg := config.Path(os.Getenv("CLAUDE_CONFIG_DIR"))
 	os.MkdirAll(filepath.Dir(cfg), 0o755)
 	os.WriteFile(cfg, []byte(`{"schema": 6, "threadCap": 1}`), 0o644)
@@ -358,5 +361,102 @@ func TestAThreadCannotStartThreads(t *testing.T) {
 	}
 	if _, err := recorded(t, repo, 2); err == nil {
 		t.Error("thread 2 recorded")
+	}
+}
+
+// withSliceThree adds slice 3 (task T3) to doc with the ## Slices line line.
+func withSliceThree(doc, line string) string {
+	return strings.NewReplacer("  - 2 two T2\n", "  - 2 two T2\n  - 3 three T3\n",
+		"- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T3 S1 three: c. Route: inline.\n",
+		"- 2 400-500: b/**\n", "- 2 400-500: b/**\n"+line).Replace(doc)
+}
+
+// asVersion1 rewrites thread k's state file as one recorded when a thread was a substack.
+func asVersion1(t *testing.T, repo string, k int) string {
+	t.Helper()
+	common, _ := threads.CommonDir(repo)
+	path := filepath.Join(common, "bushi", "threads", "x", fmt.Sprintf("%d.json", k))
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(src, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["version"] = 1
+	out, _ := json.Marshal(m)
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestAVersion1RecordIsKeptRefusedAndCleaned(t *testing.T) {
+	repo, f := twoThreads(t)
+	path := asVersion1(t, repo, 1)
+	s1, _ := recorded(t, repo, 1)
+	stopIn(t, s1.Worktree, false)
+	if got, _ := recorded(t, repo, 1); got.Version != 1 {
+		t.Fatalf("the Stop hook rewrote the version: %+v", got)
+	}
+	f.events = []adapter.Event{{Handle: "t1", Kind: "blocked"}}
+	if _, err := WaitThreads(repo, time.Second, f); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := recorded(t, repo, 1); got.Version != 1 || got.State != threads.Blocked {
+		t.Fatalf("bushi thread wait rewrote the version: %+v", got)
+	}
+	want, _ := os.ReadFile(path)
+	for _, k := range []int{1, 2, 3} {
+		if _, err := StartThread(repo, k, f); err == nil || !strings.Contains(err.Error(), "recorded when a thread was a substack") {
+			t.Fatalf("start %d beside a version-1 record: %v", k, err)
+		}
+		if got, _ := os.ReadFile(path); string(got) != string(want) {
+			t.Fatalf("start %d changed the version-1 record:\n%s", k, got)
+		}
+	}
+	if _, err := CleanThread(repo, 1, f); err != nil {
+		t.Fatalf("clean of a version-1 record: %v", err)
+	}
+	if _, err := StartThread(repo, 1, f); err != nil {
+		t.Fatalf("restart after clean: %v", err)
+	}
+	if got, _ := recorded(t, repo, 1); got.Version != threads.StateVersion {
+		t.Fatalf("restart recorded version %d", got.Version)
+	}
+}
+
+func TestAnotherTasksVersion1RecordDoesNotBlock(t *testing.T) {
+	repo, f := startRepo(t, true)
+	common, _ := threads.CommonDir(repo)
+	old := filepath.Join(common, "bushi", "threads", "y", "1.json")
+	os.MkdirAll(filepath.Dir(old), 0o755)
+	os.WriteFile(old, []byte(`{"version": 1, "task": "y", "thread": 1, "slices": [1], "state": "working"}`), 0o644)
+	if _, err := StartThread(repo, 1, f); err != nil {
+		t.Fatalf("start beside another task's version-1 record: %v", err)
+	}
+	if got, _ := recorded(t, repo, 1); got.Version != threads.StateVersion {
+		t.Fatalf("recorded version %d", got.Version)
+	}
+}
+
+func TestANonContiguousSetStartsAsOneThread(t *testing.T) {
+	doc := strings.Replace(withSliceThree(startDoc, "- 3 10-20: c/**\n"), "threads: 1 2\n", "threads: 1,3 2\n", 1)
+	repo, f := startRepoWith(t, doc, true)
+	got, err := StartThread(repo, 1, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != "feat/x-1-one" {
+		t.Errorf("branch %s", got.Branch)
+	}
+	src, _ := os.ReadFile(got.Document)
+	if !strings.Contains(string(src), "  - 1 one T1 ") || !strings.Contains(string(src), "\n  - 3 three T3\n") || strings.Contains(string(src), "  - 2 two T2") {
+		t.Errorf("thread document rows:\n%s", src)
+	}
+	s, _ := recorded(t, repo, 1)
+	if fmt.Sprint(s.Slices) != "[1 3]" || s.Version != threads.StateVersion {
+		t.Errorf("recorded %+v", s)
 	}
 }

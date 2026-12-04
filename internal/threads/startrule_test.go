@@ -68,6 +68,10 @@ func TestTheStartRule(t *testing.T) {
 		{"two threads ready and not cleaned", edit("threads: 1 2 3", "threads: 1 2 4"), 1, []State{thread(2, Ready, 2), thread(3, Ready, 4)}, 2, "ready and not yet cleaned"},
 		{"another task's threads do not count", rulePlan, 1, []State{{Task: "y", Thread: 2, Slices: []int{2}, State: Working}, {Task: "y", Thread: 3, State: Working}}, 1, ""},
 		{"a migration path", edit("- 1 400-500: a/**", "- 1 400-500: db/migrations/**"), 1, nil, 2, "migration"},
+		{"another set whose files clash does not run beside", edit("threads: 1 2 3", "threads: 1 2", "- 2 400-500: b/**", "- 2 400-500: a/x.go", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 2, "nothing else would run beside"},
+		{"another set on a migration path does not run beside", edit("threads: 1 2 3", "threads: 1 2", "- 2 400-500: b/**", "- 2 400-500: db/migrations/**", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 2, "nothing else would run beside"},
+		{"another set does not run beside under a cap of 1", edit("threads: 1 2 3", "threads: 1 2", "- [ ] T3", "- [x] T3", "- [ ] T4", "- [x] T4", "- [ ] T5", "- [x] T5"), 1, nil, 1, "nothing else would run beside"},
+		{"a coordinator slice without files", edit("- 4 400-500: d/**\n", ""), 1, nil, 2, "slice 4"},
 	} {
 		err := StartRule([]byte(c.plan), c.k, c.states, c.cap)
 		switch {
@@ -90,6 +94,7 @@ func TestEveryRefusalSaysWhatToDoNext(t *testing.T) {
 		{rulePlan, 3},
 		{strings.Replace(rulePlan, "- [ ] T1", "- [x] T1", 1), 3},
 		{strings.Replace(rulePlan, "- 1 400-500: a/**", "- 1 400-500: db/migrations/**", 1), 1},
+		{strings.Replace(rulePlan, "- 4 400-500: d/**\n", "", 1), 1},
 	} {
 		err := StartRule([]byte(c.plan), c.k, nil, 2)
 		if err == nil || !strings.Contains(err.Error(), "; ") {
