@@ -35,7 +35,11 @@ func (r *Result) warnf(line int, format string, a ...any) {
 	r.Warnings = append(r.Warnings, Finding{line, fmt.Sprintf(format, a...)})
 }
 
+// Sections are the sections every task document has, in order.
 var Sections = []string{"Specs", "Scope", "Tasks", "Notes", "Log"}
+
+// sectionsInOrder adds the optional ## Slices, each slice's files and forecast, before ## Notes.
+var sectionsInOrder = []string{"Specs", "Scope", "Tasks", "Slices", "Notes", "Log"}
 
 var (
 	keyLine   = regexp.MustCompile(`^([a-z][a-z-]*):(?: (.*))?$`)
@@ -66,6 +70,7 @@ func CheckWith(name string, src []byte, lim Limits) Result {
 	}
 	checkFrontmatter(&r, name, lines[1:end], 2)
 	body := checkBody(&r, lines[end+1:], end+2)
+	checkSliceSection(&r, body["Slices"], rowNumbers(src), FrontmatterValue(src, "thread") != "")
 	specs := checkSpecs(&r, body["Specs"])
 	tasks, cited := checkTasks(&r, body["Tasks"], specs)
 	index := checkLog(&r, body["Log"], specs, tasks)
@@ -457,7 +462,7 @@ func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
 			continue
 		case strings.HasPrefix(l, "## "):
 			title := strings.TrimSpace(l[3:])
-			idx := slices.Index(Sections, title)
+			idx := slices.Index(sectionsInOrder, title)
 			switch {
 			case idx < 0:
 				r.errorf(n, "unknown section ## %s; %s; move it under ## Notes as ### %s", title, sectionOrder(), title)
@@ -466,7 +471,7 @@ func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
 			case seen[title]:
 				r.errorf(n, "## %s appears more than once; each section appears once", title)
 			case idx < last:
-				r.errorf(n, "## %s is out of order; %s", title, sectionOrder())
+				r.errorf(n, "## %s is out of order; %s%s", title, sectionOrder(), slicesPlace(title))
 			}
 			seen[title] = true
 			last = max(last, idx)
@@ -498,6 +503,14 @@ func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
 		}
 	}
 	return body
+}
+
+// slicesPlace tells where the optional ## Slices goes, for an error about that section.
+func slicesPlace(title string) string {
+	if title != "Slices" {
+		return ""
+	}
+	return "; the optional ## Slices goes between ## Tasks and ## Notes"
 }
 
 func sectionOrder() string {
