@@ -69,15 +69,16 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 			if slices.ContainsFunc(dropKeys, func(p string) bool { return strings.HasPrefix(l, p) }) {
 				continue
 			}
+		} else if fence := strings.HasPrefix(l, "```"); fence || fenced {
+			// As in taskdoc's checkBody, a fenced line is never a heading or a task.
+			fenced = fenced != fence
+			if section == "Slices" {
+				continue
+			}
 		} else if m := taskID.FindStringSubmatch(l); m != nil && !keep[m[1]] {
 			continue
 		} else if h, ok := strings.CutPrefix(l, "## "); ok {
 			section = strings.TrimSpace(h)
-		} else if section == "Slices" && strings.HasPrefix(l, "```") {
-			fenced = !fenced
-			continue
-		} else if section == "Slices" && fenced {
-			continue
 		} else if section == "Slices" && strings.TrimSpace(l) != "" {
 			// Only its own slices' lines, as written: the thread's approval compares them with the plan's.
 			m := surfaceRow.FindStringSubmatch(l)

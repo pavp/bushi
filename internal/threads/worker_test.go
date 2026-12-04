@@ -138,6 +138,28 @@ func TestAWorkerDocumentDropsThreads(t *testing.T) {
 	}
 }
 
+func TestAHeadingInAFenceOutsideSlicesStaysInTheWorkerDocument(t *testing.T) {
+	slices := "## Slices\n\n- 1 10-20: a.go\n- 3 30-40: c/**\n- 4 1-2: d.go\n\n## Notes\n"
+	example := "```\n## Slices\n- 9 1-2: q.go\n## Log\n- [ ] T9 S1 nine: z. Route: inline.\n```\n"
+	for name, c := range map[string][2]string{
+		"notes": {"## Notes\n", "## Notes\n\nExample:\n\n" + example + "\nAfter the example.\n"},
+		"specs": {"- S1 [test]: \"x\"\n", "- S1 [test]: \"x\"\n\n" + example + "\n- S2 [test]: \"after the example\"\n"},
+	} {
+		src := strings.Replace(strings.Replace(parentDoc, "## Notes\n", slices, 1), c[0], c[1], 1)
+		kept := example + strings.SplitN(c[1], example, 2)[1]
+		for k := 1; k <= 2; k++ {
+			got, _, err := WorkerDocument([]byte(src), k, "def5678")
+			if err != nil {
+				t.Errorf("%s: thread %d: %v", name, k, err)
+				continue
+			}
+			if !strings.Contains(string(got), kept) {
+				t.Errorf("%s: thread %d lost the fenced example or the text after it:\n%s", name, k, got)
+			}
+		}
+	}
+}
+
 func TestAWorkerDocumentKeepsOnlyItsSlicesFiles(t *testing.T) {
 	src := strings.Replace(parentDoc, "## Notes\n", "## Slices\n\n- 1 10-20: a.go\n- 3 30-40: c/**\n- 4 1-2: d.go\n\n## Notes\n", 1)
 	got, _, err := WorkerDocument([]byte(src), 2, "def5678")

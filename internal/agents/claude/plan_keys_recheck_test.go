@@ -65,6 +65,71 @@ func TestBVFenced(t *testing.T) {
 	}
 }
 
+func TestAFencedHeadingOutsideSlicesKeepsEveryThreadApproved(t *testing.T) {
+	F := strings.Repeat(string(rune(96)), 3)
+	example := F + "\n## Slices\n- 3 1-2: q.go\n## Log\nnote text\n" + F + "\n"
+	for name, c := range map[string][2]string{
+		"notes": {"## Notes\n", "## Notes\n\nExample:\n\n" + example + "\nAfter the example.\n"},
+		"specs": {"- S1 [test]: \"x\"\n", "- S1 [test]: \"x\"\n\n" + example + "\n- S2 [test]: \"after the example\"\n"},
+	} {
+		doc := strings.Replace(vParent(), c[0], c[1], 1)
+		kept := example + strings.SplitN(c[1], example, 2)[1]
+		if r := taskdoc.Check("x", []byte(strings.Replace(doc, "BASE", "abc1234", 1))); len(r.Errors) != 0 {
+			t.Fatalf("%s: plan invalid: %v", name, r.Errors)
+		}
+		repo, parent, src := bvApprovedParent(t, doc)
+		if !vApproved(t, repo, parent) {
+			t.Fatalf("%s: parent not approved", name)
+		}
+		for k := 1; k <= 3; k++ {
+			w, _, err := threads.WorkerDocument(src, k, "abc1234")
+			if err != nil {
+				t.Errorf("%s: thread %d WorkerDocument: %v", name, k, err)
+				continue
+			}
+			if !strings.Contains(string(w), kept) {
+				t.Errorf("%s: thread %d lost the fenced example or the text after it:\n%s", name, k, w)
+			}
+			if err := vApprove(t, repo, parent, string(w)); err != nil {
+				t.Errorf("%s: thread %d refused: %v", name, k, err)
+			}
+		}
+	}
+}
+
+func TestAThreadThatChangesItsPlanIsRefused(t *testing.T) {
+	F := strings.Repeat(string(rune(96)), 3)
+	repo, parent, src := bvApprovedParent(t, vParent())
+	w, _, err := threads.WorkerDocument(src, 2, "abc1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(w)
+	if err := vApprove(t, repo, parent, doc); err != nil {
+		t.Fatalf("the unchanged thread is refused: %v", err)
+	}
+	for name, c := range map[string][2]string{
+		"after reordered":          {"after: 3:1 4:2,3", "after: 4:2,3 3:1"},
+		"after zero-padded":        {"after: 3:1 4:2,3", "after: 3:01 4:2,3"},
+		"threads line":             {"thread: 2\n", "thread: 2\nthreads: 3,4\n"},
+		"own line trailing space":  {"- 4 50-60: d.go\n", "- 4 50-60: d.go \n"},
+		"own line duplicated":      {"- 4 50-60: d.go\n", "- 4 50-60: d.go\n- 4 50-60: d.go\n"},
+		"another thread's line":    {"- 4 50-60: d.go\n", "- 4 50-60: d.go\n- 6 1-2: z.go\n"},
+		"fenced line of another":   {"- 4 50-60: d.go\n", "- 4 50-60: d.go\n" + F + "\n- 6 1-2: z.go\n" + F + "\n"},
+		"slice number zero-padded": {"- 4 50-60: d.go", "- 04 50-60: d.go"},
+		"files widened":            {"- 4 50-60: d.go", "- 4 50-60: **"},
+	} {
+		got := strings.Replace(doc, c[0], c[1], 1)
+		if got == doc {
+			t.Errorf("%s: the edit did not apply", name)
+			continue
+		}
+		if vApprove(t, repo, parent, got) == nil {
+			t.Errorf("%s: approved", name)
+		}
+	}
+}
+
 func TestBVZeros(t *testing.T) {
 	clean := strings.Replace(vParent(), "BASE", "abc1234", 1)
 	if r := taskdoc.Check("x", []byte(clean)); len(r.Errors) != 0 {
