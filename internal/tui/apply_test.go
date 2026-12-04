@@ -27,16 +27,38 @@ var twoChanges = []install.AgentChange{
 	{Name: "bushi-verifier"},
 }
 
+// wideStagedTwo is stagedTwo on a 120-column terminal with the config dir /c.
+func wideStagedTwo(t *testing.T, f *fakeOps) tea.Model {
+	t.Helper()
+	f.status.ConfigDir = "/c"
+	m, _ := stagedTwo(t, f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	return m
+}
+
 func TestSaveRunsOneDryRunThenOneInstallWithEveryStagedChange(t *testing.T) {
 	f := modelsFake()
-	m, cmd := stagedTwo(t, f).Update(key("s"))
+	m, cmd := wideStagedTwo(t, f).Update(key("s"))
 	m = settle(t, m, cmd)
 	if len(f.installs) != 1 || !f.installs[0].DryRun || !slices.Equal(f.installs[0].Agents, twoChanges) {
 		t.Fatalf("first call %+v, want a dry run with %+v", f.installs, twoChanges)
 	}
 	view := plain(m)
-	if !strings.Contains(view, "would write agents/bushi-writer.md") || !strings.Contains(view, "Save these changes? [y/N]") || !strings.Contains(view, "y save • any other key cancels") {
-		t.Fatalf("confirm lacks the plan, the question or its keys:\n%s", view)
+	for _, want := range []string{
+		"Models  /c", "2 changes staged",
+		"\n   Save changes\n   ╭",
+		"│ bushi-writer    session model  →  opus · high",
+		"│ bushi-verifier  opus · high  →  session model",
+		"╯\n   Dry run: 0 files to update, 0 to remove in /c.\n   Save these changes? [y/N]\n",
+		"y save • any other key goes back to the table",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the save confirmation lacks %q:\n%s", want, view)
+		}
+	}
+	for _, gone := range []string{"would write agents/bushi-writer.md", "y proceed", "any other key cancels"} {
+		if strings.Contains(view, gone) {
+			t.Errorf("the save confirmation shows %q:\n%s", gone, view)
+		}
 	}
 	m, cmd = m.Update(key("y"))
 	m = settle(t, m, cmd)
@@ -63,15 +85,17 @@ func TestSaveWithNothingStagedRunsNothing(t *testing.T) {
 }
 
 func TestDecliningKeepsTheChangesAndAFailedPlanSavesNothing(t *testing.T) {
-	f := modelsFake()
-	m, cmd := stagedTwo(t, f).Update(key("s"))
-	m, _ = press(t, settle(t, m, cmd), "n")
-	if len(f.installs) != 1 || m.(Model).screen != agentsScreen || len(m.(Model).changes()) != 2 {
-		t.Errorf("declined: %d calls, screen %v, %d staged; want only the dry run and the table with both changes", len(f.installs), m.(Model).screen, len(m.(Model).changes()))
+	for _, answer := range []string{"n", "esc", "enter", "up", "j", "g"} {
+		f := modelsFake()
+		m, cmd := stagedTwo(t, f).Update(key("s"))
+		m, _ = press(t, settle(t, m, cmd), answer)
+		if len(f.installs) != 1 || m.(Model).screen != agentsScreen || len(m.(Model).changes()) != 2 {
+			t.Errorf("%s: %d calls, screen %v, %d staged; want only the dry run and the table with both changes", answer, len(f.installs), m.(Model).screen, len(m.(Model).changes()))
+		}
 	}
-	f = modelsFake()
+	f := modelsFake()
 	f.planErr = errors.New(`bushi-writer: model "opus" needs an effort`)
-	m, cmd = stagedTwo(t, f).Update(key("s"))
+	m, cmd := stagedTwo(t, f).Update(key("s"))
 	view := settle(t, m, cmd).View().Content
 	if strings.Contains(view, "Save these changes") || !strings.Contains(view, "needs an effort") || len(f.installs) != 1 {
 		t.Errorf("failed plan asked or ran again:\n%s", view)
@@ -81,20 +105,22 @@ func TestDecliningKeepsTheChangesAndAFailedPlanSavesNothing(t *testing.T) {
 func TestLeavingWithStagedChangesAsksToSaveDiscardOrStay(t *testing.T) {
 	for _, leave := range []string{"esc", "q"} {
 		f := modelsFake()
-		f.status.ConfigDir = "/c"
-		wide, _ := stagedTwo(t, f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-		m, cmd := wide.Update(key(leave))
+		m, cmd := wideStagedTwo(t, f).Update(key(leave))
 		view := plain(m)
 		for _, want := range []string{
-			"Save 2 changes before leaving?",
-			"bushi-writer    session model  →  opus · high",
-			"bushi-verifier  opus · high  →  session model",
-			"✓ Every override is valid for the catalog",
-			"Saving rewrites the agent files in /c/agents and saves /c/bushi/config.json.",
-			"s save • d discard • esc stay",
+			"Models  /c", "2 changes staged",
+			"\n   Save 2 changes before leaving?\n   ╭",
+			"│ bushi-writer    session model  →  opus · high",
+			"│ bushi-verifier  opus · high  →  session model",
+			"s save • d discard and leave • esc stay",
 		} {
 			if !strings.Contains(view, want) {
 				t.Errorf("%s: the leave prompt lacks %q:\n%s", leave, want, view)
+			}
+		}
+		for _, gone := range []string{"Every override is valid", "Saving rewrites", "✗", "●"} {
+			if strings.Contains(view, gone) {
+				t.Errorf("%s: the leave prompt shows %q with no problem to report:\n%s", leave, gone, view)
 			}
 		}
 		if cmd != nil || len(f.installs) != 0 {
@@ -107,13 +133,14 @@ func TestLeavingWithStagedChangesAsksToSaveDiscardOrStay(t *testing.T) {
 			t.Errorf("%s then d: screen %v, staged %v, %d installs; want the menu with nothing saved", leave, gone.(Model).screen, gone.(Model).staged, len(f.installs))
 		}
 	}
-	m := pick(t, models(t, modelsFake(), "bushi-writer"), "claude-haiku-4-5")
+	m, _ := models(t, modelsFake(), "bushi-writer").Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = pick(t, m, "claude-haiku-4-5")
 	m, _ = press(t, m, "right")
 	mm := m.(Model)
 	mm.staged["bushi-writer"] = config.AgentOverride{Model: "claude-haiku-4-5", Effort: "low"}
 	m, _ = mm.Update(key("esc"))
-	if v := plain(m); !strings.Contains(v, "● bushi-writer: model \"claude-haiku-4-5\" does not support effort") || strings.Contains(v, "Every override is valid") {
-		t.Errorf("the leave prompt does not show the catalog warning:\n%s", v)
+	if v := plain(m); !strings.Contains(v, "╯\n   ● bushi-writer: model \"claude-haiku-4-5\" does not support effort") || !strings.Contains(v, "Save 1 change before leaving?") {
+		t.Errorf("the leave prompt does not show the catalog warning below the changes:\n%s", v)
 	}
 }
 
@@ -140,6 +167,38 @@ func TestSavingFromTheLeavePromptEndsOnTheMenu(t *testing.T) {
 	}
 }
 
+func TestTheSaveConfirmationCountsTheFilesThePlanWritesAndRemoves(t *testing.T) {
+	m, cmd := wideStagedTwo(t, modelsFake()).Update(key("s"))
+	mm := settle(t, m, cmd).(Model)
+	mm.lines = []string{
+		"warning: bushi-writer: model \"x\" is not in the catalog",
+		"update           agent.bushi-writer           /c/agents/bushi-writer.md",
+		"create           agent.bushi-new              /c/agents/bushi-new.md",
+		"missing          agent.bushi-gone             /c/agents/bushi-gone.md",
+		"overwrite        settings.permissions.mode    /c/settings.json",
+		"update           settings.hooks.Stop          /c/settings.json",
+		"unchanged        agent.bushi-explorer         /c/agents/bushi-explorer.md",
+		"modified         agent.bushi-verifier         /c/agents/bushi-verifier.md",
+		"foreign          settings.model               /c/settings.json",
+		"seed-skipped     settings.statusLine          /c/settings.json",
+		"retired-gone     agent.bushi-old              /c/agents/bushi-old.md",
+		"retired-modified agent.bushi-kept             /c/agents/bushi-kept.md",
+		"retire           agent.bushi-retired          /c/agents/bushi-retired.md",
+		"retire           engram                       opted out; the engram binary stays",
+	}
+	v := plain(mm)
+	if !strings.Contains(v, "Dry run: 4 files to update, 1 to remove in /c.") {
+		t.Errorf("the plan's counts are wrong:\n%s", v)
+	}
+	if !strings.Contains(v, "warning: bushi-writer: model \"x\" is not in the catalog") {
+		t.Errorf("the save confirmation hides the plan's warning:\n%s", v)
+	}
+	mm.lines = mm.lines[1:2]
+	if v := plain(mm); !strings.Contains(v, "Dry run: 1 file to update, 0 to remove in /c.") || strings.Contains(v, "warning") {
+		t.Errorf("one file to update:\n%s", v)
+	}
+}
+
 func TestLeavingWithNothingStagedLeavesAtOnce(t *testing.T) {
 	for _, leave := range []string{"esc", "q"} {
 		if m, _ := press(t, models(t, modelsFake(), "bushi-writer"), leave); m.(Model).screen != menuScreen {
@@ -148,21 +207,24 @@ func TestLeavingWithNothingStagedLeavesAtOnce(t *testing.T) {
 	}
 }
 
-func TestTheLeavePromptKeepsTheNewValueOnASixtyColumnScreen(t *testing.T) {
+func TestTheLeavePromptAndTheSaveConfirmationKeepTheNewValueOnASixtyColumnScreen(t *testing.T) {
 	f := modelsFake()
 	f.models.Catalog = append(f.models.Catalog, content.Model{ID: "claude-sonnet-5-5", Efforts: content.EffortLevels})
 	m, _ := models(t, f, "bushi-writer").Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m = pick(t, m, "claude-sonnet-5-5")
 	m, _ = press(t, m, "down", "right", "down", "r", "esc")
 	view := plain(m)
-	for _, want := range []string{"claude-sonnet-5-5 · high", "session model · medium", "→  session model"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("leave prompt lacks %q:\n%s", want, view)
+	m, cmd := m.Update(key("s"))
+	for name, v := range map[string]string{"leave prompt": view, "save confirmation": plain(settle(t, m, cmd))} {
+		for _, want := range []string{"claude-sonnet-5-5 · high", "session model · medium", "→  session model"} {
+			if !strings.Contains(v, want) {
+				t.Errorf("%s lacks %q:\n%s", name, want, v)
+			}
 		}
-	}
-	for _, l := range strings.Split(view, "\n") {
-		if lipgloss.Width(l) > 60 {
-			t.Errorf("a %d-column line: %q", lipgloss.Width(l), l)
+		for _, l := range strings.Split(v, "\n") {
+			if lipgloss.Width(l) > 60 {
+				t.Errorf("%s: a %d-column line: %q", name, lipgloss.Width(l), l)
+			}
 		}
 	}
 }

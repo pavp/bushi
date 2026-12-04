@@ -15,6 +15,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/plan"
 )
 
 type optionKind int
@@ -286,6 +287,9 @@ func (m Model) viewModels(b *strings.Builder) {
 	case leaveScreen:
 		b.WriteString(margin(m.viewLeave()))
 		return
+	case confirmScreen:
+		b.WriteString(margin(m.viewSave()))
+		return
 	case modelScreen:
 		b.WriteString(margin(m.viewPicker()))
 	case typeScreen:
@@ -395,8 +399,9 @@ const (
 	effortColumn = 12
 )
 
-func (m Model) viewTable() string {
-	s, w := m.st, m.contentWidth()
+// header is every Models screen's first line: the title, the config dir and the count of staged changes.
+func (m Model) header() string {
+	s := m.st
 	left := s.bold.Render("Models") + "  " + s.dim.Render(home(m.status.ConfigDir))
 	badge := ""
 	switch n := len(m.changes()); n {
@@ -406,7 +411,12 @@ func (m Model) viewTable() string {
 	default:
 		badge = s.accent.Render(fmt.Sprintf("%d changes staged", n))
 	}
-	lines := []string{spread(w, left, badge)}
+	return spread(m.contentWidth(), left, badge)
+}
+
+func (m Model) viewTable() string {
+	s, w := m.st, m.contentWidth()
+	lines := []string{m.header()}
 	if m.models.Warning != "" {
 		lines = append(lines, s.warn.Render(ansi.Truncate("warning: "+m.models.Warning, w, "…")))
 	}
@@ -462,7 +472,7 @@ func (m Model) viewTable() string {
 	return strings.Join(lines, "\n")
 }
 
-// viewLeave asks before leaving with unsaved changes: each one old to new, checked against the catalog.
+// viewLeave asks before leaving with unsaved changes; the catalog check shows only an override with a problem.
 func (m Model) viewLeave() string {
 	s, w := m.st, m.contentWidth()
 	changes := m.changes()
@@ -470,41 +480,83 @@ func (m Model) viewLeave() string {
 	if len(changes) == 1 {
 		noun = "change"
 	}
-	lines := []string{s.bold.Render(ansi.Wordwrap(fmt.Sprintf("Save %d %s before leaving?", len(changes), noun), w, "")), ""}
-	var problems []string
+	lines := []string{m.header(), "", s.bold.Render(ansi.Wordwrap(fmt.Sprintf("Save %d %s before leaving?", len(changes), noun), w, "")), m.changesPanel()}
 	for _, c := range changes {
+		warnings, err := content.CheckOverride(m.models.Catalog, c.Override.Model, c.Override.Effort)
+		if err != nil {
+			lines = append(lines, s.fail.Render(ansi.Wordwrap("✗ "+c.Name+": "+err.Error(), w, "")))
+		}
+		for _, wn := range warnings {
+			lines = append(lines, s.warn.Render(ansi.Wordwrap("● "+c.Name+": "+wn, w, "")))
+		}
+	}
+	lines = append(lines, "", s.footer(w, [2]string{"s", "save"}, [2]string{"d", "discard and leave"}, [2]string{"esc", "stay"}))
+	return strings.Join(lines, "\n")
+}
+
+// viewSave confirms a save after its dry run: the changes, what the plan touches and the question.
+func (m Model) viewSave() string {
+	s, w := m.st, m.contentWidth()
+	update, remove := planCounts(m.lines)
+	noun := "files"
+	if update == 1 {
+		noun = "file"
+	}
+	lines := []string{m.header(), "", s.bold.Render("Save changes"), m.changesPanel(),
+		s.dim.Render(ansi.Wordwrap(fmt.Sprintf("Dry run: %d %s to update, %d to remove in %s.", update, noun, remove, home(m.status.ConfigDir)), w, ""))}
+	for _, l := range m.lines {
+		if strings.HasPrefix(l, "warning: ") {
+			lines = append(lines, s.warn.Render(ansi.Wordwrap(l, w, "")))
+		}
+	}
+	lines = append(lines, s.accent.Bold(true).Render(ansi.Wordwrap(m.question, w, "")), "",
+		s.footer(w, [2]string{"y", "save"}, [2]string{"", "any other key goes back to the table"}))
+	return strings.Join(lines, "\n")
+}
+
+// planCounts are the files a dry run's plan lines write and remove; plan lines that change nothing count as neither.
+func planCounts(lines []string) (update, remove int) {
+	updated, removed := map[string]bool{}, map[string]bool{}
+	for _, l := range lines {
+		fields := strings.Fields(l)
+		// Plan lines are "state id file"; other lines, such as the engram ones, name no file.
+		if len(fields) < 3 || !filepath.IsAbs(fields[2]) {
+			continue
+		}
+		file := strings.Join(fields[2:], " ")
+		switch plan.State(fields[0]) {
+		case plan.Create, plan.Missing, plan.Update, plan.Overwrite:
+			updated[file] = true
+		case plan.Retire:
+			removed[file] = true
+		}
+	}
+	return len(updated), len(removed)
+}
+
+// changesPanel is the bordered list of staged changes, each agent with its saved and its new value.
+func (m Model) changesPanel() string {
+	s, w := m.st, m.contentWidth()
+	inner := w - 4
+	var rows []string
+	for _, c := range m.changes() {
 		var was config.AgentOverride
 		for _, a := range m.models.Agents {
 			if a.Name == c.Name {
 				was = a.Override
 			}
 		}
-		row := "  " + s.ink.Width(agentColumn).Render(c.Name) + s.dim.Render(describeOverride(was)) +
+		row := s.ink.Width(agentColumn).Render(c.Name) + s.dim.Render(describeOverride(was)) +
 			s.dim.Render("  →  ") + s.accent.Render(describeOverride(c.Override))
-		if lipgloss.Width(row) > w {
+		if lipgloss.Width(row) > inner {
 			// Too narrow for one line: the agent, then the old and the new value under it.
-			cut := func(v string) string { return ansi.Truncate(v, max(w-7, 1), "…") }
-			row = "  " + s.ink.Render(c.Name) + "\n    " + s.dim.Render(cut(describeOverride(was))) +
-				"\n    " + s.dim.Render("→  ") + s.accent.Render(cut(describeOverride(c.Override)))
+			cut := func(v string) string { return ansi.Truncate(v, max(inner-5, 1), "…") }
+			row = s.ink.Render(ansi.Truncate(c.Name, inner, "…")) + "\n  " + s.dim.Render(cut(describeOverride(was))) +
+				"\n  " + s.dim.Render("→  ") + s.accent.Render(cut(describeOverride(c.Override)))
 		}
-		lines = append(lines, row)
-		warnings, err := content.CheckOverride(m.models.Catalog, c.Override.Model, c.Override.Effort)
-		if err != nil {
-			problems = append(problems, s.fail.Render("✗ "+c.Name+": "+err.Error()))
-		}
-		for _, wn := range warnings {
-			problems = append(problems, s.warn.Render("● "+c.Name+": "+wn))
-		}
+		rows = append(rows, row)
 	}
-	if len(problems) == 0 {
-		problems = []string{s.ok.Render(ansi.Wordwrap("✓ Every override is valid for the catalog", w, ""))}
-	}
-	dir := m.status.ConfigDir
-	lines = append(append(lines, ""), problems...)
-	lines = append(lines, s.dim.Render(ansi.Wordwrap(fmt.Sprintf("Saving rewrites the agent files in %s and saves %s.",
-		home(filepath.Join(dir, "agents")), home(config.Path(dir))), w, "")))
-	lines = append(lines, "", s.footer(w, [2]string{"s", "save"}, [2]string{"d", "discard"}, [2]string{"esc", "stay"}))
-	return strings.Join(lines, "\n")
+	return s.panel.Width(w).Render(strings.Join(rows, "\n"))
 }
 
 func pad(s string, width int) string {

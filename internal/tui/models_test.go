@@ -202,4 +202,12 @@ func TestTheModelsScreensFitFortyColumns(t *testing.T) {
 			}
 		}
 	}
+	m, _ := New(modelsFake()).Update(tea.WindowSizeMsg{Width: 46, Height: 30})
+	m, _ = choose(t, m, "Models")
+	m, cmd := press(t, m, "right", "down", "right", "down", "right", "s")
+	for _, l := range strings.Split(plain(settle(t, m, cmd)), "\n") {
+		if lipgloss.Width(l) > 46 {
+			t.Errorf("save confirmation: a %d-column line: %q", lipgloss.Width(l), l)
+		}
+	}
 }

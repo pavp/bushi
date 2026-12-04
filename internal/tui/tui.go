@@ -206,7 +206,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
-	if m.screen == runScreen || m.screen == resultScreen || m.screen == confirmScreen {
+	// The Models save confirmation shows no output to scroll: every key but y goes back to the table.
+	if m.screen == runScreen || m.screen == resultScreen || (m.screen == confirmScreen && m.running != "models") {
 		if back, ok := m.scroll(k); ok {
 			m.back = back
 			return m, nil
@@ -317,6 +318,12 @@ func (m Model) View() tea.View {
 		b.WriteString(margin(menu.String()))
 	case agentsScreen, modelScreen, typeScreen, leaveScreen:
 		m.viewModels(&b)
+	case confirmScreen:
+		if m.running == "models" {
+			m.viewModels(&b)
+		} else {
+			b.WriteString(margin(m.viewRun()))
+		}
 	case uninstallScreen:
 		b.WriteString(margin(m.viewUninstall()))
 	case doctorScreen:
@@ -677,9 +684,6 @@ func (m Model) runKeys(overflow bool) [][2]string {
 		keys = [][2]string{{"y", "proceed"}, {"any other key", "cancels"}}
 	case resultScreen:
 		keys = [][2]string{{"enter", "back to the menu"}}
-	}
-	if m.running == "models" && m.screen == confirmScreen {
-		keys[0][1] = "save"
 	}
 	if m.running == "models" && m.screen == resultScreen && !m.leaveAfter {
 		keys = [][2]string{{"enter", "back to Models"}, {"esc", "home"}}
