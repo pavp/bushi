@@ -28,4 +28,4 @@ Run `bushi` with no command in a terminal to open a menu for install, upgrade, u
 
 ## Development
 
-`scripts/test.sh` runs the whole suite like `go test ./...`, with `go vet` first, and splits `internal/agents/claude`, whose tests run one at a time, across parallel processes (`BUSHI_TEST_SHARDS`, default 6). CI runs plain `go test ./...` on every push to main and every pull request.
+`scripts/test.sh` runs the whole suite like `go test ./...`, with `go vet` first, and splits `internal/agents/claude`, whose tests run one at a time, across parallel processes (`BUSHI_TEST_SHARDS`, default 6). CI checks `gofmt`, runs `go vet ./...`, plain `go test ./...` and actionlint on every push to main and every pull request.
