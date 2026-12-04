@@ -25,7 +25,7 @@ func TestApplyingAModelShowsThePlanThenRunsInstallWithTheChange(t *testing.T) {
 	if len(f.installs) != 1 || !f.installs[0].DryRun || f.installs[0].Agent == nil || *f.installs[0].Agent != want {
 		t.Fatalf("first call %+v, want a dry run with %+v", f.installs, want)
 	}
-	view := m.View().Content
+	view := plain(m)
 	if !strings.Contains(view, "would write agents/bushi-writer.md") || !strings.Contains(view, "Apply this change? [y/N]") {
 		t.Fatalf("confirm lacks the plan or the question:\n%s", view)
 	}
@@ -34,8 +34,8 @@ func TestApplyingAModelShowsThePlanThenRunsInstallWithTheChange(t *testing.T) {
 	if len(f.installs) != 2 || f.installs[1].DryRun || *f.installs[1].Agent != want {
 		t.Fatalf("second call %+v, want a real run with the same change", f.installs[1:])
 	}
-	if !strings.Contains(m.View().Content, "bushi-writer: model opus, effort high") {
-		t.Errorf("result lacks the applied override:\n%s", m.View().Content)
+	if !strings.Contains(plain(m), "bushi-writer: model opus, effort high") {
+		t.Errorf("result lacks the applied override:\n%s", plain(m))
 	}
 }
 

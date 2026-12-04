@@ -4,10 +4,13 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/install"
@@ -18,12 +21,35 @@ import (
 // checkTimeout keeps the menu's update check short; bushi upgrade --check itself allows minutes.
 const checkTimeout = 10 * time.Second
 
+// tickMsg turns the spinner and the elapsed time while an operation runs.
+type tickMsg struct{}
+
+func tick() tea.Cmd {
+	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+// spinner is the run screen's braille spinner, one frame per tick.
+var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
 type updateMsg struct {
 	report selfupdate.Report
 	err    error
 }
 
-var menu = []string{"Install", "Upgrade", "Uninstall", "Doctor", "Models", "Quit"}
+var menu = []string{"Install", "Upgrade", "Models", "Doctor", "Uninstall", "Quit"}
+
+// labelWidth is the menu's label column, wide enough for its longest item.
+const labelWidth = 14
+
+type updateState int
+
+const (
+	updateChecking updateState = iota
+	updateUnverified
+	updateDevelopment
+	updateAvailable
+	updateCurrent
+)
 
 type screen int
 
@@ -51,12 +77,19 @@ type Model struct {
 	lines     []string
 	result    doneMsg
 	height    int
+	width     int
+	st        styles
+	// moved records that the user moved the cursor, so a late update check no longer places it.
+	moved bool
+	// agents is the home screen's summary of each agent's override.
+	agents []ops.Agent
 	// removeEngram is the one-shot --remove-engram box, cleared each time Uninstall opens.
 	removeEngram bool
 	planning     bool
 	check        context.Context
 	cancelCheck  context.CancelFunc
-	update       string
+	update       updateState
+	report       selfupdate.Report
 	upgrade      bool
 	models       ops.Models
 	modelsErr    error
@@ -71,20 +104,36 @@ type Model struct {
 	onYes    func(Model) (tea.Model, tea.Cmd)
 	// back counts the output lines scrolled up from the end; 0 follows the tail.
 	back int
+	// started, frame and elapsed time the running operation; stopAsked shows that ctrl+c cannot stop it.
+	started   time.Time
+	frame     int
+	elapsed   time.Duration
+	stopAsked bool
 }
 
 func New(o ops.Ops) Model {
-	m := Model{ops: o, update: "checking for updates"}
-	m.status, m.statusErr = o.Status()
+	m := Model{ops: o, st: newStyles(true)}
 	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
+	m.refresh()
+	m.cursor = m.suggestedIndex()
 	return m
 }
 
+// refresh re-reads what the home screen shows about the install.
+func (m *Model) refresh() {
+	m.status, m.statusErr = m.ops.Status()
+	m.agents = nil
+	if models, err := m.ops.Models(); err == nil {
+		m.agents = models.Agents
+	}
+}
+
 func (m Model) Init() tea.Cmd {
-	return func() tea.Msg {
+	check := func() tea.Msg {
 		r, err := m.ops.CheckUpdate(m.check)
 		return updateMsg{r, err}
 	}
+	return tea.Batch(check, tea.RequestBackgroundColor)
 }
 
 // UpgradeRequested reports that the user chose Upgrade: the caller runs it once the terminal is
@@ -105,23 +154,35 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case updateMsg:
 		m.cancelCheck()
+		m.report = msg.report
 		switch {
 		case msg.err != nil:
-			m.update = "could not verify the latest release"
+			m.update = updateUnverified
 		case !released(msg.report.Version):
-			m.update = fmt.Sprintf("development build; the latest release is %s", msg.report.Latest)
+			m.update = updateDevelopment
 		case msg.report.Available():
-			m.update = fmt.Sprintf("bushi %s is available; choose Upgrade", msg.report.Latest)
+			m.update = updateAvailable
 		default:
-			m.update = "bushi is up to date"
+			m.update = updateCurrent
 		}
+		if !m.moved {
+			m.cursor = m.suggestedIndex()
+		}
+	case tea.BackgroundColorMsg:
+		m.st = newStyles(msg.IsDark())
 	case tea.WindowSizeMsg:
-		m.height = msg.Height
+		m.height, m.width = msg.Height, msg.Width
 	case lineMsg:
 		m.lines = append(m.lines, string(msg))
 		return m, m.op.next()
+	case tickMsg:
+		if m.screen == runScreen {
+			m.frame++
+			return m, tick()
+		}
 	case doneMsg:
 		m.screen, m.result, m.op = resultScreen, msg, nil
+		m.elapsed = time.Since(m.started)
 		if m.planning && msg.err == nil {
 			m.screen = confirmScreen
 		}
@@ -144,11 +205,14 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
 		return m.modelsKey(msg)
 	case runScreen:
+		if k == "ctrl+c" {
+			m.stopAsked = true
+		}
 		return m, nil
 	case resultScreen:
 		if k == "enter" || k == "esc" || k == "q" {
 			m.screen, m.lines = menuScreen, nil
-			m.status, m.statusErr = m.ops.Status()
+			m.refresh()
 		}
 		return m, nil
 	case uninstallScreen:
@@ -173,9 +237,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "q", "ctrl+c", "esc":
 		return m.quit()
 	case "up", "k":
-		m.cursor = max(m.cursor-1, 0)
+		m.cursor, m.moved = max(m.cursor-1, 0), true
 	case "down", "j":
-		m.cursor = min(m.cursor+1, len(menu)-1)
+		m.cursor, m.moved = min(m.cursor+1, len(menu)-1), true
 	case "enter":
 		return m.choose(menu[m.cursor])
 	}
@@ -229,58 +293,231 @@ func (m Model) uninstall(dryRun bool) (tea.Model, tea.Cmd) {
 
 func (m Model) run(name string, op func(w *lineWriter) (string, error)) (tea.Model, tea.Cmd) {
 	m.screen, m.running, m.lines, m.back = runScreen, name, nil, 0
+	m.started, m.frame, m.stopAsked = time.Now(), 0, false
 	m.op = start(op)
-	return m, m.op.next()
+	return m, tea.Batch(m.op.next(), tick())
 }
 
 func (m Model) View() tea.View {
 	var b strings.Builder
 	switch m.screen {
 	case menuScreen:
-		m.viewMenu(&b)
+		var menu strings.Builder
+		m.viewMenu(&menu)
+		b.WriteString(margin(menu.String()))
 	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
 		m.viewModels(&b)
 	case uninstallScreen:
-		box := " "
-		if m.removeEngram {
-			box = "x"
-		}
-		fmt.Fprintf(&b, "Uninstall Bushi from %s\n\n", m.status.ConfigDir)
-		fmt.Fprintf(&b, "[%s] also remove engram (only when this is the last Bushi install)\n\n", box)
-		b.WriteString("space toggles; enter shows the plan; esc goes back\n")
+		b.WriteString(margin(m.viewUninstall()))
 	default:
-		m.viewRun(&b)
+		b.WriteString(margin(m.viewRun()))
 	}
 	v := tea.NewView(b.String())
 	v.AltScreen = true
 	return v
 }
 
-func (m Model) viewMenu(b *strings.Builder) {
-	fmt.Fprintf(b, "bushi %s\n", m.status.Version)
-	switch {
-	case m.statusErr != nil:
-		fmt.Fprintf(b, "could not read the install: %v\n", m.statusErr)
-	case !m.status.Installed:
-		fmt.Fprintf(b, "%s: not installed\n", m.status.ConfigDir)
-	case !m.status.Current:
-		fmt.Fprintf(b, "%s: installed by another bushi version; run install\n", m.status.ConfigDir)
-	default:
-		fmt.Fprintf(b, "%s: installed\n", m.status.ConfigDir)
+// contentWidth is the width every screen lays out to: the terminal's, less the margins, within limits.
+func (m Model) contentWidth() int {
+	if m.width == 0 {
+		return 80
 	}
-	fmt.Fprintln(b, m.update)
-	b.WriteString("\n")
-	for i, item := range menu {
-		cursor := "  "
-		if i == m.cursor {
-			cursor = "> "
-		}
-		fmt.Fprintf(b, "%s%s\n", cursor, item)
-	}
+	return min(max(m.width-6, 20), 100)
 }
 
-// room is how many output lines fit above the status and scroll lines.
-func (m Model) room() int { return max(m.height-4, 1) }
+func (m Model) viewMenu(b *strings.Builder) {
+	s, w := m.st, m.contentWidth()
+	header := spread(w, s.bold.Render("bushi")+" "+s.dim.Render(m.status.Version), m.updateBadge())
+	rows := make([]string, len(menu))
+	for i, item := range menu {
+		rows[i] = s.row(w, i == m.cursor, item, m.describe(item), labelWidth)
+	}
+	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "select"}, [2]string{"q", "quit"})
+	label, item, suggested := m.suggestion()
+	// A terminal too short for the full layout loses, in turn, the blank lines and the "Suggested"
+	// heading, then the panel's wrapped lines, so the items and their keys stay on screen.
+	var view string
+	for compact := 0; compact <= 2; compact++ {
+		parts := []string{header, m.statusPanel(w, compact == 2)}
+		if suggested {
+			// The button's padding and the enter hint take 11 columns.
+			button := s.primary.Render("▸ " + ansi.Truncate(label, max(w-11, 1), "…"))
+			if menu[m.cursor] == item {
+				button += "  " + s.dim.Render("enter")
+			}
+			if compact == 0 {
+				button = s.dim.Render("Suggested") + "\n" + button
+			}
+			parts = append(parts, button)
+		}
+		parts = append(parts, strings.Join(rows, "\n"), footer)
+		sep := "\n\n"
+		if compact > 0 {
+			sep = "\n"
+		}
+		// The margin adds one line above the view.
+		if view = strings.Join(parts, sep); m.height == 0 || strings.Count(view, "\n")+2 <= m.height {
+			break
+		}
+	}
+	b.WriteString(view)
+}
+
+func (m Model) updateBadge() string {
+	s := m.st
+	switch m.update {
+	case updateUnverified:
+		return s.dim.Render("could not verify the latest release")
+	case updateDevelopment:
+		return s.dim.Render(fmt.Sprintf("development build; the latest release is %s", m.report.Latest))
+	case updateAvailable:
+		return s.warn.Render(fmt.Sprintf("%s available", m.report.Latest))
+	case updateCurrent:
+		return s.dim.Render("up to date")
+	}
+	return s.dim.Render("checking for updates")
+}
+
+// statusPanel shows the target and the agents; oneLine cuts each value to its line instead of wrapping it.
+func (m Model) statusPanel(w int, oneLine bool) string {
+	s := m.st
+	var state string
+	switch {
+	case m.statusErr != nil:
+		state = s.fail.Render(fmt.Sprintf("could not read the install: %v", m.statusErr))
+	case !m.status.Installed:
+		state = s.ink.Render(home(m.status.ConfigDir)) + "  " + s.dim.Render("● not installed")
+	case !m.status.Current:
+		state = s.ink.Render(home(m.status.ConfigDir)) + "  " + s.warn.Render("● installed by another bushi version; run install")
+	default:
+		state = s.ink.Render(home(m.status.ConfigDir)) + "  " + s.ok.Render("● installed, current")
+	}
+	// The value column wraps under itself; the panel's border and padding take 4 columns.
+	valueWidth := max(w-4-labelWidth, 10)
+	field, value := s.dim.Width(labelWidth), lipgloss.NewStyle().Width(valueWidth)
+	line := func(label, v string) string {
+		if oneLine {
+			v = ansi.Truncate(v, valueWidth, "…")
+		}
+		return lipgloss.JoinHorizontal(lipgloss.Top, field.Render(label), value.Render(v))
+	}
+	lines := []string{line("Target", state)}
+	if len(m.agents) > 0 {
+		parts := make([]string, len(m.agents))
+		for i, a := range m.agents {
+			parts[i] = s.ink.Render(strings.TrimPrefix(a.Name, "bushi-")) + " " + m.overrideText(a.Override)
+		}
+		lines = append(lines, line("Agents", strings.Join(parts, "   ")))
+	}
+	return s.panel.Width(w).Render(strings.Join(lines, "\n"))
+}
+
+// overrideText is an agent's override as the home screen shows it: the session model in dim, a set
+// model in the accent, with its effort after a middle dot.
+func (m Model) overrideText(o config.AgentOverride) string {
+	if o.Model == "" {
+		text := "session model"
+		if o.Effort != "" {
+			text += "·" + o.Effort
+		}
+		return m.st.dim.Render(text)
+	}
+	text := o.Model
+	if o.Effort != "" {
+		text += "·" + o.Effort
+	}
+	return m.st.accent.Render(text)
+}
+
+// suggestion is the one action the install's state calls for, if any, and the menu item that runs it.
+func (m Model) suggestion() (label, item string, ok bool) {
+	switch {
+	case m.statusErr != nil:
+		return "", "", false
+	case !m.status.Installed:
+		return "Install Bushi in " + home(m.status.ConfigDir), "Install", true
+	case !m.status.Current:
+		return "Re-install: written by another bushi version", "Install", true
+	case m.update == updateAvailable:
+		return fmt.Sprintf("Upgrade to %s", m.report.Latest), "Upgrade", true
+	}
+	return "", "", false
+}
+
+func (m Model) suggestedIndex() int {
+	if _, item, ok := m.suggestion(); ok {
+		for i, it := range menu {
+			if it == item {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+func (m Model) describe(item string) string {
+	dir := home(m.status.ConfigDir)
+	switch item {
+	case "Install":
+		if m.status.Installed {
+			return "Repair or re-render Bushi in " + dir
+		}
+		return "Install Bushi in " + dir
+	case "Upgrade":
+		if m.update != updateAvailable {
+			return "Replace bushi with the latest release"
+		}
+		via := ""
+		switch m.report.Installed.Method {
+		case selfupdate.Brew:
+			via = " via Homebrew"
+		case selfupdate.Release:
+			via = " via a release download"
+		}
+		return fmt.Sprintf("%s → %s%s; Bushi restarts itself", m.report.Version, m.report.Latest, via)
+	case "Models":
+		return "Model and effort for writer, explorer and verifier"
+	case "Doctor":
+		return "Check the install, hooks, engram and Context7"
+	case "Uninstall":
+		return "Remove Bushi from " + dir + " (shows the plan first)"
+	}
+	return ""
+}
+
+// home shortens a path under the home directory to ~.
+func home(path string) string {
+	h, err := os.UserHomeDir()
+	if err != nil || h == "" || (path != h && !strings.HasPrefix(path, h+string(os.PathSeparator))) {
+		return path
+	}
+	return "~" + strings.TrimPrefix(path, h)
+}
+
+// spread puts left and right at the two ends of a line of the given width.
+func spread(width int, left, right string) string {
+	gap := max(width-lipgloss.Width(left)-lipgloss.Width(right), 2)
+	return left + strings.Repeat(" ", gap) + right
+}
+
+// margin sets a screen one line down and three columns in, as the design frames it.
+func margin(s string) string {
+	return "\n   " + strings.ReplaceAll(s, "\n", "\n   ")
+}
+
+// runChrome counts the run screen's lines around the output: the top margin, title, blank, status,
+// the box's two borders and its position line, a blank and the footer's two lines.
+const runChrome = 10
+
+// room is how many output lines fit in the run screen's box.
+func (m Model) room() int {
+	// The footer is counted as if the output overflowed, its longest form.
+	chrome := runChrome - 2 + lipgloss.Height(m.st.footer(m.contentWidth(), m.runKeys(true)...))
+	if m.stopAsked && m.screen == runScreen {
+		chrome += lipgloss.Height(m.stopNotice())
+	}
+	return max(m.height-chrome, 1)
+}
 
 func (m Model) scroll(k string) (int, bool) {
 	limit := 0
@@ -307,31 +544,92 @@ func (m Model) scroll(k string) (int, bool) {
 	return min(max(back, 0), limit), true
 }
 
-func (m Model) viewRun(b *strings.Builder) {
-	lines, hint := m.lines, ""
-	if m.height > 0 && len(lines) > m.room() {
+// title is a screen's first line: its name, the config dir and, on the right, an optional note.
+func (m Model) title(name, right string) string {
+	s := m.st
+	left := s.bold.Render(strings.ToUpper(name[:1])+name[1:]) + "  " + s.dim.Render(home(m.status.ConfigDir))
+	return spread(m.contentWidth(), left, s.dim.Render(right))
+}
+
+// stopNotice is the boxed answer to ctrl+c while an operation runs; it wraps on a narrow terminal.
+func (m Model) stopNotice() string {
+	s := m.st
+	notice := fmt.Sprintf("ctrl+c: the %s cannot be stopped safely; it ends on its own", m.running)
+	return s.panel.BorderForeground(s.p.warn).Width(m.contentWidth()).Render(s.warn.Render(notice))
+}
+
+func (m Model) viewUninstall() string {
+	s, w := m.st, m.contentWidth()
+	box := "[ ]"
+	if m.removeEngram {
+		box = "[x]"
+	}
+	return m.title("uninstall", "") + "\n\n" +
+		s.row(w, true, box, "also remove engram (only when this is the last Bushi install)", 4) + "\n\n" +
+		s.footer(w, [2]string{"space", "toggle"}, [2]string{"enter", "show the plan"}, [2]string{"esc", "back"})
+}
+
+// verbs names what each operation is doing while it runs.
+var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "doctor": "Checking", "models": "Applying"}
+
+func (m Model) viewRun() string {
+	s, w := m.st, m.contentWidth()
+	right := ""
+	if m.screen == runScreen {
+		right = fmt.Sprintf("%02d:%02d", int(time.Since(m.started).Minutes()), int(time.Since(m.started).Seconds())%60)
+	}
+	name := strings.ToUpper(m.running[:1]) + m.running[1:]
+	var status string
+	switch {
+	case m.screen == runScreen:
+		status = s.warn.Render(spinner[m.frame%len(spinner)]) + " " + s.ink.Render(verbs[m.running])
+	case m.screen == confirmScreen:
+		status = s.accent.Bold(true).Render(m.question)
+	case m.result.err != nil:
+		status = s.fail.Render(fmt.Sprintf("✗ %s failed: %v", name, m.result.err))
+	case m.result.summary != "":
+		status = s.accent.Render("● ") + s.ink.Render(m.result.summary)
+	default:
+		status = s.ok.Render(fmt.Sprintf("✓ %s finished in %d s", name, int(m.elapsed.Seconds())))
+	}
+
+	lines, position, overflow := m.lines, "", m.height > 0 && len(m.lines) > m.room()
+	if overflow {
 		end := len(lines) - m.back
 		start := max(end-m.room(), 0)
 		lines = lines[start:end]
-		hint = fmt.Sprintf("lines %d-%d of %d; up/down and pgup/pgdn scroll", start+1, end, len(m.lines))
+		position = fmt.Sprintf("lines %d-%d of %d", start+1, end, len(m.lines))
 	}
-	for _, l := range lines {
-		fmt.Fprintln(b, l)
+	inner := w - 4
+	body := make([]string, len(lines), len(lines)+1)
+	for i, l := range lines {
+		body[i] = s.dim.Render(ansi.Truncate(l, inner, "…"))
 	}
-	b.WriteString("\n")
-	switch {
-	case m.screen == runScreen:
-		fmt.Fprintf(b, "%s running; wait for it to finish\n", m.running)
-	case m.screen == confirmScreen:
-		fmt.Fprintln(b, m.question)
-	case m.result.err != nil:
-		fmt.Fprintf(b, "%s failed: %v; enter returns to the menu\n", m.running, m.result.err)
-	case m.result.summary != "":
-		fmt.Fprintf(b, "%s; enter returns to the menu\n", m.result.summary)
-	default:
-		fmt.Fprintf(b, "%s finished; enter returns to the menu\n", m.running)
+	if position != "" {
+		body = append(body, lipgloss.PlaceHorizontal(inner, lipgloss.Right, s.dim.Render(position)))
 	}
-	if hint != "" {
-		fmt.Fprintln(b, hint)
+	out := m.title(m.running, right) + "\n\n" + status + "\n" + s.panel.Width(w).Render(strings.Join(body, "\n"))
+	if m.stopAsked && m.screen == runScreen {
+		out += "\n" + m.stopNotice()
 	}
+
+	return out + "\n\n" + s.footer(w, m.runKeys(overflow)...)
+}
+
+// runKeys are the run, result and confirm screens' footer keys; the scroll keys only when the output overflows.
+func (m Model) runKeys(overflow bool) [][2]string {
+	var keys [][2]string
+	switch m.screen {
+	case confirmScreen:
+		keys = [][2]string{{"y", "proceed"}, {"any other key", "cancels"}}
+	case resultScreen:
+		keys = [][2]string{{"enter", "back to the menu"}}
+	}
+	if overflow {
+		keys = append(keys, [2]string{"↑/↓ pgup/pgdn", "scroll"}, [2]string{"g/G", "top/follow"})
+	}
+	if m.screen == runScreen {
+		keys = append(keys, [2]string{"", "waits for the run to end"})
+	}
+	return keys
 }

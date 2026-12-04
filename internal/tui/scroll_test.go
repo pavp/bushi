@@ -21,9 +21,9 @@ func longPlan(n int) *fakeOps {
 }
 
 func shown(m tea.Model, from, to int) bool {
-	v := m.View().Content
+	v := plain(m)
 	for i := 1; i <= 30; i++ {
-		in := strings.Contains(v, fmt.Sprintf("line %02d\n", i))
+		in := strings.Contains(v, fmt.Sprintf("line %02d ", i))
 		if in != (i >= from && i <= to) {
 			return false
 		}
@@ -33,12 +33,12 @@ func shown(m tea.Model, from, to int) bool {
 
 func TestALongPlanScrollsAndTheQuestionWaits(t *testing.T) {
 	f := longPlan(30)
-	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 80, Height: 10})
+	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 80, Height: 16})
 	m, _ = choose(t, m, "Uninstall")
 	m, cmd := m.Update(key("enter"))
 	m = settle(t, m, cmd)
-	if !shown(m, 25, 30) || !strings.Contains(m.View().Content, "lines 25-30 of 30") {
-		t.Fatalf("plan tail:\n%s", m.View().Content)
+	if !shown(m, 25, 30) || !strings.Contains(plain(m), "lines 25-30 of 30") {
+		t.Fatalf("plan tail:\n%s", plain(m))
 	}
 	steps := []struct {
 		keys     []tea.KeyPressMsg
@@ -55,7 +55,7 @@ func TestALongPlanScrollsAndTheQuestionWaits(t *testing.T) {
 			m, _ = m.Update(k)
 		}
 		if !shown(m, s.from, s.to) || m.(Model).screen != confirmScreen {
-			t.Fatalf("after %v: screen %v, want lines %d-%d:\n%s", s.keys, m.(Model).screen, s.from, s.to, m.View().Content)
+			t.Fatalf("after %v: screen %v, want lines %d-%d:\n%s", s.keys, m.(Model).screen, s.from, s.to, plain(m))
 		}
 	}
 	m, cmd = m.Update(key("y"))
@@ -66,11 +66,11 @@ func TestALongPlanScrollsAndTheQuestionWaits(t *testing.T) {
 }
 
 func TestAPlanThatFitsShowsNoScrollHint(t *testing.T) {
-	m, _ := New(longPlan(3)).Update(tea.WindowSizeMsg{Width: 80, Height: 10})
+	m, _ := New(longPlan(3)).Update(tea.WindowSizeMsg{Width: 80, Height: 16})
 	m, _ = choose(t, m, "Uninstall")
 	m, cmd := m.Update(key("enter"))
 	m = settle(t, m, cmd)
-	if !shown(m, 1, 3) || strings.Contains(m.View().Content, "scroll") {
-		t.Errorf("short plan:\n%s", m.View().Content)
+	if !shown(m, 1, 3) || strings.Contains(plain(m), "scroll") {
+		t.Errorf("short plan:\n%s", plain(m))
 	}
 }

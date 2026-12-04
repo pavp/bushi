@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/install"
@@ -80,6 +81,9 @@ func (f *fakeOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
 	return f.update, f.updateErr
 }
 
+// plain is a view's text without its colours, which is what the tests read.
+func plain(m tea.Model) string { return ansi.Strip(m.View().Content) }
+
 func key(s string) tea.KeyPressMsg {
 	switch s {
 	case "down":
@@ -133,7 +137,7 @@ func TestMenuShowsTheConfigDirectoryVersionAndInstallState(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			view := New(&tt.fake).View().Content
+			view := plain(New(&tt.fake))
 			for _, w := range tt.want {
 				if !strings.Contains(view, w) {
 					t.Errorf("view lacks %q:\n%s", w, view)
@@ -149,7 +153,7 @@ func TestMenuShowsTheConfigDirectoryVersionAndInstallState(t *testing.T) {
 }
 
 func TestMenuListsEveryAction(t *testing.T) {
-	view := New(&fakeOps{}).View().Content
+	view := plain(New(&fakeOps{}))
 	for _, item := range []string{"Install", "Upgrade", "Uninstall", "Doctor", "Models", "Quit"} {
 		if !strings.Contains(view, item) {
 			t.Errorf("menu lacks %s:\n%s", item, view)
