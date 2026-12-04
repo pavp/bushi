@@ -214,3 +214,36 @@ func TestThreadCleanFromAThreadWorktree(t *testing.T) {
 		t.Errorf("thread 1's session cleaned its sibling thread 2: %v", err)
 	}
 }
+
+// A locked worktree deleted by hand, reached through a link: git keeps its entry and prune leaves it, so clean
+// refuses before closing anything.
+func TestThreadCleanLockedAndDeletedWorktreeRemovesNothing(t *testing.T) {
+	repo, f := startRepo(t, true)
+	real := t.TempDir()
+	f.root = filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, f.root); err != nil {
+		t.Fatal(err)
+	}
+	f.started.Handle = "t1"
+	if _, err := StartThread(repo, 1, f); err != nil {
+		t.Fatal(err)
+	}
+	s1, _ := recorded(t, repo, 1)
+	setState(t, repo, 1, threads.Ready, "")
+	gitC(t, repo, "worktree", "lock", s1.Worktree)
+	if err := os.RemoveAll(filepath.Join(real, "feat-x-1-one")); err != nil {
+		t.Fatal(err)
+	}
+	st0, g0 := cleanSnapshot(t, repo, 1)
+	_, err := CleanThread(repo, 1, f)
+	if err == nil || !strings.Contains(err.Error(), "is locked") {
+		t.Fatalf("CleanThread = %v, want a refusal naming the lock", err)
+	}
+	assertNothingRemoved(t, repo, f, 1, st0, g0)
+	if list, _ := gitOutput(repo, "worktree", "list"); !strings.Contains(list, "feat-x-1-one") {
+		t.Fatalf("worktree entry gone:\n%s", list)
+	}
+	if b, _ := gitOutput(repo, "branch", "--list", "feat/x-1-one"); b == "" {
+		t.Fatal("thread branch deleted")
+	}
+}
