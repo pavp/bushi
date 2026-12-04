@@ -193,7 +193,7 @@ func ThreadSets(val string, slices int) ([][]int, error) {
 		var set []int
 		for _, f := range strings.Split(e, ",") {
 			s, err := strconv.Atoi(f)
-			if err != nil || s < 1 || len(set) > 0 && s <= set[len(set)-1] {
+			if err != nil || strconv.Itoa(s) != f || s < 1 || len(set) > 0 && s <= set[len(set)-1] {
 				return nil, fmt.Errorf("set %q is invalid", e)
 			}
 			if s > slices {
@@ -306,13 +306,13 @@ func AfterDeps(val string, rows []int, thread bool) (map[int][]int, error) {
 		bad := fmt.Errorf("%q", e)
 		slice, needs, ok := strings.Cut(e, ":")
 		n, err := strconv.Atoi(slice)
-		if !ok || err != nil || !slices.Contains(rows, n) || deps[n] != nil {
+		if !ok || err != nil || strconv.Itoa(n) != slice || !slices.Contains(rows, n) || deps[n] != nil {
 			return nil, bad
 		}
 		prev := 0
 		for _, f := range strings.Split(needs, ",") {
 			d, err := strconv.Atoi(f)
-			if err != nil || d <= prev || d >= n || !thread && !slices.Contains(rows, d) {
+			if err != nil || strconv.Itoa(d) != f || d <= prev || d >= n || !thread && !slices.Contains(rows, d) {
 				return nil, bad
 			}
 			deps[n] = append(deps[n], d)

@@ -34,7 +34,7 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 	var rows []taskdoc.SliceRow
 	keep := map[string]bool{}
 	var out []string
-	front, inSlices, section := 0, false, ""
+	front, inSlices, section, fenced := 0, false, "", false
 	for _, l := range strings.Split(string(src), "\n") {
 		if front < 2 {
 			if strings.TrimSpace(l) == "---" {
@@ -73,6 +73,11 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 			continue
 		} else if h, ok := strings.CutPrefix(l, "## "); ok {
 			section = strings.TrimSpace(h)
+		} else if section == "Slices" && strings.HasPrefix(l, "```") {
+			fenced = !fenced
+			continue
+		} else if section == "Slices" && fenced {
+			continue
 		} else if section == "Slices" && strings.TrimSpace(l) != "" {
 			// Only its own slices' lines, as written: the thread's approval compares them with the plan's.
 			m := surfaceRow.FindStringSubmatch(l)

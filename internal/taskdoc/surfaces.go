@@ -16,7 +16,8 @@ type Surface struct {
 	Paths     []string
 }
 
-var surfaceLine = regexp.MustCompile(`^- (\d+) (\d+)-(\d+): (\S.*)$`)
+// Numbers carry no leading zero, so a line reads one way as written and as parsed.
+var surfaceLine = regexp.MustCompile(`^- ([1-9]\d*) (0|[1-9]\d*)-(0|[1-9]\d*): (\S.*)$`)
 
 const surfaceForm = "write one line per slice as \"- <slice> <low>-<high>: <path or glob>, <path or glob>\", for example \"- 2 150-250: internal/x/**, cmd/y.go\""
 
@@ -91,11 +92,14 @@ func rowNumbers(src []byte) []int {
 	return nums
 }
 
-// SliceSectionLines returns every non-blank line of ## Slices as written, fenced lines included.
-func SliceSectionLines(src []byte) []string {
+// SliceSectionLines returns the non-blank lines of ## Slices as written; fenced ones, fence lines
+// included, only when withFenced.
+func SliceSectionLines(src []byte, withFenced bool) []string {
 	var out []string
 	for _, l := range docBody(src)["Slices"] {
-		out = append(out, l.text)
+		if withFenced || !l.fenced {
+			out = append(out, l.text)
+		}
 	}
 	return out
 }

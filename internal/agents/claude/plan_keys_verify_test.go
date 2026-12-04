@@ -192,3 +192,48 @@ func TestVApprovedPlanGainingAfterOrThreadsWaits(t *testing.T) {
 		}
 	}
 }
+
+func TestVWorkerDocumentOfAPlanWithFencedSlicesLinesIsApproved(t *testing.T) {
+	for name, body := range map[string]string{
+		"fenced own":     "FENCE\n- 3 1-2: example/**\nFENCE\n",
+		"fenced foreign": "FENCE\n- 1 1-2: example/**\nFENCE\n",
+		"fenced text":    "FENCE\nnot a line\nFENCE\n",
+	} {
+		withBushiConfig(t)
+		repo := repoOnBranch(t, "feat/x")
+		parent := filepath.Join(repo, ".bushi", "tasks", "x.md")
+		doc := strings.Replace(vParent(), "- 5 1-2: e.go\n", "- 5 1-2: e.go\n"+vF(body), 1)
+		writeGateDoc(t, repo, parent, doc)
+		userSays(t, repo, "yes, approved, chain")
+		writeGateDoc(t, repo, parent, doc+approval(2, "yes, approved, chain")+"\n")
+		src, _ := os.ReadFile(parent)
+		for k := 1; k <= 3; k++ {
+			w, _, err := threads.WorkerDocument(src, k, "abc1234")
+			if err != nil {
+				t.Errorf("%s: thread %d: %v", name, k, err)
+				continue
+			}
+			if err := vApprove(t, repo, parent, string(w)); err != nil {
+				t.Errorf("%s: thread %d refused: %v", name, k, err)
+			}
+		}
+	}
+}
+
+func TestVANumberWithALeadingZeroIsAFormatError(t *testing.T) {
+	clean := strings.Replace(vParent(), "BASE", "abc1234", 1)
+	if r := taskdoc.Check("x", []byte(clean)); len(r.Errors) != 0 {
+		t.Fatalf("the plan without leading zeros: errors %v", r.Errors)
+	}
+	for name, doc := range map[string]string{
+		"slices line": strings.Replace(clean, "- 3 300-400:", "- 03 300-400:", 1),
+		"forecast":    strings.Replace(clean, "- 4 50-60:", "- 4 050-60:", 1),
+		"after slice": strings.Replace(clean, "after: 2:1 3:1", "after: 2:1 03:1", 1),
+		"after need":  strings.Replace(clean, "4:2,3", "4:02,3", 1),
+		"threads":     strings.Replace(clean, "threads: 1,2 3,4", "threads: 01,2 3,4", 1),
+	} {
+		if r := taskdoc.Check("x", []byte(doc)); len(r.Errors) == 0 {
+			t.Errorf("%s: a number with a leading zero validated", name)
+		}
+	}
+}

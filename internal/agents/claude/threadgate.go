@@ -108,7 +108,7 @@ func sameKeys(parent, worker []byte, rows []taskdoc.SliceRow) error {
 	if !slices.Equal(ownLines(strings.Fields(taskdoc.FrontmatterValue(parent, "after")), own, ":"), strings.Fields(taskdoc.FrontmatterValue(worker, "after"))) {
 		return fmt.Errorf("the after entries of slice %s differ from the coordinator's plan", joinNums(nums))
 	}
-	want, got := ownLines(taskdoc.SliceSectionLines(parent), own, " "), taskdoc.SliceSectionLines(worker)
+	want, got := ownLines(taskdoc.SliceSectionLines(parent, false), own, " "), taskdoc.SliceSectionLines(worker, true)
 	for n := range taskdoc.SliceSurfaces(worker) {
 		if !own[n] {
 			return fmt.Errorf("## Slices names slice %d, which the thread does not hold", n)
