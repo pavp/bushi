@@ -182,7 +182,7 @@ func verdictRange(cwd string, start startedVerifier, report string) (verdict, un
 		return verdict{}, uncreditedUnnamed
 	}
 	head, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", m[len(m)-1][2]+"^{commit}")
-	if err != nil || !slices.Contains(start.heads(), head) {
+	if err != nil || !slices.ContainsFunc(start.heads(), func(h string) bool { return isAncestor(cwd, head, h) }) {
 		return verdict{}, uncreditedNotAtStart
 	}
 	if m[len(m)-1][1] == "" {
@@ -388,6 +388,28 @@ func verifierReason(root string, background bool) string {
 	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), listCommits(commits, "- "), uncreditedHint(st))
 }
 
+// verifierDue says, when HEAD is an unverified commit naming item 1 or 2, that a bushi-verifier is due at
+// the slice's close and from which baseline; it only reads the state, so Stop keeps its one block.
+func verifierDue(cwd string) string {
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	file, ok := verifierFile(cwd)
+	if err != nil || !ok {
+		return ""
+	}
+	boundary, commits, _ := unverified(root, loadVerifier(file), "HEAD")
+	head, err := gitOutput(root, "rev-parse", "--short", "HEAD")
+	if err != nil || len(commits) == 0 || commits[len(commits)-1].short != head {
+		return ""
+	}
+	for _, item := range []int{content.RiskData, content.RiskSecurity} {
+		if slices.Contains(commits[len(commits)-1].items, item) {
+			base, _ := gitOutput(root, "rev-parse", "--short", boundary)
+			return stamp("Commit %s names item %d, so a bushi-verifier is due at this slice's close: baseline %s, HEAD %s; its launch prompt names no git command and no cleanup.", head, item, base, head)
+		}
+	}
+	return ""
+}
+
 // unverifiedProblem names the fix for publishing ref while high-risk commits since the last passing verdict
 // wait for one.
 func unverifiedProblem(dir, ref string) string {
@@ -430,7 +452,7 @@ func uncreditedHint(st verifierState) string {
 	case uncreditedBadBase:
 		return "The last passing bushi-verifier credited no commit: the base of its `Verified: <base>..<head>` line is not a strict ancestor of its head. Launch it again with the baseline commit it checks from as the base.\n"
 	case uncreditedNotAtStart:
-		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit that was no worktree's HEAD when it started, such as one made while it ran. Launch it again on the current HEAD; never switch the user's checkout.\n"
+		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit at or below no worktree's HEAD when it started, such as one made while it ran. Launch it again on the current HEAD; never switch the user's checkout.\n"
 	}
 	return ""
 }

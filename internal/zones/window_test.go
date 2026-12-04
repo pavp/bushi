@@ -66,6 +66,40 @@ func TestResolveWindowPrecedence(t *testing.T) {
 	}
 }
 
+func TestResolveWindowAutoUsesTheCachedTunedWindow(t *testing.T) {
+	auto := settingsFile(t, `{"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}`)
+	fixed := settingsFile(t, `{"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 300000}}}`)
+	growthBook := settingsFile(t, `{"cachedGrowthBookFeatures": {"tengu_glimmering_blanket": {"windows": {"claude-opus-5-5": 400000, "claude-fable-5-2": 500000}}}, "cachedFeatureFlags": {"tengu_glimmering_blanket": {"windows": {"claude-opus-5-5": 600000}}}}`)
+	flagsOnly := settingsFile(t, `{"cachedFeatureFlags": {"tengu_glimmering_blanket": {"windows": {"claude-opus-5-5": 450000}}}}`)
+	otherModel := settingsFile(t, `{"cachedGrowthBookFeatures": {"tengu_glimmering_blanket": {"windows": {"claude-fable-5-2": 500000}}}}`)
+	broken := settingsFile(t, `{not json`)
+	cases := []struct {
+		name   string
+		files  []string
+		global string
+		model  string
+		tokens int
+		source string
+	}{
+		{"auto takes the cached window for the model", []string{auto}, growthBook, "claude-opus-5-5", 400_000, "cached auto window for claude-opus-5-5 in " + growthBook},
+		{"1M and dated model ids match the cached window", []string{auto}, growthBook, "claude-opus-5-5-20261101[1m]", 400_000, "cached auto window for claude-opus-5-5 in " + growthBook},
+		{"feature flags when the GrowthBook cache lacks it", []string{auto}, flagsOnly, "claude-opus-5-5", 450_000, "cached auto window for claude-opus-5-5 in " + flagsOnly},
+		{"no cached window for the model falls back", []string{auto}, otherModel, "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
+		{"unreadable global config falls back", []string{auto}, broken, "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
+		{"missing global config falls back", []string{auto}, filepath.Join(t.TempDir(), "none.json"), "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
+		{"a set number ignores the cache", []string{fixed}, growthBook, "claude-opus-5-5", 300_000, "modelSettings.claude-opus-5-5.autoCompactWindow in " + fixed},
+		{"nothing set ignores the cache", []string{settingsFile(t, `{}`)}, growthBook, "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ResolveWindow(Sources{Getenv: env(nil), SettingsFiles: tt.files, Model: tt.model, FallbackTokens: 967_000, GlobalConfig: tt.global})
+			if got.Tokens != tt.tokens || got.Source != tt.source {
+				t.Errorf("ResolveWindow = %+v, want %d from %q", got, tt.tokens, tt.source)
+			}
+		})
+	}
+}
+
 func TestResolveWindowNeverWritesSettings(t *testing.T) {
 	body := `{"autoCompactWindow": 300000}`
 	path := settingsFile(t, body)

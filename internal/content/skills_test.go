@@ -211,7 +211,7 @@ func TestWorkUnitCommitsIsAStandingSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := skillByName(t, skills, "bushi-work-unit-commits")
-	if strings.Contains(s.Description, "before each work-unit commit") || !strings.Contains(s.Description, "when tracked work starts") {
+	if strings.Contains(s.Description, "before each work-unit commit") || !strings.Contains(s.Description, "before the first commit") {
 		t.Errorf("description %q still reads as a per-commit step", s.Description)
 	}
 	style, err := OutputStyle(DefaultThresholds, Features{})
@@ -220,6 +220,9 @@ func TestWorkUnitCommitsIsAStandingSkill(t *testing.T) {
 	}
 	if strings.Contains(style, "before each work-unit commit") {
 		t.Error("the output style still loads bushi-work-unit-commits before each commit")
+	}
+	if _, path, _ := strings.Cut(style, "- High-risk path:"); !strings.Contains(strings.SplitN(path, "\n", 2)[0], "`bushi-work-unit-commits`") {
+		t.Error("the high-risk path commits without naming bushi-work-unit-commits")
 	}
 }
 
