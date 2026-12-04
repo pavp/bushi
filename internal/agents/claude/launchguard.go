@@ -26,6 +26,7 @@ var (
 	determiner      = regexp.MustCompile(`(?i)\b(?:the|this|that|its|your|their|a|an|each)\s+$`)
 	placeFollows    = regexp.MustCompile(`(?i)^(?:\s*$|\s*[(,:]|\s+(?:[/~]|\.\.?/|(?:at|in|of|for|on|under|with|where)\b))`)
 	clauseEnd       = regexp.MustCompile(`[.;\n]`)
+	worktreeList    = regexp.MustCompile(`(?i)^git\s+worktree\s+list\b`)
 )
 
 // definitionRules holds, per linted agent, the definition rule a prompt breaks by asking for a git
@@ -103,7 +104,7 @@ func promptProblems(prompt, doc string) []string {
 // contradictions names each clause of the prompt that asks the agent for what its definition forbids;
 // a clause that negates the request before it ("never use git worktree") restates the rule instead, and
 // a git command after a determiner and before a path, preposition or the clause end ("work in the git
-// worktree /path") names a place, not a request.
+// worktree /path") names a place, not a request; "git worktree list" only reads.
 func contradictions(agent, prompt string) []string {
 	rules := definitionRules[agent]
 	var problems []string
@@ -111,7 +112,7 @@ func contradictions(agent, prompt string) []string {
 		for i, re := range []*regexp.Regexp{gitStateUse, scratchRemoval} {
 			for _, loc := range re.FindAllStringIndex(clause, -1) {
 				before := clause[:loc[0]]
-				if negation.MatchString(before) || (re == gitStateUse && determiner.MatchString(before) && placeFollows.MatchString(clause[loc[1]:])) {
+				if negation.MatchString(before) || (re == gitStateUse && (worktreeList.MatchString(clause[loc[0]:]) || determiner.MatchString(before) && placeFollows.MatchString(clause[loc[1]:]))) {
 					continue
 				}
 				problems = append(problems, fmt.Sprintf("drop %q: %s", clause[loc[0]:loc[1]], rules[i]))

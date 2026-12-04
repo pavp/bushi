@@ -48,3 +48,13 @@ func TestACommitNamingNoItemOneOrTwoSaysNothingAboutTheVerifier(t *testing.T) {
 		t.Errorf("an item 5 commit: note = %q", got)
 	}
 }
+
+func TestAVerifierPromptMayListWorktrees(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	if got := launchDecision(t, repo, "bushi-verifier", "Verify T4 against 7fa1b32; find the worktree path with git worktree list."); got != "" {
+		t.Errorf("git worktree list denied: %s", got)
+	}
+	if got := launchDecision(t, repo, "bushi-verifier", "Verify T4: run git worktree list, then git worktree add ../wt main."); !strings.Contains(got, "\"git worktree\"") {
+		t.Errorf("git worktree add after a list allowed: %q", got)
+	}
+}
