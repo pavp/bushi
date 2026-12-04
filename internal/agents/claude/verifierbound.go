@@ -198,6 +198,16 @@ func verdictRange(cwd string, start startedVerifier, report string) (verdict, un
 	return verdict{Base: base, Head: head}, ""
 }
 
+// onDefault reports whether rev is in the default branch def, local or on origin, since either can be stale.
+func onDefault(root, def, rev string) bool {
+	for _, r := range []string{"refs/heads/" + def, "refs/remotes/origin/" + def} {
+		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", r); err == nil && isAncestor(root, rev, r) {
+			return true
+		}
+	}
+	return false
+}
+
 func isAncestor(dir, a, b string) bool {
 	_, err := gitOutput(dir, "merge-base", "--is-ancestor", a, b)
 	return err == nil
@@ -317,16 +327,8 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 // any. A blocked commit the default branch already holds is that branch's history, not this one's work.
 func openBlocker(root string, all []verdict, ref string) string {
 	def := taskdoc.DefaultBranch(root)
-	onDefault := func(sha string) bool {
-		for _, r := range []string{"refs/heads/" + def, "refs/remotes/origin/" + def} {
-			if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", r); err == nil && isAncestor(root, sha, r) {
-				return true
-			}
-		}
-		return false
-	}
 	for i, b := range all {
-		if b.Pass || !isAncestor(root, b.Head, ref) || onDefault(b.Head) {
+		if b.Pass || !isAncestor(root, b.Head, ref) || onDefault(root, def, b.Head) {
 			continue
 		}
 		fix := ""

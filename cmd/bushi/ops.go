@@ -27,6 +27,7 @@ func (cliOps) Status() (ops.Status, error) {
 		return s, err
 	}
 	s.ConfigDir = adapter.ConfigDir()
+	s.Recorded = recordedElsewhere(s.ConfigDir)
 	m, err := manifest.Load(s.ConfigDir)
 	if err != nil {
 		return s, err
@@ -35,6 +36,27 @@ func (cliOps) Status() (ops.Status, error) {
 	digest, err := content.Digest(adapter.RenderVersion())
 	s.Current = err == nil && digest == m.Digest
 	return s, nil
+}
+
+// recordedElsewhere lists the installs the global record holds other than configDir. It reads without
+// the lock and lists none when the record is unreadable, so home still shows the target's own state.
+func recordedElsewhere(configDir string) []string {
+	home, _ := os.UserHomeDir()
+	dir, err := globalrecord.Dir(os.Getenv, home)
+	if err != nil {
+		return nil
+	}
+	record, err := globalrecord.Load(dir)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, i := range record.Installs {
+		if !globalrecord.SameDir(i.ConfigDir, configDir) {
+			dirs = append(dirs, i.ConfigDir)
+		}
+	}
+	return dirs
 }
 
 func (cliOps) Install(opts install.Options) error   { return wired(install.Install, opts) }

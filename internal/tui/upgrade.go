@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -41,6 +42,8 @@ func (m Model) viewUpgrade() string {
 		latest = s.dim.Render("could not verify")
 	case updateAvailable:
 		latest = s.accent.Bold(true).Render(m.report.Latest.String())
+	case updateCurrent:
+		latest = s.ink.Render(m.report.Latest.String()) + "  " + s.dim.Render("up to date")
 	default:
 		latest = s.ink.Render(m.report.Latest.String())
 	}
@@ -50,15 +53,20 @@ func (m Model) viewUpgrade() string {
 	line := func(label, v string) string {
 		return s.dim.Width(field).Render(label) + ansi.Truncate(v, valueWidth, "…")
 	}
-	panel := s.panel.Width(w).Render(strings.Join([]string{
-		line("Installed", installed), line("Latest", latest), line("Then", "re-renders every recorded install with the new version"),
-	}, "\n"))
-	note := lipgloss.NewStyle().Width(w).Render("Bushi closes this menu, runs the upgrade in the terminal and starts the new version.")
-	now, cancel := s.primary.Render("▸ Upgrade now"), s.dim.Padding(0, 1).Render("Cancel")
-	if m.upgradeCancel {
-		now, cancel = s.dim.Padding(0, 1).Render("Upgrade now"), s.primary.Render("▸ Cancel")
+	action, then := "Upgrade now", "re-renders every recorded install with the new version"
+	note := "Bushi closes this menu and runs the upgrade in the terminal; run bushi again to reopen the menu."
+	if m.update == updateCurrent {
+		action, then = "Refresh installs", "updates engram and re-renders every recorded install"
+		note = "Bushi is up to date. Refresh installs closes this menu and runs in the terminal; run bushi again to reopen the menu."
 	}
-	return s.bold.Render("Upgrade bushi") + "\n\n" + panel + "\n\n" + note + "\n\n" + now + "  " + cancel + "\n\n" +
+	panel := s.panel.Width(w).Render(strings.Join([]string{
+		line("Installed", installed), line("Latest", latest), line("Then", then),
+	}, "\n"))
+	now, cancel := s.primary.Render("▸ "+action), s.dim.Padding(0, 1).Render("Cancel")
+	if m.upgradeCancel {
+		now, cancel = s.dim.Padding(0, 1).Render(action), s.primary.Render("▸ Cancel")
+	}
+	return s.bold.Render("Upgrade bushi") + "\n\n" + panel + "\n\n" + lipgloss.NewStyle().Width(w).Render(note) + "\n\n" + now + "  " + cancel + "\n\n" +
 		s.footer(w, [2]string{"←/→", "choose"}, [2]string{"enter", "confirm"}, [2]string{"esc", "back"})
 }
 
@@ -75,7 +83,15 @@ func (m Model) upgradeMethod() string {
 		via = "installed by hand"
 	}
 	if via != "" && in.Resolved != "" {
-		via += " · " + in.Resolved
+		via += " · " + runPath(in.Resolved)
 	}
 	return via
+}
+
+// runPath is the path the user runs: Homebrew's bin link rather than the Cellar file it resolves to.
+func runPath(resolved string) string {
+	if i := strings.Index(resolved, "/Cellar/bushi/"); i >= 0 {
+		return filepath.Join(resolved[:i], "bin", "bushi")
+	}
+	return resolved
 }

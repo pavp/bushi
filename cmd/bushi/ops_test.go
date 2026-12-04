@@ -145,6 +145,33 @@ func TestStatusReportsTheConfigDirectoryVersionAndInstallState(t *testing.T) {
 	}
 }
 
+func TestStatusListsTheRecordedInstallsOtherThanTheTarget(t *testing.T) {
+	recordDir := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, recordDir)
+	configDir, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	if s, err := (cliOps{}).Status(); err != nil || len(s.Recorded) != 0 {
+		t.Errorf("no record: %+v %v, want nothing recorded", s, err)
+	}
+	r := globalrecord.New()
+	r.Add("/elsewhere/.claude-bushi", "claude-code")
+	r.Add(configDir, "claude-code")
+	if err := globalrecord.Save(recordDir, r); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(globalrecord.Path(recordDir))
+	s, err := cliOps{}.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(s.Recorded, []string{"/elsewhere/.claude-bushi"}) {
+		t.Errorf("Recorded = %q, want only the install outside the target", s.Recorded)
+	}
+	if after, _ := os.ReadFile(globalrecord.Path(recordDir)); !bytes.Equal(before, after) {
+		t.Errorf("Status rewrote the record:\n%s\nwas\n%s", after, before)
+	}
+}
+
 func TestUpgradeFromTheTUIRunsTheUpgradeCommandAfterItExits(t *testing.T) {
 	prev := applyUpgrade
 	t.Cleanup(func() { applyUpgrade = prev })

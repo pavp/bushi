@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -275,7 +276,7 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 		m.models, m.modelsErr = m.ops.Models()
 		return m, nil
 	case "Upgrade":
-		m.screen, m.upgradeCancel = upgradeScreen, false
+		m.screen, m.upgradeCancel = upgradeScreen, m.update == updateCurrent
 		return m, nil
 	case "Uninstall":
 		m.screen, m.removeEngram = uninstallScreen, false
@@ -351,6 +352,9 @@ func (m Model) viewMenu(b *strings.Builder) {
 	var view string
 	for compact := 0; compact <= 2; compact++ {
 		parts := []string{header, m.statusPanel(w, compact == 2)}
+		if note := m.elsewhereNote(w, compact == 2); note != "" {
+			parts = append(parts, note)
+		}
 		if suggested {
 			// The button's padding and the enter hint take 11 columns.
 			button := s.primary.Render("▸ " + ansi.Truncate(label, max(w-11, 1), "…"))
@@ -444,7 +448,7 @@ func (m Model) overrideText(o config.AgentOverride) string {
 // suggestion is the one action the install's state calls for, if any, and the menu item that runs it.
 func (m Model) suggestion() (label, item string, ok bool) {
 	switch {
-	case m.statusErr != nil:
+	case m.statusErr != nil, m.elsewhere():
 		return "", "", false
 	case !m.status.Installed:
 		return "Install Bushi in " + home(m.status.ConfigDir), "Install", true
@@ -456,15 +460,45 @@ func (m Model) suggestion() (label, item string, ok bool) {
 	return "", "", false
 }
 
+// suggestedIndex is where the cursor starts: on the suggestion, else on Quit when Bushi is installed
+// only elsewhere, since reaching that install means running bushi again with its config dir.
 func (m Model) suggestedIndex() int {
-	if _, item, ok := m.suggestion(); ok {
-		for i, it := range menu {
-			if it == item {
-				return i
-			}
-		}
+	_, item, _ := m.suggestion()
+	if m.elsewhere() {
+		item = "Quit"
+	}
+	if i := slices.Index(menu, item); i >= 0 {
+		return i
 	}
 	return 0
+}
+
+// elsewhere reports that the target has no Bushi but the global record lists another install.
+func (m Model) elsewhere() bool {
+	return m.statusErr == nil && !m.status.Installed && len(m.status.Recorded) > 0
+}
+
+// elsewhereNote names the installs recorded outside the target, the first plus a count when the list
+// does not fit, and the command that opens the first; hintOnly keeps only the command.
+func (m Model) elsewhereNote(w int, hintOnly bool) string {
+	if !m.elsewhere() {
+		return ""
+	}
+	s, dirs := m.st, m.status.Recorded
+	first := home(dirs[0])
+	hint := s.accent.Render(ansi.Truncate("CLAUDE_CONFIG_DIR="+first+" bushi", w, "…"))
+	if hintOnly {
+		return hint
+	}
+	names := make([]string, len(dirs))
+	for i, d := range dirs {
+		names[i] = home(d)
+	}
+	list := strings.Join(names, ", ")
+	if len("Installed in ")+lipgloss.Width(list) > w {
+		list = fmt.Sprintf("%s and %d more", first, len(dirs)-1)
+	}
+	return ansi.Truncate(s.dim.Render("Installed in ")+s.ink.Render(list), w, "…") + "\n" + hint
 }
 
 func (m Model) describe(item string) string {
@@ -486,7 +520,7 @@ func (m Model) describe(item string) string {
 		case selfupdate.Release:
 			via = " via a release download"
 		}
-		return fmt.Sprintf("%s → %s%s; Bushi restarts itself", m.report.Version, m.report.Latest, via)
+		return fmt.Sprintf("%s → %s%s in the terminal; reopen with bushi", m.report.Version, m.report.Latest, via)
 	case "Models":
 		return "Model and effort for writer, explorer and verifier"
 	case "Doctor":
