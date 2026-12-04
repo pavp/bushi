@@ -65,8 +65,8 @@ type Options struct {
 	RecordLocked bool
 	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step.
 	Engram engram.Deps
-	// Agent replaces one agent's model override, saved to the Bushi config after a successful run.
-	Agent *AgentChange
+	// Agents replace agents' model overrides, all in one run; saved to the Bushi config after it succeeds.
+	Agents []AgentChange
 	// RemoveEngram asks uninstall to also remove an engram binary Bushi installed; one-shot, never persisted.
 	RemoveEngram bool
 	Out          io.Writer
@@ -106,12 +106,14 @@ func Install(opts Options) (err error) {
 			return err
 		}
 	}
-	if opts.Agent != nil {
+	if len(opts.Agents) > 0 {
 		if len(m.Artifacts) == 0 {
 			return errors.New("bushi is not installed in this config directory: run bushi install first")
 		}
-		if err := changeAgent(cfg, *opts.Agent); err != nil {
-			return err
+		for _, c := range opts.Agents {
+			if err := changeAgent(cfg, c); err != nil {
+				return err
+			}
 		}
 		saveConfig = true
 	}
@@ -142,7 +144,7 @@ func Install(opts Options) (err error) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", w)
 	}
 	printPlan(opts.Out, decisions)
-	for _, w := range overridesNotApplied(decisions, cfg, opts.Agent) {
+	for _, w := range overridesNotApplied(decisions, cfg, opts.Agents) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", w)
 	}
 	memory := !cfg.OptedOut(config.OptOutEngram)
@@ -267,14 +269,14 @@ func checkOverrides(a Adapter, cfg *config.Config) ([]string, error) {
 	return warnings, nil
 }
 
-func overridesNotApplied(decisions []plan.Decision, cfg *config.Config, change *AgentChange) []string {
+func overridesNotApplied(decisions []plan.Decision, cfg *config.Config, changes []AgentChange) []string {
 	var out []string
 	for _, d := range decisions {
 		name, ok := strings.CutPrefix(d.ID(), "agent.")
 		if !ok || d.State != plan.Modified {
 			continue
 		}
-		if _, set := cfg.Agents[name]; set || (change != nil && change.Name == name) {
+		if _, set := cfg.Agents[name]; set || slices.ContainsFunc(changes, func(c AgentChange) bool { return c.Name == name }) {
 			out = append(out, fmt.Sprintf("%s override not applied: %s was changed by hand; delete it and run bushi install to apply", name, d.Desired.File))
 		}
 	}

@@ -10,10 +10,10 @@ var (
 // models follows the effort table in Claude Code's model configuration docs; models it does not list
 // have no effort setting. Aliases accept every level because the model behind them moves.
 var models = []content.Model{
-	{ID: "sonnet", Efforts: allEfforts},
-	{ID: "opus", Efforts: allEfforts},
-	{ID: "haiku", Efforts: allEfforts},
-	{ID: "fable", Efforts: allEfforts},
+	{ID: "sonnet", Efforts: allEfforts, Alias: true},
+	{ID: "opus", Efforts: allEfforts, Alias: true},
+	{ID: "haiku", Efforts: allEfforts, Alias: true},
+	{ID: "fable", Efforts: allEfforts, Alias: true},
 	{ID: "claude-fable-5-2", Efforts: allEfforts},
 	{ID: "claude-fable-5-1", Efforts: allEfforts},
 	{ID: "claude-fable-5", Efforts: allEfforts},

@@ -25,7 +25,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, map[string]string{"set": configSetUsage, "reset": configResetUsage}[sub])
 		return 2
 	}
-	if code := runOperation("config "+sub, operations.Install, install.Options{DryRun: dryRun, Agent: &change}, stdout, stderr); code != 0 || dryRun {
+	if code := runOperation("config "+sub, operations.Install, install.Options{DryRun: dryRun, Agents: []install.AgentChange{change}}, stdout, stderr); code != 0 || dryRun {
 		return code
 	}
 	fmt.Fprintln(stdout, change.Name+": "+change.Override.Describe())

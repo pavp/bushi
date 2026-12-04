@@ -27,6 +27,8 @@ type DoctorAll struct {
 type Agent struct {
 	Name     string
 	Override config.AgentOverride
+	// Role is the agent's one-line description.
+	Role string
 }
 
 // Models is what the models screen shows; Warning is doctor's model-override warning, empty when none.
