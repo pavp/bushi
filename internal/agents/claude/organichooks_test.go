@@ -226,3 +226,43 @@ func TestSiblingBranchesFromOneSourceStillOweItsCommits(t *testing.T) {
 		}
 	}
 }
+
+func TestSiblingBranchesCreatedFromHeadStillOweTheSourceCommits(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a")
+	b := filepath.Join(t.TempDir(), "b")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", b)
+	gitIn(t, repo, "switch", "-q", "-c", "feat/c")
+	commitFile(t, b, "b.go", "package x\n", "feat: b")
+	commitFile(t, repo, "c.go", "package x\n", "feat: c")
+	for _, wt := range []string{b, repo} {
+		if got := stopReason(t, wt); !strings.Contains(got, "feat(auth): a (item 2)") {
+			t.Errorf("Stop in %s: %q", filepath.Base(wt), got)
+		}
+		if got := runPreToolUseBash(t, wt, "git push -u origin HEAD", ""); !strings.Contains(got, "feat(auth): a (item 2)") {
+			t.Errorf("push from %s: %q", filepath.Base(wt), got)
+		}
+	}
+}
+
+func TestABranchCreatedFromHeadBesideAnOpenBranchOwesNotItsCommits(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt)
+	commitFile(t, wt, "b.go", "package x\n", "feat: b")
+	if got := stopReason(t, wt); got != "" {
+		t.Errorf("Stop in feat/b: %q", got)
+	}
+	if got := runPreToolUseBash(t, wt, "git push -u origin HEAD", ""); got != "" {
+		t.Errorf("push from feat/b: %q", got)
+	}
+	if got := runPreToolUseBash(t, wt, "gh pr merge feat/a", ""); !strings.Contains(got, "feat(auth): a (item 2)") {
+		t.Errorf("merging feat/a from feat/b: %q", got)
+	}
+	if got := stopReason(t, repo); !strings.Contains(got, "feat(auth): a (item 2)") {
+		t.Errorf("Stop in feat/a: %q", got)
+	}
+}
