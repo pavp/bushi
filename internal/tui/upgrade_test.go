@@ -51,7 +51,7 @@ func openUpgrade(t *testing.T, f *fakeOps, checked bool, w, h int) tea.Model {
 func brewUpdate() *fakeOps {
 	return &fakeOps{status: ops.Status{ConfigDir: "/c", Version: "0.10.0"}, update: selfupdate.Report{
 		Version:   "0.10.0",
-		Installed: selfupdate.Installed{Method: selfupdate.Brew, Resolved: "/opt/homebrew/bin/bushi"},
+		Installed: selfupdate.Installed{Method: selfupdate.Brew, Resolved: "/opt/homebrew/Cellar/bushi/0.10.0/bin/bushi"},
 		Latest:    selfupdate.Version{Minor: 11},
 	}}
 }
@@ -59,7 +59,7 @@ func brewUpdate() *fakeOps {
 func TestUpgradeShowsTheInstalledVersionMethodAndLatestFirst(t *testing.T) {
 	v := plain(openUpgrade(t, brewUpdate(), true, 0, 0))
 	for _, w := range []string{"Upgrade bushi", "Installed", "0.10.0  via Homebrew · /opt/homebrew/bin/bushi", "Latest", "0.11.0",
-		"Bushi closes this menu, runs the upgrade in the terminal",
+		"Bushi closes this menu and runs the upgrade in the terminal;",
 		"▸ Upgrade now", "Cancel", "←/→ choose • enter confirm • esc back"} {
 		if !strings.Contains(v, w) {
 			t.Errorf("upgrade screen lacks %q:\n%s", w, v)
@@ -105,6 +105,84 @@ func TestTheUpgradeScreenFitsSixtyByTwenty(t *testing.T) {
 	for _, l := range strings.Split(v, "\n") {
 		if lipgloss.Width(l) > 60 {
 			t.Errorf("a %d-column line: %q", lipgloss.Width(l), l)
+		}
+	}
+}
+
+func TestUpgradeOffersTheActionEachUpdateStateCallsFor(t *testing.T) {
+	current := brewUpdate()
+	current.update.Version, current.update.Latest = "0.11.0", selfupdate.Version{Minor: 11}
+	current.status.Version = "0.11.0"
+	failed := brewUpdate()
+	failed.updateErr = errors.New("offline")
+	release := brewUpdate()
+	release.update.Installed = selfupdate.Installed{Method: selfupdate.Release, Resolved: "/home/u/.local/bin/bushi"}
+	const brewPath = "0.10.0  via Homebrew · /opt/homebrew/bin/bushi"
+	for _, tt := range []struct {
+		name     string
+		f        *fakeOps
+		checked  bool
+		selected string
+		other    string
+		path     string
+		latest   string
+		quits    bool
+	}{
+		{"current", current, true, "▸ Cancel", "Refresh installs", "0.11.0  via Homebrew · /opt/homebrew/bin/bushi", "0.11.0  up to date", false},
+		{"available", brewUpdate(), true, "▸ Upgrade now", "Cancel", brewPath, "Latest      0.11.0", true},
+		{"available by release", release, true, "▸ Upgrade now", "Cancel", "0.10.0  via a release download · /home/u/.local/bin/bushi", "Latest      0.11.0", true},
+		{"checking", brewUpdate(), false, "▸ Upgrade now", "Cancel", "Installed   0.10.0 ", "Latest      checking", true},
+		{"could not verify", failed, true, "▸ Upgrade now", "Cancel", brewPath, "Latest      could not verify", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := openUpgrade(t, tt.f, tt.checked, 0, 0)
+			v := plain(m)
+			for _, w := range []string{tt.selected, tt.other, tt.path, tt.latest} {
+				if !strings.Contains(v, w) {
+					t.Errorf("lacks %q:\n%s", w, v)
+				}
+			}
+			if strings.Contains(v, "Cellar") || tt.name == "checking" && strings.Contains(v, "via") {
+				t.Errorf("shows the resolved Cellar path, or a method before the check:\n%s", v)
+			}
+			note := "Bushi closes this menu and runs the upgrade in the terminal; run bushi again to reopen the menu."
+			if tt.name == "current" {
+				note = "Bushi is up to date. Refresh installs closes this menu and runs in the terminal; run bushi again to reopen the menu."
+			}
+			if !strings.Contains(strings.Join(strings.Fields(v), " "), note) {
+				t.Errorf("lacks the note %q:\n%s", note, v)
+			}
+			if got := strings.Contains(v, "Refresh installs"); got != (tt.name == "current") {
+				t.Errorf("Refresh installs shown %v:\n%s", got, v)
+			}
+			if m2, cmd := press(t, m, "enter"); quits(cmd) != tt.quits || m2.(Model).UpgradeRequested() != tt.quits {
+				t.Errorf("enter: quit %v, requested %v; want %v", quits(cmd), m2.(Model).UpgradeRequested(), tt.quits)
+			}
+		})
+	}
+	m, cmd := press(t, openUpgrade(t, current, true, 0, 0), "left", "enter")
+	if !quits(cmd) || !m.(Model).UpgradeRequested() {
+		t.Errorf("Refresh installs: quit %v, requested %v; want both", quits(cmd), m.(Model).UpgradeRequested())
+	}
+}
+
+func TestTheUpgradeScreenFitsSixtyByTwentyInEachState(t *testing.T) {
+	current := brewUpdate()
+	current.update.Version = "0.11.0"
+	failed := brewUpdate()
+	failed.updateErr = errors.New("offline")
+	for name, tt := range map[string]struct {
+		f       *fakeOps
+		checked bool
+	}{"current": {current, true}, "checking": {brewUpdate(), false}, "failed": {failed, true}} {
+		v := plain(openUpgrade(t, tt.f, tt.checked, 60, 20))
+		if lines := strings.Count(v, "\n") + 1; lines > 20 {
+			t.Errorf("%s: %d lines:\n%s", name, lines, v)
+		}
+		for _, l := range strings.Split(v, "\n") {
+			if lipgloss.Width(l) > 60 {
+				t.Errorf("%s: a %d-column line: %q", name, lipgloss.Width(l), l)
+			}
 		}
 	}
 }

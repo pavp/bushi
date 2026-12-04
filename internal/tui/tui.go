@@ -275,7 +275,7 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 		m.models, m.modelsErr = m.ops.Models()
 		return m, nil
 	case "Upgrade":
-		m.screen, m.upgradeCancel = upgradeScreen, false
+		m.screen, m.upgradeCancel = upgradeScreen, m.update == updateCurrent
 		return m, nil
 	case "Uninstall":
 		m.screen, m.removeEngram = uninstallScreen, false
@@ -486,7 +486,7 @@ func (m Model) describe(item string) string {
 		case selfupdate.Release:
 			via = " via a release download"
 		}
-		return fmt.Sprintf("%s → %s%s; Bushi restarts itself", m.report.Version, m.report.Latest, via)
+		return fmt.Sprintf("%s → %s%s in the terminal; reopen with bushi", m.report.Version, m.report.Latest, via)
 	case "Models":
 		return "Model and effort for writer, explorer and verifier"
 	case "Doctor":
