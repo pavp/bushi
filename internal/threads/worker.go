@@ -11,14 +11,15 @@ import (
 )
 
 var (
-	rowLine  = regexp.MustCompile(`^\s+- (\d+) (\S+) (\S+)(?: \S+)?$`)
-	taskID   = regexp.MustCompile(`^- \[.\] (T[1-9]\d*) `)
-	dropKeys = []string{"substacks:", "publish:", "threads:"}
+	rowLine    = regexp.MustCompile(`^\s+- (\d+) (\S+) (\S+)(?: \S+)?$`)
+	surfaceRow = regexp.MustCompile(`^- (\d+) `)
+	taskID     = regexp.MustCompile(`^- \[.\] (T[1-9]\d*) `)
+	dropKeys   = []string{"substacks:", "publish:", "threads:"}
 )
 
 // WorkerDocument returns thread k's own task document from the coordinator's document src: substack k's
 // slice rows under their plan numbers, the first starting at start, only the tasks those rows name,
-// thread: k, only the after entries of its own slices, and no substacks, publish or threads line,
+// thread: k, only the after entries and ## Slices lines of its own slices, and no substacks, publish or threads line,
 // since a thread publishes nothing and starts no thread. Specs, scope and Log
 // stay as they are, so the thread reads the requirements verbatim.
 func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow, error) {
@@ -33,7 +34,7 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 	var rows []taskdoc.SliceRow
 	keep := map[string]bool{}
 	var out []string
-	front, inSlices := 0, false
+	front, inSlices, section := 0, false, ""
 	for _, l := range strings.Split(string(src), "\n") {
 		if front < 2 {
 			if strings.TrimSpace(l) == "---" {
@@ -70,6 +71,12 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 			}
 		} else if m := taskID.FindStringSubmatch(l); m != nil && !keep[m[1]] {
 			continue
+		} else if h, ok := strings.CutPrefix(l, "## "); ok {
+			section = strings.TrimSpace(h)
+		} else if m := surfaceRow.FindStringSubmatch(l); m != nil && section == "Slices" {
+			if n, _ := strconv.Atoi(m[1]); n < lo || n > hi {
+				continue
+			}
 		}
 		out = append(out, l)
 	}

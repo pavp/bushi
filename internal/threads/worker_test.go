@@ -137,3 +137,15 @@ func TestAWorkerDocumentDropsThreads(t *testing.T) {
 		t.Fatalf("worker document keeps threads:\n%s", got)
 	}
 }
+
+func TestAWorkerDocumentKeepsOnlyItsSlicesFiles(t *testing.T) {
+	src := strings.Replace(parentDoc, "## Notes\n", "## Slices\n\n- 1 10-20: a.go\n- 3 30-40: c/**\n- 4 1-2: d.go\n\n## Notes\n", 1)
+	got, _, err := WorkerDocument([]byte(src), 2, "def5678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(got)
+	if !strings.Contains(s, "## Slices\n\n- 3 30-40: c/**\n- 4 1-2: d.go\n") || strings.Contains(s, "a.go") {
+		t.Fatalf("worker document does not hold only slices 3 and 4's lines:\n%s", s)
+	}
+}

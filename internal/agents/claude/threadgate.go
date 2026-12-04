@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -74,6 +75,9 @@ func sameSlices(parent, worker []byte) error {
 			}
 		}
 	}
+	if err := sameKeys(parent, worker, rows); err != nil {
+		return err
+	}
 	// A task outside the thread's slices would enter its approved plan without the coordinator's; the IDs come
 	// from the same reading the plan's fingerprint uses, so no task line form escapes the check.
 	for _, task := range taskdoc.Tasks(worker) {
@@ -82,6 +86,46 @@ func sameSlices(parent, worker []byte) error {
 		}
 	}
 	return nil
+}
+
+// sameKeys names the first of worker's slices whose after: entry or ## Slices line differs from parent's,
+// or a ## Slices line of a slice the thread does not hold, which would widen the files it may edit.
+func sameKeys(parent, worker []byte, rows []taskdoc.SliceRow) error {
+	var nums []int
+	for _, r := range taskdoc.SliceRows(parent) {
+		nums = append(nums, r.Number)
+	}
+	pafter, perr := taskdoc.AfterDeps(taskdoc.FrontmatterValue(parent, "after"), nums, false)
+	var wnums []int
+	for _, r := range rows {
+		wnums = append(wnums, r.Number)
+	}
+	wafter, werr := taskdoc.AfterDeps(taskdoc.FrontmatterValue(worker, "after"), wnums, true)
+	if perr != nil || werr != nil {
+		return errors.New("after: does not validate in the coordinator's or the thread's document")
+	}
+	psurf, wsurf := taskdoc.SliceSurfaces(parent), taskdoc.SliceSurfaces(worker)
+	for n := range wsurf {
+		if !slices.Contains(wnums, n) {
+			return fmt.Errorf("## Slices names slice %d, which the thread does not hold", n)
+		}
+	}
+	for _, n := range wnums {
+		if !slices.Equal(pafter[n], wafter[n]) {
+			return fmt.Errorf("slice %d's after entry differs from the coordinator's plan", n)
+		}
+		p, pok := psurf[n]
+		w, wok := wsurf[n]
+		if pok != wok || surfaceText(p) != surfaceText(w) {
+			return fmt.Errorf("slice %d's ## Slices line differs from the coordinator's plan", n)
+		}
+	}
+	return nil
+}
+
+// surfaceText is a slice's forecast and files as its ## Slices line writes them.
+func surfaceText(s taskdoc.Surface) string {
+	return fmt.Sprintf("%d-%d: %s", s.Low, s.High, strings.Join(s.Paths, ", "))
 }
 
 var taskLineText = regexp.MustCompile(`^- \[[ x?]\] (T[1-9]\d*) (.*)$`)

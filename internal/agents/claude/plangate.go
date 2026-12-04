@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -112,8 +113,9 @@ func savePlanGate(file string, st map[string]planApproval) error {
 	return err
 }
 
-// planFingerprint covers the slice rows without their start sha and the task IDs, so starting a slice or
-// writing the Log keeps it, and adding a task or slice changes it; empty when the document has no slices.
+// planFingerprint covers the slice rows without their start sha, the task IDs, and after:, threads: and
+// ## Slices when present, so starting a slice or writing the Log keeps it, and adding a task, a slice, a
+// dependency, a thread set or a slice's files changes it; empty when the document has no slices.
 func planFingerprint(src []byte) string {
 	rows := taskdoc.SliceRows(src)
 	if len(rows) == 0 {
@@ -125,6 +127,16 @@ func planFingerprint(src []byte) string {
 	}
 	for _, t := range taskdoc.Tasks(src) {
 		fmt.Fprintf(h, "task %s\n", t.ID)
+	}
+	// Hashed only when present, so a plan written before these existed keeps the approval it has.
+	for _, key := range []string{"after", "threads"} {
+		if v := taskdoc.FrontmatterValue(src, key); v != "" {
+			fmt.Fprintf(h, "%s %s\n", key, v)
+		}
+	}
+	surfaces := taskdoc.SliceSurfaces(src)
+	for _, n := range slices.Sorted(maps.Keys(surfaces)) {
+		fmt.Fprintf(h, "surface %d %s\n", n, surfaceText(surfaces[n]))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
