@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -140,9 +141,141 @@ func checkFrontmatter(r *Result, name string, lines []string, first int) {
 	checkSlices(r, lines, first, sliceRows, values)
 	checkSubstacks(r, values, lineOf, len(sliceRows))
 	_, thread := values["thread"]
+	checkThreads(r, values, lineOf, len(sliceRows), thread)
 	if _, err := AfterDeps(values["after"], sliceNumbers(lines, first, sliceRows), thread); err != nil {
 		r.errorf(lineOf["after"], "after: entry %s is invalid; write each slice that needs other slices' work first as <slice>:<slices it needs>, separated by single spaces, each slice once and needing only lower-numbered slices of the plan in ascending order, for example 3:1 4:1,2", err)
 	}
+}
+
+// checkThreads validates the thread sets: disjoint slices of the plan, each set inside one substack,
+// and no two sets needing each other's slices through after.
+func checkThreads(r *Result, v map[string]string, line map[string]int, n int, thread bool) {
+	val, ok := v["threads"]
+	if !ok || val == "" {
+		return
+	}
+	if thread {
+		r.errorf(line["threads"], "threads: a thread's document starts no threads; remove the line")
+		return
+	}
+	sets, err := ThreadSets(val, n)
+	if err != nil {
+		r.errorf(line["threads"], "threads: %s; write the sets of slices that may each run as a thread, separated by single spaces, each set's slices ascending and comma-separated, each slice in at most one set, for example 1,2 3 4,5", err)
+		return
+	}
+	if cuts, ok := SubstackCuts(v["substacks"], n); ok {
+		for _, s := range sets {
+			if i := sort.SearchInts(cuts, s[0]); i < len(cuts) && s[len(s)-1] > cuts[i] {
+				r.errorf(line["threads"], "threads: set %q spans two substacks (one ends after slice %d); keep each set inside one substack", joinInts(s), cuts[i])
+				return
+			}
+		}
+	}
+	deps, err := AfterDeps(v["after"], sequence(n), false)
+	if err != nil {
+		return
+	}
+	if a, b, ok := needEachOther(sets, deps); ok {
+		r.errorf(line["threads"], "threads: sets %q and %q need each other's slices through after:, so neither can finish first; move slices so one set needs only the other's", joinInts(a), joinInts(b))
+	}
+}
+
+// ThreadSets parses a threads value into its sets; the error names the first set or slice that is wrong.
+func ThreadSets(val string, slices int) ([][]int, error) {
+	var sets [][]int
+	used := map[int]bool{}
+	for _, e := range strings.Split(val, " ") {
+		var set []int
+		for _, f := range strings.Split(e, ",") {
+			s, err := strconv.Atoi(f)
+			if err != nil || s < 1 || len(set) > 0 && s <= set[len(set)-1] {
+				return nil, fmt.Errorf("set %q is invalid", e)
+			}
+			if s > slices {
+				return nil, fmt.Errorf("slice %d is not in the plan (%d slices)", s, slices)
+			}
+			if used[s] {
+				return nil, fmt.Errorf("slice %d is in two sets", s)
+			}
+			used[s] = true
+			set = append(set, s)
+		}
+		sets = append(sets, set)
+	}
+	return sets, nil
+}
+
+// needEachOther returns two sets that need each other's slices through after, directly or through
+// other sets and the slices outside every set.
+func needEachOther(sets [][]int, deps map[int][]int) (a, b []int, found bool) {
+	of := map[int]int{}
+	for i, set := range sets {
+		for _, s := range set {
+			of[s] = i + 1
+		}
+	}
+	nodeOf := func(s int) int {
+		if k := of[s]; k > 0 {
+			return k
+		}
+		return -s
+	}
+	edges := map[int]map[int]bool{}
+	for s, ds := range deps {
+		for _, d := range ds {
+			from, to := nodeOf(s), nodeOf(d)
+			if from == to {
+				continue
+			}
+			if edges[from] == nil {
+				edges[from] = map[int]bool{}
+			}
+			edges[from][to] = true
+		}
+	}
+	reach := func(from, to int) bool {
+		seen := map[int]bool{}
+		stack := []int{from}
+		for len(stack) > 0 {
+			x := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if x == to {
+				return true
+			}
+			if seen[x] {
+				continue
+			}
+			seen[x] = true
+			for y := range edges[x] {
+				stack = append(stack, y)
+			}
+		}
+		return false
+	}
+	for i := range sets {
+		for j := i + 1; j < len(sets); j++ {
+			if reach(i+1, j+1) && reach(j+1, i+1) {
+				return sets[i], sets[j], true
+			}
+		}
+	}
+	return nil, nil, false
+}
+
+func sequence(n int) []int {
+	s := make([]int, n)
+	for i := range s {
+		s[i] = i + 1
+	}
+	return s
+}
+
+func joinInts(s []int) string {
+	f := make([]string, len(s))
+	for i, n := range s {
+		f[i] = strconv.Itoa(n)
+	}
+	return strings.Join(f, ",")
 }
 
 func sliceNumbers(lines []string, first int, rows []int) []int {

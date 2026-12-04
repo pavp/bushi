@@ -126,3 +126,14 @@ func TestAWorkerWithNoDependenciesHasNoAfterLine(t *testing.T) {
 		t.Fatalf("worker document keeps an after line with no entry of its own:\n%s", got)
 	}
 }
+
+func TestAWorkerDocumentDropsThreads(t *testing.T) {
+	src := strings.Replace(parentDoc, "substacks: 2\n", "substacks: 2\nthreads: 1,2 3,4\n", 1)
+	got, _, err := WorkerDocument([]byte(src), 2, "def5678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), "threads:") {
+		t.Fatalf("worker document keeps threads:\n%s", got)
+	}
+}

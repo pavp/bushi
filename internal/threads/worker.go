@@ -13,13 +13,13 @@ import (
 var (
 	rowLine  = regexp.MustCompile(`^\s+- (\d+) (\S+) (\S+)(?: \S+)?$`)
 	taskID   = regexp.MustCompile(`^- \[.\] (T[1-9]\d*) `)
-	dropKeys = []string{"substacks:", "publish:"}
+	dropKeys = []string{"substacks:", "publish:", "threads:"}
 )
 
 // WorkerDocument returns thread k's own task document from the coordinator's document src: substack k's
 // slice rows under their plan numbers, the first starting at start, only the tasks those rows name,
-// thread: k, only the after entries of its own slices, and no substacks or publish line, since a
-// thread publishes nothing. Specs, scope and Log
+// thread: k, only the after entries of its own slices, and no substacks, publish or threads line,
+// since a thread publishes nothing and starts no thread. Specs, scope and Log
 // stay as they are, so the thread reads the requirements verbatim.
 func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow, error) {
 	if taskdoc.FrontmatterValue(src, "thread") != "" {
