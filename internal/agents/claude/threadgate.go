@@ -84,7 +84,7 @@ func sameSlices(parent, worker []byte) error {
 	}
 	// A task outside the thread's slices would enter its approved plan without the coordinator's; the IDs come
 	// from the same reading the plan's fingerprint uses, so no task line form escapes the check.
-	for _, task := range taskdoc.Tasks(worker) {
+	for _, task := range taskdoc.Tasks(unfenced(worker)) {
 		if id := task.ID; !listed[id] {
 			return fmt.Errorf("task %s is in none of the thread's slices", id)
 		}
@@ -152,10 +152,24 @@ var taskLineText = regexp.MustCompile(`^- \[[ x?]\] (T[1-9]\d*) (.*)$`)
 // taskLines maps each task ID to its line after the checkbox, which a thread may tick on its own.
 func taskLines(src []byte) map[string]string {
 	out := map[string]string{}
-	for _, l := range strings.Split(string(src), "\n") {
+	for _, l := range strings.Split(string(unfenced(src)), "\n") {
 		if m := taskLineText.FindStringSubmatch(l); m != nil {
 			out[m[1]] = m[2]
 		}
 	}
 	return out
+}
+
+// unfenced returns src without its fenced blocks: as in taskdoc's checkBody, a fenced line is never a task.
+func unfenced(src []byte) []byte {
+	var out []string
+	fenced := false
+	for _, l := range strings.Split(string(src), "\n") {
+		if fence := strings.HasPrefix(l, "```"); fence || fenced {
+			fenced = fenced != fence
+			continue
+		}
+		out = append(out, l)
+	}
+	return []byte(strings.Join(out, "\n"))
 }

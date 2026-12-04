@@ -68,12 +68,20 @@ func TestBVFenced(t *testing.T) {
 func TestAFencedHeadingOutsideSlicesKeepsEveryThreadApproved(t *testing.T) {
 	F := strings.Repeat(string(rune(96)), 3)
 	example := F + "\n## Slices\n- 3 1-2: q.go\n## Log\nnote text\n" + F + "\n"
+	tasks := F + "\n- [ ] T9 S1 nine: z. Route: inline.\n- [ ] T1 S1 one: z. Route: inline.\n" + F + "\n"
+	// Each case inserts kept after anchor; every thread must keep it whole and be approved.
 	for name, c := range map[string][2]string{
-		"notes": {"## Notes\n", "## Notes\n\nExample:\n\n" + example + "\nAfter the example.\n"},
-		"specs": {"- S1 [test]: \"x\"\n", "- S1 [test]: \"x\"\n\n" + example + "\n- S2 [test]: \"after the example\"\n"},
+		"notes":               {"## Notes\n", "\nExample:\n\n" + example + "\nAfter the example.\n"},
+		"specs":               {"- S1 [test]: \"x\"\n", "\n" + example + "\n- S2 [test]: \"after the example\"\n"},
+		"task lines in notes": {"## Notes\n", "\n" + tasks + "\nAfter the tasks.\n"},
+		"language tag":        {"## Notes\n", "\n" + F + "markdown\n## Slices\n- 9 1-2: q.go\n## Log\n" + F + "\n\nAfter.\n"},
+		"two fences":          {"## Notes\n", "\n" + F + "\n## Slices\n" + F + "\n\nmid\n\n" + F + "\n## Tasks\n" + F + "\n"},
+		"log":                 {"## Log\n", "\n" + F + "\n## Slices\n- 9 1-2: q.go\n" + F + "\n"},
 	} {
-		doc := strings.Replace(vParent(), c[0], c[1], 1)
-		kept := example + strings.SplitN(c[1], example, 2)[1]
+		doc := strings.Replace(vParent(), c[0], c[0]+c[1], 1)
+		if doc == vParent() {
+			t.Fatalf("%s: anchor %q not found", name, c[0])
+		}
 		if r := taskdoc.Check("x", []byte(strings.Replace(doc, "BASE", "abc1234", 1))); len(r.Errors) != 0 {
 			t.Fatalf("%s: plan invalid: %v", name, r.Errors)
 		}
@@ -87,7 +95,7 @@ func TestAFencedHeadingOutsideSlicesKeepsEveryThreadApproved(t *testing.T) {
 				t.Errorf("%s: thread %d WorkerDocument: %v", name, k, err)
 				continue
 			}
-			if !strings.Contains(string(w), kept) {
+			if !strings.Contains(string(w), c[1]) {
 				t.Errorf("%s: thread %d lost the fenced example or the text after it:\n%s", name, k, w)
 			}
 			if err := vApprove(t, repo, parent, string(w)); err != nil {
@@ -111,6 +119,7 @@ func TestAThreadThatChangesItsPlanIsRefused(t *testing.T) {
 	for name, c := range map[string][2]string{
 		"after reordered":          {"after: 3:1 4:2,3", "after: 4:2,3 3:1"},
 		"after zero-padded":        {"after: 3:1 4:2,3", "after: 3:01 4:2,3"},
+		"foreign task line":        {"## Notes\n", "## Notes\n\n- [ ] T9 S1 nine: z. Route: inline.\n"},
 		"threads line":             {"thread: 2\n", "thread: 2\nthreads: 3,4\n"},
 		"own line trailing space":  {"- 4 50-60: d.go\n", "- 4 50-60: d.go \n"},
 		"own line duplicated":      {"- 4 50-60: d.go\n", "- 4 50-60: d.go\n- 4 50-60: d.go\n"},
