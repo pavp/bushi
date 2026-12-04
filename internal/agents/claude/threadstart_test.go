@@ -250,3 +250,28 @@ func TestAFailedLaunchIsRecordedAsFailed(t *testing.T) {
 		t.Fatalf("state = %+v", s)
 	}
 }
+
+func TestThreadStartPassesTheLaunchingShellsBushiAndEngramVariables(t *testing.T) {
+	repo, f := startRepo(t, true)
+	t.Setenv("CLAUDE_CONFIG_DIR", "/c")
+	t.Setenv("BUSHI_HOME", "/b")
+	t.Setenv("ENGRAM_PORT", "7999")
+	t.Setenv("ENGRAM_DATA_DIR", "/e")
+	t.Setenv("ENGRAM_SOCKET", "/s")
+	t.Setenv("ENGRAM_TOKEN", "secret")
+	t.Setenv("OTHER_VAR", "no")
+	if _, err := StartThread(repo, 1, f); err != nil {
+		t.Fatal(err)
+	}
+	env := f.launched[0].Env
+	for k, v := range map[string]string{"CLAUDE_CONFIG_DIR": "/c", "BUSHI_HOME": "/b", "ENGRAM_PORT": "7999", "ENGRAM_DATA_DIR": "/e", "ENGRAM_SOCKET": "/s", "BUSHI_THREAD": "1"} {
+		if env[k] != v {
+			t.Errorf("%s = %q, want %q", k, env[k], v)
+		}
+	}
+	for _, k := range []string{"ENGRAM_TOKEN", "OTHER_VAR"} {
+		if _, ok := env[k]; ok {
+			t.Errorf("%s passed to the thread", k)
+		}
+	}
+}

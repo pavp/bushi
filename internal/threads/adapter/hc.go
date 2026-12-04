@@ -260,14 +260,26 @@ func (h HC) Send(handle, text string) error {
 	return err
 }
 
+// Herdr learns of a terminal hc just started a moment later; until then agent.focus says it has no running
+// terminal by that name. Observed: refused at once, shown 300 ms later.
+const focusTries = 10
+
+var focusPause = 200 * time.Millisecond
+
 // Focus shows the thread's agent to the user.
 func (h HC) Focus(handle string) error {
-	if out, code, err := h.Run("herdr-app", "do", "agent.focus", "--terminal", handle); err != nil {
-		return err
-	} else if code != 0 {
-		return fmt.Errorf("herdr-app agent.focus %s: exit %d: %s", handle, code, strings.TrimSpace(string(out)))
+	for try := 1; ; try++ {
+		out, code, err := h.Run("herdr-app", "do", "agent.focus", "--terminal", handle)
+		if err != nil {
+			return err
+		} else if code == 0 {
+			return nil
+		}
+		if try == focusTries || !strings.Contains(string(out), "no running terminal") {
+			return fmt.Errorf("herdr-app agent.focus %s: exit %d: %s", handle, code, strings.TrimSpace(string(out)))
+		}
+		time.Sleep(focusPause)
 	}
-	return nil
 }
 
 // Clean ends and removes a thread's terminal, only one carrying the bushi.task label Launch gives; a terminal
