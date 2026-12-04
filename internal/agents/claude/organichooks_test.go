@@ -158,3 +158,42 @@ func TestALowerBranchKeepsItsCommitsWithoutACreationEntry(t *testing.T) {
 		}
 	})
 }
+
+func TestTheWorktreeListingExceptionCoversOnlyTheListCommand(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	for _, tt := range []struct {
+		prompt  string
+		allowed bool
+	}{
+		{"Verify X; run git worktree list --porcelain to find paths.", true},
+		{"Verify X; run git -C /r worktree list.", true},
+		{"Verify X; GIT WORKTREE LIST first.", true},
+		{"Verify X; run git worktree list and then git worktree remove ../wt.", false},
+		{"Verify X; git worktree list, git checkout main.", false},
+		{"Verify X; use git worktree listing tools.", false},
+		{"Verify X; run git worktree add ../wt main.", false},
+	} {
+		if got := launchDecision(t, repo, "bushi-verifier", tt.prompt); (got == "") != tt.allowed {
+			t.Errorf("%q: allowed = %v, want %v: %s", tt.prompt, got == "", tt.allowed, got)
+		}
+	}
+}
+
+func TestACommitMadeAfterTheStartStaysUncreditedWhileOneBelowIsCredited(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a")
+	verified := shortHead(t, repo)
+	commitFile(t, repo, "internal/auth/b.go", "package auth\n", "feat(auth): b")
+	verifierStartedIn(t, repo, "agent_1")
+	commitFile(t, repo, "internal/auth/c.go", "package auth\n", "feat(auth): c")
+	verifierStoppedIn(t, repo, "agent_1", "Verified: "+shortHead(t, repo)+"\nVerdict: pass")
+	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, "feat(auth): a (") {
+		t.Errorf("a commit made after the start credited: %q", got)
+	}
+	verifierStartedIn(t, repo, "agent_2")
+	verifierStoppedIn(t, repo, "agent_2", "Verified: "+verified+"\nVerdict: pass")
+	if got := unverifiedProblem(repo, "HEAD"); strings.Contains(got, "feat(auth): a (") || !strings.Contains(got, "feat(auth): b (") {
+		t.Errorf("an ancestor of the start HEAD: %q", got)
+	}
+}
