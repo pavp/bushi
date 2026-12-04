@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/install"
@@ -19,6 +20,16 @@ import (
 
 // checkTimeout keeps the menu's update check short; bushi upgrade --check itself allows minutes.
 const checkTimeout = 10 * time.Second
+
+// tickMsg turns the spinner and the elapsed time while an operation runs.
+type tickMsg struct{}
+
+func tick() tea.Cmd {
+	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+// spinner is the run screen's braille spinner, one frame per tick.
+var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 type updateMsg struct {
 	report selfupdate.Report
@@ -93,6 +104,11 @@ type Model struct {
 	onYes    func(Model) (tea.Model, tea.Cmd)
 	// back counts the output lines scrolled up from the end; 0 follows the tail.
 	back int
+	// started, frame and elapsed time the running operation; stopAsked shows that ctrl+c cannot stop it.
+	started   time.Time
+	frame     int
+	elapsed   time.Duration
+	stopAsked bool
 }
 
 func New(o ops.Ops) Model {
@@ -159,8 +175,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case lineMsg:
 		m.lines = append(m.lines, string(msg))
 		return m, m.op.next()
+	case tickMsg:
+		if m.screen == runScreen {
+			m.frame++
+			return m, tick()
+		}
 	case doneMsg:
 		m.screen, m.result, m.op = resultScreen, msg, nil
+		m.elapsed = time.Since(m.started)
 		if m.planning && msg.err == nil {
 			m.screen = confirmScreen
 		}
@@ -183,6 +205,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
 		return m.modelsKey(msg)
 	case runScreen:
+		if k == "ctrl+c" {
+			m.stopAsked = true
+		}
 		return m, nil
 	case resultScreen:
 		if k == "enter" || k == "esc" || k == "q" {
@@ -268,8 +293,9 @@ func (m Model) uninstall(dryRun bool) (tea.Model, tea.Cmd) {
 
 func (m Model) run(name string, op func(w *lineWriter) (string, error)) (tea.Model, tea.Cmd) {
 	m.screen, m.running, m.lines, m.back = runScreen, name, nil, 0
+	m.started, m.frame, m.stopAsked = time.Now(), 0, false
 	m.op = start(op)
-	return m, m.op.next()
+	return m, tea.Batch(m.op.next(), tick())
 }
 
 func (m Model) View() tea.View {
@@ -282,15 +308,9 @@ func (m Model) View() tea.View {
 	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
 		m.viewModels(&b)
 	case uninstallScreen:
-		box := " "
-		if m.removeEngram {
-			box = "x"
-		}
-		fmt.Fprintf(&b, "Uninstall Bushi from %s\n\n", m.status.ConfigDir)
-		fmt.Fprintf(&b, "[%s] also remove engram (only when this is the last Bushi install)\n\n", box)
-		b.WriteString("space toggles; enter shows the plan; esc goes back\n")
+		b.WriteString(margin(m.viewUninstall()))
 	default:
-		m.viewRun(&b)
+		b.WriteString(margin(m.viewRun()))
 	}
 	v := tea.NewView(b.String())
 	v.AltScreen = true
@@ -460,8 +480,18 @@ func margin(s string) string {
 	return "\n   " + strings.ReplaceAll(s, "\n", "\n   ")
 }
 
-// room is how many output lines fit above the status and scroll lines.
-func (m Model) room() int { return max(m.height-4, 1) }
+// runChrome counts the run screen's lines around the output: the top margin, title, blank, status,
+// the box's two borders and its position line, a blank and the footer's two lines.
+const runChrome = 10
+
+// room is how many output lines fit in the run screen's box.
+func (m Model) room() int {
+	chrome := runChrome
+	if m.stopAsked && m.screen == runScreen {
+		chrome += 3
+	}
+	return max(m.height-chrome, 1)
+}
 
 func (m Model) scroll(k string) (int, bool) {
 	limit := 0
@@ -488,31 +518,81 @@ func (m Model) scroll(k string) (int, bool) {
 	return min(max(back, 0), limit), true
 }
 
-func (m Model) viewRun(b *strings.Builder) {
-	lines, hint := m.lines, ""
-	if m.height > 0 && len(lines) > m.room() {
+// title is a screen's first line: its name, the config dir and, on the right, an optional note.
+func (m Model) title(name, right string) string {
+	s := m.st
+	left := s.bold.Render(strings.ToUpper(name[:1])+name[1:]) + "  " + s.dim.Render(home(m.status.ConfigDir))
+	return spread(m.contentWidth(), left, s.dim.Render(right))
+}
+
+func (m Model) viewUninstall() string {
+	s, w := m.st, m.contentWidth()
+	box := "[ ]"
+	if m.removeEngram {
+		box = "[x]"
+	}
+	return m.title("uninstall", "") + "\n\n" +
+		s.row(w, true, box, "also remove engram (only when this is the last Bushi install)", 4) + "\n\n" +
+		s.footer(w, [2]string{"space", "toggle"}, [2]string{"enter", "show the plan"}, [2]string{"esc", "back"})
+}
+
+// verbs names what each operation is doing while it runs.
+var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "doctor": "Checking", "models": "Applying"}
+
+func (m Model) viewRun() string {
+	s, w := m.st, m.contentWidth()
+	right := ""
+	if m.screen == runScreen {
+		right = fmt.Sprintf("%02d:%02d", int(time.Since(m.started).Minutes()), int(time.Since(m.started).Seconds())%60)
+	}
+	name := strings.ToUpper(m.running[:1]) + m.running[1:]
+	var status string
+	switch {
+	case m.screen == runScreen:
+		status = s.warn.Render(spinner[m.frame%len(spinner)]) + " " + s.ink.Render(verbs[m.running])
+	case m.screen == confirmScreen:
+		status = s.accent.Bold(true).Render(m.question)
+	case m.result.err != nil:
+		status = s.fail.Render(fmt.Sprintf("✗ %s failed: %v", name, m.result.err))
+	case m.result.summary != "":
+		status = s.accent.Render("● ") + s.ink.Render(m.result.summary)
+	default:
+		status = s.ok.Render(fmt.Sprintf("✓ %s finished in %d s", name, int(m.elapsed.Seconds())))
+	}
+
+	lines, position, overflow := m.lines, "", m.height > 0 && len(m.lines) > m.room()
+	if overflow {
 		end := len(lines) - m.back
 		start := max(end-m.room(), 0)
 		lines = lines[start:end]
-		hint = fmt.Sprintf("lines %d-%d of %d; up/down and pgup/pgdn scroll", start+1, end, len(m.lines))
+		position = fmt.Sprintf("lines %d-%d of %d", start+1, end, len(m.lines))
 	}
-	for _, l := range lines {
-		fmt.Fprintln(b, l)
+	inner := w - 4
+	body := make([]string, len(lines), len(lines)+1)
+	for i, l := range lines {
+		body[i] = s.dim.Render(ansi.Truncate(l, inner, "…"))
 	}
-	b.WriteString("\n")
-	switch {
-	case m.screen == runScreen:
-		fmt.Fprintf(b, "%s running; wait for it to finish\n", m.running)
-	case m.screen == confirmScreen:
-		fmt.Fprintln(b, m.question)
-	case m.result.err != nil:
-		fmt.Fprintf(b, "%s failed: %v; enter returns to the menu\n", m.running, m.result.err)
-	case m.result.summary != "":
-		fmt.Fprintf(b, "%s; enter returns to the menu\n", m.result.summary)
-	default:
-		fmt.Fprintf(b, "%s finished; enter returns to the menu\n", m.running)
+	if position != "" {
+		body = append(body, lipgloss.PlaceHorizontal(inner, lipgloss.Right, s.dim.Render(position)))
 	}
-	if hint != "" {
-		fmt.Fprintln(b, hint)
+	out := m.title(m.running, right) + "\n\n" + status + "\n" + s.panel.Width(w).Render(strings.Join(body, "\n"))
+	if m.stopAsked && m.screen == runScreen {
+		notice := fmt.Sprintf("ctrl+c: the %s cannot be stopped safely; it ends on its own", m.running)
+		out += "\n" + s.panel.BorderForeground(s.p.warn).Width(w).Render(s.warn.Render(notice))
 	}
+
+	var keys [][2]string
+	switch m.screen {
+	case confirmScreen:
+		keys = [][2]string{{"y", "proceed"}, {"any other key", "cancels"}}
+	case resultScreen:
+		keys = [][2]string{{"enter", "back to the menu"}}
+	}
+	if overflow {
+		keys = append(keys, [2]string{"↑/↓", "scroll"}, [2]string{"G", "follow"})
+	}
+	if m.screen == runScreen {
+		keys = append(keys, [2]string{"", "waits for the run to end"})
+	}
+	return out + "\n\n" + s.footer(w, keys...)
 }

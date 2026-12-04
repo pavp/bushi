@@ -58,7 +58,10 @@ func newStyles(dark bool) styles {
 func (s styles) footer(width int, keys ...[2]string) string {
 	parts := make([]string, len(keys))
 	for i, k := range keys {
-		parts[i] = s.ink.Render(k[0]) + " " + s.dim.Render(k[1])
+		parts[i] = s.dim.Render(k[1])
+		if k[0] != "" {
+			parts[i] = s.ink.Render(k[0]) + " " + parts[i]
+		}
 	}
 	rule := lipgloss.NewStyle().Foreground(s.p.rule).Render(strings.Repeat("─", width))
 	return rule + "\n" + strings.Join(parts, s.dim.Render(" • "))

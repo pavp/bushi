@@ -56,8 +56,8 @@ func TestInstallStreamsItsOutputAndReturnsToTheMenu(t *testing.T) {
 	if len(f.calls) != 1 || f.calls[0] != "install" {
 		t.Fatalf("calls %v, want one install", f.calls)
 	}
-	view := m.View().Content
-	for _, w := range []string{"wrote agents (3 files)", "wrote hooks", "partial", "install finished"} {
+	view := plain(m)
+	for _, w := range []string{"wrote agents (3 files)", "wrote hooks", "partial", "Install finished in"} {
 		if !strings.Contains(view, w) {
 			t.Errorf("result lacks %q:\n%s", w, view)
 		}
@@ -75,8 +75,8 @@ func TestAFailedOrPanickingOperationShowsItsError(t *testing.T) {
 		"panic": func(install.Options) error { panic("lock held by another bushi") },
 	} {
 		m, cmd := choose(t, New(&fakeOps{install: op}), "Install")
-		view := settle(t, m, cmd).View().Content
-		if !strings.Contains(view, "install failed") || !strings.Contains(view, "lock held by another bushi") {
+		view := plain(settle(t, m, cmd))
+		if !strings.Contains(view, "Install failed") || !strings.Contains(view, "lock held by another bushi") {
 			t.Errorf("%s: result lacks the failure:\n%s", name, view)
 		}
 	}
@@ -93,8 +93,8 @@ func TestQuitIsIgnoredWhileAnOperationRuns(t *testing.T) {
 			t.Fatalf("%s while running: quit or left the run screen", k)
 		}
 	}
-	if !strings.Contains(m.View().Content, "install running") {
-		t.Errorf("view does not say install is running:\n%s", m.View().Content)
+	if !strings.Contains(plain(m), "Installing") {
+		t.Errorf("view does not say Installing:\n%s", plain(m))
 	}
 	close(release)
 	settle(t, m, cmd)
@@ -103,7 +103,7 @@ func TestQuitIsIgnoredWhileAnOperationRuns(t *testing.T) {
 func TestDoctorRunsOnlineAndShowsTheReport(t *testing.T) {
 	f := &fakeOps{doctor: doctor.Report{Findings: []check.Finding{{ID: "hooks", Level: check.Fail, Message: "hooks missing"}}}}
 	m, cmd := choose(t, New(f), "Doctor")
-	view := settle(t, m, cmd).View().Content
+	view := plain(settle(t, m, cmd))
 	if len(f.calls) != 1 || f.calls[0] != "doctor offline=false" {
 		t.Fatalf("calls %v, want one online doctor", f.calls)
 	}
