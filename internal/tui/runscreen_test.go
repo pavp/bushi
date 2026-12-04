@@ -176,13 +176,17 @@ func TestNoScreenUsesCJKOrEmojiGlyphs(t *testing.T) {
 	failing := &fakeOps{install: func(install.Options) error { return errors.New("lock held") }}
 	m, cmd = choose(t, New(failing), "Install")
 	screens["failed"] = settle(t, m, cmd)
+	models := &fakeOps{status: ops.Status{ConfigDir: "/c"}, models: ops.Models{Agents: []ops.Agent{{Name: "bushi-writer"}}}}
+	m, _ = choose(t, New(models), "Models")
+	screens["models"] = m
 	m, _ = choose(t, New(f), "Uninstall")
 	screens["uninstall"] = m
 	m, cmd = m.Update(key("enter"))
 	screens["confirm"] = settle(t, m, cmd)
 	for name, s := range screens {
 		for _, r := range plain(s) {
-			if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) || r >= 0x1F000 {
+			if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) || r >= 0x1F000 ||
+				(r >= 0x2600 && r <= 0x27BF && r != '✓' && r != '✗') || (r >= 0x2B00 && r <= 0x2BFF) || (r >= 0x2194 && r <= 0x2199) {
 				t.Errorf("%s shows %q (U+%04X)", name, r, r)
 			}
 		}

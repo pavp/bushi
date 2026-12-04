@@ -327,20 +327,40 @@ func (m Model) contentWidth() int {
 
 func (m Model) viewMenu(b *strings.Builder) {
 	s, w := m.st, m.contentWidth()
-	b.WriteString(spread(w, s.bold.Render("bushi")+" "+s.dim.Render(m.status.Version), m.updateBadge()) + "\n\n")
-	b.WriteString(m.statusPanel(w) + "\n")
-	if label, item, ok := m.suggestion(); ok {
-		b.WriteString("\n" + s.dim.Render("Suggested") + "\n" + s.primary.Render("▸ "+label))
-		if menu[m.cursor] == item {
-			b.WriteString("  " + s.dim.Render("enter"))
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("\n")
+	header := spread(w, s.bold.Render("bushi")+" "+s.dim.Render(m.status.Version), m.updateBadge())
+	rows := make([]string, len(menu))
 	for i, item := range menu {
-		b.WriteString(s.row(w, i == m.cursor, item, m.describe(item), labelWidth) + "\n")
+		rows[i] = s.row(w, i == m.cursor, item, m.describe(item), labelWidth)
 	}
-	b.WriteString("\n" + s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "select"}, [2]string{"q", "quit"}))
+	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "select"}, [2]string{"q", "quit"})
+	label, item, suggested := m.suggestion()
+	// A terminal too short for the full layout loses, in turn, the blank lines and the "Suggested"
+	// heading, then the panel's wrapped lines, so the items and their keys stay on screen.
+	var view string
+	for compact := 0; compact <= 2; compact++ {
+		parts := []string{header, m.statusPanel(w, compact == 2)}
+		if suggested {
+			// The button's padding and the enter hint take 11 columns.
+			button := s.primary.Render("▸ " + ansi.Truncate(label, max(w-11, 1), "…"))
+			if menu[m.cursor] == item {
+				button += "  " + s.dim.Render("enter")
+			}
+			if compact == 0 {
+				button = s.dim.Render("Suggested") + "\n" + button
+			}
+			parts = append(parts, button)
+		}
+		parts = append(parts, strings.Join(rows, "\n"), footer)
+		sep := "\n\n"
+		if compact > 0 {
+			sep = "\n"
+		}
+		// The margin adds one line above the view.
+		if view = strings.Join(parts, sep); m.height == 0 || strings.Count(view, "\n")+2 <= m.height {
+			break
+		}
+	}
+	b.WriteString(view)
 }
 
 func (m Model) updateBadge() string {
@@ -358,7 +378,8 @@ func (m Model) updateBadge() string {
 	return s.dim.Render("checking for updates")
 }
 
-func (m Model) statusPanel(w int) string {
+// statusPanel shows the target and the agents; oneLine cuts each value to its line instead of wrapping it.
+func (m Model) statusPanel(w int, oneLine bool) string {
 	s := m.st
 	var state string
 	switch {
@@ -372,8 +393,12 @@ func (m Model) statusPanel(w int) string {
 		state = s.ink.Render(home(m.status.ConfigDir)) + "  " + s.ok.Render("● installed, current")
 	}
 	// The value column wraps under itself; the panel's border and padding take 4 columns.
-	field, value := s.dim.Width(labelWidth), lipgloss.NewStyle().Width(max(w-4-labelWidth, 10))
+	valueWidth := max(w-4-labelWidth, 10)
+	field, value := s.dim.Width(labelWidth), lipgloss.NewStyle().Width(valueWidth)
 	line := func(label, v string) string {
+		if oneLine {
+			v = ansi.Truncate(v, valueWidth, "…")
+		}
 		return lipgloss.JoinHorizontal(lipgloss.Top, field.Render(label), value.Render(v))
 	}
 	lines := []string{line("Target", state)}
@@ -463,7 +488,7 @@ func (m Model) describe(item string) string {
 // home shortens a path under the home directory to ~.
 func home(path string) string {
 	h, err := os.UserHomeDir()
-	if err != nil || h == "" || !strings.HasPrefix(path, h) {
+	if err != nil || h == "" || (path != h && !strings.HasPrefix(path, h+string(os.PathSeparator))) {
 		return path
 	}
 	return "~" + strings.TrimPrefix(path, h)

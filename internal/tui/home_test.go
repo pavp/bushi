@@ -2,6 +2,7 @@ package tui
 
 import (
 	"image/color"
+	"os"
 	"strings"
 	"testing"
 	"unicode"
@@ -158,5 +159,63 @@ func TestANarrowHomeStaysWithinTheTerminal(t *testing.T) {
 				t.Errorf("%d columns: a %d-column line: %q", width, w, l)
 			}
 		}
+	}
+}
+
+// shortStates are the home screens the verifier found too tall at 60x20: a real-looking config dir,
+// three agents and an update available.
+func shortStates(t *testing.T) map[string]fakeOps {
+	t.Helper()
+	h, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	agents := ops.Models{Agents: []ops.Agent{
+		{Name: "bushi-writer"}, {Name: "bushi-explorer"},
+		{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}},
+	}}
+	update := selfupdate.Report{Version: "0.2.0", Latest: selfupdate.Version{Minor: 3}, Installed: selfupdate.Installed{Method: selfupdate.Brew}}
+	state := func(installed, current bool) fakeOps {
+		return fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Installed: installed, Current: current}, models: agents, update: update}
+	}
+	return map[string]fakeOps{"current": state(true, true), "another version": state(true, false), "missing": state(false, false)}
+}
+
+func TestHomeFitsShortTerminals(t *testing.T) {
+	for _, size := range [][2]int{{60, 20}, {40, 15}} {
+		w, h := size[0], size[1]
+		for name, f := range shortStates(t) {
+			m, _ := New(&f).Update(tea.WindowSizeMsg{Width: w, Height: h})
+			view := plain(settle(t, m, m.Init()))
+			if lines := strings.Count(view, "\n") + 1; lines > h {
+				t.Errorf("%dx%d %s: %d lines:\n%s", w, h, name, lines, view)
+			}
+			if !strings.Contains(view, "↑/↓ move • enter select • q quit") {
+				t.Errorf("%dx%d %s: the footer is missing:\n%s", w, h, name, view)
+			}
+			for _, l := range strings.Split(view, "\n") {
+				if lipgloss.Width(l) > w {
+					t.Errorf("%dx%d %s: a %d-column line: %q", w, h, name, lipgloss.Width(l), l)
+				}
+			}
+			for _, item := range menu {
+				if !strings.Contains(view, item) {
+					t.Errorf("%dx%d %s: %s is missing:\n%s", w, h, name, item, view)
+				}
+			}
+		}
+	}
+}
+
+func TestHomeShortensOnlyTheHomeDirectory(t *testing.T) {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	if got := home(h + "/.claude"); got != "~/.claude" {
+		t.Errorf("home(%q) = %q, want ~/.claude", h+"/.claude", got)
+	}
+	if got := home(h + "2/.claude"); got != h+"2/.claude" {
+		t.Errorf("home(%q) = %q, want it unchanged", h+"2/.claude", got)
 	}
 }
