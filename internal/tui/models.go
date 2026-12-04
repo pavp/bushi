@@ -17,18 +17,45 @@ import (
 	"github.com/pavp/bushi/internal/install"
 )
 
+type optionKind int
+
 const (
-	inheritChoice = "inherit (reset the override)"
-	otherChoice   = "other model ID"
+	modelOption optionKind = iota
+	pinnedToggle
+	otherOption
 )
 
-// choices lists what the model picker offers; validation stays in core and runs at apply.
-func (m Model) choices() []string {
-	out := []string{inheritChoice}
+// option is one row of the model picker; a modelOption with no model is the session model.
+type option struct {
+	kind  optionKind
+	model string
+}
+
+// options lists the picker's rows: the session model, the aliases, the pinned versions behind their
+// toggle, then a typed ID. Validation stays in core and runs at apply.
+func (m Model) options() []option {
+	out := []option{{kind: modelOption}}
+	var pinned []option
 	for _, c := range m.models.Catalog {
-		out = append(out, c.ID)
+		if c.Alias {
+			out = append(out, option{modelOption, c.ID})
+		} else {
+			pinned = append(pinned, option{modelOption, c.ID})
+		}
 	}
-	return append(out, otherChoice)
+	out = append(out, option{kind: pinnedToggle})
+	if m.pinnedOpen {
+		out = append(out, pinned...)
+	}
+	return append(out, option{kind: otherOption})
+}
+
+// openPicker shows the picker with the current model selected, unfolding the pinned list when it is one.
+func (m Model) openPicker() Model {
+	model := m.current(m.agent).Model
+	m.pinnedOpen = model != "" && !m.alias(model) && slices.ContainsFunc(m.models.Catalog, func(c content.Model) bool { return c.ID == model })
+	m.screen, m.sel = modelScreen, max(slices.Index(m.options(), option{modelOption, model}), 0)
+	return m
 }
 
 // current is an agent's override as staged, or as saved when nothing is staged for it.
@@ -131,7 +158,7 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case typeScreen:
 		switch {
 		case k == "esc":
-			m.screen, m.sel = modelScreen, 0
+			m = m.openPicker()
 		case k == "backspace" && m.typed != "":
 			_, size := utf8.DecodeLastRuneInString(m.typed)
 			m.typed = m.typed[:len(m.typed)-size]
@@ -141,21 +168,29 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.typed += msg.Text
 		}
 	case modelScreen:
+		opts := m.options()
+		toggle := slices.Index(opts, option{kind: pinnedToggle})
 		switch k {
 		case "up", "k":
-			m.sel = max(m.sel-1, 0)
+			m.sel = (m.sel + len(opts) - 1) % len(opts)
 		case "down", "j":
-			m.sel = min(m.sel+1, len(m.choices())-1)
+			m.sel = (m.sel + 1) % len(opts)
+		case "right", "l":
+			m.pinnedOpen = m.pinnedOpen || m.sel == toggle
+		case "left", "h":
+			if m.pinnedOpen {
+				m.pinnedOpen, m.sel = false, toggle
+			}
 		case "esc", "q":
 			m.screen = agentsScreen
-		case "enter":
-			switch choice := m.choices()[m.sel]; choice {
-			case inheritChoice:
-				return m.chooseModel(""), nil
-			case otherChoice:
+		case "enter", "space":
+			switch o := opts[m.sel]; o.kind {
+			case pinnedToggle:
+				m.pinnedOpen = !m.pinnedOpen
+			case otherOption:
 				m.typed, m.screen = "", typeScreen
 			default:
-				return m.chooseModel(choice), nil
+				return m.chooseModel(o.model), nil
 			}
 		}
 	case reviewScreen:
@@ -198,7 +233,7 @@ func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 			m = m.stage(i, config.AgentOverride{})
 		}
 	case "enter":
-		m.screen, m.sel = modelScreen, max(slices.Index(m.choices(), m.current(m.agent).Model), 0)
+		m = m.openPicker()
 	case "a":
 		if len(m.changes()) == 0 {
 			m.notice = "nothing to apply yet"
@@ -250,20 +285,106 @@ func (m Model) viewModels(b *strings.Builder) {
 		b.WriteString(margin(m.viewReview()))
 		return
 	case modelScreen:
-		fmt.Fprintf(b, "Model for %s\n", m.models.Agents[m.agent].Name)
+		b.WriteString(margin(m.viewPicker()))
 	case typeScreen:
-		fmt.Fprintf(b, "Model ID for %s: %s_\n\nenter continues; esc goes back\n", m.models.Agents[m.agent].Name, m.typed)
-		return
+		b.WriteString(margin(m.viewTyped()))
 	}
-	b.WriteString("\n")
-	for i, c := range m.choices() {
-		cursor := "  "
-		if i == m.sel {
-			cursor = "> "
+}
+
+// pickerChrome counts the picker's lines around its rows: the top margin, title, two blanks and the footer.
+const pickerChrome = 6
+
+func (m Model) viewPicker() string {
+	s, w := m.st, m.contentWidth()
+	agent := m.models.Agents[m.agent].Name
+	head := s.bold.Render("Model for "+agent) + s.dim.Render("  now: "+describeOverride(m.current(m.agent)))
+	pinnedCount := 0
+	for _, c := range m.models.Catalog {
+		if !c.Alias {
+			pinnedCount++
 		}
-		fmt.Fprintf(b, "%s%s\n", cursor, c)
 	}
-	b.WriteString("\nenter chooses; esc goes back\n")
+	var rows []string
+	selRow, aliasHead := 0, false
+	for i, o := range m.options() {
+		label, note, tone, indent := o.model, "", s.pinned, ""
+		switch {
+		case o.kind == pinnedToggle:
+			arrow := "▸"
+			if m.pinnedOpen {
+				arrow = "▾"
+			}
+			label, tone = fmt.Sprintf("%s Pinned versions (%d) · never move", arrow, pinnedCount), s.dim
+		case o.kind == otherOption:
+			label, note, tone = "Other model ID…", "checked against the catalog as you type", s.dim
+		case o.model == "":
+			label, note, tone = "Session model", "what you run Claude Code with (default)", s.ink
+		case m.alias(o.model):
+			tone = s.accent
+			if !aliasHead {
+				rows, aliasHead = append(rows, s.dim.Render("    Aliases · follow the newest release")), true
+			}
+		default:
+			indent = "  "
+			switch ls := m.levels(o.model); {
+			case len(ls) == 0:
+				note = "no effort setting"
+			case !slices.Contains(ls, "xhigh"):
+				note = "no xhigh"
+			}
+		}
+		glyph := "  "
+		if o.kind == modelOption {
+			glyph = "○ "
+			if o.model == m.current(m.agent).Model {
+				glyph = "● "
+			}
+		}
+		sel := i == m.sel
+		on := func(st lipgloss.Style) lipgloss.Style {
+			if sel {
+				return st.Background(s.p.selected)
+			}
+			return st
+		}
+		mark := "  "
+		if sel {
+			mark, selRow = "▸ ", len(rows)
+		}
+		text := on(s.accent).Render(mark) + on(tone).Render(indent+glyph) + on(tone.Bold(sel)).Render(label)
+		if note != "" {
+			text = on(s.accent).Render(mark) + on(tone).Render(indent+glyph) + on(tone.Bold(sel)).Render(pad(label, 26))
+		}
+		row := text + on(s.dim).Render(ansi.Truncate(note, max(w-lipgloss.Width(text), 0), "…"))
+		if sel {
+			row += on(lipgloss.NewStyle()).Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
+		}
+		rows = append(rows, row)
+	}
+	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "choose"}, [2]string{"→/←", "open/close pinned"}, [2]string{"esc", "back"})
+	// A list taller than the terminal shows the window of rows that holds the selection.
+	if room := m.height - pickerChrome - lipgloss.Height(footer) + 2; m.height > 0 && len(rows) > room {
+		start := min(max(selRow-room/2, 0), len(rows)-room)
+		rows = rows[start : start+room]
+	}
+	return head + "\n\n" + strings.Join(rows, "\n") + "\n\n" + footer
+}
+
+// viewTyped is the text field for a model ID the picker does not list, checked against the catalog per key.
+func (m Model) viewTyped() string {
+	s, w := m.st, m.contentWidth()
+	check := s.dim.Render("type a model ID")
+	if m.typed != "" {
+		base, _, _ := strings.Cut(m.typed, "[")
+		if slices.ContainsFunc(m.models.Catalog, func(c content.Model) bool { return c.ID == base }) {
+			check = s.ok.Render("✓ " + m.typed + " is in the catalog")
+		} else {
+			check = s.warn.Render(ansi.Wordwrap("● "+m.typed+" is not in the catalog; it is written as given and its effort is not checked", w, ""))
+		}
+	}
+	return s.bold.Render("Model ID for "+m.models.Agents[m.agent].Name) + "\n\n" +
+		s.accent.Render("› ") + s.ink.Render(m.typed) + s.accent.Render("_") + "\n" + check + "\n\n" +
+		s.footer(w, [2]string{"enter", "choose"}, [2]string{"esc", "back"})
 }
 
 // The table's columns: cursor, agent and effort have fixed widths; the model takes the rest.

@@ -37,14 +37,15 @@ func typeText(m tea.Model, s string) tea.Model {
 	return m
 }
 
-// pick opens the model picker on the selected agent and chooses label.
-func pick(t *testing.T, m tea.Model, label string) tea.Model {
+// pick opens the model picker on the selected agent and chooses a model, "" for the session model.
+func pick(t *testing.T, m tea.Model, model string) tea.Model {
 	t.Helper()
 	m, _ = m.Update(key("enter"))
 	mm := m.(Model)
-	i := slices.Index(mm.choices(), label)
+	mm.pinnedOpen = true
+	i := slices.Index(mm.options(), option{kind: modelOption, model: model})
 	if i < 0 {
-		t.Fatalf("no choice %q in %v", label, mm.choices())
+		t.Fatalf("no option for %q in %v", model, mm.options())
 	}
 	mm.sel = i
 	out, _ := mm.Update(key("enter"))
@@ -120,16 +121,13 @@ func TestAModelKeepsItsEffortWithinWhatItSupports(t *testing.T) {
 	if m = pick(t, models(t, modelsFake(), "bushi-writer"), "opus"); m.(Model).current(0) != (config.AgentOverride{Model: "opus", Effort: "high"}) {
 		t.Errorf("a model chosen with no effort: %+v, want high", m.(Model).current(0))
 	}
-	if m = pick(t, models(t, modelsFake(), "bushi-verifier"), inheritChoice); m.(Model).current(2) != (config.AgentOverride{}) {
+	if m = pick(t, models(t, modelsFake(), "bushi-verifier"), ""); m.(Model).current(2) != (config.AgentOverride{}) {
 		t.Errorf("inherit: %+v, want the session model", m.(Model).current(2))
 	}
 }
 
 func TestATypedModelIDIsStaged(t *testing.T) {
-	m, _ := press(t, models(t, modelsFake(), "bushi-writer"), "enter")
-	mm := m.(Model)
-	mm.sel = slices.Index(mm.choices(), otherChoice)
-	m, _ = mm.Update(key("enter"))
+	m, _ := press(t, models(t, modelsFake(), "bushi-writer"), "enter", "up", "enter")
 	m = typeText(m, "claude-x-9é")
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})

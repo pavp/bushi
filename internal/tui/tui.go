@@ -100,6 +100,8 @@ type Model struct {
 	typed  string
 	// leaving is set by an esc that would drop staged changes; a second esc leaves.
 	leaving bool
+	// pinnedOpen unfolds the picker's pinned versions.
+	pinnedOpen bool
 	// question and onYes describe the confirmation that follows a successful dry-run plan.
 	question string
 	onYes    func(Model) (tea.Model, tea.Cmd)
