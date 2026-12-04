@@ -4,10 +4,12 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/install"
@@ -23,7 +25,20 @@ type updateMsg struct {
 	err    error
 }
 
-var menu = []string{"Install", "Upgrade", "Uninstall", "Doctor", "Models", "Quit"}
+var menu = []string{"Install", "Upgrade", "Models", "Doctor", "Uninstall", "Quit"}
+
+// labelWidth is the menu's label column, wide enough for its longest item.
+const labelWidth = 14
+
+type updateState int
+
+const (
+	updateChecking updateState = iota
+	updateUnverified
+	updateDevelopment
+	updateAvailable
+	updateCurrent
+)
 
 type screen int
 
@@ -51,12 +66,17 @@ type Model struct {
 	lines     []string
 	result    doneMsg
 	height    int
+	width     int
+	st        styles
+	// agents is the home screen's summary of each agent's override.
+	agents []ops.Agent
 	// removeEngram is the one-shot --remove-engram box, cleared each time Uninstall opens.
 	removeEngram bool
 	planning     bool
 	check        context.Context
 	cancelCheck  context.CancelFunc
-	update       string
+	update       updateState
+	report       selfupdate.Report
 	upgrade      bool
 	models       ops.Models
 	modelsErr    error
@@ -74,17 +94,27 @@ type Model struct {
 }
 
 func New(o ops.Ops) Model {
-	m := Model{ops: o, update: "checking for updates"}
-	m.status, m.statusErr = o.Status()
+	m := Model{ops: o, st: newStyles(true)}
 	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
+	m.refresh()
 	return m
 }
 
+// refresh re-reads what the home screen shows about the install.
+func (m *Model) refresh() {
+	m.status, m.statusErr = m.ops.Status()
+	m.agents = nil
+	if models, err := m.ops.Models(); err == nil {
+		m.agents = models.Agents
+	}
+}
+
 func (m Model) Init() tea.Cmd {
-	return func() tea.Msg {
+	check := func() tea.Msg {
 		r, err := m.ops.CheckUpdate(m.check)
 		return updateMsg{r, err}
 	}
+	return tea.Batch(check, tea.RequestBackgroundColor)
 }
 
 // UpgradeRequested reports that the user chose Upgrade: the caller runs it once the terminal is
@@ -105,18 +135,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case updateMsg:
 		m.cancelCheck()
+		m.report = msg.report
 		switch {
 		case msg.err != nil:
-			m.update = "could not verify the latest release"
+			m.update = updateUnverified
 		case !released(msg.report.Version):
-			m.update = fmt.Sprintf("development build; the latest release is %s", msg.report.Latest)
+			m.update = updateDevelopment
 		case msg.report.Available():
-			m.update = fmt.Sprintf("bushi %s is available; choose Upgrade", msg.report.Latest)
+			m.update = updateAvailable
 		default:
-			m.update = "bushi is up to date"
+			m.update = updateCurrent
 		}
+	case tea.BackgroundColorMsg:
+		m.st = newStyles(msg.IsDark())
 	case tea.WindowSizeMsg:
-		m.height = msg.Height
+		m.height, m.width = msg.Height, msg.Width
 	case lineMsg:
 		m.lines = append(m.lines, string(msg))
 		return m, m.op.next()
@@ -148,7 +181,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case resultScreen:
 		if k == "enter" || k == "esc" || k == "q" {
 			m.screen, m.lines = menuScreen, nil
-			m.status, m.statusErr = m.ops.Status()
+			m.refresh()
 		}
 		return m, nil
 	case uninstallScreen:
@@ -237,7 +270,9 @@ func (m Model) View() tea.View {
 	var b strings.Builder
 	switch m.screen {
 	case menuScreen:
-		m.viewMenu(&b)
+		var menu strings.Builder
+		m.viewMenu(&menu)
+		b.WriteString(margin(menu.String()))
 	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
 		m.viewModels(&b)
 	case uninstallScreen:
@@ -256,27 +291,124 @@ func (m Model) View() tea.View {
 	return v
 }
 
-func (m Model) viewMenu(b *strings.Builder) {
-	fmt.Fprintf(b, "bushi %s\n", m.status.Version)
-	switch {
-	case m.statusErr != nil:
-		fmt.Fprintf(b, "could not read the install: %v\n", m.statusErr)
-	case !m.status.Installed:
-		fmt.Fprintf(b, "%s: not installed\n", m.status.ConfigDir)
-	case !m.status.Current:
-		fmt.Fprintf(b, "%s: installed by another bushi version; run install\n", m.status.ConfigDir)
-	default:
-		fmt.Fprintf(b, "%s: installed\n", m.status.ConfigDir)
+// contentWidth is the width every screen lays out to: the terminal's, less the margins, within limits.
+func (m Model) contentWidth() int {
+	if m.width == 0 {
+		return 80
 	}
-	fmt.Fprintln(b, m.update)
+	return min(max(m.width-6, 40), 100)
+}
+
+func (m Model) viewMenu(b *strings.Builder) {
+	s, w := m.st, m.contentWidth()
+	b.WriteString(spread(w, s.bold.Render("bushi")+" "+s.dim.Render(m.status.Version), m.updateBadge()) + "\n\n")
+	b.WriteString(m.statusPanel(w) + "\n")
 	b.WriteString("\n")
 	for i, item := range menu {
-		cursor := "  "
-		if i == m.cursor {
-			cursor = "> "
-		}
-		fmt.Fprintf(b, "%s%s\n", cursor, item)
+		b.WriteString(s.row(w, i == m.cursor, item, m.describe(item), labelWidth) + "\n")
 	}
+	b.WriteString("\n" + s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "select"}, [2]string{"q", "quit"}))
+}
+
+func (m Model) updateBadge() string {
+	s := m.st
+	switch m.update {
+	case updateUnverified:
+		return s.dim.Render("could not verify the latest release")
+	case updateDevelopment:
+		return s.dim.Render(fmt.Sprintf("development build; the latest release is %s", m.report.Latest))
+	case updateAvailable:
+		return s.warn.Render(fmt.Sprintf("%s available", m.report.Latest))
+	case updateCurrent:
+		return s.dim.Render("up to date")
+	}
+	return s.dim.Render("checking for updates")
+}
+
+func (m Model) statusPanel(w int) string {
+	s := m.st
+	var state string
+	switch {
+	case m.statusErr != nil:
+		state = s.fail.Render(fmt.Sprintf("could not read the install: %v", m.statusErr))
+	case !m.status.Installed:
+		state = s.ink.Render(home(m.status.ConfigDir)) + "  " + s.dim.Render("● not installed")
+	case !m.status.Current:
+		state = s.ink.Render(home(m.status.ConfigDir)) + "  " + s.warn.Render("● installed by another bushi version; run install")
+	default:
+		state = s.ink.Render(home(m.status.ConfigDir)) + "  " + s.ok.Render("● installed, current")
+	}
+	// The value column wraps under itself; the panel's border and padding take 4 columns.
+	field, value := s.dim.Width(labelWidth), lipgloss.NewStyle().Width(max(w-4-labelWidth, 10))
+	line := func(label, v string) string {
+		return lipgloss.JoinHorizontal(lipgloss.Top, field.Render(label), value.Render(v))
+	}
+	lines := []string{line("Target", state)}
+	if len(m.agents) > 0 {
+		parts := make([]string, len(m.agents))
+		for i, a := range m.agents {
+			parts[i] = s.ink.Render(strings.TrimPrefix(a.Name, "bushi-")) + " " + m.overrideText(a.Override)
+		}
+		lines = append(lines, line("Agents", strings.Join(parts, "   ")))
+	}
+	return s.panel.Width(w).Render(strings.Join(lines, "\n"))
+}
+
+// overrideText is an agent's override as the home screen shows it: the session model in dim, a set
+// model in the accent, with its effort after a middle dot.
+func (m Model) overrideText(o config.AgentOverride) string {
+	if o.Model == "" {
+		text := "session model"
+		if o.Effort != "" {
+			text += "·" + o.Effort
+		}
+		return m.st.dim.Render(text)
+	}
+	text := o.Model
+	if o.Effort != "" {
+		text += "·" + o.Effort
+	}
+	return m.st.accent.Render(text)
+}
+
+func (m Model) describe(item string) string {
+	dir := home(m.status.ConfigDir)
+	switch item {
+	case "Install":
+		if m.status.Installed {
+			return "Repair or re-render Bushi in " + dir
+		}
+		return "Install Bushi in " + dir
+	case "Upgrade":
+		return "Replace bushi with the latest release"
+	case "Models":
+		return "Model and effort for writer, explorer and verifier"
+	case "Doctor":
+		return "Check the install, hooks, engram and Context7"
+	case "Uninstall":
+		return "Remove Bushi from " + dir + " (shows the plan first)"
+	}
+	return ""
+}
+
+// home shortens a path under the home directory to ~.
+func home(path string) string {
+	h, err := os.UserHomeDir()
+	if err != nil || h == "" || !strings.HasPrefix(path, h) {
+		return path
+	}
+	return "~" + strings.TrimPrefix(path, h)
+}
+
+// spread puts left and right at the two ends of a line of the given width.
+func spread(width int, left, right string) string {
+	gap := max(width-lipgloss.Width(left)-lipgloss.Width(right), 2)
+	return left + strings.Repeat(" ", gap) + right
+}
+
+// margin sets a screen one line down and three columns in, as the design frames it.
+func margin(s string) string {
+	return "\n   " + strings.ReplaceAll(s, "\n", "\n   ")
 }
 
 // room is how many output lines fit above the status and scroll lines.

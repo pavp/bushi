@@ -20,7 +20,14 @@ func settle(t *testing.T, m tea.Model, cmd tea.Cmd) tea.Model {
 		if i > 1000 {
 			t.Fatal("commands never settle")
 		}
-		m, cmd = m.Update(cmd())
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				m = settle(t, m, c)
+			}
+			return m
+		}
+		m, cmd = m.Update(msg)
 	}
 	return m
 }
