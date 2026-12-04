@@ -206,6 +206,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
+	// ctrl+c quits from every screen; a running operation instead explains why it cannot stop.
+	if k == "ctrl+c" && m.screen != runScreen {
+		return m.quit()
+	}
 	// The Models save confirmation shows no output to scroll: every key but y goes back to the table.
 	if m.screen == runScreen || m.screen == resultScreen || (m.screen == confirmScreen && m.running != "models") {
 		if back, ok := m.scroll(k); ok {
