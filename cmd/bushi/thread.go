@@ -40,8 +40,15 @@ func runThread(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return runThreadWait(time.Duration(secs)*time.Second, stdout, stderr)
+	case len(args) == 2 && args[0] == "clean":
+		k, err := strconv.Atoi(args[1])
+		if err != nil || k < 1 {
+			fmt.Fprintf(stderr, "bushi thread clean: %q is not a thread number\n", args[1])
+			return 2
+		}
+		return runThreadClean(k, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "bushi thread: unknown subcommand; use thread start <k>, status or wait [--timeout <s>]\n")
+	fmt.Fprintf(stderr, "bushi thread: unknown subcommand; use thread start <k>, status, wait [--timeout <s>] or clean <k>\n")
 	return 2
 }
 
@@ -121,6 +128,25 @@ func runThreadWait(timeout time.Duration, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "no news in %d seconds; run bushi thread wait again\n", int(timeout.Seconds()))
 	case len(res.News) == 0:
 		fmt.Fprintln(stdout, "no news from the recorded threads; run bushi thread wait again")
+	}
+	return 0
+}
+
+func runThreadClean(k int, stdout, stderr io.Writer) int {
+	res, err := claude.CleanThread(repoRoot(), k, threadAdapter())
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi thread clean: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "thread %d cleaned: worktree %s removed\n", k, res.Worktree)
+	if res.Archived != "" {
+		fmt.Fprintf(stdout, "document archived to %s\n", res.Archived)
+	}
+	if len(res.Deleted) > 0 {
+		fmt.Fprintf(stdout, "branches deleted: %s\n", strings.Join(res.Deleted, ", "))
+	}
+	if len(res.Kept) > 0 {
+		fmt.Fprintf(stdout, "branches kept, not merged into the current branch: %s\n", strings.Join(res.Kept, ", "))
 	}
 	return 0
 }

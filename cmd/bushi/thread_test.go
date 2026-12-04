@@ -61,7 +61,7 @@ func TestThreadStatusListsRecordedThreadsAndVoidsAStaleReady(t *testing.T) {
 
 func TestThreadCommandsRefuseBadArguments(t *testing.T) {
 	for _, args := range [][]string{{"thread"}, {"thread", "start"}, {"thread", "start", "two"}, {"thread", "start", "0"}, {"thread", "stop"},
-		{"thread", "wait", "--timeout"}, {"thread", "wait", "--timeout", "0"}, {"thread", "wait", "now"}} {
+		{"thread", "wait", "--timeout"}, {"thread", "wait", "--timeout", "0"}, {"thread", "wait", "now"}, {"thread", "clean"}, {"thread", "clean", "x"}} {
 		var out, errOut bytes.Buffer
 		if code := run(args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "bushi thread") {
 			t.Errorf("%v: exit %d, %q", args, code, errOut.String())
@@ -85,7 +85,7 @@ func (c *cliAdapter) Send(string, string) error                             { re
 func (c *cliAdapter) Focus(string) error                                    { return nil }
 func (c *cliAdapter) Clean(h string) error                                  { c.cleaned = append(c.cleaned, h); return nil }
 
-func TestThreadWaitReportsWhatItSaw(t *testing.T) {
+func TestThreadWaitAndCleanReportWhatTheyDid(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{{"init", "-q", "-b", "feat/x"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"}} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
@@ -125,5 +125,16 @@ func TestThreadWaitReportsWhatItSaw(t *testing.T) {
 		if code := run([]string{"thread", "wait", "--timeout", "3"}, &out, &errOut); code != 0 || out.String() != c.want {
 			t.Fatalf("wait = %d %q %q, want %q", code, out.String(), errOut.String(), c.want)
 		}
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"thread", "clean", "2"}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "bushi thread clean: thread 2 of x is not recorded") {
+		t.Fatalf("clean 2 = %d %q", code, errOut.String())
+	}
+	out.Reset()
+	if code := run([]string{"thread", "clean", "1"}, &out, &errOut); code != 0 || out.String() != "thread 1 cleaned: worktree "+gone+" removed\n" || strings.Join(fake.cleaned, " ") != "t1" {
+		t.Fatalf("clean 1 = %d %q %q, cleaned %v", code, out.String(), errOut.String(), fake.cleaned)
+	}
+	if all, _ := threads.List(common); len(all) != 0 {
+		t.Fatalf("threads left: %+v", all)
 	}
 }
