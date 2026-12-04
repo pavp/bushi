@@ -54,6 +54,9 @@ func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
 		return res, err
 	}
 	task := taskdoc.FrontmatterValue(src, "task")
+	if !taskdoc.ValidName(task) || task != strings.TrimSuffix(filepath.Base(parent), ".md") {
+		return res, fmt.Errorf("task: %q in %s is not a task name matching its file", task, parent)
+	}
 	if s, err := threads.Read(common, task, k); err == nil && s.State == threads.Blocked && s.Reason == "trust" {
 		return resumeThread(common, s, a)
 	}
@@ -82,16 +85,14 @@ func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
 	if out, err := exec.Command("git", "-C", root, "worktree", "add", "-b", res.Branch, res.Worktree, feature).CombinedOutput(); err != nil {
 		return res, fmt.Errorf("git worktree add: %v: %s", err, strings.TrimSpace(string(out)))
 	}
+	res.Document = filepath.Join(res.Worktree, taskdoc.Dir, task+".md")
 	undo := func(err error) (ThreadStart, error) {
+		dropPlanEntry(root, res.Document)
 		exec.Command("git", "-C", root, "worktree", "remove", "--force", res.Worktree).Run()
 		exec.Command("git", "-C", root, "branch", "-D", res.Branch).Run()
 		return res, err
 	}
-	res.Document = filepath.Join(res.Worktree, taskdoc.Dir, task+".md")
-	if err := os.MkdirAll(filepath.Dir(res.Document), 0o755); err != nil {
-		return undo(err)
-	}
-	if err := os.WriteFile(res.Document, doc, 0o644); err != nil {
+	if err := threads.WriteInside(res.Worktree, filepath.Join(taskdoc.Dir, task+".md"), doc); err != nil {
 		return undo(err)
 	}
 	if err := ApproveThread(root, parent, res.Document); err != nil {
@@ -133,6 +134,27 @@ func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
 		}
 	}
 	return res, nil
+}
+
+// dropPlanEntry forgets the plan-gate entry of doc, so a start that failed leaves no approval behind.
+func dropPlanEntry(cwd, doc string) {
+	file, ok := planGateFile(cwd)
+	if !ok {
+		return
+	}
+	defer lockState(file)()
+	st, err := loadPlanGate(file)
+	if err != nil {
+		return
+	}
+	key := realPath(doc)
+	if _, ok := st[key]; !ok {
+		return
+	}
+	delete(st, key)
+	if err := savePlanGate(file, st); err != nil {
+		logGate("thread-start", err)
+	}
 }
 
 // resumeThread sends the brief to a thread whose start-up dialog the user has answered since.

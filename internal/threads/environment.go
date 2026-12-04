@@ -148,3 +148,20 @@ func realDirs(worktree, dir string) bool {
 	}
 	return true
 }
+
+// WriteInside writes data to rel under worktree as a new file, refusing a path whose directories are not
+// real directories inside it and a file that already exists.
+func WriteInside(worktree, rel string, data []byte) error {
+	if !realDirs(worktree, filepath.Dir(rel)) {
+		return fmt.Errorf("threads: %s: a directory on the way is not a real directory in %s", rel, worktree)
+	}
+	f, err := os.OpenFile(filepath.Join(worktree, rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
