@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -226,5 +227,81 @@ func TestTheLeavePromptAndTheSaveConfirmationKeepTheNewValueOnASixtyColumnScreen
 				t.Errorf("%s: a %d-column line: %q", name, lipgloss.Width(l), l)
 			}
 		}
+	}
+}
+
+// shortStaged stages one or two changes in the config dir /home/user/.claude-bushi on a terminal of the given size.
+func shortStaged(t *testing.T, two bool, width, height int) tea.Model {
+	t.Helper()
+	f := modelsFake()
+	f.status.ConfigDir = "/home/user/.claude-bushi"
+	m := pick(t, models(t, f, "bushi-writer"), "opus")
+	if two {
+		m = stagedTwo(t, f)
+	}
+	m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	return m
+}
+
+func TestTheLeavePromptAndTheSaveConfirmationKeepTheirLayoutOnWideAndMediumTerminals(t *testing.T) {
+	for _, c := range []struct {
+		width, height int
+		key, want     string
+	}{
+		{110, 40, "esc", "\n   Models  /home/user/.claude-bushi                                                    2 changes staged\n   \n   Save 2 changes before leaving?\n   ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high                                                    │\n   │ bushi-verifier  opus · high  →  session model                                                    │\n   ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯\n   \n   ────────────────────────────────────────────────────────────────────────────────────────────────────\n   s save • d discard and leave • esc stay"},
+		{110, 40, "s", "\n   Models  /home/user/.claude-bushi                                                    2 changes staged\n   \n   Save changes\n   ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high                                                    │\n   │ bushi-verifier  opus · high  →  session model                                                    │\n   ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯\n   Dry run: 0 files to update, 0 to remove in /home/user/.claude-bushi.\n   Save these changes? [y/N]\n   \n   ────────────────────────────────────────────────────────────────────────────────────────────────────\n   y save • any other key goes back to the table"},
+		{60, 20, "esc", "\n   Models  /home/user/.claude-bushi      2 changes staged\n   \n   Save 2 changes before leaving?\n   ╭────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high      │\n   │ bushi-verifier  opus · high  →  session model      │\n   ╰────────────────────────────────────────────────────╯\n   \n   ──────────────────────────────────────────────────────\n   s save • d discard and leave • esc stay"},
+		{60, 20, "s", "\n   Models  /home/user/.claude-bushi      2 changes staged\n   \n   Save changes\n   ╭────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high      │\n   │ bushi-verifier  opus · high  →  session model      │\n   ╰────────────────────────────────────────────────────╯\n   Dry run: 0 files to update, 0 to remove in\n   /home/user/.claude-bushi.                 \n   Save these changes? [y/N]\n   \n   ──────────────────────────────────────────────────────\n   y save • any other key goes back to the table"},
+	} {
+		m, cmd := shortStaged(t, true, c.width, c.height).Update(key(c.key))
+		if got := plain(settle(t, m, cmd)); got != c.want {
+			t.Errorf("%dx%d %s:\n%s\nwant:\n%s", c.width, c.height, c.key, got, c.want)
+		}
+	}
+}
+
+func TestTheLeavePromptAndTheSaveConfirmationKeepTheirFooterOnShortTerminals(t *testing.T) {
+	screens := map[string][]string{
+		"esc": {"Save", "before leaving?", "s save", "d discard and leave", "esc stay"},
+		"s":   {"Save these changes? [y/N]", "y save", "any other key goes back to the table"},
+	}
+	for _, size := range [][2]int{{40, 15}, {40, 10}} {
+		for _, two := range []bool{false, true} {
+			for leave, want := range screens {
+				m, cmd := shortStaged(t, two, size[0], size[1]).Update(key(leave))
+				v := plain(settle(t, m, cmd))
+				name := fmt.Sprintf("%dx%d, two changes %v, %s", size[0], size[1], two, leave)
+				lines := strings.Split(v, "\n")
+				if len(lines) > size[1] {
+					t.Errorf("%s: %d lines on a %d-line terminal:\n%s", name, len(lines), size[1], v)
+				}
+				for _, l := range lines {
+					if lipgloss.Width(l) > size[0] {
+						t.Errorf("%s: a %d-column line: %q", name, lipgloss.Width(l), l)
+					}
+				}
+				for _, w := range want {
+					if !strings.Contains(v, w) {
+						t.Errorf("%s: lacks %q:\n%s", name, w, v)
+					}
+				}
+				// The footer's rule and keys are the last lines on screen.
+				tail := strings.Join(lines[max(len(lines)-3, 0):], "\n")
+				if last := want[len(want)-1]; !strings.HasSuffix(strings.TrimRight(v, " "), last) || !strings.Contains(tail, "──") || !strings.Contains(tail, want[len(want)-2]) {
+					t.Errorf("%s: the footer is not the last lines:\n%s", name, v)
+				}
+			}
+		}
+	}
+}
+
+func TestACutChangesPanelCountsTheChangesItHides(t *testing.T) {
+	m, cmd := shortStaged(t, true, 40, 15).Update(key("s"))
+	if v := plain(settle(t, m, cmd)); !strings.Contains(v, "│ … 2 more") {
+		t.Errorf("the cut panel does not count the hidden changes:\n%s", v)
+	}
+	m, _ = shortStaged(t, true, 40, 15).Update(key("esc"))
+	if v := plain(m); strings.Contains(v, "more") || !strings.Contains(v, "→  session model") {
+		t.Errorf("the leave prompt cut a panel that fits once the blank lines go:\n%s", v)
 	}
 }

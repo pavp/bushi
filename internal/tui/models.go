@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -411,7 +412,12 @@ func (m Model) header() string {
 	default:
 		badge = s.accent.Render(fmt.Sprintf("%d changes staged", n))
 	}
-	return spread(m.contentWidth(), left, badge)
+	w := m.contentWidth()
+	if lipgloss.Width(left)+2+lipgloss.Width(badge) > w {
+		dir := ansi.Truncate(home(m.status.ConfigDir), max(w-lipgloss.Width(badge)-10, 1), "…")
+		left = s.bold.Render("Models") + "  " + s.dim.Render(dir)
+	}
+	return ansi.Truncate(spread(w, left, badge), w, "…")
 }
 
 func (m Model) viewTable() string {
@@ -480,18 +486,18 @@ func (m Model) viewLeave() string {
 	if len(changes) == 1 {
 		noun = "change"
 	}
-	lines := []string{m.header(), "", s.bold.Render(ansi.Wordwrap(fmt.Sprintf("Save %d %s before leaving?", len(changes), noun), w, "")), m.changesPanel()}
+	var body []styledLine
 	for _, c := range changes {
 		warnings, err := content.CheckOverride(m.models.Catalog, c.Override.Model, c.Override.Effort)
 		if err != nil {
-			lines = append(lines, s.fail.Render(ansi.Wordwrap("✗ "+c.Name+": "+err.Error(), w, "")))
+			body = append(body, styledLine{s.fail, "✗ " + c.Name + ": " + err.Error()})
 		}
 		for _, wn := range warnings {
-			lines = append(lines, s.warn.Render(ansi.Wordwrap("● "+c.Name+": "+wn, w, "")))
+			body = append(body, styledLine{s.warn, "● " + c.Name + ": " + wn})
 		}
 	}
-	lines = append(lines, "", s.footer(w, [2]string{"s", "save"}, [2]string{"d", "discard and leave"}, [2]string{"esc", "stay"}))
-	return strings.Join(lines, "\n")
+	return m.fitChanges(s.bold.Render(ansi.Wordwrap(fmt.Sprintf("Save %d %s before leaving?", len(changes), noun), w, "")), body,
+		s.footer(w, [2]string{"s", "save"}, [2]string{"d", "discard and leave"}, [2]string{"esc", "stay"}))
 }
 
 // viewSave confirms a save after its dry run: the changes, what the plan touches and the question.
@@ -502,16 +508,59 @@ func (m Model) viewSave() string {
 	if update == 1 {
 		noun = "file"
 	}
-	lines := []string{m.header(), "", s.bold.Render("Save changes"), m.changesPanel(),
-		s.dim.Render(ansi.Wordwrap(fmt.Sprintf("Dry run: %d %s to update, %d to remove in %s.", update, noun, remove, home(m.status.ConfigDir)), w, ""))}
+	body := []styledLine{{s.dim, fmt.Sprintf("Dry run: %d %s to update, %d to remove in %s.", update, noun, remove, home(m.status.ConfigDir))}}
 	for _, l := range m.lines {
 		if strings.HasPrefix(l, "warning: ") {
-			lines = append(lines, s.warn.Render(ansi.Wordwrap(l, w, "")))
+			body = append(body, styledLine{s.warn, l})
 		}
 	}
-	lines = append(lines, s.accent.Bold(true).Render(ansi.Wordwrap(m.question, w, "")), "",
+	body = append(body, styledLine{s.accent.Bold(true), m.question})
+	return m.fitChanges(s.bold.Render("Save changes"), body,
 		s.footer(w, [2]string{"y", "save"}, [2]string{"", "any other key goes back to the table"}))
-	return strings.Join(lines, "\n")
+}
+
+// styledLine is a line of text that wraps to the screen's width, or is cut to one line when the screen is short.
+type styledLine struct {
+	style lipgloss.Style
+	text  string
+}
+
+// fitChanges lays out the header, a title, the changes panel, the body and the footer. A terminal too
+// short for it loses, in turn, the blank lines, the changes that do not fit, the body's wrapped lines
+// and then lines from the top, so the footer always ends the screen.
+func (m Model) fitChanges(title string, body []styledLine, footer string) string {
+	w := m.contentWidth()
+	// The margin adds one line above the view.
+	room := max(m.height-1, 1)
+	for step := 0; ; step++ {
+		lines := make([]string, len(body))
+		for i, l := range body {
+			if step >= 3 {
+				lines[i] = l.style.Render(ansi.Truncate(l.text, w, "…"))
+			} else {
+				lines[i] = l.style.Render(ansi.Wordwrap(l.text, w, ""))
+			}
+		}
+		panelRoom := math.MaxInt
+		if step >= 2 {
+			// The panel's border takes two lines.
+			panelRoom = room - lipgloss.Height(strings.Join(slices.Concat([]string{m.header(), title}, lines, []string{footer}), "\n")) - 2
+		}
+		parts := []string{m.header(), title, m.changesPanel(panelRoom)}
+		parts = append(parts, lines...)
+		if step == 0 {
+			parts = slices.Insert(parts, 1, "")
+			parts = append(parts, "")
+		}
+		view := strings.Join(append(parts, footer), "\n")
+		if m.height == 0 || lipgloss.Height(view) <= room {
+			return view
+		}
+		if step == 3 {
+			all := strings.Split(view, "\n")
+			return strings.Join(all[len(all)-room:], "\n")
+		}
+	}
 }
 
 // planCounts are the files a dry run's plan lines write and remove; plan lines that change nothing count as neither.
@@ -534,8 +583,9 @@ func planCounts(lines []string) (update, remove int) {
 	return len(updated), len(removed)
 }
 
-// changesPanel is the bordered list of staged changes, each agent with its saved and its new value.
-func (m Model) changesPanel() string {
+// changesPanel is the bordered list of staged changes, each agent with its saved and its new value. It
+// keeps the changes that fit in room lines and counts the rest on a last line.
+func (m Model) changesPanel(room int) string {
 	s, w := m.st, m.contentWidth()
 	inner := w - 4
 	var rows []string
@@ -556,7 +606,12 @@ func (m Model) changesPanel() string {
 		}
 		rows = append(rows, row)
 	}
-	return s.panel.Width(w).Render(strings.Join(rows, "\n"))
+	text := strings.Join(rows, "\n")
+	for kept := len(rows); lipgloss.Height(text) > room && kept > 0; {
+		kept--
+		text = strings.Join(append(rows[:kept:kept], s.dim.Render(fmt.Sprintf("… %d more", len(rows)-kept))), "\n")
+	}
+	return s.panel.Width(w).Render(text)
 }
 
 func pad(s string, width int) string {
