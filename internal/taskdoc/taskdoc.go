@@ -139,6 +139,49 @@ func checkFrontmatter(r *Result, name string, lines []string, first int) {
 	checkValues(r, name, values, lineOf)
 	checkSlices(r, lines, first, sliceRows, values)
 	checkSubstacks(r, values, lineOf, len(sliceRows))
+	_, thread := values["thread"]
+	if _, err := AfterDeps(values["after"], sliceNumbers(lines, first, sliceRows), thread); err != nil {
+		r.errorf(lineOf["after"], "after: entry %s is invalid; write each slice that needs other slices' work first as <slice>:<slices it needs>, separated by single spaces, each slice once and needing only lower-numbered slices of the plan in ascending order, for example 3:1 4:1,2", err)
+	}
+}
+
+func sliceNumbers(lines []string, first int, rows []int) []int {
+	var nums []int
+	for _, n := range rows {
+		f := strings.Fields(sliceLine.FindStringSubmatch(lines[n-first])[1])
+		if num, err := strconv.Atoi(f[0]); err == nil {
+			nums = append(nums, num)
+		}
+	}
+	return nums
+}
+
+// AfterDeps parses an after value into the slices each listed slice needs first. Each entry's slice
+// must be one of rows and need only lower, ascending slices; in a thread's document (thread) those may
+// lie outside its rows, which hold only the thread's own slices. The error quotes the first bad entry.
+func AfterDeps(val string, rows []int, thread bool) (map[int][]int, error) {
+	deps := map[int][]int{}
+	if val == "" {
+		return deps, nil
+	}
+	for _, e := range strings.Split(val, " ") {
+		bad := fmt.Errorf("%q", e)
+		slice, needs, ok := strings.Cut(e, ":")
+		n, err := strconv.Atoi(slice)
+		if !ok || err != nil || !slices.Contains(rows, n) || deps[n] != nil {
+			return nil, bad
+		}
+		prev := 0
+		for _, f := range strings.Split(needs, ",") {
+			d, err := strconv.Atoi(f)
+			if err != nil || d <= prev || d >= n || !thread && !slices.Contains(rows, d) {
+				return nil, bad
+			}
+			deps[n] = append(deps[n], d)
+			prev = d
+		}
+	}
+	return deps, nil
 }
 
 // checkSubstacks validates the slices each substack ends after, and asks a long plan to answer.

@@ -97,3 +97,32 @@ func TestAThreadNumberWithNoSubstackIsRefused(t *testing.T) {
 		t.Error("a thread's own document started a thread")
 	}
 }
+
+func TestAWorkerDocumentKeepsOnlyItsSlicesDependencies(t *testing.T) {
+	src := strings.Replace(parentDoc, "substacks: 2\n", "substacks: 2\nafter: 2:1 3:1 4:2,3\n", 1)
+	got, _, err := WorkerDocument([]byte(src), 2, "def5678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "\nafter: 3:1 4:2,3\n") {
+		t.Fatalf("worker document lacks its own after entries:\n%s", got)
+	}
+	got, _, err = WorkerDocument([]byte(src), 1, "def5678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "\nafter: 2:1\n") {
+		t.Fatalf("worker document 1 lacks after: 2:1:\n%s", got)
+	}
+}
+
+func TestAWorkerWithNoDependenciesHasNoAfterLine(t *testing.T) {
+	src := strings.Replace(parentDoc, "substacks: 2\n", "substacks: 2\nafter: 4:3\n", 1)
+	got, _, err := WorkerDocument([]byte(src), 1, "def5678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), "after:") {
+		t.Fatalf("worker document keeps an after line with no entry of its own:\n%s", got)
+	}
+}

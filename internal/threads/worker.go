@@ -18,7 +18,8 @@ var (
 
 // WorkerDocument returns thread k's own task document from the coordinator's document src: substack k's
 // slice rows under their plan numbers, the first starting at start, only the tasks those rows name,
-// thread: k, and no substacks or publish line, since a thread publishes nothing. Specs, scope and Log
+// thread: k, only the after entries of its own slices, and no substacks or publish line, since a
+// thread publishes nothing. Specs, scope and Log
 // stay as they are, so the thread reads the requirements verbatim.
 func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow, error) {
 	if taskdoc.FrontmatterValue(src, "thread") != "" {
@@ -59,6 +60,11 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 			if inSlices {
 				out = append(out, "thread: "+strconv.Itoa(k))
 			}
+			if v, ok := strings.CutPrefix(l, "after: "); ok {
+				if l = ownAfter(v, lo, hi); l == "" {
+					continue
+				}
+			}
 			if slices.ContainsFunc(dropKeys, func(p string) bool { return strings.HasPrefix(l, p) }) {
 				continue
 			}
@@ -72,6 +78,21 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 		return nil, nil, fmt.Errorf("thread %d's document does not validate: %s", k, r.Errors[0])
 	}
 	return doc, rows, nil
+}
+
+// ownAfter returns the after line holding only the entries of slices lo to hi, or "" when none is left.
+func ownAfter(val string, lo, hi int) string {
+	var kept []string
+	for _, e := range strings.Fields(val) {
+		slice, _, _ := strings.Cut(e, ":")
+		if n, err := strconv.Atoi(slice); err == nil && n >= lo && n <= hi {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	return "after: " + strings.Join(kept, " ")
 }
 
 // substack returns the first and last slice numbers of substack k, 1-based; a plan without cuts is one.
