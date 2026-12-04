@@ -19,7 +19,12 @@ import (
 
 const (
 	verifierBound = 3
-	verifiedKept  = 20
+	// startsKept bounds the verifiers recorded as running, across every worktree.
+	startsKept = 100
+	// Each branch keeps its latest verdictsPerBranch verdicts, and the file at most verdictsKept, dropping
+	// first those of branches no worktree has checked out: an open thread never loses its verdict to another's.
+	verdictsPerBranch = 20
+	verdictsKept      = 100
 )
 
 type verifierState struct {
@@ -64,6 +69,8 @@ type verdict struct {
 	Base string `json:"base,omitempty"`
 	Head string `json:"head"`
 	Pass bool   `json:"pass"`
+	// Branch is the branch the verifier ran on; empty for verdicts recorded before it existed.
+	Branch string `json:"branch,omitempty"`
 }
 
 // verdicts returns every recorded verdict, oldest first, the range-less passes first.
@@ -96,8 +103,9 @@ func recordVerifierStart(cwd, id string) {
 	if !ok || err != nil || id == "" {
 		return
 	}
+	defer lockState(file)()
 	st := loadVerifier(file)
-	st.Started = lastN(append(st.Started, startedVerifier{id, head, worktreeHeads(cwd, head)}), verifiedKept)
+	st.Started = lastN(append(st.Started, startedVerifier{id, head, worktreeHeads(cwd, head)}), startsKept)
 	saveVerifier(file, st)
 }
 
@@ -139,6 +147,7 @@ func recordVerdict(cwd, id, report string) {
 	if !ok || id == "" {
 		return
 	}
+	defer lockState(file)()
 	st := loadVerifier(file)
 	var start *startedVerifier
 	st.Started = slices.DeleteFunc(st.Started, func(s startedVerifier) bool {
@@ -156,7 +165,8 @@ func recordVerdict(cwd, id, report string) {
 			st.Uncredited = why
 		}
 		if v.Head != "" {
-			st.Verdicts = lastN(append(st.Verdicts, v), verifiedKept)
+			v.Branch, _ = gitOutput(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+			st.Verdicts = keepVerdicts(append(st.Verdicts, v), checkedOutBranches(cwd))
 		}
 	}
 	saveVerifier(file, st)
@@ -191,6 +201,39 @@ func verdictRange(cwd string, start startedVerifier, report string) (verdict, un
 func isAncestor(dir, a, b string) bool {
 	_, err := gitOutput(dir, "merge-base", "--is-ancestor", a, b)
 	return err == nil
+}
+
+// keepVerdicts applies the per-branch and overall verdict caps to vs, oldest first; open names the branches
+// checked out in some worktree.
+func keepVerdicts(vs []verdict, open map[string]bool) []verdict {
+	seen := map[string]int{}
+	kept := make([]verdict, 0, len(vs))
+	for i := len(vs) - 1; i >= 0; i-- {
+		if seen[vs[i].Branch]++; seen[vs[i].Branch] <= verdictsPerBranch {
+			kept = append(kept, vs[i])
+		}
+	}
+	slices.Reverse(kept)
+	for i := 0; len(kept) > verdictsKept && i < len(kept); {
+		if open[kept[i].Branch] {
+			i++
+			continue
+		}
+		kept = slices.Delete(kept, i, i+1)
+	}
+	return kept
+}
+
+// checkedOutBranches names the branches some worktree of dir's repository has checked out.
+func checkedOutBranches(dir string) map[string]bool {
+	open := map[string]bool{}
+	out, _ := gitOutput(dir, "worktree", "list", "--porcelain")
+	for _, line := range strings.Split(out, "\n") {
+		if ref, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+			open[ref] = true
+		}
+	}
+	return open
 }
 
 func lastN[T any](s []T, n int) []T {
@@ -319,6 +362,7 @@ func verifierReason(root string, background bool) string {
 	if !ok {
 		return ""
 	}
+	defer lockState(file)()
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	boundary, commits, _ := unverified(root, st, "HEAD")

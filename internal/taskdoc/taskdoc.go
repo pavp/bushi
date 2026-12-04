@@ -204,6 +204,7 @@ func checkValues(r *Result, name string, v map[string]string, line map[string]in
 	check("delivery", func(s string) bool { return s == "" || s == "stacked" || s == "chain" }, "write stacked or chain, or leave it empty until the user approves the slice plan and picks its strategy")
 	check("publish", func(s string) bool { return s == "" || s == "end" || s == "slice" || s == "substack" }, "write end, slice or substack, or leave it empty, which means substack when substacks lists cuts and end otherwise; write slice only when the user asked for each PR to open as its slice passes, with their words in ## Log")
 	check("slices", func(s string) bool { return s == "" }, "leave the slices value empty and write one row per slice below it")
+	check("thread", func(s string) bool { n, err := strconv.Atoi(s); return err == nil && n > 0 }, "write the thread's number, a positive number, or leave the key out outside a thread's document")
 	if val, ok := v["test"]; ok && val == "" {
 		r.warnf(line["test"], "test is empty; write the command that runs the test suite")
 	}
@@ -211,13 +212,20 @@ func checkValues(r *Result, name string, v map[string]string, line map[string]in
 
 func checkSlices(r *Result, lines []string, first int, rows []int, v map[string]string) {
 	const form = "write each row as \"  - <number> <name> <tasks as T1,T2> <start sha>\""
+	_, thread := v["thread"]
+	prev := 0
 	for i, n := range rows {
 		f := strings.Fields(sliceLine.FindStringSubmatch(lines[n-first])[1])
 		if len(f) < 3 || len(f) > 4 {
 			r.errorf(n, "slice row %q has %d fields; %s, and omit the start sha until the slice starts", lines[n-first], len(f), form)
 			continue
 		}
-		if f[0] != strconv.Itoa(i+1) {
+		// A thread's document holds only its own slices, under the numbers the coordinator's plan gave them.
+		if num, err := strconv.Atoi(f[0]); thread && (err != nil || num <= prev) {
+			r.errorf(n, "slice row number %q is not ascending; a thread's slices keep the coordinator plan's numbers, in ascending order", f[0])
+		} else if thread {
+			prev = num
+		} else if f[0] != strconv.Itoa(i+1) {
 			r.errorf(n, "slice row number %q is out of sequence; slices are numbered 1, 2, 3, ... in order", f[0])
 		}
 		if !taskList.MatchString(f[2]) {

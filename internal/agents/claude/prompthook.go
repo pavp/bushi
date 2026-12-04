@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pavp/bushi/internal/sessionstate"
+	"github.com/pavp/bushi/internal/threads"
 	"github.com/pavp/bushi/internal/zones"
 )
 
@@ -24,6 +25,7 @@ func UserPromptSubmit(in io.Reader, out io.Writer) error {
 		if err := answerPlan(input.Cwd, input.Prompt); err != nil {
 			logGate("user-prompt-submit", err)
 		}
+		markThread(input.Cwd, threads.Working, "")
 	}
 	if input.AgentType != "" {
 		return nil
