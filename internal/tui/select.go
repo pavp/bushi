@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -62,11 +61,8 @@ func (m Model) selectKey(k string) (tea.Model, tea.Cmd) {
 func (m Model) viewSelect() string {
 	s, w, st := m.st, m.contentWidth(), m.status
 	// The artboard's directory column is 220px, 26 cells at its 14px monospace.
-	recorded, dirWidth := 0, 26
+	dirWidth := 26
 	for _, c := range st.Candidates {
-		if c.Recorded {
-			recorded++
-		}
 		dirWidth = max(dirWidth, lipgloss.Width(home(c.Dir))+2)
 	}
 	// The directory column leaves the status at least half the row.
@@ -75,7 +71,7 @@ func (m Model) viewSelect() string {
 	if st.ShellNamesDir {
 		shell = "This shell has CLAUDE_CONFIG_DIR=" + home(st.ShellDir) + "."
 	}
-	intro := fmt.Sprintf("%d installs recorded in %s. %s", recorded, home(st.RecordPath), shell)
+	intro := installsRecorded(m.recorded()) + " in " + home(st.RecordPath) + ". " + shell
 	leave := [2]string{"q", "quit"}
 	if m.switching {
 		leave = [2]string{"esc", "back"}
@@ -84,11 +80,37 @@ func (m Model) viewSelect() string {
 	for i, c := range st.Candidates {
 		rows[i] = m.candidateRow(c, i == m.pick, w, dirWidth)
 	}
-	return s.bold.Render("bushi") + " " + s.dim.Render(st.Version) + "\n\n" +
-		s.ink.Render("Choose an install") + "\n" + s.dim.Width(w).Render(intro) + "\n\n" +
-		strings.Join(rows, "\n") + "\n\n" +
-		s.panel.Width(w).Render(s.dim.Render(selectNote)) + "\n\n" +
-		s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "open"}, leave)
+	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "open"}, leave)
+	// A terminal too short for the full layout loses, in turn, the blank lines, the note and the
+	// intro's wrapped lines, then the rows furthest from the highlight, so the keys stay on screen.
+	var view string
+	for compact := 0; compact <= 3; compact++ {
+		text := s.dim.Width(w).Render(intro)
+		if compact == 3 {
+			text = s.dim.Render(ansi.Truncate(intro, w, "…"))
+		}
+		parts := []string{s.bold.Render("bushi") + " " + s.dim.Render(st.Version), s.ink.Render("Choose an install") + "\n" + text, strings.Join(rows, "\n")}
+		if compact < 2 {
+			parts = append(parts, s.panel.Width(w).Render(s.dim.Render(selectNote)))
+		}
+		sep := "\n\n"
+		if compact > 0 {
+			sep = "\n"
+		}
+		view = strings.Join(append(parts, footer), sep)
+		// The margin adds one line above the view.
+		over := strings.Count(view, "\n") + 2 - m.height
+		if m.height == 0 || over <= 0 {
+			break
+		}
+		if compact == 3 {
+			keep := max(len(rows)-over, 1)
+			start := min(max(m.pick-keep/2, 0), len(rows)-keep)
+			parts[2] = strings.Join(rows[start:start+keep], "\n")
+			view = strings.Join(append(parts, footer), sep)
+		}
+	}
+	return view
 }
 
 // candidateRow is one install: cursor, directory and its state in the home screen's colours. Every

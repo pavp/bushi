@@ -221,6 +221,52 @@ func TestHomeFitsShortTerminals(t *testing.T) {
 	}
 }
 
+// fitsWithFooterLast checks a view against a terminal: no more lines than its height, none wider than
+// its width, and the footer's keys on the last line.
+func fitsWithFooterLast(t *testing.T, name, view string, w, h int, keys string) {
+	t.Helper()
+	lines := strings.Split(view, "\n")
+	if len(lines) > h {
+		t.Errorf("%dx%d %s: %d lines:\n%s", w, h, name, len(lines), view)
+	}
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != keys {
+		t.Errorf("%dx%d %s: the last line is %q, want the footer %q:\n%s", w, h, name, last, keys, view)
+	}
+	for _, l := range lines {
+		if lipgloss.Width(l) > w {
+			t.Errorf("%dx%d %s: a %d-column line: %q", w, h, name, lipgloss.Width(l), l)
+		}
+	}
+}
+
+func TestHomeWithSeveralInstallsKeepsItsFooterOnShortTerminals(t *testing.T) {
+	agents := ops.Models{Agents: []ops.Agent{
+		{Name: "bushi-writer"}, {Name: "bushi-explorer"},
+		{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}},
+	}}
+	for name, update := range map[string]selfupdate.Report{
+		"development build": {},
+		"update available":  {Version: "0.12.1", Latest: selfupdate.Version{Minor: 13}, Installed: selfupdate.Installed{Method: selfupdate.Brew}},
+	} {
+		for _, size := range [][2]int{{40, 15}, {60, 20}} {
+			f, _ := severalRecorded(t)
+			f.models, f.update = agents, update
+			m, _ := press(t, New(f), "enter")
+			m, _ = m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+			view := plain(settle(t, m, m.Init()))
+			fitsWithFooterLast(t, name, view, size[0], size[1], "↑/↓ move • enter select • q quit")
+			for _, item := range switchMenu {
+				if !strings.Contains(view, item) {
+					t.Errorf("%dx%d %s: %s is missing:\n%s", size[0], size[1], name, item, view)
+				}
+			}
+			if !strings.Contains(view, "this shell uses") {
+				t.Errorf("%dx%d %s: the shell's directory notice is gone:\n%s", size[0], size[1], name, view)
+			}
+		}
+	}
+}
+
 func TestHomeShortensOnlyTheHomeDirectory(t *testing.T) {
 	h, err := os.UserHomeDir()
 	if err != nil {

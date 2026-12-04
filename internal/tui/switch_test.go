@@ -70,6 +70,20 @@ func TestOneCandidateLeavesTheMenuAsToday(t *testing.T) {
 	}
 }
 
+func TestSwitchInstallNeedsTwoRecordedInstalls(t *testing.T) {
+	f, _ := severalRecorded(t)
+	c := f.status.Candidates
+	f.status.Candidates = []ops.Candidate{c[0], c[3]}
+	f.status.ShellNamesDir = true
+	if view := plain(New(f)); strings.Contains(view, "Switch install") || !strings.Contains(view, "Quit") {
+		t.Errorf("one recorded install and the shell's target offer a switch:\n%s", view)
+	}
+	f.status.Candidates = []ops.Candidate{c[0], c[2], c[3]}
+	if view := plain(New(f)); !strings.Contains(view, "Switch install  2 installs recorded; choose another") {
+		t.Errorf("two recorded installs offer no switch:\n%s", view)
+	}
+}
+
 func TestSwitchInstallOpensTheSelectorAndClearsStagedChanges(t *testing.T) {
 	f, h, m := openedFromSeveral(t)
 	mm := m.(Model)

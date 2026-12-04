@@ -321,9 +321,9 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// items are the menu's entries: Switch install only when the selector has another install to offer.
+// items are the menu's entries: Switch install only when the record lists another install to offer.
 func (m Model) items() []string {
-	if len(m.status.Candidates) < 2 {
+	if m.recorded() < 2 {
 		return menu
 	}
 	return append(slices.Clone(menu[:len(menu)-1]), "Switch install", "Quit")
@@ -382,7 +382,8 @@ func (m Model) contentWidth() int {
 
 func (m Model) viewMenu(b *strings.Builder) {
 	s, w := m.st, m.contentWidth()
-	header := spread(w, s.bold.Render("bushi")+" "+s.dim.Render(m.status.Version), m.updateBadge())
+	name := s.bold.Render("bushi") + " " + s.dim.Render(m.status.Version)
+	header := spread(w, name, ansi.Truncate(m.updateBadge(), max(w-lipgloss.Width(name)-2, 0), "…"))
 	items, width := m.items(), labelWidth
 	for _, item := range items {
 		width = max(width, len(item)+2)
@@ -394,11 +395,12 @@ func (m Model) viewMenu(b *strings.Builder) {
 	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "select"}, [2]string{"q", "quit"})
 	label, item, suggested := m.suggestion()
 	// A terminal too short for the full layout loses, in turn, the blank lines and the "Suggested"
-	// heading, then the panel's wrapped lines, so the items and their keys stay on screen.
+	// heading, the panel's wrapped lines, its Agents line and then the suggestion, whose item the
+	// cursor already starts on, so the items and their keys stay on screen.
 	var view string
-	for compact := 0; compact <= 2; compact++ {
-		parts := []string{header, m.statusPanel(w, compact == 2)}
-		if suggested {
+	for compact := 0; compact <= 4; compact++ {
+		parts := []string{header, m.statusPanel(w, compact >= 2, compact < 3)}
+		if suggested && compact < 4 {
 			// The button's padding and the enter hint take 11 columns.
 			button := s.primary.Render("▸ " + ansi.Truncate(label, max(w-11, 1), "…"))
 			if items[m.cursor] == item {
@@ -437,8 +439,9 @@ func (m Model) updateBadge() string {
 	return s.dim.Render("checking for updates")
 }
 
-// statusPanel shows the target and the agents; oneLine cuts each value to its line instead of wrapping it.
-func (m Model) statusPanel(w int, oneLine bool) string {
+// statusPanel shows the target and, with agents, the agents; oneLine cuts each value to its line
+// instead of wrapping it.
+func (m Model) statusPanel(w int, oneLine, agents bool) string {
 	s := m.st
 	var state string
 	switch {
@@ -464,7 +467,7 @@ func (m Model) statusPanel(w int, oneLine bool) string {
 	if sh := m.status.ShellDir; m.statusErr == nil && sh != "" && sh != m.status.ConfigDir {
 		lines = append(lines, line("", s.warn.Render("this shell uses "+home(sh)+"; Claude Code started here does not load this install")))
 	}
-	if len(m.agents) > 0 {
+	if agents && len(m.agents) > 0 {
 		parts := make([]string, len(m.agents))
 		for i, a := range m.agents {
 			parts[i] = s.ink.Render(strings.TrimPrefix(a.Name, "bushi-")) + " " + m.overrideText(a.Override)
@@ -539,18 +542,27 @@ func (m Model) describe(item string) string {
 	case "Uninstall":
 		return "Remove Bushi from " + dir + " (shows the plan first)"
 	case "Switch install":
-		n := 0
-		for _, c := range m.status.Candidates {
-			if c.Recorded {
-				n++
-			}
-		}
-		if n == 1 {
-			return "1 install recorded; choose another"
-		}
-		return fmt.Sprintf("%d installs recorded; choose another", n)
+		return installsRecorded(m.recorded()) + "; choose another"
 	}
 	return ""
+}
+
+// recorded counts the candidates the global record lists; the shell's own target counts only when recorded.
+func (m Model) recorded() int {
+	n := 0
+	for _, c := range m.status.Candidates {
+		if c.Recorded {
+			n++
+		}
+	}
+	return n
+}
+
+func installsRecorded(n int) string {
+	if n == 1 {
+		return "1 install recorded"
+	}
+	return fmt.Sprintf("%d installs recorded", n)
 }
 
 // home shortens a path under the home directory to ~.

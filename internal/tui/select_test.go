@@ -196,6 +196,41 @@ func TestTheSelectorOnlyOpensForSeveralRecordedInstallsAndAnUnnamedEmptyShell(t 
 	}
 }
 
+func TestTheSelectorKeepsItsFooterOnShortTerminals(t *testing.T) {
+	for _, size := range [][2]int{{40, 15}, {60, 20}, {40, 8}} {
+		w, h := size[0], size[1]
+		f, _ := severalRecorded(t)
+		m, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
+		fitsWithFooterLast(t, "startup", plain(m), w, h, "↑/↓ move • enter open • q quit")
+		m, _ = press(t, m, "down")
+		if view := plain(m); !strings.Contains(view, "▸ ~/.claude2") {
+			t.Errorf("%dx%d: the highlighted install is off screen:\n%s", w, h, view)
+		}
+		_, _, m = openedFromSeveral(t)
+		m, _ = m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+		m, _ = chooseItem(t, m, "Switch install")
+		fitsWithFooterLast(t, "switching", plain(m), w, h, "↑/↓ move • enter open • esc back")
+	}
+}
+
+func TestTheSelectorKeepsItsNoteWhenTheTerminalIsTallEnough(t *testing.T) {
+	f, _ := severalRecorded(t)
+	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 60, Height: 40})
+	if view := plain(m); !strings.Contains(flat(view), selectNote) || !strings.Contains(view, "\n   \n") {
+		t.Errorf("a tall terminal loses the note or the blank lines:\n%s", view)
+	}
+}
+
+func TestTheSelectorCountsOneRecordedInstallInTheSingular(t *testing.T) {
+	f, h := severalRecorded(t)
+	f.status.Candidates = []ops.Candidate{f.status.Candidates[0], f.status.Candidates[3]}
+	m := New(f)
+	m.screen = selectScreen
+	if view := flat(plain(m)); !strings.Contains(view, "1 install recorded in ~/.bushi/installs.json.") {
+		t.Errorf("one recorded install in %s:\n%s", h, view)
+	}
+}
+
 func TestTheSelectorFitsNarrowTerminalsWithoutCJKOrEmoji(t *testing.T) {
 	for _, width := range []int{40, 60} {
 		f, _ := severalRecorded(t)
