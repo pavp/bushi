@@ -58,3 +58,18 @@ func TestAVerifierPromptMayListWorktrees(t *testing.T) {
 		t.Errorf("git worktree add after a list allowed: %q", got)
 	}
 }
+
+func TestAVerifiedCommitBelowAStartHeadIsCredited(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "go.mod", "module x\n", "feat: add the module")
+	commitFile(t, repo, "go.sum", "x\n", "feat: add the sums")
+	verified := shortHead(t, repo)
+	commitFile(t, repo, "package.json", "{}\n", "feat: add the package")
+	verifierStartedIn(t, repo, "agent_1")
+	verifierStoppedIn(t, repo, "agent_1", "Verified: "+verified+"\nVerdict: pass")
+	got := runPreToolUseBash(t, repo, "git push", "")
+	if !strings.Contains(got, "1 high-risk work-unit commit since") || !strings.Contains(got, "feat: add the package") || strings.Contains(got, "add the sums") || strings.Contains(got, "credited no commit") {
+		t.Errorf("a Verified line naming an ancestor of the start HEAD: %q", got)
+	}
+}

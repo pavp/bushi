@@ -182,7 +182,7 @@ func verdictRange(cwd string, start startedVerifier, report string) (verdict, un
 		return verdict{}, uncreditedUnnamed
 	}
 	head, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", m[len(m)-1][2]+"^{commit}")
-	if err != nil || !slices.Contains(start.heads(), head) {
+	if err != nil || !slices.ContainsFunc(start.heads(), func(h string) bool { return isAncestor(cwd, head, h) }) {
 		return verdict{}, uncreditedNotAtStart
 	}
 	if m[len(m)-1][1] == "" {
@@ -452,7 +452,7 @@ func uncreditedHint(st verifierState) string {
 	case uncreditedBadBase:
 		return "The last passing bushi-verifier credited no commit: the base of its `Verified: <base>..<head>` line is not a strict ancestor of its head. Launch it again with the baseline commit it checks from as the base.\n"
 	case uncreditedNotAtStart:
-		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit that was no worktree's HEAD when it started, such as one made while it ran. Launch it again on the current HEAD; never switch the user's checkout.\n"
+		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit at or below no worktree's HEAD when it started, such as one made while it ran. Launch it again on the current HEAD; never switch the user's checkout.\n"
 	}
 	return ""
 }
