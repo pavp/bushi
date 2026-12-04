@@ -286,24 +286,36 @@ func TestEachBranchKeepsItsLatestTwentyVerdicts(t *testing.T) {
 }
 
 func TestAVerdictOfABranchOpenInAWorktreeOutlivesTheOverallCap(t *testing.T) {
+	vs := []verdict{{Branch: "feat/thread", Head: "thread"}}
+	for i := range verdictsKept + 5 {
+		vs = append(vs, verdict{Branch: fmt.Sprintf("feat/other-%d", i), Head: fmt.Sprintf("other-%d", i)})
+	}
+	kept := keepVerdicts(vs, map[string]bool{"feat/thread": true})
+	if len(kept) != verdictsKept {
+		t.Fatalf("kept %d verdicts, want %d", len(kept), verdictsKept)
+	}
+	if kept[0].Head != "thread" {
+		t.Fatalf("the open thread's verdict was dropped by the overall cap; oldest kept is %q", kept[0].Head)
+	}
+	if want := fmt.Sprintf("other-%d", 6); kept[1].Head != want {
+		t.Fatalf("oldest kept closed verdict is %q, want %q: the cap drops the oldest closed ones", kept[1].Head, want)
+	}
+}
+
+func TestAThreadWorktreeIsOpenAndItsPassVerifiesItsCommits(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/base")
 	thread := filepath.Join(t.TempDir(), "thread")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/thread", thread)
 	kept := passOn(t, thread, "thread")
-	for i := range verdictsKept + 5 {
-		gitIn(t, repo, "switch", "-q", "-c", fmt.Sprintf("feat/other-%d", i), "feat/base")
-		passOn(t, repo, fmt.Sprintf("other-%d", i))
+	if !checkedOutBranches(repo)["feat/thread"] {
+		t.Fatal("the thread's branch is not open though its worktree has it checked out")
 	}
-	heads := verdictHeads(t, repo)
-	if !slices.Contains(heads, kept) {
-		t.Fatal("the open thread's verdict was dropped by the overall cap")
+	if heads := verdictHeads(t, repo); !slices.Contains(heads, kept) {
+		t.Fatal("the thread's verdict was not recorded")
 	}
 	verifier, _ := verifierFile(thread)
 	if _, commits, _ := unverified(thread, loadVerifier(verifier), "HEAD"); len(commits) != 0 {
 		t.Fatalf("the open thread has %d unverified commits after a pass on its HEAD", len(commits))
-	}
-	if len(heads) != verdictsKept {
-		t.Fatalf("kept %d verdicts, want %d", len(heads), verdictsKept)
 	}
 }
