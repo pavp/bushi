@@ -127,11 +127,6 @@ func removableWorktree(root string, s threads.State, exists bool) error {
 	if err != nil {
 		return err
 	}
-	// git lists a worktree by its resolved path; a gone one no longer resolves, so its parent is resolved instead.
-	worktreeKey := realPath(s.Worktree)
-	if !exists {
-		worktreeKey = filepath.Join(realPath(filepath.Dir(s.Worktree)), filepath.Base(s.Worktree))
-	}
 	for i, block := range strings.Split(strings.TrimSpace(string(out)), "\n\n") {
 		var path, branch string
 		locked := false
@@ -145,7 +140,10 @@ func removableWorktree(root string, s threads.State, exists bool) error {
 				locked = true
 			}
 		}
-		if path != s.Worktree && realPath(path) != worktreeKey {
+		// git lists a worktree by its resolved path, which a deleted one, or one behind a dangling link, no longer
+		// resolves to; a branch is checked out in one worktree only, so the linked one on a thread branch is it.
+		gone := !exists && i > 0 && slices.Contains(s.Branches, branch)
+		if path != s.Worktree && realPath(path) != realPath(s.Worktree) && !gone {
 			continue
 		}
 		switch {
