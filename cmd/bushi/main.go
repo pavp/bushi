@@ -87,6 +87,14 @@ Commands:
   task new <name> [--test <command>]
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git
+  thread start <k>              Start substack <k> of the current branch's approved plan as thread <k>, inside
+                                Herdr only: a worktree on its first slice branch with its own task document,
+                                variables and ports, the ignored files .worktreeinclude names, and a Claude Code
+                                session in its own tab that gets its brief; a dialog at start-up leaves it
+                                blocked with its tab shown, and running it again sends the brief; at most 2
+                                threads of a task run at once until ready
+  thread status                 List the recorded threads with their state and why, branches, terminal and
+                                worktree; a ready thread whose worktree moved since is shown as no longer ready
   analysis new <name>           Write the unfilled analysis document .bushi/analysis/<name>.md for a
                                 long investigation, on any branch, and keep .bushi/ out of git;
                                 the name is 2-3 lowercase words joined by hyphens
@@ -216,6 +224,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runRisk(args[1:], stdout, stderr)
 	case "task":
 		return runTask(args[1:], stdout, stderr)
+	case "thread":
+		return runThread(args[1:], stdout, stderr)
 	case "analysis":
 		return runAnalysis(args[1:], stdout, stderr)
 	case "config":
