@@ -388,6 +388,28 @@ func verifierReason(root string, background bool) string {
 	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), listCommits(commits, "- "), uncreditedHint(st))
 }
 
+// verifierDue says, when HEAD is an unverified commit naming item 1 or 2, that a bushi-verifier is due at
+// the slice's close and from which baseline; it only reads the state, so Stop keeps its one block.
+func verifierDue(cwd string) string {
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	file, ok := verifierFile(cwd)
+	if err != nil || !ok {
+		return ""
+	}
+	boundary, commits, _ := unverified(root, loadVerifier(file), "HEAD")
+	head, err := gitOutput(root, "rev-parse", "--short", "HEAD")
+	if err != nil || len(commits) == 0 || commits[len(commits)-1].short != head {
+		return ""
+	}
+	for _, item := range []int{content.RiskData, content.RiskSecurity} {
+		if slices.Contains(commits[len(commits)-1].items, item) {
+			base, _ := gitOutput(root, "rev-parse", "--short", boundary)
+			return stamp("Commit %s names item %d, so a bushi-verifier is due at this slice's close: baseline %s, HEAD %s.", head, item, base, head)
+		}
+	}
+	return ""
+}
+
 // unverifiedProblem names the fix for publishing ref while high-risk commits since the last passing verdict
 // wait for one.
 func unverifiedProblem(dir, ref string) string {
