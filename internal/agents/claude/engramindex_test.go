@@ -7,35 +7,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/pavp/bushi/internal/testgit"
 )
 
 // TestMain keeps the package's SessionStart tests off any Engram server running on this machine.
 func TestMain(m *testing.M) {
-	preferRealGit()
+	testgit.PreferReal()
 	engramIndex = func(string, int, time.Duration) string { return "" }
 	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
 	os.Exit(m.Run())
-}
-
-// preferRealGit puts the active developer directory's git first on PATH on macOS. /usr/bin/git is an
-// xcrun shim that resolves the developer directory on every call, which doubles the cost of each of
-// the thousands of git processes these tests spawn.
-func preferRealGit() {
-	if runtime.GOOS != "darwin" {
-		return
-	}
-	out, err := exec.Command("xcrun", "-f", "git").Output()
-	if err != nil {
-		return
-	}
-	os.Setenv("PATH", filepath.Dir(strings.TrimSpace(string(out)))+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func TestSessionStartAppendsTheEngramIndexOnEverySource(t *testing.T) {
