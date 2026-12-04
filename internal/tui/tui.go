@@ -486,7 +486,8 @@ const runChrome = 10
 
 // room is how many output lines fit in the run screen's box.
 func (m Model) room() int {
-	chrome := runChrome
+	// The footer is counted as if the output overflowed, its longest form.
+	chrome := runChrome - 2 + lipgloss.Height(m.st.footer(m.contentWidth(), m.runKeys(true)...))
 	if m.stopAsked && m.screen == runScreen {
 		chrome += lipgloss.Height(m.stopNotice())
 	}
@@ -587,6 +588,11 @@ func (m Model) viewRun() string {
 		out += "\n" + m.stopNotice()
 	}
 
+	return out + "\n\n" + s.footer(w, m.runKeys(overflow)...)
+}
+
+// runKeys are the run, result and confirm screens' footer keys; the scroll keys only when the output overflows.
+func (m Model) runKeys(overflow bool) [][2]string {
 	var keys [][2]string
 	switch m.screen {
 	case confirmScreen:
@@ -600,5 +606,5 @@ func (m Model) viewRun() string {
 	if m.screen == runScreen {
 		keys = append(keys, [2]string{"", "waits for the run to end"})
 	}
-	return out + "\n\n" + s.footer(w, keys...)
+	return keys
 }

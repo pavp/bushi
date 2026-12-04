@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/ops"
@@ -111,13 +112,45 @@ func longRun(t *testing.T, w, h int) (tea.Model, chan struct{}) {
 	return m, release
 }
 
-func TestAnOverflowingRunNamesEveryScrollKey(t *testing.T) {
+func TestEveryOverflowingScreenShowsEveryScrollKeyWithinTheWidth(t *testing.T) {
 	for _, size := range [][2]int{{40, 15}, {60, 20}, {80, 24}, {120, 40}} {
-		m, release := longRun(t, size[0], size[1])
-		if v := plain(m); !strings.Contains(v, "↑/↓ pgup/pgdn scroll") || !strings.Contains(v, "g/G top/follow") {
-			t.Errorf("%dx%d: the footer does not name every scroll key:\n%s", size[0], size[1], v)
-		}
+		w, h := size[0], size[1]
+		screens := map[string]tea.Model{}
+		m, release := longRun(t, w, h)
+		screens["run"] = m
 		close(release)
+		f := longPlan(200)
+		f.install = func(o install.Options) error {
+			for i := 0; i < 200; i++ {
+				fmt.Fprintf(o.Out, "line %03d\n", i)
+			}
+			return nil
+		}
+		r, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
+		r, cmd := choose(t, r, "Install")
+		screens["result"] = settle(t, r, cmd)
+		c, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
+		c, _ = choose(t, c, "Uninstall")
+		c, cmd = c.Update(key("enter"))
+		screens["confirm"] = settle(t, c, cmd)
+		for name, s := range screens {
+			v := plain(s)
+			rule := strings.LastIndex(v, "─")
+			footer := v[rule+len("─"):]
+			for _, k := range []string{"pgup/pgdn", "g/G"} {
+				if !strings.Contains(footer, k) {
+					t.Errorf("%dx%d %s: the footer lacks %s:\n%s", w, h, name, k, v)
+				}
+			}
+			for _, l := range strings.Split(footer, "\n") {
+				if lipgloss.Width(l) > w {
+					t.Errorf("%dx%d %s: a %d-column footer line: %q", w, h, name, lipgloss.Width(l), l)
+				}
+			}
+			if lines := strings.Count(v, "\n") + 1; lines > h {
+				t.Errorf("%dx%d %s: %d lines", w, h, name, lines)
+			}
+		}
 	}
 }
 

@@ -64,8 +64,23 @@ func (s styles) footer(width int, keys ...[2]string) string {
 			parts[i] = s.ink.Render(k[0]) + " " + parts[i]
 		}
 	}
+	// Keys that do not fit on one line move to the next, so none is cut off on a narrow terminal.
+	sep := s.dim.Render(" • ")
+	var lines []string
+	line := ""
+	for _, p := range parts {
+		switch {
+		case line == "":
+			line = p
+		case lipgloss.Width(line+sep+p) <= width:
+			line += sep + p
+		default:
+			lines, line = append(lines, line), p
+		}
+	}
+	lines = append(lines, line)
 	rule := lipgloss.NewStyle().Foreground(s.p.rule).Render(strings.Repeat("─", width))
-	return rule + "\n" + strings.Join(parts, s.dim.Render(" • "))
+	return rule + "\n" + strings.Join(lines, "\n")
 }
 
 // row lays out one selectable line: cursor, label and a dim note, highlighted when selected. Every
