@@ -153,3 +153,81 @@ func TestAPortBusyOnAnyLocalAddressIsNotFree(t *testing.T) {
 		l.Close()
 	}
 }
+
+// commitLink commits link in the worktree as a symlink to target.
+func commitLink(t *testing.T, wt, link, target string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(wt, link)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(wt, link)); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, wt, "add", "-A")
+	gitT(t, wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "link")
+}
+
+func TestNoSymlinkedDirectoryOfTheBranchLeadsACopyOutside(t *testing.T) {
+	empty := func(t *testing.T, dir string) {
+		t.Helper()
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Fatalf("wrote outside the worktree: %v", entries)
+		}
+	}
+	t.Run("nested", func(t *testing.T) {
+		root, wt, outside := includeRepo(t, "a/b/\n", "a/b/**\n")
+		commitLink(t, wt, "a/b", outside)
+		put(t, filepath.Join(root, "a", "b", "s.json"), "S")
+		put(t, filepath.Join(root, "a", "b", "c", "d.json"), "D")
+		if got, err := CopyEnvironment(root, wt); err != nil || len(got) != 0 {
+			t.Fatalf("CopyEnvironment = %v, %v", got, err)
+		}
+		empty(t, outside)
+	})
+	t.Run("deep under a top-level link", func(t *testing.T) {
+		root, wt, outside := includeRepo(t, "config/\n", "config/**\n")
+		commitLink(t, wt, "config", outside)
+		put(t, filepath.Join(root, "config", "sub", "deep", "k"), "K")
+		if got, err := CopyEnvironment(root, wt); err != nil || len(got) != 0 {
+			t.Fatalf("CopyEnvironment = %v, %v", got, err)
+		}
+		empty(t, outside)
+	})
+	t.Run("relative", func(t *testing.T) {
+		root, wt, _ := includeRepo(t, "config/\n", "config/**\n")
+		escape := filepath.Join(filepath.Dir(wt), "escape")
+		if err := os.Mkdir(escape, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		commitLink(t, wt, "config", "../escape")
+		put(t, filepath.Join(root, "config", "x"), "x")
+		if _, err := CopyEnvironment(root, wt); err != nil {
+			t.Fatal(err)
+		}
+		empty(t, escape)
+	})
+	t.Run("dangling", func(t *testing.T) {
+		root, wt, outside := includeRepo(t, "config/\n", "config/**\n")
+		target := filepath.Join(outside, "missing")
+		commitLink(t, wt, "config", target)
+		put(t, filepath.Join(root, "config", "x"), "x")
+		if got, err := CopyEnvironment(root, wt); err != nil || len(got) != 0 {
+			t.Fatalf("CopyEnvironment = %v, %v", got, err)
+		}
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
+			t.Fatalf("created the link's target: %v", err)
+		}
+	})
+}
+
+func TestARealDirectoryStillGetsItsCopy(t *testing.T) {
+	root, wt, _ := includeRepo(t, "config/\n", "config/**\n")
+	put(t, filepath.Join(root, "config", "x"), "x")
+	got, err := CopyEnvironment(root, wt)
+	if err != nil || !slices.Equal(got, []string{"config/x"}) {
+		t.Fatalf("CopyEnvironment = %v, %v", got, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(wt, "config", "x")); string(b) != "x" {
+		t.Fatalf("config/x = %q", b)
+	}
+}
