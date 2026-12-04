@@ -3,6 +3,7 @@ package install
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,5 +227,53 @@ func TestOneInvalidChangeKeepsEveryAgent(t *testing.T) {
 	}
 	if _, err := os.Stat(config.Path(opts.Adapter.ConfigDir())); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a failed batch wrote the config: %v", err)
+	}
+}
+
+// tree maps every file under dir to its content.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		out[p] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestARejectedBatchWritesNothing(t *testing.T) {
+	t.Parallel()
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Agents = []AgentChange{{Name: "bushi-explorer", Override: config.AgentOverride{Effort: "low"}}}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	ok := AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}}
+	for _, tc := range []struct {
+		batch []AgentChange
+		want  string
+	}{
+		{[]AgentChange{ok, {Name: "bushi-writer", Override: config.AgentOverride{Effort: "ultra"}}}, "ultra"},
+		{[]AgentChange{{Name: "bushi-nosuch", Override: config.AgentOverride{Effort: "low"}}, ok}, "bushi-nosuch"},
+		{[]AgentChange{ok, {Name: "bushi-writer", Override: config.AgentOverride{Model: "sonnet"}}}, "needs an effort"},
+	} {
+		before := tree(t, opts.Adapter.ConfigDir())
+		opts.Agents = tc.batch
+		if err := Install(opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("batch %+v: err = %v, want %q", tc.batch, err, tc.want)
+		}
+		if after := tree(t, opts.Adapter.ConfigDir()); !maps.Equal(before, after) {
+			t.Errorf("batch %+v changed the config directory", tc.batch)
+		}
 	}
 }

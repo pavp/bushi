@@ -176,9 +176,14 @@ func TestNoScreenUsesCJKOrEmojiGlyphs(t *testing.T) {
 	failing := &fakeOps{install: func(install.Options) error { return errors.New("lock held") }}
 	m, cmd = choose(t, New(failing), "Install")
 	screens["failed"] = settle(t, m, cmd)
-	models := &fakeOps{status: ops.Status{ConfigDir: "/c"}, models: ops.Models{Agents: []ops.Agent{{Name: "bushi-writer"}}}}
-	m, _ = choose(t, New(models), "Models")
-	screens["models"] = m
+	for name, keys := range map[string][]string{
+		"models table": {"right", "down", "r", "esc"}, "picker": {"enter"}, "open picker": {"enter", "down", "down", "right"},
+		"typed ID": {"enter", "up", "enter", "o", "p", "u", "s"}, "unknown typed ID": {"enter", "up", "enter", "x"}, "review": {"right", "a"},
+	} {
+		m, _ = choose(t, New(modelsFake()), "Models")
+		m, _ = press(t, m, keys...)
+		screens[name] = m
+	}
 	m, _ = choose(t, New(f), "Uninstall")
 	screens["uninstall"] = m
 	m, cmd = m.Update(key("enter"))

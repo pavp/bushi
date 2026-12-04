@@ -121,8 +121,8 @@ func TestAModelKeepsItsEffortWithinWhatItSupports(t *testing.T) {
 	if m = pick(t, models(t, modelsFake(), "bushi-writer"), "opus"); m.(Model).current(0) != (config.AgentOverride{Model: "opus", Effort: "high"}) {
 		t.Errorf("a model chosen with no effort: %+v, want high", m.(Model).current(0))
 	}
-	if m = pick(t, models(t, modelsFake(), "bushi-verifier"), ""); m.(Model).current(2) != (config.AgentOverride{}) {
-		t.Errorf("inherit: %+v, want the session model", m.(Model).current(2))
+	if m = pick(t, models(t, modelsFake(), "bushi-verifier"), ""); m.(Model).current(2) != (config.AgentOverride{Effort: "high"}) {
+		t.Errorf("session model: %+v, want the session model keeping high", m.(Model).current(2))
 	}
 }
 
@@ -169,5 +169,31 @@ func TestTheTableFitsSixtyColumns(t *testing.T) {
 	}
 	if !strings.Contains(plain(m), "esc back") {
 		t.Errorf("the footer lost a key:\n%s", plain(m))
+	}
+}
+
+func TestRechoosingTheSessionModelKeepsItsEffort(t *testing.T) {
+	m, _ := press(t, models(t, modelsFake(), "bushi-explorer"), "enter", "enter")
+	if got := m.(Model).changes(); len(got) != 0 {
+		t.Errorf("re-choosing the current session model staged %+v", got)
+	}
+}
+
+func TestTheModelsScreensFitFortyColumns(t *testing.T) {
+	screens := map[string][]string{
+		"esc warning": {"right", "down", "right", "down", "right", "esc"},
+		"picker":      {"enter"},
+		"open picker": {"enter", "down", "down", "right"},
+		"review":      {"right", "a"},
+	}
+	for name, keys := range screens {
+		m, _ := New(modelsFake()).Update(tea.WindowSizeMsg{Width: 46, Height: 30})
+		m, _ = choose(t, m, "Models")
+		m, _ = press(t, m, keys...)
+		for _, l := range strings.Split(plain(m), "\n") {
+			if lipgloss.Width(l) > 46 {
+				t.Errorf("%s: a %d-column line: %q", name, lipgloss.Width(l), l)
+			}
+		}
 	}
 }

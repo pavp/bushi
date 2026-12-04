@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/install"
 )
 
@@ -123,5 +125,24 @@ func TestEscWarnsBeforeDroppingStagedChanges(t *testing.T) {
 	m, _ = press(t, stagedTwo(t, modelsFake()), "esc", "down", "esc")
 	if m.(Model).screen != agentsScreen {
 		t.Errorf("an esc after another key left without a new warning")
+	}
+}
+
+func TestTheReviewKeepsTheNewValueOnASixtyColumnScreen(t *testing.T) {
+	f := modelsFake()
+	f.models.Catalog = append(f.models.Catalog, content.Model{ID: "claude-sonnet-5-5", Efforts: content.EffortLevels})
+	m, _ := models(t, f, "bushi-writer").Update(tea.WindowSizeMsg{Width: 60, Height: 20})
+	m = pick(t, m, "claude-sonnet-5-5")
+	m, _ = press(t, m, "down", "right", "down", "r", "a")
+	view := plain(m)
+	for _, want := range []string{"claude-sonnet-5-5 · high", "session model · medium", "→  session model"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("review lacks %q:\n%s", want, view)
+		}
+	}
+	for _, l := range strings.Split(view, "\n") {
+		if lipgloss.Width(l) > 60 {
+			t.Errorf("a %d-column line: %q", lipgloss.Width(l), l)
+		}
 	}
 }

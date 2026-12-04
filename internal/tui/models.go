@@ -139,7 +139,7 @@ func (m Model) chooseModel(model string) Model {
 	o := config.AgentOverride{Model: model, Effort: m.current(m.agent).Effort}
 	ls := m.levels(model)
 	switch {
-	case model == "" || len(ls) == 0:
+	case len(ls) == 0:
 		o.Effort = ""
 	case !slices.Contains(ls, o.Effort):
 		o.Effort = ls[len(ls)-1]
@@ -297,7 +297,7 @@ const pickerChrome = 6
 func (m Model) viewPicker() string {
 	s, w := m.st, m.contentWidth()
 	agent := m.models.Agents[m.agent].Name
-	head := s.bold.Render("Model for "+agent) + s.dim.Render("  now: "+describeOverride(m.current(m.agent)))
+	head := ansi.Truncate(s.bold.Render("Model for "+agent)+s.dim.Render("  now: "+describeOverride(m.current(m.agent))), w, "…")
 	pinnedCount := 0
 	for _, c := range m.models.Catalog {
 		if !c.Alias {
@@ -453,7 +453,7 @@ func (m Model) viewTable() string {
 		}
 	}
 	if m.notice != "" {
-		lines = append(lines, "", s.warn.Render(m.notice))
+		lines = append(lines, "", s.warn.Render(ansi.Wordwrap(m.notice, w, "")))
 	}
 	lines = append(lines, "", s.footer(w, [2]string{"↑/↓", "agent"}, [2]string{"enter", "model"}, [2]string{"←/→", "effort"},
 		[2]string{"r", "reset"}, [2]string{"R", "reset all"}, [2]string{"a", "review"}, [2]string{"esc", "back"}))
@@ -473,8 +473,15 @@ func (m Model) viewReview() string {
 				was = a.Override
 			}
 		}
-		lines = append(lines, ansi.Truncate("  "+s.ink.Width(agentColumn).Render(c.Name)+s.dim.Render(describeOverride(was))+
-			s.dim.Render("  →  ")+s.accent.Render(describeOverride(c.Override)), w, "…"))
+		row := "  " + s.ink.Width(agentColumn).Render(c.Name) + s.dim.Render(describeOverride(was)) +
+			s.dim.Render("  →  ") + s.accent.Render(describeOverride(c.Override))
+		if lipgloss.Width(row) > w {
+			// Too narrow for one line: the agent, then the old and the new value under it.
+			cut := func(v string) string { return ansi.Truncate(v, max(w-7, 1), "…") }
+			row = "  " + s.ink.Render(c.Name) + "\n    " + s.dim.Render(cut(describeOverride(was))) +
+				"\n    " + s.dim.Render("→  ") + s.accent.Render(cut(describeOverride(c.Override)))
+		}
+		lines = append(lines, row)
 		warnings, err := content.CheckOverride(m.models.Catalog, c.Override.Model, c.Override.Effort)
 		if err != nil {
 			problems = append(problems, s.fail.Render("✗ "+c.Name+": "+err.Error()))
@@ -484,7 +491,7 @@ func (m Model) viewReview() string {
 		}
 	}
 	if len(problems) == 0 {
-		problems = []string{s.ok.Render("✓ Every override is valid for the catalog")}
+		problems = []string{s.ok.Render(ansi.Wordwrap("✓ Every override is valid for the catalog", w, ""))}
 	}
 	dir := m.status.ConfigDir
 	lines = append(append(lines, ""), problems...)
