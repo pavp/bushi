@@ -27,6 +27,8 @@ type docItem struct {
 type doctorState struct {
 	online, all bool
 	checking    bool
+	// pending counts the checks not answered yet, replaced ones included, since each still reads its install.
+	pending int
 	// run numbers the checks so the result of one the user has since replaced is dropped.
 	run        int
 	items      []docItem
@@ -45,7 +47,7 @@ type doctorMsg struct {
 
 func (m Model) openDoctor() (tea.Model, tea.Cmd) {
 	// run carries over so a check from an earlier visit, or another install, cannot fill this one.
-	m.screen, m.doc = doctorScreen, doctorState{online: true, open: -1, run: m.doc.run}
+	m.screen, m.doc = doctorScreen, doctorState{online: true, open: -1, run: m.doc.run, pending: m.doc.pending}
 	return m.checkDoctor()
 }
 
@@ -53,6 +55,7 @@ func (m Model) openDoctor() (tea.Model, tea.Cmd) {
 func (m Model) checkDoctor() (tea.Model, tea.Cmd) {
 	ticking := m.doc.checking
 	m.doc.run++
+	m.doc.pending++
 	m.doc.checking, m.doc.err = true, nil
 	run, offline, all, o := m.doc.run, !m.doc.online, m.doc.all, m.ops
 	check := func() tea.Msg {
@@ -70,6 +73,7 @@ func (m Model) checkDoctor() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) doctorDone(msg doctorMsg) Model {
+	m.doc.pending--
 	if msg.run != m.doc.run {
 		return m
 	}

@@ -120,6 +120,20 @@ func TestSwitchInstallWaitsForADoctorCheck(t *testing.T) {
 	}
 }
 
+func TestSwitchInstallWaitsForASupersededDoctorCheck(t *testing.T) {
+	_, _, m := openedFromSeveral(t)
+	m, first := chooseItem(t, m, "Doctor")
+	m = rerun(t, m, "o")
+	m, _ = press(t, m, "esc")
+	if m, _ = chooseItem(t, m, "Switch install"); m.(Model).screen != menuScreen {
+		t.Fatalf("Switch install opened screen %v while the replaced doctor check runs", m.(Model).screen)
+	}
+	m = settle(t, m, first)
+	if m, _ = chooseItem(t, m, "Switch install"); m.(Model).screen != selectScreen {
+		t.Errorf("Switch install after every check answered: screen %v, want the selector", m.(Model).screen)
+	}
+}
+
 func TestALateDoctorResultDoesNotShowThePreviousInstall(t *testing.T) {
 	f, _, m := openedFromSeveral(t)
 	f.doctor = doctorFake().doctor
@@ -127,11 +141,11 @@ func TestALateDoctorResultDoesNotShowThePreviousInstall(t *testing.T) {
 	late := cmd().(tea.BatchMsg)[0]()
 	m = rerun(t, m, "r")
 	m, _ = press(t, m, "esc")
+	m, _ = m.Update(late)
 	m, _ = chooseItem(t, m, "Switch install")
 	m, _ = press(t, m, "down", "enter")
 	f.doctor = doctor.Report{}
 	m, _ = chooseItem(t, m, "Doctor")
-	m, _ = m.Update(late)
 	if view := plain(m); strings.Contains(view, "engram-tools") || !strings.Contains(view, "Checking") {
 		t.Errorf("a check started before the switch shows its result:\n%s", view)
 	}

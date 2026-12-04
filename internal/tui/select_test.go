@@ -67,7 +67,7 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 		}
 		at += i + len(w)
 	}
-	if !strings.Contains(view, "▸ ~/.claude-bushi  ● installed, current") {
+	if !strings.Contains(view, "▸ ~/.claude-bushi"+strings.Repeat(" ", 26-len("~/.claude-bushi"))+"● installed, current") {
 		t.Errorf("the status does not follow the directory column:\n%s", view)
 	}
 	for _, gone := range []string{"Install", "Suggested", "Quit"} {
@@ -91,6 +91,42 @@ func TestTheSelectorColoursEachStateWithTheHomeStyles(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Errorf("the selector lacks the styled %q", want)
 		}
+	}
+}
+
+// statusColumns is how far each row's state sits from the screen's left margin, the cursor's two cells included.
+func statusColumns(view string, states ...string) []int {
+	lines, margin := strings.Split(view, "\n"), 0
+	for _, l := range lines {
+		if strings.Contains(l, "Choose an install") {
+			margin = len(l) - len(strings.TrimLeft(l, " "))
+		}
+	}
+	var cols []int
+	for _, l := range lines {
+		for _, s := range states {
+			if i := strings.Index(l, s); i >= 0 {
+				cols = append(cols, lipgloss.Width(l[:i])-margin)
+			}
+		}
+	}
+	return cols
+}
+
+func TestTheDirectoryColumnIsTheArtboardsWidthOrTheLongestPath(t *testing.T) {
+	states := []string{"● installed", "○ directory missing", "not installed"}
+	f, h := severalRecorded(t)
+	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	if got := statusColumns(plain(m), states...); !slices.Equal(got, []int{28, 28, 28, 28}) {
+		t.Errorf("state columns %v, want the cursor and a 26-cell directory column:\n%s", got, plain(m))
+	}
+	long := h + "/.claude-a-directory-name-past-the-column"
+	f, _ = severalRecorded(t)
+	f.status.Candidates[1].Dir = long
+	m, _ = New(f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	want := 2 + lipgloss.Width(home(long)) + 2
+	if got := statusColumns(plain(m), states...); !slices.Equal(got, []int{want, want, want, want}) {
+		t.Errorf("state columns %v, want %d, the longest path and two cells:\n%s", got, want, plain(m))
 	}
 }
 

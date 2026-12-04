@@ -311,8 +311,8 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	case "Doctor":
 		return m.openDoctor()
 	case "Switch install":
-		// The check reads the install it started on; Select would move it mid-run.
-		if m.doc.checking {
+		// A check reads the install it started on, even one since replaced; Select would move it mid-run.
+		if m.doc.pending > 0 {
 			return m, nil
 		}
 		m.screen, m.switching, m.staged = selectScreen, true, nil

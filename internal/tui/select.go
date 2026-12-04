@@ -61,8 +61,8 @@ func (m Model) selectKey(k string) (tea.Model, tea.Cmd) {
 
 func (m Model) viewSelect() string {
 	s, w, st := m.st, m.contentWidth(), m.status
-	recorded := 0
-	dirWidth := 0
+	// The artboard's directory column is 220px, 26 cells at its 14px monospace.
+	recorded, dirWidth := 0, 26
 	for _, c := range st.Candidates {
 		if c.Recorded {
 			recorded++
