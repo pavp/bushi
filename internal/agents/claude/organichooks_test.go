@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -71,5 +72,32 @@ func TestAVerifiedCommitBelowAStartHeadIsCredited(t *testing.T) {
 	got := runPreToolUseBash(t, repo, "git push", "")
 	if !strings.Contains(got, "1 high-risk work-unit commit since") || !strings.Contains(got, "feat: add the package") || strings.Contains(got, "add the sums") || strings.Contains(got, "credited no commit") {
 		t.Errorf("a Verified line naming an ancestor of the start HEAD: %q", got)
+	}
+}
+
+func TestABranchMadeFromAnotherWorktreesBranchOwesNotItsCommits(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt, "feat/a")
+	commitFile(t, wt, "b.go", "package x\n", "feat: b")
+	if got := stopReason(t, wt); got != "" {
+		t.Errorf("feat/b asked to verify feat/a's commit: %q", got)
+	}
+	if got := stopReason(t, repo); !strings.Contains(got, "feat(auth): a (item 2)") {
+		t.Errorf("feat/a lost its own commit: %q", got)
+	}
+}
+
+func TestABranchKeepsTheCommitsItInheritedOnceNoWorktreeHoldsThem(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/b")
+	gitIn(t, repo, "branch", "-q", "-D", "feat/a")
+	commitFile(t, repo, "b.go", "package x\n", "feat: b")
+	if got := stopReason(t, repo); !strings.Contains(got, "feat(auth): a (item 2)") {
+		t.Errorf("an inherited commit no worktree holds went unowned: %q", got)
 	}
 }

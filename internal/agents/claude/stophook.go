@@ -133,7 +133,43 @@ func ownCommits(root, from, to string) []string {
 			args = append(args, "^"+ref)
 		}
 	}
+	if fork := heldFork(root); fork != "" {
+		args = append(args, "^"+fork)
+	}
 	return args
+}
+
+// heldFork returns the commit root's branch was created at when another worktree's checked-out branch holds
+// it: the commits up to it are that branch's own, so a branch made from it does not inherit their checks.
+func heldFork(root string) string {
+	branch, err := gitOutput(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return ""
+	}
+	out, err := gitOutput(root, "reflog", "show", "--format=%H", "refs/heads/"+branch, "--")
+	created := strings.Fields(out)
+	if err != nil || len(created) == 0 {
+		return ""
+	}
+	fork := created[len(created)-1]
+	list, _ := gitOutput(root, "worktree", "list", "--porcelain")
+	for _, entry := range strings.Split(list, "\n\n") {
+		var head, other string
+		for _, line := range strings.Split(entry, "\n") {
+			if s, ok := strings.CutPrefix(line, "HEAD "); ok {
+				head = s
+			} else if s, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+				other = s
+			} else if strings.HasPrefix(line, "prunable") {
+				other = ""
+				break
+			}
+		}
+		if other != "" && other != branch && isAncestor(root, fork, head) {
+			return fork
+		}
+	}
+	return ""
 }
 
 func workChanged(root, base, session string) (bool, error) {
