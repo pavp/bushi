@@ -86,18 +86,26 @@ func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
 		return res, fmt.Errorf("git worktree add: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	res.Document = filepath.Join(res.Worktree, taskdoc.Dir, task+".md")
+	approved := false
 	undo := func(err error) (ThreadStart, error) {
-		dropPlanEntry(root, res.Document)
+		// Only the entry this run wrote goes; through a linked .bushi the path can name the coordinator's own.
+		if approved && realPath(res.Document) != realPath(parent) {
+			dropPlanEntry(root, res.Document)
+		}
 		exec.Command("git", "-C", root, "worktree", "remove", "--force", res.Worktree).Run()
 		exec.Command("git", "-C", root, "branch", "-D", res.Branch).Run()
 		return res, err
 	}
-	if err := threads.WriteInside(res.Worktree, filepath.Join(taskdoc.Dir, task+".md"), doc); err != nil {
+	rel := filepath.Join(taskdoc.Dir, task+".md")
+	if err := threads.WriteInside(res.Worktree, rel, doc); errors.Is(err, os.ErrExist) {
+		return undo(fmt.Errorf("branch %s already holds %s, a committed task document; a thread's document is written by bushi thread start, so remove it from the branch first", feature, rel))
+	} else if err != nil {
 		return undo(err)
 	}
 	if err := ApproveThread(root, parent, res.Document); err != nil {
 		return undo(err)
 	}
+	approved = true
 	if res.Copied, err = threads.CopyEnvironment(root, res.Worktree); err != nil {
 		return undo(err)
 	}

@@ -315,3 +315,154 @@ func threadsWorker(t *testing.T, doc string) ([]byte, []taskdoc.SliceRow, error)
 	}
 	return threads.WorkerDocument(src, 2, "abc1234")
 }
+
+func vApproved(t *testing.T, repo, doc string) bool {
+	e, ok := gateEntries(t, repo)[realPath(doc)]
+	return ok && e.Approved
+}
+
+// V1: absolute .bushi link: the coordinator's approval must survive a refused start.
+func TestStartVLinkedBushiKeepsCoordinatorApproval(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	shared := t.TempDir()
+	os.Symlink(shared, filepath.Join(repo, ".bushi"))
+	gitC(t, repo, "add", ".bushi")
+	gitC(t, repo, "commit", "-q", "-m", "link")
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	writeGateDoc(t, repo, doc, startDoc)
+	userSays(t, repo, "yes, approved, chain")
+	writeGateDoc(t, repo, doc, startDoc+approval(2, "yes, approved, chain")+"\n")
+	if !vApproved(t, repo, doc) {
+		t.Fatal("setup: coordinator not approved")
+	}
+	f := &fakeAdapter{root: t.TempDir()}
+	_, err := StartThread(repo, 2, f)
+	t.Logf("err %v", err)
+	if !vApproved(t, repo, doc) {
+		t.Errorf("coordinator's plan approval was dropped by a refused start; coordinator edit refusal now: %q", editRefusal(t, repo, "Edit", filepath.Join(repo, "main.go")))
+	}
+}
+
+// V2: task name valid but not the file name.
+func TestStartVTaskNameDiffersFromFile(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	writeGateDoc(t, repo, doc, strings.Replace(startDoc, "task: x", "task: y", 1))
+	f := &fakeAdapter{root: t.TempDir()}
+	_, err := StartThread(repo, 2, f)
+	t.Logf("err %v", err)
+	if err == nil {
+		t.Errorf("started")
+	}
+	if e, _ := os.ReadDir(f.root); len(e) != 0 {
+		t.Errorf("left %v", e)
+	}
+}
+
+// V3: .bushi real, .bushi/tasks committed as an absolute link to an outside dir (coordinator on main-like layout).
+func TestStartVTasksDirLinkWritesNothingOutside(t *testing.T) {
+	repo, f := startRepo(t, true)
+	out := t.TempDir()
+	// commit the link on feat/x from a temporary worktree, so the coordinator keeps its real .bushi/tasks
+	tmp := filepath.Join(t.TempDir(), "w")
+	gitC(t, repo, "worktree", "add", "-q", "--detach", tmp, "feat/x")
+	os.MkdirAll(filepath.Join(tmp, ".bushi"), 0o755)
+	os.Symlink(out, filepath.Join(tmp, ".bushi", "tasks"))
+	gitC(t, tmp, "add", "-f", ".bushi/tasks")
+	gitC(t, tmp, "commit", "-q", "-m", "link")
+	sha := gitC(t, tmp, "rev-parse", "HEAD")
+	gitC(t, repo, "worktree", "remove", "--force", tmp)
+	gitC(t, repo, "update-ref", "refs/heads/feat/x", sha)
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	before, _ := os.ReadFile(doc)
+	_, err := StartThread(repo, 2, f)
+	t.Logf("err %v", err)
+	if e, _ := os.ReadDir(out); len(e) != 0 {
+		t.Errorf("wrote outside: %v", e)
+	}
+	if after, _ := os.ReadFile(doc); string(after) != string(before) {
+		t.Errorf("coordinator doc changed")
+	}
+	if !vApproved(t, repo, doc) {
+		t.Errorf("coordinator approval dropped")
+	}
+}
+
+// V4: .bushi/tasks/x.md committed as a link to an outside file (existing and dangling).
+func TestStartVDocFileLinkWritesNothingOutside(t *testing.T) {
+	for _, dangling := range []bool{false, true} {
+		repo, f := startRepo(t, true)
+		outDir := t.TempDir()
+		target := filepath.Join(outDir, "victim.md")
+		if !dangling {
+			os.WriteFile(target, []byte("victim\n"), 0o644)
+		}
+		tmp := filepath.Join(t.TempDir(), "w")
+		gitC(t, repo, "worktree", "add", "-q", "--detach", tmp, "feat/x")
+		os.MkdirAll(filepath.Join(tmp, ".bushi", "tasks"), 0o755)
+		os.Symlink(target, filepath.Join(tmp, ".bushi", "tasks", "x.md"))
+		gitC(t, tmp, "add", "-f", ".bushi/tasks/x.md")
+		gitC(t, tmp, "commit", "-q", "-m", "link")
+		sha := gitC(t, tmp, "rev-parse", "HEAD")
+		gitC(t, repo, "worktree", "remove", "--force", tmp)
+		gitC(t, repo, "update-ref", "refs/heads/feat/x", sha)
+		_, err := StartThread(repo, 2, f)
+		t.Logf("dangling=%v err %v", dangling, err)
+		got, rerr := os.ReadFile(target)
+		if dangling && rerr == nil {
+			t.Errorf("created %s outside", target)
+		}
+		if !dangling && string(got) != "victim\n" {
+			t.Errorf("overwrote victim: %q", got)
+		}
+	}
+}
+
+// V5: a task document committed on the feature branch (regular file).
+func TestStartVCommittedTaskDocument(t *testing.T) {
+	repo, f := startRepo(t, true)
+	gitC(t, repo, "add", "-f", ".bushi/tasks/x.md")
+	gitC(t, repo, "commit", "-q", "-m", "doc")
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	_, err := StartThread(repo, 2, f)
+	if err == nil || !strings.Contains(err.Error(), "already holds .bushi/tasks/x.md") {
+		t.Fatalf("err = %v, want a refusal naming the committed task document", err)
+	}
+	if !vApproved(t, repo, doc) {
+		t.Error("the coordinator's approval was dropped")
+	}
+	if e, _ := os.ReadDir(f.root); len(e) != 0 {
+		t.Errorf("left %v", e)
+	}
+}
+
+// V6: failure after approval through FreePortBlock-independent path: state already present for another task? use Create failure by a file where the threads dir goes.
+func TestStartVCreateFailureDropsApproval(t *testing.T) {
+	repo, f := startRepo(t, true)
+	common := gitC(t, repo, "rev-parse", "--git-common-dir")
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(repo, common)
+	}
+	entries, _ := os.ReadDir(filepath.Join(common, "bushi"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	t.Logf("bushi dir: %v", names)
+	before := len(gateEntries(t, repo))
+	// block the threads directory with a file
+	os.WriteFile(filepath.Join(common, "bushi", "threads"), []byte("x"), 0o644)
+	_, err := StartThread(repo, 2, f)
+	t.Logf("err %v", err)
+	if err == nil {
+		t.Skip("Create did not fail")
+	}
+	if got := len(gateEntries(t, repo)); got != before {
+		t.Errorf("gate entries %d -> %d", before, got)
+	}
+	if e, _ := os.ReadDir(f.root); len(e) != 0 {
+		t.Errorf("left %v", e)
+	}
+}
