@@ -107,7 +107,7 @@ func TestDoctorRunsOnlineAndShowsTheReport(t *testing.T) {
 	if len(f.calls) != 1 || f.calls[0] != "doctor offline=false" {
 		t.Fatalf("calls %v, want one online doctor", f.calls)
 	}
-	if !strings.Contains(view, "hooks missing") || !strings.Contains(view, "doctor found problems") {
+	if !strings.Contains(view, "hooks missing") || !strings.Contains(view, "1 fail") {
 		t.Errorf("result lacks the report:\n%s", view)
 	}
 }

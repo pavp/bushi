@@ -23,6 +23,8 @@ type fakeOps struct {
 	calls        []string
 	install      func(install.Options) error
 	doctor       doctor.Report
+	doctorErr    error
+	all          ops.DoctorAll
 	uninstalls   []install.Options
 	planErr      error
 	update       selfupdate.Report
@@ -69,10 +71,11 @@ func (f *fakeOps) Uninstall(o install.Options) error {
 }
 func (f *fakeOps) Doctor(offline bool) (doctor.Report, error) {
 	f.calls = append(f.calls, fmt.Sprintf("doctor offline=%v", offline))
-	return f.doctor, nil
+	return f.doctor, f.doctorErr
 }
-func (f *fakeOps) DoctorAll(bool) (ops.DoctorAll, error) {
-	return ops.DoctorAll{}, nil
+func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
+	f.calls = append(f.calls, fmt.Sprintf("doctor-all offline=%v", offline))
+	return f.all, nil
 }
 func (f *fakeOps) Models() (ops.Models, error) { return f.models, nil }
 func (f *fakeOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {

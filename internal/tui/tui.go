@@ -63,6 +63,7 @@ const (
 	modelScreen
 	typeScreen
 	reviewScreen
+	doctorScreen
 )
 
 type Model struct {
@@ -112,6 +113,7 @@ type Model struct {
 	frame     int
 	elapsed   time.Duration
 	stopAsked bool
+	doc       doctorState
 }
 
 func New(o ops.Ops) Model {
@@ -178,8 +180,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case lineMsg:
 		m.lines = append(m.lines, string(msg))
 		return m, m.op.next()
+	case doctorMsg:
+		return m.doctorDone(msg), nil
 	case tickMsg:
-		if m.screen == runScreen {
+		if m.screen == runScreen || (m.screen == doctorScreen && m.doc.checking) {
 			m.frame++
 			return m, tick()
 		}
@@ -207,6 +211,8 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch m.screen {
 	case agentsScreen, modelScreen, typeScreen, reviewScreen:
 		return m.modelsKey(msg)
+	case doctorScreen:
+		return m.doctorKey(k)
 	case runScreen:
 		if k == "ctrl+c" {
 			m.stopAsked = true
@@ -274,17 +280,7 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 			return "", m.ops.Install(install.Options{Out: w})
 		})
 	case "Doctor":
-		return m.run("doctor", func(w *lineWriter) (string, error) {
-			report, err := m.ops.Doctor(false)
-			if err != nil {
-				return "", err
-			}
-			report.WriteText(w)
-			if report.Failed() {
-				return "doctor found problems", nil
-			}
-			return "", nil
-		})
+		return m.openDoctor()
 	}
 	return m, nil
 }
@@ -318,6 +314,8 @@ func (m Model) View() tea.View {
 		m.viewModels(&b)
 	case uninstallScreen:
 		b.WriteString(margin(m.viewUninstall()))
+	case doctorScreen:
+		b.WriteString(margin(m.viewDoctor()))
 	default:
 		b.WriteString(margin(m.viewRun()))
 	}
@@ -555,9 +553,12 @@ func (m Model) scroll(k string) (int, bool) {
 
 // title is a screen's first line: its name, the config dir and, on the right, an optional note.
 func (m Model) title(name, right string) string {
-	s := m.st
-	left := s.bold.Render(strings.ToUpper(name[:1])+name[1:]) + "  " + s.dim.Render(home(m.status.ConfigDir))
-	return spread(m.contentWidth(), left, s.dim.Render(right))
+	return spread(m.contentWidth(), m.heading(name), m.st.dim.Render(right))
+}
+
+// heading is a screen's name and the config dir.
+func (m Model) heading(name string) string {
+	return m.st.bold.Render(strings.ToUpper(name[:1])+name[1:]) + "  " + m.st.dim.Render(home(m.status.ConfigDir))
 }
 
 // stopNotice is the boxed answer to ctrl+c while an operation runs; it wraps on a narrow terminal.
@@ -579,7 +580,7 @@ func (m Model) viewUninstall() string {
 }
 
 // verbs names what each operation is doing while it runs.
-var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "doctor": "Checking", "models": "Applying"}
+var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "models": "Applying"}
 
 func (m Model) viewRun() string {
 	s, w := m.st, m.contentWidth()
