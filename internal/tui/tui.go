@@ -62,6 +62,7 @@ const (
 	agentsScreen
 	modelScreen
 	typeScreen
+	reviewScreen
 )
 
 type Model struct {
@@ -97,6 +98,8 @@ type Model struct {
 	staged map[string]config.AgentOverride
 	notice string
 	typed  string
+	// leaving is set by an esc that would drop staged changes; a second esc leaves.
+	leaving bool
 	// question and onYes describe the confirmation that follows a successful dry-run plan.
 	question string
 	onYes    func(Model) (tea.Model, tea.Cmd)
@@ -200,7 +203,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	switch m.screen {
-	case agentsScreen, modelScreen, typeScreen:
+	case agentsScreen, modelScreen, typeScreen, reviewScreen:
 		return m.modelsKey(msg)
 	case runScreen:
 		if k == "ctrl+c" {
@@ -211,6 +214,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if k == "enter" || k == "esc" || k == "q" {
 			m.screen, m.lines = menuScreen, nil
 			m.refresh()
+			if m.running == "models" && k == "enter" {
+				m = m.backToModels()
+			}
 		}
 		return m, nil
 	case uninstallScreen:
@@ -229,6 +235,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.onYes(m)
 		}
 		m.screen, m.lines = menuScreen, nil
+		if m.running == "models" {
+			m.screen = agentsScreen
+		}
 		return m, nil
 	}
 	switch k {
@@ -303,7 +312,7 @@ func (m Model) View() tea.View {
 		var menu strings.Builder
 		m.viewMenu(&menu)
 		b.WriteString(margin(menu.String()))
-	case agentsScreen, modelScreen, typeScreen:
+	case agentsScreen, modelScreen, typeScreen, reviewScreen:
 		m.viewModels(&b)
 	case uninstallScreen:
 		b.WriteString(margin(m.viewUninstall()))
@@ -587,6 +596,9 @@ func (m Model) viewRun() string {
 		status = s.fail.Render(fmt.Sprintf("✗ %s failed: %v", name, m.result.err))
 	case m.result.summary != "":
 		status = s.accent.Render("● ") + s.ink.Render(m.result.summary)
+	case m.running == "models":
+		status = s.ok.Render(fmt.Sprintf("✓ Models updated in %d s", int(m.elapsed.Seconds()))) + "\n" +
+			s.dim.Render("Restart open Claude Code sessions so they load the new agent models.")
 	default:
 		status = s.ok.Render(fmt.Sprintf("✓ %s finished in %d s", name, int(m.elapsed.Seconds())))
 	}
@@ -622,6 +634,12 @@ func (m Model) runKeys(overflow bool) [][2]string {
 		keys = [][2]string{{"y", "proceed"}, {"any other key", "cancels"}}
 	case resultScreen:
 		keys = [][2]string{{"enter", "back to the menu"}}
+	}
+	if m.running == "models" && m.screen == confirmScreen {
+		keys[0][1] = "apply"
+	}
+	if m.running == "models" && m.screen == resultScreen {
+		keys = [][2]string{{"enter", "back to Models"}, {"esc", "home"}}
 	}
 	if overflow {
 		keys = append(keys, [2]string{"↑/↓ pgup/pgdn", "scroll"}, [2]string{"g/G", "top/follow"})

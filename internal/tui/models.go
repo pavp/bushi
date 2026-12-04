@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -78,6 +79,16 @@ func (m Model) stage(i int, o config.AgentOverride) Model {
 	return m
 }
 
+// backToModels reopens the table on fresh models after a run, keeping what is staged only when it failed.
+func (m Model) backToModels() Model {
+	if m.result.err == nil {
+		m.staged = nil
+		m.models, m.modelsErr = m.ops.Models()
+	}
+	m.screen, m.notice = agentsScreen, ""
+	return m
+}
+
 // cycle moves the selected agent's effort through the levels its model supports, starting at high.
 func (m Model) cycle(step int) Model {
 	o := m.current(m.agent)
@@ -147,6 +158,14 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m.chooseModel(choice), nil
 			}
 		}
+	case reviewScreen:
+		switch k {
+		case "enter":
+			m.planning = true
+			return m.applyAgents(true)
+		case "esc", "q":
+			m.screen = agentsScreen
+		}
 	default:
 		return m.tableKey(k)
 	}
@@ -155,6 +174,8 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 	n := len(m.models.Agents)
+	leaving := m.leaving
+	m.leaving = false
 	if n == 0 {
 		if k == "esc" || k == "q" {
 			m.screen = menuScreen
@@ -183,9 +204,12 @@ func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 			m.notice = "nothing to apply yet"
 			return m, nil
 		}
-		m.planning = true
-		return m.applyAgents(true)
+		m.screen = reviewScreen
 	case "esc", "q":
+		if c := len(m.changes()); c > 0 && !leaving {
+			m.leaving, m.notice = true, fmt.Sprintf("esc: %d staged change(s) would be lost; press esc again to leave", c)
+			return m, nil
+		}
 		m.screen = menuScreen
 	}
 	return m, nil
@@ -197,14 +221,7 @@ func (m Model) applyAgents(dryRun bool) (tea.Model, tea.Cmd) {
 	m.question = "Apply these changes? [y/N]"
 	m.onYes = func(m Model) (tea.Model, tea.Cmd) { return m.applyAgents(false) }
 	return m.run("models", func(w *lineWriter) (string, error) {
-		if err := m.ops.Install(install.Options{DryRun: dryRun, Agents: changes, Out: w}); err != nil || dryRun {
-			return "", err
-		}
-		done := make([]string, len(changes))
-		for i, c := range changes {
-			done[i] = c.Name + ": " + c.Override.Describe()
-		}
-		return strings.Join(done, "; "), nil
+		return "", m.ops.Install(install.Options{DryRun: dryRun, Agents: changes, Out: w})
 	})
 }
 
@@ -228,6 +245,9 @@ func (m Model) viewModels(b *strings.Builder) {
 	switch m.screen {
 	case agentsScreen:
 		b.WriteString(margin(m.viewTable()))
+		return
+	case reviewScreen:
+		b.WriteString(margin(m.viewReview()))
 		return
 	case modelScreen:
 		fmt.Fprintf(b, "Model for %s\n", m.models.Agents[m.agent].Name)
@@ -316,6 +336,40 @@ func (m Model) viewTable() string {
 	}
 	lines = append(lines, "", s.footer(w, [2]string{"↑/↓", "agent"}, [2]string{"enter", "model"}, [2]string{"←/→", "effort"},
 		[2]string{"r", "reset"}, [2]string{"R", "reset all"}, [2]string{"a", "review"}, [2]string{"esc", "back"}))
+	return strings.Join(lines, "\n")
+}
+
+// viewReview lists each staged change old to new, checks it against the catalog and says what the run writes.
+func (m Model) viewReview() string {
+	s, w := m.st, m.contentWidth()
+	changes := m.changes()
+	lines := []string{spread(w, s.bold.Render("Review changes"), s.accent.Render(fmt.Sprintf("%d staged", len(changes)))), ""}
+	var problems []string
+	for _, c := range changes {
+		var was config.AgentOverride
+		for _, a := range m.models.Agents {
+			if a.Name == c.Name {
+				was = a.Override
+			}
+		}
+		lines = append(lines, ansi.Truncate("  "+s.ink.Width(agentColumn).Render(c.Name)+s.dim.Render(describeOverride(was))+
+			s.dim.Render("  →  ")+s.accent.Render(describeOverride(c.Override)), w, "…"))
+		warnings, err := content.CheckOverride(m.models.Catalog, c.Override.Model, c.Override.Effort)
+		if err != nil {
+			problems = append(problems, s.fail.Render("✗ "+c.Name+": "+err.Error()))
+		}
+		for _, wn := range warnings {
+			problems = append(problems, s.warn.Render("● "+c.Name+": "+wn))
+		}
+	}
+	if len(problems) == 0 {
+		problems = []string{s.ok.Render("✓ Every override is valid for the catalog")}
+	}
+	dir := m.status.ConfigDir
+	lines = append(append(lines, ""), problems...)
+	lines = append(lines, s.dim.Render(ansi.Wordwrap(fmt.Sprintf("One install run rewrites the agent files in %s and saves %s.",
+		home(filepath.Join(dir, "agents")), home(config.Path(dir))), w, "")))
+	lines = append(lines, "", s.footer(w, [2]string{"enter", "dry run"}, [2]string{"esc", "back to the table"}))
 	return strings.Join(lines, "\n")
 }
 
