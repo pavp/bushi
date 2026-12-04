@@ -383,3 +383,28 @@ func TestPublishChecksWrapperEdges(t *testing.T) {
 		t.Errorf("command -pv runs nothing, got %q", got)
 	}
 }
+
+func TestDeletingABranchMergedIntoTheRemoteDefaultBranchIsAllowedWhileLocalMainIsStale(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/old")
+	commitFile(t, repo, "a.go", "package x\n", "feat: a\n\nRisk: none")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/other", "main")
+	commitFile(t, repo, "b.go", "package x\n", "feat: b\n\nRisk: none")
+	remote := t.TempDir()
+	gitIn(t, remote, "init", "-q", "--bare", "-b", "main")
+	gitIn(t, repo, "remote", "add", "origin", remote)
+	gitIn(t, repo, "push", "-q", "origin", "main", "feat/old", "feat/other")
+	gitIn(t, repo, "push", "-q", "origin", "feat/old:main")
+	gitIn(t, repo, "fetch", "-q", "origin")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/x", "main")
+	for _, cmd := range []string{"git push origin --delete feat/old", "git push origin :feat/old"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Errorf("%s with feat/old merged into origin/main and local main stale: %q", cmd, got)
+		}
+	}
+	for _, cmd := range []string{"git push origin --delete feat/other", "git push origin --delete feat/missing"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "is not merged into main") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+}

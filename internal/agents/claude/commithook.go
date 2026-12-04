@@ -588,8 +588,7 @@ func pushProblems(dir string, args []string) []string {
 		merged := false
 		for _, ref := range []string{"refs/remotes/" + remote + "/" + name, "refs/heads/" + name} {
 			if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err == nil {
-				_, err := gitOutput(root, "merge-base", "--is-ancestor", ref, def)
-				merged = err == nil
+				merged = onDefault(root, def, ref)
 				break
 			}
 		}
