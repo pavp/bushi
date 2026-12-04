@@ -30,7 +30,13 @@ func (cliOps) Status() (ops.Status, error) {
 		return s, err
 	}
 	s.ConfigDir = adapter.ConfigDir()
-	s.Recorded = recordedElsewhere(s.ConfigDir)
+	var recorded []string
+	s.RecordPath, recorded = recordedInstalls()
+	for _, d := range recorded {
+		if !globalrecord.SameDir(d, s.ConfigDir) {
+			s.Recorded = append(s.Recorded, d)
+		}
+	}
 	home, _ := os.UserHomeDir()
 	shell, err := claude.ResolveRoot(shellGetenv, home)
 	if err != nil {
@@ -41,10 +47,35 @@ func (cliOps) Status() (ops.Status, error) {
 	if err != nil {
 		return s, err
 	}
+	digest, digestErr := content.Digest(adapter.RenderVersion())
 	s.Installed = len(m.Artifacts) > 0
-	digest, err := content.Digest(adapter.RenderVersion())
-	s.Current = err == nil && digest == m.Digest
+	s.Current = digestErr == nil && digest == m.Digest
+	s.Candidates = candidates(recorded, s.ShellDir, func(dir string) (installed, current bool) {
+		m, err := manifest.Load(dir)
+		if err != nil {
+			return false, false
+		}
+		return len(m.Artifacts) > 0, digestErr == nil && digest == m.Digest
+	})
 	return s, nil
+}
+
+// candidates lists every recorded install, then the shell's target unless the record holds it.
+func candidates(recorded []string, shellDir string, state func(dir string) (installed, current bool)) []ops.Candidate {
+	var list []ops.Candidate
+	shellListed := false
+	for _, d := range recorded {
+		c := ops.Candidate{Dir: d, Recorded: true, Shell: globalrecord.SameDir(d, shellDir)}
+		c.Installed, c.Current = state(d)
+		shellListed = shellListed || c.Shell
+		list = append(list, c)
+	}
+	if !shellListed {
+		c := ops.Candidate{Dir: shellDir, Shell: true}
+		c.Installed, c.Current = state(shellDir)
+		list = append(list, c)
+	}
+	return list
 }
 
 func shellGetenv(k string) string {
@@ -78,25 +109,22 @@ func restoreShellConfigDir() {
 	os.Setenv("CLAUDE_CONFIG_DIR", shellConfigDir)
 }
 
-// recordedElsewhere lists the installs the global record holds other than configDir. It reads without
-// the lock and lists none when the record is unreadable, so home still shows the target's own state.
-func recordedElsewhere(configDir string) []string {
+// recordedInstalls is the global record's file and the installs it lists. It reads without the lock and
+// lists none when the record is unreadable, so home still shows the target's own state.
+func recordedInstalls() (path string, dirs []string) {
 	home, _ := os.UserHomeDir()
 	dir, err := globalrecord.Dir(os.Getenv, home)
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	record, err := globalrecord.Load(dir)
 	if err != nil {
-		return nil
+		return globalrecord.Path(dir), nil
 	}
-	var dirs []string
 	for _, i := range record.Installs {
-		if !globalrecord.SameDir(i.ConfigDir, configDir) {
-			dirs = append(dirs, i.ConfigDir)
-		}
+		dirs = append(dirs, i.ConfigDir)
 	}
-	return dirs
+	return globalrecord.Path(dir), dirs
 }
 
 func (cliOps) Install(opts install.Options) error   { return wired(install.Install, opts) }

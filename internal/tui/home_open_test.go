@@ -62,7 +62,7 @@ func TestHomeGoesBackToTheShellsDirectoryWhenTheRecordedInstallIsGone(t *testing
 	if !slices.Equal(f.selected, []string{"/u/.claude-bushi", "/u/.claude"}) || m.(Model).status.ConfigDir != "/u/.claude" {
 		t.Fatalf("selected %v, target %s; want the shell's directory back", f.selected, m.(Model).status.ConfigDir)
 	}
-	if view := plain(m); !strings.Contains(view, "Installed in /u/.claude-bushi") || strings.Contains(view, "this shell uses") {
+	if view := plain(m); !strings.Contains(view, "/u/.claude  ● not installed") || !strings.Contains(view, "▸ Install Bushi in /u/.claude") || strings.Contains(view, "this shell uses") {
 		t.Errorf("home after a stale record entry:\n%s", view)
 	}
 }
