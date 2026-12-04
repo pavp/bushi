@@ -75,6 +75,10 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 			if section == "Slices" {
 				continue
 			}
+			// The task readers that decide a thread's next task and readiness read fenced lines too.
+			if m := taskID.FindStringSubmatch(l); m != nil && !keep[m[1]] {
+				continue
+			}
 		} else if m := taskID.FindStringSubmatch(l); m != nil && !keep[m[1]] {
 			continue
 		} else if h, ok := strings.CutPrefix(l, "## "); ok {

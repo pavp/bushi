@@ -3,6 +3,7 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -68,8 +69,8 @@ func TestBVFenced(t *testing.T) {
 func TestAFencedHeadingOutsideSlicesKeepsEveryThreadApproved(t *testing.T) {
 	F := strings.Repeat(string(rune(96)), 3)
 	example := F + "\n## Slices\n- 3 1-2: q.go\n## Log\nnote text\n" + F + "\n"
-	tasks := F + "\n- [ ] T9 S1 nine: z. Route: inline.\n- [ ] T1 S1 one: z. Route: inline.\n" + F + "\n"
-	// Each case inserts kept after anchor; every thread must keep it whole and be approved.
+	tasks := F + "\n- [ ] T9 S1 nine: z. Route: inline.\n" + F + "\n"
+	// Each case inserts c[1] after anchor; every thread must keep it whole, except a task line of no slice, and be approved.
 	for name, c := range map[string][2]string{
 		"notes":               {"## Notes\n", "\nExample:\n\n" + example + "\nAfter the example.\n"},
 		"specs":               {"- S1 [test]: \"x\"\n", "\n" + example + "\n- S2 [test]: \"after the example\"\n"},
@@ -95,7 +96,7 @@ func TestAFencedHeadingOutsideSlicesKeepsEveryThreadApproved(t *testing.T) {
 				t.Errorf("%s: thread %d WorkerDocument: %v", name, k, err)
 				continue
 			}
-			if !strings.Contains(string(w), c[1]) {
+			if !strings.Contains(string(w), strings.Replace(c[1], "- [ ] T9 S1 nine: z. Route: inline.\n", "", 1)) || strings.Contains(string(w), "T9") {
 				t.Errorf("%s: thread %d lost the fenced example or the text after it:\n%s", name, k, w)
 			}
 			if err := vApprove(t, repo, parent, string(w)); err != nil {
@@ -182,5 +183,30 @@ func TestBVZeros(t *testing.T) {
 	// zero low is valid canonical
 	if r := taskdoc.Check("x", []byte(strings.Replace(clean, "- 5 1-2:", "- 5 0-2:", 1))); len(r.Errors) != 0 {
 		t.Errorf("0-2 refused: %v", r.Errors)
+	}
+}
+
+// A fenced example task line names no slice of the thread, so it never keeps the thread from being ready.
+func TestAFencedExampleTaskDoesNotHoldAThreadBack(t *testing.T) {
+	F := strings.Repeat(string(rune(96)), 3)
+	doc := strings.Replace(strings.Replace(vParent(), "## Notes\n", "## Notes\n\n"+F+"\n- [ ] T9 S1 nine: z. Route: inline.\n"+F+"\n", 1), "BASE", "abc1234", 1)
+	if r := taskdoc.Check("x", []byte(doc)); len(r.Errors) != 0 {
+		t.Fatalf("plan invalid: %v", r.Errors)
+	}
+	repo := repoOnBranch(t, "feat/x")
+	for k := 1; k <= 3; k++ {
+		w, _, err := threads.WorkerDocument([]byte(doc), k, "abc1234")
+		if err != nil {
+			t.Fatalf("thread %d: %v", k, err)
+		}
+		done := regexp.MustCompile("(?m)^- \\[[ ?]\\] (T[1-8] )").ReplaceAll(w, []byte("- [x] $1"))
+		for _, why := range notReady(repo, repo, done, nil) {
+			if strings.HasPrefix(why, "tasks left") {
+				t.Errorf("thread %d with its own tasks done is not ready: %s", k, why)
+			}
+		}
+		if next, ok := taskdoc.NextTask(done); ok {
+			t.Errorf("thread %d: NextTask names %s with its own tasks done", k, next.ID)
+		}
 	}
 }

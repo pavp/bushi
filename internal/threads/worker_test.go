@@ -146,15 +146,16 @@ func TestAHeadingInAFenceOutsideSlicesStaysInTheWorkerDocument(t *testing.T) {
 		"specs": {"- S1 [test]: \"x\"\n", "- S1 [test]: \"x\"\n\n" + example + "\n- S2 [test]: \"after the example\"\n"},
 	} {
 		src := strings.Replace(strings.Replace(parentDoc, "## Notes\n", slices, 1), c[0], c[1], 1)
-		kept := example + strings.SplitN(c[1], example, 2)[1]
+		// A task line of no slice is left out even inside a fence: the readers of a thread's next task read fences.
+		kept := strings.Replace(example+strings.SplitN(c[1], example, 2)[1], "- [ ] T9 S1 nine: z. Route: inline.\n", "", 1)
 		for k := 1; k <= 2; k++ {
 			got, _, err := WorkerDocument([]byte(src), k, "def5678")
 			if err != nil {
 				t.Errorf("%s: thread %d: %v", name, k, err)
 				continue
 			}
-			if !strings.Contains(string(got), kept) {
-				t.Errorf("%s: thread %d lost the fenced example or the text after it:\n%s", name, k, got)
+			if !strings.Contains(string(got), kept) || strings.Contains(string(got), "T9") {
+				t.Errorf("%s: thread %d lost the fenced example or the text after it, or kept T9:\n%s", name, k, got)
 			}
 		}
 	}
