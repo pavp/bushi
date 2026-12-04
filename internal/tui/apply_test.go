@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestApplyingAModelShowsThePlanThenRunsInstallWithTheChange(t *testing.T) {
 	m, cmd := reviewOpus(t, f).Update(key("enter"))
 	m = settle(t, m, cmd)
 	want := install.AgentChange{Name: "bushi-writer", Override: config.AgentOverride{Model: "opus", Effort: "high"}}
-	if len(f.installs) != 1 || !f.installs[0].DryRun || f.installs[0].Agent == nil || *f.installs[0].Agent != want {
+	if len(f.installs) != 1 || !f.installs[0].DryRun || !slices.Equal(f.installs[0].Agents, []install.AgentChange{want}) {
 		t.Fatalf("first call %+v, want a dry run with %+v", f.installs, want)
 	}
 	view := plain(m)
@@ -31,7 +32,7 @@ func TestApplyingAModelShowsThePlanThenRunsInstallWithTheChange(t *testing.T) {
 	}
 	m, cmd = m.Update(key("y"))
 	m = settle(t, m, cmd)
-	if len(f.installs) != 2 || f.installs[1].DryRun || *f.installs[1].Agent != want {
+	if len(f.installs) != 2 || f.installs[1].DryRun || !slices.Equal(f.installs[1].Agents, []install.AgentChange{want}) {
 		t.Fatalf("second call %+v, want a real run with the same change", f.installs[1:])
 	}
 	if !strings.Contains(plain(m), "bushi-writer: model opus, effort high") {
@@ -47,7 +48,7 @@ func TestInheritResetsTheOverride(t *testing.T) {
 	m = settle(t, m, cmd)
 	m, cmd = m.Update(key("y"))
 	settle(t, m, cmd)
-	if len(f.installs) != 2 || *f.installs[1].Agent != (install.AgentChange{Name: "bushi-verifier"}) {
+	if len(f.installs) != 2 || !slices.Equal(f.installs[1].Agents, []install.AgentChange{{Name: "bushi-verifier"}}) {
 		t.Errorf("calls %+v, want a reset of bushi-verifier", f.installs)
 	}
 }

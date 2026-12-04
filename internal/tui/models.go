@@ -124,7 +124,7 @@ func (m Model) applyAgent(dryRun bool) (tea.Model, tea.Cmd) {
 	m.question = "Apply this change? [y/N]"
 	m.onYes = func(m Model) (tea.Model, tea.Cmd) { return m.applyAgent(false) }
 	return m.run("models", func(w *lineWriter) (string, error) {
-		if err := m.ops.Install(install.Options{DryRun: dryRun, Agent: &change, Out: w}); err != nil || dryRun {
+		if err := m.ops.Install(install.Options{DryRun: dryRun, Agents: []install.AgentChange{change}, Out: w}); err != nil || dryRun {
 			return "", err
 		}
 		return change.Name + ": " + change.Override.Describe(), nil

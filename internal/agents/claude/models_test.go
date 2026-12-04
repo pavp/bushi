@@ -38,3 +38,15 @@ func TestModelCatalogChecksOverrides(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogMarksTheAliases(t *testing.T) {
+	var aliases []string
+	for _, m := range (Adapter{}).Models() {
+		if m.Alias {
+			aliases = append(aliases, m.ID)
+		}
+	}
+	if got := strings.Join(aliases, " "); got != "sonnet opus haiku fable" {
+		t.Errorf("aliases = %q, want sonnet opus haiku fable", got)
+	}
+}

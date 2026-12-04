@@ -10,9 +10,11 @@ import (
 var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // Model is one entry of an adapter's model catalog; no Efforts means the model has no effort setting.
+// An Alias names a model family whose current version the runtime picks, rather than a pinned version.
 type Model struct {
 	ID      string
 	Efforts []string
+	Alias   bool
 }
 
 // AgentNames returns Bushi's agent names in install order.

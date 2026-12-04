@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,8 +85,8 @@ func TestCommandsCallTheirOperation(t *testing.T) {
 		{[]string{"doctor", "--all", "--offline"}, call{op: "doctor-all", offline: true}, 0},
 		{[]string{"upgrade", "--check"}, call{op: "check-update"}, anyCode},
 		{[]string{"upgrade", "--dry-run"}, call{op: "check-update"}, anyCode},
-		{[]string{"config", "set", "verifier", "--model", "opus", "--effort", "high"}, call{op: "install", opts: install.Options{Agent: &verifier}}, 0},
-		{[]string{"config", "reset", "verifier", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, Agent: &install.AgentChange{Name: "bushi-verifier"}}}, 0},
+		{[]string{"config", "set", "verifier", "--model", "opus", "--effort", "high"}, call{op: "install", opts: install.Options{Agents: []install.AgentChange{verifier}}}, 0},
+		{[]string{"config", "reset", "verifier", "--dry-run"}, call{op: "install", opts: install.Options{DryRun: true, Agents: []install.AgentChange{{Name: "bushi-verifier"}}}}, 0},
 	}
 	for _, tt := range tests {
 		f := withFakeOps(t)
@@ -102,8 +103,8 @@ func TestCommandsCallTheirOperation(t *testing.T) {
 			got.opts.RemoveEngram != tt.want.opts.RemoveEngram || (got.op == "install" || got.op == "uninstall") != (got.opts.Out == &stdout) {
 			t.Errorf("%v: called %s %+v offline=%v, want %s %+v offline=%v", tt.args, got.op, got.opts, got.offline, tt.want.op, tt.want.opts, tt.want.offline)
 		}
-		if (got.opts.Agent == nil) != (tt.want.opts.Agent == nil) || (got.opts.Agent != nil && *got.opts.Agent != *tt.want.opts.Agent) {
-			t.Errorf("%v: agent change %+v, want %+v", tt.args, got.opts.Agent, tt.want.opts.Agent)
+		if !slices.Equal(got.opts.Agents, tt.want.opts.Agents) {
+			t.Errorf("%v: agent changes %+v, want %+v", tt.args, got.opts.Agents, tt.want.opts.Agents)
 		}
 		if got.opts.Confirm != nil {
 			t.Errorf("%v: confirm callback set without a terminal prompt", tt.args)

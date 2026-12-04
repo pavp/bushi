@@ -76,7 +76,7 @@ func TestAgentChangeAppliesThenSavesAndResets(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	opts.Agent = &AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Model: "claude-opus-5-5", Effort: "max"}}
+	opts.Agents = []AgentChange{{Name: "bushi-verifier", Override: config.AgentOverride{Model: "claude-opus-5-5", Effort: "max"}}}
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +84,11 @@ func TestAgentChangeAppliesThenSavesAndResets(t *testing.T) {
 		t.Errorf("override not rendered:\n%s", fm)
 	}
 	cfg, err := config.Load(opts.Adapter.ConfigDir())
-	if err != nil || cfg.Agents["bushi-verifier"] != opts.Agent.Override {
+	if err != nil || cfg.Agents["bushi-verifier"] != opts.Agents[0].Override {
 		t.Fatalf("saved config = %+v, err %v", cfg, err)
 	}
 
-	opts.Agent = &AgentChange{Name: "bushi-verifier"}
+	opts.Agents = []AgentChange{{Name: "bushi-verifier"}}
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestAgentChangeDryRunWritesNothing(t *testing.T) {
 	before := read(t, agentPath(opts, "bushi-verifier"))
 	out := &bytes.Buffer{}
 	opts.Out, opts.DryRun = out, true
-	opts.Agent = &AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Effort: "low"}}
+	opts.Agents = []AgentChange{{Name: "bushi-verifier", Override: config.AgentOverride{Effort: "low"}}}
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestAgentChangeDryRunWritesNothing(t *testing.T) {
 func TestAgentChangeNeedsAnInstall(t *testing.T) {
 	t.Parallel()
 	opts := setup(t)
-	opts.Agent = &AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Effort: "low"}}
+	opts.Agents = []AgentChange{{Name: "bushi-verifier", Override: config.AgentOverride{Effort: "low"}}}
 	err := Install(opts)
 	if err == nil || !strings.Contains(err.Error(), "bushi install") {
 		t.Fatalf("err = %v, want a pointer to bushi install", err)
@@ -149,7 +149,7 @@ func TestAgentChangeToAHandEditedAgentIsSavedButNotApplied(t *testing.T) {
 	os.WriteFile(agentPath(opts, "bushi-verifier"), []byte("my edit"), 0o644)
 	out := &bytes.Buffer{}
 	opts.Out = out
-	opts.Agent = &AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Model: "haiku", Effort: "low"}}
+	opts.Agents = []AgentChange{{Name: "bushi-verifier", Override: config.AgentOverride{Model: "haiku", Effort: "low"}}}
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestAgentChangeToAHandEditedAgentIsSavedButNotApplied(t *testing.T) {
 	if !strings.Contains(out.String(), "bushi-verifier override not applied") {
 		t.Errorf("result does not say the override was not applied:\n%s", out)
 	}
-	if cfg, err := config.Load(opts.Adapter.ConfigDir()); err != nil || cfg.Agents["bushi-verifier"] != opts.Agent.Override {
+	if cfg, err := config.Load(opts.Adapter.ConfigDir()); err != nil || cfg.Agents["bushi-verifier"] != opts.Agents[0].Override {
 		t.Errorf("override not saved: %+v, err %v", cfg, err)
 	}
 }
@@ -170,11 +170,61 @@ func TestInvalidAgentChangeKeepsTheConfig(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	opts.Agent = &AgentChange{Name: "bushi-writer", Override: config.AgentOverride{Model: "sonnet"}}
+	opts.Agents = []AgentChange{{Name: "bushi-writer", Override: config.AgentOverride{Model: "sonnet"}}}
 	if err := Install(opts); err == nil || !strings.Contains(err.Error(), "needs an effort") {
 		t.Fatalf("err = %v, want the missing effort", err)
 	}
 	if _, err := os.Stat(config.Path(opts.Adapter.ConfigDir())); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("invalid change wrote the config: %v", err)
+	}
+}
+
+func TestAgentChangesApplyTogetherInOneRun(t *testing.T) {
+	t.Parallel()
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Agents = []AgentChange{
+		{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}},
+		{Name: "bushi-writer", Override: config.AgentOverride{Model: "sonnet", Effort: "low"}},
+	}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(opts.Adapter.ConfigDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range opts.Agents {
+		want := "model: " + c.Override.Model + "\neffort: " + c.Override.Effort + "\n"
+		if fm := frontmatter(t, agentPath(opts, c.Name)); !strings.Contains(fm, want) {
+			t.Errorf("%s not rendered with %q:\n%s", c.Name, want, fm)
+		}
+		if cfg.Agents[c.Name] != c.Override {
+			t.Errorf("%s saved as %+v, want %+v", c.Name, cfg.Agents[c.Name], c.Override)
+		}
+	}
+}
+
+func TestOneInvalidChangeKeepsEveryAgent(t *testing.T) {
+	t.Parallel()
+	opts := setup(t)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, agentPath(opts, "bushi-verifier"))
+	opts.Agents = []AgentChange{
+		{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}},
+		{Name: "bushi-writer", Override: config.AgentOverride{Model: "sonnet"}},
+	}
+	if err := Install(opts); err == nil || !strings.Contains(err.Error(), "needs an effort") {
+		t.Fatalf("err = %v, want the missing effort", err)
+	}
+	if !bytes.Equal(read(t, agentPath(opts, "bushi-verifier")), before) {
+		t.Error("the valid change was applied although another one failed")
+	}
+	if _, err := os.Stat(config.Path(opts.Adapter.ConfigDir())); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a failed batch wrote the config: %v", err)
 	}
 }
