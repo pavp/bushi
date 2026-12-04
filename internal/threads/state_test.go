@@ -29,7 +29,7 @@ func TestCreateWritesAStartingThreadUnderTheCommonDir(t *testing.T) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatal(err)
 	}
-	if raw["version"] != float64(1) || raw["state"] != "starting" || raw["parent_document"] != "/m/.bushi/tasks/x.md" || raw["updated"] == "" {
+	if raw["version"] != float64(2) || raw["state"] != "starting" || raw["parent_document"] != "/m/.bushi/tasks/x.md" || raw["updated"] == "" {
 		t.Fatalf("state file = %s", data)
 	}
 	got, err := Read(common, "export-csv", 2)
@@ -204,5 +204,18 @@ func TestCommonDirIsSharedByLinkedWorktrees(t *testing.T) {
 	linked, err := CommonDir(wt)
 	if err != nil || linked != main || !filepath.IsAbs(main) {
 		t.Fatalf("CommonDir = %q and %q, %v", main, linked, err)
+	}
+}
+
+func TestAnUpdateKeepsARecordsOldVersion(t *testing.T) {
+	common := t.TempDir()
+	file := filepath.Join(common, "bushi", "threads", "x", "1.json")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte(`{"version": 1, "task": "x", "thread": 1, "state": "working"}`), 0o644)
+	if err := Set(common, "x", 1, Ready, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(common, "x", 1); err != nil || got.Version != 1 || got.State != Ready {
+		t.Fatalf("after an update: %+v, %v; want version 1 kept", got, err)
 	}
 }

@@ -184,8 +184,14 @@ Goal.
 - L1 2026-12-02 user: "x"
 `
 
-// P4: substack 2 of three, approved through the coordinator; S2/S4 env.
-func TestStartMiddleSubstackDocumentApprovalAndEnv(t *testing.T) {
+// sixThreads is sixDoc with one thread set per substack, each large enough to start beside the others.
+func sixThreads() string {
+	s := strings.Replace(sixDoc, "substacks: 2,4\n", "substacks: 2,4\nthreads: 1,2 3,4 5,6\n", 1)
+	return strings.Replace(s, "## Notes\n", "## Slices\n\n- 1 200-300: a/**\n- 2 200-300: b/**\n- 3 200-300: c/**\n- 4 200-300: d/**\n- 5 200-300: e/**\n- 6 200-300: f/**\n\n## Notes\n", 1)
+}
+
+// P4: set 2 of three, approved through the coordinator; S2/S4 env.
+func TestStartMiddleSetDocumentApprovalAndEnv(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("CLAUDE.local.md\n.env\nlocal.txt\n"), 0o644)
@@ -197,9 +203,9 @@ func TestStartMiddleSubstackDocumentApprovalAndEnv(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "local.txt"), []byte("no\n"), 0o644)
 	os.WriteFile(filepath.Join(repo, "shared.txt"), []byte("untracked not ignored\n"), 0o644)
 	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
-	writeGateDoc(t, repo, doc, sixDoc)
+	writeGateDoc(t, repo, doc, sixThreads())
 	userSays(t, repo, "yes, approved, chain")
-	writeGateDoc(t, repo, doc, sixDoc+approval(2, "yes, approved, chain")+"\n")
+	writeGateDoc(t, repo, doc, sixThreads()+approval(2, "yes, approved, chain")+"\n")
 	f := &fakeAdapter{root: t.TempDir()}
 	res, err := StartThread(repo, 2, f)
 	if err != nil {
@@ -288,9 +294,9 @@ func TestStartApproveThreadRefusesAForeignTask(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
-	writeGateDoc(t, repo, doc, sixDoc)
+	writeGateDoc(t, repo, doc, sixThreads())
 	userSays(t, repo, "yes, approved, chain")
-	writeGateDoc(t, repo, doc, sixDoc+approval(2, "yes, approved, chain")+"\n")
+	writeGateDoc(t, repo, doc, sixThreads()+approval(2, "yes, approved, chain")+"\n")
 	w := filepath.Join(t.TempDir(), "x.md")
 	good, _, err := threadsWorker(t, doc)
 	if err != nil {

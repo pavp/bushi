@@ -16,7 +16,7 @@ func vF(s string) string { return strings.ReplaceAll(s, "FENCE", vFence) }
 
 // vParent: six slices in two substacks, with after:, threads: and ## Slices.
 func vParent() string {
-	s := strings.Replace(sixDoc, "substacks: 2,4\n", "substacks: 2,4\nafter: 2:1 3:1 4:2,3 6:5\nthreads: 1,2 3,4\n", 1)
+	s := strings.Replace(sixDoc, "substacks: 2,4\n", "substacks: 2,4\nafter: 2:1 3:1 4:2,3 6:5\nthreads: 1,2 3,4 5,6\n", 1)
 	return strings.Replace(s, "## Notes\n", "## Slices\n\n- 1 100-200: a.go\n- 2 100-200: b/**\n- 3 300-400: c/**, cmd/c.go\n- 4 50-60: d.go\n- 5 1-2: e.go\n\n## Notes\n", 1)
 }
 
@@ -155,7 +155,7 @@ func TestVFingerprintChangesOnEveryKeyChange(t *testing.T) {
 		"after change":     strings.Replace(base, "6:5", "6:4,5", 1),
 		"after removed":    strings.Replace(base, "after: 2:1 3:1 4:2,3 6:5\n", "", 1),
 		"threads change":   strings.Replace(base, "threads: 1,2 3,4", "threads: 1,2 3", 1),
-		"threads removed":  strings.Replace(base, "threads: 1,2 3,4\n", "", 1),
+		"threads removed":  strings.Replace(base, "threads: 1,2 3,4 5,6\n", "", 1),
 		"surface path":     strings.Replace(base, "- 5 1-2: e.go", "- 5 1-2: e.go, f.go", 1),
 		"surface order":    strings.Replace(base, "c/**, cmd/c.go", "cmd/c.go, c/**", 1),
 		"surface forecast": strings.Replace(base, "- 5 1-2", "- 5 1-3", 1),

@@ -87,12 +87,15 @@ Commands:
   task new <name> [--test <command>]
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git
-  thread start <k>              Start substack <k> of the current branch's approved plan as thread <k>, inside
-                                Herdr only: a worktree on its first slice branch with its own task document,
-                                variables and ports, the ignored files .worktreeinclude names, and a Claude Code
-                                session in its own tab that gets its brief; a dialog at start-up leaves it
-                                blocked with its tab shown, and running it again sends the brief; at most 2
-                                threads of a task run at once until ready
+  thread start <k>              Start the <k>-th set of threads: in the current branch's approved plan as thread
+                                <k>, inside Herdr only, when the start rule allows it (its after: slices done,
+                                files no other running work holds, a forecast of at least 400 lines, something
+                                running beside it, fewer working threads than threadCap in config.json (1 to 3,
+                                default 2), at most 2 ready threads not cleaned, no migration path): a worktree
+                                on its first slice branch with its own task document, variables and ports, the
+                                ignored files .worktreeinclude names, and a Claude Code session in its own tab
+                                that gets its brief; a dialog at start-up leaves it blocked with its tab shown,
+                                and running it again sends the brief; a refusal says why and what to do next
   thread status                 List the recorded threads with their state and why, branches, terminal and
                                 worktree; a ready thread whose worktree moved since is shown as no longer ready
   thread wait [--timeout <s>]   Wait, inside Herdr, up to <s> seconds (default 100) for news from the

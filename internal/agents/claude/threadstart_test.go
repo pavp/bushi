@@ -2,6 +2,7 @@ package claude
 
 import (
 	"errors"
+	"github.com/pavp/bushi/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +59,7 @@ budget-source: default
 forecast: 500-700
 delivery: chain
 substacks: 1
+threads: 1 2
 slices:
   - 1 one T1
   - 2 two T2
@@ -78,6 +80,11 @@ Goal.
 - [ ] T1 S1 one: a. Route: inline.
 - [ ] T2 S1 two: b. Route: inline.
 
+## Slices
+
+- 1 400-500: a/**
+- 2 400-500: b/**
+
 ## Notes
 
 ## Log
@@ -85,9 +92,14 @@ Goal.
 - L1 2026-12-02 user: "x"
 `
 
-// startRepo is a repository on feat/x whose plan, in two substacks of one slice each, the user approved
-// when approved is true.
+// startRepo is a repository on feat/x whose plan, in two substacks of one slice each and one thread set
+// per slice, the user approved when approved is true.
 func startRepo(t *testing.T, approved bool) (repo string, f *fakeAdapter) {
+	t.Helper()
+	return startRepoWith(t, startDoc, approved)
+}
+
+func startRepoWith(t *testing.T, startDoc string, approved bool) (repo string, f *fakeAdapter) {
 	t.Helper()
 	withBushiConfig(t)
 	repo = repoOnBranch(t, "feat/x")
@@ -109,7 +121,7 @@ func recorded(t *testing.T, repo string, k int) (threads.State, error) {
 	return threads.Read(common, "x", k)
 }
 
-func TestThreadStartOpensItsSubstackInItsOwnApprovedWorktree(t *testing.T) {
+func TestThreadStartOpensItsSetInItsOwnApprovedWorktree(t *testing.T) {
 	repo, f := startRepo(t, true)
 	got, err := StartThread(repo, 2, f)
 	if err != nil {
@@ -192,7 +204,7 @@ func TestThreadStartRefusesARecordedThreadAndPastTheCap(t *testing.T) {
 	if err := threads.Create(common, threads.State{Task: "x", Thread: 5}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := StartThread(repo, 2, f); err == nil || !strings.Contains(err.Error(), "at most 2") {
+	if _, err := StartThread(repo, 2, f); err == nil || !strings.Contains(err.Error(), "the cap is 2") {
 		t.Fatalf("third running thread: %v", err)
 	}
 	if err := threads.Set(common, "x", 5, threads.Ready, ""); err != nil {
@@ -273,5 +285,78 @@ func TestThreadStartPassesTheLaunchingShellsBushiAndEngramVariables(t *testing.T
 		if _, ok := env[k]; ok {
 			t.Errorf("%s passed to the thread", k)
 		}
+	}
+}
+
+// noneRecorded fails when StartThread left a state file or a worktree behind.
+func noneRecorded(t *testing.T, repo string, f *fakeAdapter, k int) {
+	t.Helper()
+	if _, err := recorded(t, repo, k); err == nil {
+		t.Errorf("thread %d recorded", k)
+	}
+	if entries, _ := os.ReadDir(f.root); len(entries) != 0 {
+		t.Errorf("worktrees left: %v", entries)
+	}
+}
+
+func TestThreadStartRefusesAPlanWithoutThreads(t *testing.T) {
+	repo, f := startRepoWith(t, strings.Replace(startDoc, "threads: 1 2\n", "", 1), true)
+	if _, err := StartThread(repo, 1, f); err == nil || !strings.Contains(err.Error(), "no threads: line; write the sets") {
+		t.Fatalf("start without threads: %v", err)
+	}
+	noneRecorded(t, repo, f, 1)
+}
+
+func TestThreadStartFollowsTheStartRule(t *testing.T) {
+	small := strings.NewReplacer("- 1 400-500: a/**", "- 1 100-200: a/**").Replace(startDoc)
+	repo, f := startRepoWith(t, small, true)
+	if _, err := StartThread(repo, 1, f); err == nil || !strings.Contains(err.Error(), "under the 400") {
+		t.Fatalf("start of a small set: %v", err)
+	}
+	noneRecorded(t, repo, f, 1)
+}
+
+func TestThreadStartRefusesAThreadRecordedAsASubstack(t *testing.T) {
+	repo, f := startRepo(t, true)
+	common, _ := threads.CommonDir(repo)
+	old := filepath.Join(common, "bushi", "threads", "x", "1.json")
+	os.MkdirAll(filepath.Dir(old), 0o755)
+	os.WriteFile(old, []byte(`{"version": 1, "task": "x", "thread": 1, "slices": [1], "state": "blocked", "reason": "trust"}`), 0o644)
+	if _, err := StartThread(repo, 2, f); err == nil || !strings.Contains(err.Error(), "recorded when a thread was a substack") || !strings.Contains(err.Error(), "bushi thread clean 1") {
+		t.Fatalf("start beside an old record: %v", err)
+	}
+	if _, err := StartThread(repo, 1, f); err == nil || !strings.Contains(err.Error(), "recorded when a thread was a substack") {
+		t.Fatalf("resume of an old record: %v", err)
+	}
+	if got, _ := recorded(t, repo, 1); got.Version != 1 || got.State != threads.Blocked {
+		t.Errorf("old record changed: %+v", got)
+	}
+	noneRecorded(t, repo, f, 2)
+}
+
+func TestThreadStartUsesTheConfiguredCap(t *testing.T) {
+	repo, f := startRepo(t, true)
+	cfg := config.Path(os.Getenv("CLAUDE_CONFIG_DIR"))
+	os.MkdirAll(filepath.Dir(cfg), 0o755)
+	os.WriteFile(cfg, []byte(`{"schema": 6, "threadCap": 1}`), 0o644)
+	if _, err := StartThread(repo, 1, f); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StartThread(repo, 2, f); err == nil || !strings.Contains(err.Error(), "the cap is 1") {
+		t.Fatalf("second thread under a cap of 1: %v", err)
+	}
+}
+
+func TestAThreadCannotStartThreads(t *testing.T) {
+	repo, f := startRepo(t, true)
+	res, err := StartThread(repo, 1, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StartThread(res.Worktree, 2, f); err == nil || !strings.Contains(err.Error(), "a thread cannot start threads of its own") {
+		t.Fatalf("start from a thread's worktree: %v", err)
+	}
+	if _, err := recorded(t, repo, 2); err == nil {
+		t.Error("thread 2 recorded")
 	}
 }

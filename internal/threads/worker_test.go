@@ -20,6 +20,7 @@ forecast: 800-1000
 delivery: chain
 publish: substack
 substacks: 2
+threads: 1,2 3,4
 slices:
   - 1 one T1 abc1234
   - 2 two T2
@@ -52,7 +53,7 @@ Goal.
 - L1 2026-12-04 user: "x"
 `
 
-func TestAWorkerDocumentHoldsOnlyItsSubstack(t *testing.T) {
+func TestAWorkerDocumentHoldsOnlyItsSet(t *testing.T) {
 	got, rows, err := WorkerDocument([]byte(parentDoc), 2, "def5678")
 	if err != nil {
 		t.Fatal(err)
@@ -76,18 +77,26 @@ func TestAWorkerDocumentHoldsOnlyItsSubstack(t *testing.T) {
 	}
 }
 
-func TestTheFirstSubstackAndAPlanWithoutCutsStartAtSliceOne(t *testing.T) {
+func TestASetStartsAtItsFirstSliceAndNeedNotBeContiguous(t *testing.T) {
 	got, rows, err := WorkerDocument([]byte(parentDoc), 1, "def5678")
 	if err != nil || len(rows) != 2 || !strings.Contains(string(got), "  - 1 one T1 def5678\n  - 2 two T2\n---") {
-		t.Fatalf("substack 1: %v %+v\n%s", err, rows, got)
+		t.Fatalf("set 1: %v %+v\n%s", err, rows, got)
 	}
-	whole := strings.Replace(parentDoc, "substacks: 2\n", "", 1)
-	if _, rows, err := WorkerDocument([]byte(whole), 1, "def5678"); err != nil || len(rows) != 4 {
-		t.Fatalf("a plan without substacks: %v %+v", err, rows)
+	gaps := strings.Replace(parentDoc, "substacks: 2\nthreads: 1,2 3,4\n", "threads: 2,4 3\n", 1)
+	got, rows, err = WorkerDocument([]byte(gaps), 1, "def5678")
+	if err != nil || len(rows) != 2 || !strings.Contains(string(got), "slices:\n  - 2 two T2 def5678\n  - 4 four T5\n---") || strings.Contains(string(got), "T3 S1") {
+		t.Fatalf("set 2,4: %v %+v\n%s", err, rows, got)
 	}
 }
 
-func TestAThreadNumberWithNoSubstackIsRefused(t *testing.T) {
+func TestAPlanWithoutThreadsStartsNoThread(t *testing.T) {
+	whole := strings.Replace(parentDoc, "threads: 1,2 3,4\n", "", 1)
+	if _, _, err := WorkerDocument([]byte(whole), 1, "def5678"); err == nil || !strings.Contains(err.Error(), "no threads: line") {
+		t.Fatalf("a plan without threads: %v", err)
+	}
+}
+
+func TestAThreadNumberWithNoSetIsRefused(t *testing.T) {
 	for _, k := range []int{0, 3} {
 		if _, _, err := WorkerDocument([]byte(parentDoc), k, "def5678"); err == nil {
 			t.Errorf("thread %d accepted", k)

@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -72,7 +72,12 @@ type Config struct {
 	Agents     map[string]AgentOverride `json:"agents,omitempty"`
 	// PermissionMode is the mode --permission-mode chose; later installs write it instead of the default.
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// ThreadCap is how many of a task's threads may work at once; only bushi thread start reads it.
+	ThreadCap *int `json:"threadCap,omitempty"`
 }
+
+// DefaultThreadCap is the cap on a task's working threads when config.json sets none.
+const DefaultThreadCap = 2
 
 // modelID keeps a free-text ID from breaking out of its frontmatter line.
 var modelID = regexp.MustCompile(`^[A-Za-z0-9._:/\[\]-]+$`)
@@ -131,6 +136,9 @@ func (c *Config) validate() error {
 	if w := c.Thresholds.AutoCompactWindowTokensK; w != nil && *w > 1000 {
 		return fmt.Errorf("thresholds.autoCompactWindowTokensK must be at most 1000 (Claude Code's maximum window), got %d", *w)
 	}
+	if n := c.ThreadCap; n != nil && (*n < 1 || *n > 3) {
+		return fmt.Errorf("threadCap must be 1 to 3, got %d", *n)
+	}
 	for _, o := range c.OptOuts {
 		if !slices.Contains(knownOptOuts, o) {
 			return fmt.Errorf("unknown opt-out %q (known: %v)", o, knownOptOuts)
@@ -162,6 +170,7 @@ func (c *Config) newestKey() (string, int) {
 		{"agents", len(c.Agents) > 0, 3},
 		{"thresholds.autoCompactWindowTokensK", c.Thresholds.AutoCompactWindowTokensK != nil, 4},
 		{"permissionMode", c.PermissionMode != "", 5},
+		{"threadCap", c.ThreadCap != nil, 6},
 	} {
 		if k.set && k.schema > need {
 			key, need = k.name, k.schema
@@ -275,6 +284,14 @@ func (c *Config) AutoCompactWindowTokens() int {
 	return DefaultAutoCompactWindowK * 1000
 }
 
+// Threads is the configured cap on a task's working threads, else DefaultThreadCap.
+func (c *Config) Threads() int {
+	if n := c.ThreadCap; n != nil {
+		return *n
+	}
+	return DefaultThreadCap
+}
+
 func (c *Config) OptedOut(name string) bool { return slices.Contains(c.OptOuts, name) }
 
 func (c *Config) SetOptOut(name string, on bool) error {
@@ -295,7 +312,7 @@ func (c *Config) isDefault() bool {
 			return false
 		}
 	}
-	return len(c.OptOuts) == 0 && len(c.Agents) == 0 && c.PermissionMode == ""
+	return len(c.OptOuts) == 0 && len(c.Agents) == 0 && c.PermissionMode == "" && c.ThreadCap == nil
 }
 
 // Save writes the config, but never creates the file just to hold defaults.

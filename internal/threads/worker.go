@@ -17,8 +17,8 @@ var (
 	dropKeys   = []string{"substacks:", "publish:", "threads:"}
 )
 
-// WorkerDocument returns thread k's own task document from the coordinator's document src: substack k's
-// slice rows under their plan numbers, the first starting at start, only the tasks those rows name,
+// WorkerDocument returns thread k's own task document from the coordinator's document src: the slice rows of
+// the k-th set of threads: under their plan numbers, the first starting at start, only the tasks those rows name,
 // thread: k, only the after entries and ## Slices lines of its own slices, and no substacks, publish or threads line,
 // since a thread publishes nothing and starts no thread. Specs, scope and Log
 // stay as they are, so the thread reads the requirements verbatim.
@@ -26,8 +26,7 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 	if taskdoc.FrontmatterValue(src, "thread") != "" {
 		return nil, nil, fmt.Errorf("a thread cannot start threads of its own")
 	}
-	all := taskdoc.SliceRows(src)
-	lo, hi, err := substack(taskdoc.FrontmatterValue(src, "substacks"), len(all), k)
+	set, err := threadSet(src, k)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -42,14 +41,14 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 			}
 			if m := rowLine.FindStringSubmatch(l); m != nil && inSlices {
 				n, _ := strconv.Atoi(m[1])
-				if n < lo || n > hi {
+				if !slices.Contains(set, n) {
 					continue
 				}
 				for _, t := range strings.Split(m[3], ",") {
 					keep[t] = true
 				}
 				row := taskdoc.SliceRow{Number: n, Name: m[2]}
-				if n == lo {
+				if n == set[0] {
 					row.Start = start
 					l = fmt.Sprintf("  - %d %s %s %s", n, m[2], m[3], start)
 				}
@@ -62,7 +61,7 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 				out = append(out, "thread: "+strconv.Itoa(k))
 			}
 			if v, ok := strings.CutPrefix(l, "after: "); ok {
-				if l = ownAfter(v, lo, hi); l == "" {
+				if l = ownAfter(v, set); l == "" {
 					continue
 				}
 			}
@@ -89,7 +88,7 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 			if m == nil {
 				continue
 			}
-			if n, _ := strconv.Atoi(m[1]); n < lo || n > hi {
+			if n, _ := strconv.Atoi(m[1]); !slices.Contains(set, n) {
 				continue
 			}
 		}
@@ -102,12 +101,12 @@ func WorkerDocument(src []byte, k int, start string) ([]byte, []taskdoc.SliceRow
 	return doc, rows, nil
 }
 
-// ownAfter returns the after line holding only the entries of slices lo to hi, or "" when none is left.
-func ownAfter(val string, lo, hi int) string {
+// ownAfter returns the after line holding only the entries of the slices in set, or "" when none is left.
+func ownAfter(val string, set []int) string {
 	var kept []string
 	for _, e := range strings.Fields(val) {
 		slice, _, _ := strings.Cut(e, ":")
-		if n, err := strconv.Atoi(slice); err == nil && n >= lo && n <= hi {
+		if n, err := strconv.Atoi(slice); err == nil && slices.Contains(set, n) {
 			kept = append(kept, e)
 		}
 	}
@@ -117,18 +116,18 @@ func ownAfter(val string, lo, hi int) string {
 	return "after: " + strings.Join(kept, " ")
 }
 
-// substack returns the first and last slice numbers of substack k, 1-based; a plan without cuts is one.
-func substack(cutsVal string, n, k int) (lo, hi int, err error) {
-	var cuts []int
-	if cutsVal != "" {
-		var ok bool
-		if cuts, ok = taskdoc.SubstackCuts(cutsVal, n); !ok {
-			return 0, 0, fmt.Errorf("substacks: %s does not cut %d slices", cutsVal, n)
-		}
+// threadSet returns the k-th set of the plan's threads: line, 1-based.
+func threadSet(src []byte, k int) ([]int, error) {
+	val := taskdoc.FrontmatterValue(src, "threads")
+	if val == "" {
+		return nil, fmt.Errorf("the plan has no threads: line; write the sets of slices that may run as threads (for example threads: 1,2 3) and have the plan approved again")
 	}
-	bounds := append(append([]int{0}, cuts...), n)
-	if k < 1 || k >= len(bounds) {
-		return 0, 0, fmt.Errorf("the plan has %d substacks; there is no thread %d", len(bounds)-1, k)
+	sets, err := taskdoc.ThreadSets(val, len(taskdoc.SliceRows(src)))
+	if err != nil {
+		return nil, fmt.Errorf("threads: %s does not validate (%v); fix it with bushi task check", val, err)
 	}
-	return bounds[k-1] + 1, bounds[k], nil
+	if k < 1 || k > len(sets) {
+		return nil, fmt.Errorf("the plan has %d thread sets; there is no thread %d", len(sets), k)
+	}
+	return sets[k-1], nil
 }

@@ -10,13 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"github.com/pavp/bushi/internal/threads"
 	"github.com/pavp/bushi/internal/threads/adapter"
 )
-
-// threadCap is how many of a task's threads may run at once without being ready.
-const threadCap = 2
 
 // ThreadStart is what StartThread did.
 type ThreadStart struct {
@@ -26,7 +24,8 @@ type ThreadStart struct {
 	Copied, Notes              []string
 }
 
-// StartThread starts substack k of the plan cwd's branch owns as thread k: a worktree on its first slice
+// StartThread starts the k-th set of threads: of the plan cwd's branch owns as thread k, when the start rule
+// allows it (threads.StartRule, under the cap config.json sets): a worktree on its first slice
 // branch, its own task document approved from the coordinator's, the ignored local files, its state file,
 // and a session launched through a with its brief. Nothing is pressed or answered for the user: a dialog at
 // start-up leaves the thread blocked and its tab focused.
@@ -40,10 +39,27 @@ func StartThread(cwd string, k int, a adapter.Adapter) (ThreadStart, error) {
 		return res, err
 	}
 	root, parent, src, common, task := c.root, c.parent, c.src, c.common, c.task
+	if taskdoc.FrontmatterValue(src, "thread") != "" {
+		return res, errors.New("a thread cannot start threads of its own; start threads from the coordinator's session")
+	}
+	all, err := threads.List(common)
+	if err != nil {
+		return res, err
+	}
+	for _, s := range all {
+		if s.Task == task && s.Version < threads.StateVersion {
+			return res, fmt.Errorf("thread %d of %s was recorded when a thread was a substack, and is not read as a thread set; let it finish and run bushi thread clean %d, then start again", s.Thread, task, s.Thread)
+		}
+	}
 	if s, err := threads.Read(common, task, k); err == nil && s.State == threads.Blocked && s.Reason == "trust" {
 		return resumeThread(common, s, a)
 	}
-	if err := roomForThread(common, task, k); err != nil {
+	for _, s := range all {
+		if s.Task == task && s.Thread == k {
+			return res, fmt.Errorf("thread %d of %s is already recorded (%s); run bushi thread clean first", k, task, s.State)
+		}
+	}
+	if err := threads.StartRule(src, k, all, threadCap()); err != nil {
 		return res, err
 	}
 	feature := taskdoc.FrontmatterValue(src, "branch")
@@ -203,28 +219,17 @@ func resumeThread(common string, s threads.State, a adapter.Adapter) (ThreadStar
 	return res, threads.Set(common, s.Task, s.Thread, threads.Starting, "")
 }
 
-// roomForThread refuses a thread already recorded, and a new one while threadCap others are not ready.
-func roomForThread(common, task string, k int) error {
-	all, err := threads.List(common)
+// threadCap is the cap config.json sets on a task's working threads; an unreadable config keeps the default.
+func threadCap() int {
+	dir, err := configDir()
 	if err != nil {
-		return err
+		return config.DefaultThreadCap
 	}
-	running := 0
-	for _, s := range all {
-		if s.Task != task {
-			continue
-		}
-		if s.Thread == k {
-			return fmt.Errorf("thread %d of %s is already recorded (%s); run bushi thread clean first", k, task, s.State)
-		}
-		if s.State != threads.Ready {
-			running++
-		}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return config.DefaultThreadCap
 	}
-	if running >= threadCap {
-		return fmt.Errorf("%d threads of %s are not ready yet; at most %d run at once", running, task, threadCap)
-	}
-	return nil
+	return cfg.Threads()
 }
 
 var hcInvalid = regexp.MustCompile(`[^a-z0-9_-]+`)

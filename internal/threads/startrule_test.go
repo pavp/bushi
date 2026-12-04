@@ -54,7 +54,7 @@ func TestTheStartRule(t *testing.T) {
 	}{
 		{"an independent set beside another startable one", rulePlan, 1, nil, 2, ""},
 		{"no threads line", edit("threads: 1 2 3\n", ""), 1, nil, 2, "has no threads: line"},
-		{"no such set", rulePlan, 4, nil, 2, "no set 4"},
+		{"no such set", rulePlan, 4, nil, 2, "no thread 4"},
 		{"an unfinished dependency outside the set", rulePlan, 3, nil, 2, "slice 3 needs slice 1"},
 		{"too small once its dependency is done", edit("- [ ] T1", "- [x] T1"), 3, nil, 2, "at least 100 lines"},
 		{"a slice without files", edit("- 2 400-500: b/**\n", ""), 2, nil, 2, "slice 2 has no ## Slices line"},

@@ -20,7 +20,7 @@ func runThread(args []string, stdout, stderr io.Writer) int {
 	case len(args) == 2 && args[0] == "start":
 		k, err := strconv.Atoi(args[1])
 		if err != nil || k < 1 {
-			fmt.Fprintf(stderr, "bushi thread start: %q is not a substack number\n", args[1])
+			fmt.Fprintf(stderr, "bushi thread start: %q is not a thread set number\n", args[1])
 			return 2
 		}
 		return runThreadStart(k, stdout, stderr)

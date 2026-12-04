@@ -86,11 +86,14 @@ func read(file string) (State, error) {
 	return s, nil
 }
 
+// StateVersion 2 records thread k as the k-th set of threads:; version 1 recorded it as substack k, and
+// an update keeps a file's version so such a record is never read under the new meaning.
+const StateVersion = 2
+
 func save(file string, s State) error {
 	if !known[s.State] {
 		return fmt.Errorf("threads: unknown state %q", s.State)
 	}
-	s.Version = 1
 	s.Updated = time.Now().UTC()
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -117,7 +120,7 @@ func Create(common string, s State) error {
 	if _, err := os.Stat(file); err == nil {
 		return fmt.Errorf("threads: thread %d of %s is already recorded", s.Thread, s.Task)
 	}
-	s.State, s.Reason = Starting, ""
+	s.State, s.Reason, s.Version = Starting, "", StateVersion
 	return save(file, s)
 }
 

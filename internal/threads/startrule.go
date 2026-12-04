@@ -29,18 +29,11 @@ func StartRule(src []byte, k int, states []State, limit int) error {
 	for _, r := range rows {
 		nums = append(nums, r.Number)
 	}
-	val := taskdoc.FrontmatterValue(src, "threads")
-	if val == "" {
-		return fmt.Errorf("the plan has no threads: line; write the sets of slices that may run as threads (for example threads: 1,2 3) and have the plan approved again")
-	}
-	sets, err := taskdoc.ThreadSets(val, len(rows))
+	set, err := threadSet(src, k)
 	if err != nil {
-		return fmt.Errorf("threads: %s does not validate (%v); fix it with bushi task check", val, err)
+		return err
 	}
-	if k < 1 || k > len(sets) {
-		return fmt.Errorf("the plan has %d thread sets and no set %d; start one of 1 to %d", len(sets), k, len(sets))
-	}
-	set := sets[k-1]
+	sets, _ := taskdoc.ThreadSets(taskdoc.FrontmatterValue(src, "threads"), len(rows))
 	deps, err := taskdoc.AfterDeps(taskdoc.FrontmatterValue(src, "after"), nums, false)
 	if err != nil {
 		return fmt.Errorf("after: entry %v does not validate; fix it with bushi task check", err)
