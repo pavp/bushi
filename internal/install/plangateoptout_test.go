@@ -15,6 +15,7 @@ import (
 const planGate = "/opt/bin/bushi hook pre-tool-use-edit"
 
 func TestNoPlanGateUnregistersTheGateKeepsTheOtherHooksAndUninstallRestores(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	dir := opts.Adapter.ConfigDir()
 	seed := []byte(`{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"/u/edit-audit"}]}]}}
@@ -56,6 +57,7 @@ func TestNoPlanGateUnregistersTheGateKeepsTheOtherHooksAndUninstallRestores(t *t
 }
 
 func TestDefaultInstallSettingsMatchWithoutTheOptOut(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	dir := opts.Adapter.ConfigDir()
 	if err := Install(opts); err != nil {
@@ -77,6 +79,7 @@ func TestDefaultInstallSettingsMatchWithoutTheOptOut(t *testing.T) {
 }
 
 func TestDoctorReportsAPlanGateLeftAfterTheOptOutWasSavedByHand(t *testing.T) {
+	t.Parallel()
 	opts := installed(t)
 	cfg, err := config.Load(opts.Adapter.ConfigDir())
 	if err != nil {

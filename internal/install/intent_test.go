@@ -45,6 +45,7 @@ func assertCleanlyUninstalled(t *testing.T, opts Options) {
 }
 
 func TestRerunAfterCrashKeepsPreviousValues(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	simulateCrashAfterApply(t, opts)
 	if err := Install(opts); err != nil {
@@ -57,6 +58,7 @@ func TestRerunAfterCrashKeepsPreviousValues(t *testing.T) {
 }
 
 func TestUninstallAfterCrashRemovesPendingArtifacts(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	simulateCrashAfterApply(t, opts)
 	if err := Uninstall(opts); err != nil {
@@ -66,6 +68,7 @@ func TestUninstallAfterCrashRemovesPendingArtifacts(t *testing.T) {
 }
 
 func TestRerunAfterCrashBeforeAnyWriteStillOverwritesForeignValue(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	dir := opts.Adapter.ConfigDir()
 	simulateCrashAfterApply(t, opts)
@@ -114,6 +117,7 @@ func TestRetiredPendingEntrySurvivesSecondCrash(t *testing.T) {
 }
 
 func TestDeletedArtifactKeepsCreatedCounts(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -135,6 +139,7 @@ func TestDeletedArtifactKeepsCreatedCounts(t *testing.T) {
 }
 
 func TestVerifyReportsEveryMismatch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var decisions []plan.Decision
 	for _, name := range []string{"a.md", "b.md"} {

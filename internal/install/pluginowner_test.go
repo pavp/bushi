@@ -17,6 +17,7 @@ func writePluginRegistry(t *testing.T, configDir string) {
 }
 
 func TestSetupThatAddsThePluginRecordsOwnershipAndVersion(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	fake := &fakeEngram{present: true, onSetup: func() { writePluginRegistry(t, opts.Adapter.ConfigDir()) }}
 	opts.Engram = fake.deps()
@@ -40,6 +41,7 @@ func TestSetupThatAddsThePluginRecordsOwnershipAndVersion(t *testing.T) {
 }
 
 func TestAPluginPresentBeforeSetupIsNotBushis(t *testing.T) {
+	t.Parallel()
 	opts := withRecord(t, setup(t))
 	writePluginRegistry(t, opts.Adapter.ConfigDir())
 	fake := &fakeEngram{present: true}
@@ -54,6 +56,7 @@ func TestAPluginPresentBeforeSetupIsNotBushis(t *testing.T) {
 }
 
 func TestASchemaTwoManifestStillLoads(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "bushi"), 0o700)
 	os.WriteFile(manifest.Path(dir), []byte(`{"schema":2,"runtime":"claude-code","artifacts":[]}`), 0o600)

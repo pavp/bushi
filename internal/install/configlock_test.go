@@ -39,6 +39,7 @@ func dirNames(t *testing.T, dir string) []string {
 }
 
 func TestAFailedInstallRemovesTheLockItAddedToAnExistingBushiDir(t *testing.T) {
+	t.Parallel()
 	bushiDir := failingInstall(t, func(d string) {
 		os.WriteFile(filepath.Join(d, "hook.log"), []byte("x\n"), 0o600)
 	})
@@ -48,6 +49,7 @@ func TestAFailedInstallRemovesTheLockItAddedToAnExistingBushiDir(t *testing.T) {
 }
 
 func TestAFailedInstallKeepsALockThatWasAlreadyThere(t *testing.T) {
+	t.Parallel()
 	bushiDir := failingInstall(t, func(d string) {
 		os.WriteFile(filepath.Join(d, "lock"), nil, 0o600)
 	})
@@ -57,6 +59,7 @@ func TestAFailedInstallKeepsALockThatWasAlreadyThere(t *testing.T) {
 }
 
 func TestAFailedFirstInstallRemovesTheBushiDirItCreated(t *testing.T) {
+	t.Parallel()
 	bushiDir := failingInstall(t, nil)
 	if _, err := os.Stat(bushiDir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("bushi/ left behind: %v", err)
@@ -64,6 +67,7 @@ func TestAFailedFirstInstallRemovesTheBushiDirItCreated(t *testing.T) {
 }
 
 func TestUninstallPlanNamesTheWholeBushiDirectory(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)

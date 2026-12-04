@@ -50,6 +50,7 @@ func hookCommands(t *testing.T, dir, event string) []string {
 }
 
 func TestUpgradeAndDowngradeOfTheM7HooksKeepUserHooks(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	dir := opts.Adapter.ConfigDir()
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(userHooks), 0o644); err != nil {
@@ -100,6 +101,7 @@ func (a launchGuardlessAdapter) Render(state content.DesiredState, bushiPath str
 }
 
 func TestUpgradeAndDowngradeOfTheLaunchGuardKeepAUserAgentHook(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	dir := opts.Adapter.ConfigDir()
 	seed := []byte(`{"hooks":{"PreToolUse":[{"matcher":"Agent","hooks":[{"type":"command","command":"/u/agent-audit"}]}]}}
@@ -133,6 +135,7 @@ func TestUpgradeAndDowngradeOfTheLaunchGuardKeepAUserAgentHook(t *testing.T) {
 }
 
 func TestAHandEditedStopHookIsKept(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	dir := opts.Adapter.ConfigDir()
 	if err := Install(opts); err != nil {

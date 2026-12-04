@@ -39,6 +39,7 @@ func simulateSkeletonInstall(t *testing.T, opts Options) {
 }
 
 func TestUpgradeFromSkeletonReplacesStyleAndAddsAgents(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)

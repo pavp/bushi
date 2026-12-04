@@ -34,6 +34,7 @@ func jsonDesired(t *testing.T, id string, kind manifest.Kind, file string, path 
 }
 
 func TestSeedIsAddedOnceAndNeverAgainAfterTheUserRemovesIt(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	opts.Adapter = withExtra{opts.Adapter, func(dir string) []plan.Desired {
@@ -96,6 +97,7 @@ func editSettings(t *testing.T, settings string, ops ...jsonedit.Op) {
 }
 
 func TestUninstallKeepsAnEmptyContainerTheUserRecreated(t *testing.T) {
+	t.Parallel()
 	opts, settings := seedAdapter(t, setup(t))
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -111,6 +113,7 @@ func TestUninstallKeepsAnEmptyContainerTheUserRecreated(t *testing.T) {
 }
 
 func TestSeedTheUserReAddedIsNeverClaimed(t *testing.T) {
+	t.Parallel()
 	opts, settings := seedAdapter(t, setup(t))
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -134,6 +137,7 @@ func TestSeedTheUserReAddedIsNeverClaimed(t *testing.T) {
 }
 
 func TestOverwriteIfRecordsOutcomeAndRestoresOnUninstall(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	opts.Adapter = withExtra{opts.Adapter, func(dir string) []plan.Desired {

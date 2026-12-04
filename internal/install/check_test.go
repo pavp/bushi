@@ -41,6 +41,7 @@ func installed(t *testing.T) Options {
 }
 
 func TestCheckOnACleanInstallIsAllOK(t *testing.T) {
+	t.Parallel()
 	opts := installed(t)
 	got := Check(opts.Adapter, opts.BushiPath)
 	for _, id := range []string{"manifest", "config", "install-pending", "install-skew", "artifacts"} {
@@ -56,6 +57,7 @@ func TestCheckOnACleanInstallIsAllOK(t *testing.T) {
 }
 
 func TestCheckWritesNothing(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	before := snapshot(t, opts.Adapter.ConfigDir())
 	Check(opts.Adapter, opts.BushiPath)
@@ -79,6 +81,7 @@ func snapshot(t *testing.T, dir string) string {
 }
 
 func TestCheckReportsNotInstalled(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	got := Check(opts.Adapter, opts.BushiPath)
 	wantOne(t, got, "manifest", check.Fail, "Bushi is not installed in "+opts.Adapter.ConfigDir())
@@ -89,6 +92,7 @@ func TestCheckReportsNotInstalled(t *testing.T) {
 }
 
 func TestCheckListsBushiArtifactsWithoutAManifest(t *testing.T) {
+	t.Parallel()
 	for _, corrupt := range []bool{false, true} {
 		opts := installed(t)
 		path := manifest.Path(opts.Adapter.ConfigDir())
@@ -104,12 +108,14 @@ func TestCheckListsBushiArtifactsWithoutAManifest(t *testing.T) {
 }
 
 func TestCheckReportsANewerManifest(t *testing.T) {
+	t.Parallel()
 	opts := installed(t)
 	os.WriteFile(manifest.Path(opts.Adapter.ConfigDir()), []byte(`{"schema": 99, "artifacts": []}`), 0o600)
 	wantOne(t, Check(opts.Adapter, opts.BushiPath), "manifest", check.Fail, "upgrade bushi")
 }
 
 func TestCheckReportsArtifactStates(t *testing.T) {
+	t.Parallel()
 	opts := installed(t)
 	dir := opts.Adapter.ConfigDir()
 	os.Remove(filepath.Join(dir, "agents", "bushi-writer.md"))
@@ -122,6 +128,7 @@ func TestCheckReportsArtifactStates(t *testing.T) {
 }
 
 func TestCheckReportsMalformedFilesAsFails(t *testing.T) {
+	t.Parallel()
 	opts := installed(t)
 	dir := opts.Adapter.ConfigDir()
 	os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{broken"), 0o644)
@@ -135,6 +142,7 @@ func TestCheckReportsMalformedFilesAsFails(t *testing.T) {
 }
 
 func TestCheckReportsTheHookPath(t *testing.T) {
+	t.Parallel()
 	bin := t.TempDir()
 	oldPath, newPath := filepath.Join(bin, "old", "bushi"), filepath.Join(bin, "new", "bushi")
 	for _, p := range []string{oldPath, newPath} {
@@ -166,6 +174,7 @@ func TestCheckReportsTheHookPath(t *testing.T) {
 }
 
 func TestCheckReportsAnInterruptedInstallAndSkew(t *testing.T) {
+	t.Parallel()
 	opts := installed(t)
 	m, err := manifest.Load(opts.Adapter.ConfigDir())
 	if err != nil {

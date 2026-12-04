@@ -23,6 +23,7 @@ func attributionHash(t *testing.T, raw string) string {
 }
 
 func TestInstallHidesAttributionAndUninstallRemovesIt(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -40,6 +41,7 @@ func TestInstallHidesAttributionAndUninstallRemovesIt(t *testing.T) {
 }
 
 func TestInstallKeepsTheUsersOwnAttribution(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	settings := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	own := strings.Replace(fixtureSettings, "\"theme\": \"auto\",", "\"theme\": \"auto\",\n  \"attribution\": {\"commit\": \"Signed-off-by: me\"},", 1)
@@ -62,6 +64,7 @@ func TestInstallKeepsTheUsersOwnAttribution(t *testing.T) {
 // An install made when Bushi rendered attribution as false records that hash; whether the file still
 // holds false or Claude Code's object form, doctor stays quiet and the next install moves to the object.
 func TestInstallMigratesAnAttributionRecordedAsFalse(t *testing.T) {
+	t.Parallel()
 	for _, onDisk := range []string{"false", hiddenAttribution} {
 		t.Run(onDisk, func(t *testing.T) {
 			opts := installed(t)

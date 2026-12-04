@@ -9,6 +9,7 @@ import (
 )
 
 func TestDoctorDoesNotFlagAPreexistingValueEqualToBushis(t *testing.T) {
+	t.Parallel()
 	opts, settings := seedAdapter(t, setup(t))
 	if err := Install(opts); err != nil {
 		t.Fatal(err)

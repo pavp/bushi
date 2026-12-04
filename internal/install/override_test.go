@@ -26,6 +26,7 @@ func frontmatter(t *testing.T, path string) string {
 }
 
 func TestInstallPinsAnAgentModelFromConfig(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	writeBushiConfig(t, opts.Adapter.ConfigDir(), `{"schema": 3, "agents": {"bushi-verifier": {"model": "opus", "effort": "high"}}}`)
 	if err := Install(opts); err != nil {
@@ -40,6 +41,7 @@ func TestInstallPinsAnAgentModelFromConfig(t *testing.T) {
 }
 
 func TestInstallRejectsAPinnedModelWithoutEffortBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	writeBushiConfig(t, opts.Adapter.ConfigDir(), `{"schema": 3, "agents": {"bushi-writer": {"model": "opus"}}}`)
 	err := Install(opts)
@@ -52,6 +54,7 @@ func TestInstallRejectsAPinnedModelWithoutEffortBeforeAnyWrite(t *testing.T) {
 }
 
 func TestInstallWarnsAndWritesAnUnknownModel(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	out := &bytes.Buffer{}
 	opts.Out = out
@@ -68,6 +71,7 @@ func TestInstallWarnsAndWritesAnUnknownModel(t *testing.T) {
 }
 
 func TestAgentChangeAppliesThenSavesAndResets(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -98,6 +102,7 @@ func TestAgentChangeAppliesThenSavesAndResets(t *testing.T) {
 }
 
 func TestAgentChangeDryRunWritesNothing(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -121,6 +126,7 @@ func TestAgentChangeDryRunWritesNothing(t *testing.T) {
 }
 
 func TestAgentChangeNeedsAnInstall(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	opts.Agent = &AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Effort: "low"}}
 	err := Install(opts)
@@ -135,6 +141,7 @@ func TestAgentChangeNeedsAnInstall(t *testing.T) {
 }
 
 func TestAgentChangeToAHandEditedAgentIsSavedButNotApplied(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -158,6 +165,7 @@ func TestAgentChangeToAHandEditedAgentIsSavedButNotApplied(t *testing.T) {
 }
 
 func TestInvalidAgentChangeKeepsTheConfig(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)

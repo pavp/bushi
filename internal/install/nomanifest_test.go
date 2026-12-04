@@ -12,6 +12,7 @@ import (
 )
 
 func TestUninstallWithoutAManifestFinishesTheRecordedEngramStep(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, true)
 	file := withModeFile(t, &opts, fake.mode)
 	os.Remove(manifest.Path(opts.Adapter.ConfigDir()))
@@ -33,6 +34,7 @@ func TestUninstallWithoutAManifestFinishesTheRecordedEngramStep(t *testing.T) {
 }
 
 func TestUninstallWithoutAManifestOrARecordedInstallLeavesEngramAlone(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, true)
 	file := withModeFile(t, &opts, fake.mode)
 	os.Remove(manifest.Path(opts.Adapter.ConfigDir()))
@@ -47,6 +49,7 @@ func TestUninstallWithoutAManifestOrARecordedInstallLeavesEngramAlone(t *testing
 }
 
 func TestUninstallWithoutAManifestDryRunChangesNothing(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, true)
 	file := withModeFile(t, &opts, fake.mode)
 	os.Remove(manifest.Path(opts.Adapter.ConfigDir()))
@@ -66,6 +69,7 @@ func TestUninstallWithoutAManifestDryRunChangesNothing(t *testing.T) {
 }
 
 func TestRemoveEngramPlanWithoutAManifestSaysTheBinaryStays(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	path, hash := downloadedBinary(t, opts, "bin")
 	setBinary(t, opts, globalrecord.EngramBinary{Method: globalrecord.MethodDownload, Path: path, Hash: hash})

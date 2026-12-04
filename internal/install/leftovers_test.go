@@ -32,6 +32,7 @@ func dryRunUninstall(t *testing.T, opts Options) string {
 }
 
 func TestRemoveEngramPlanChecksAChangedDownload(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	path, hash := downloadedBinary(t, opts, "bin")
 	os.WriteFile(path, []byte("replaced"), 0o755)
@@ -44,6 +45,7 @@ func TestRemoveEngramPlanChecksAChangedDownload(t *testing.T) {
 }
 
 func TestRemoveEngramPlanChecksThatEngramStillComesFromBrew(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	cellar := filepath.Join(t.TempDir(), "Cellar", "engram")
 	os.MkdirAll(cellar, 0o755)
@@ -74,6 +76,7 @@ func TestRemoveEngramPlanChecksThatEngramStillComesFromBrew(t *testing.T) {
 }
 
 func TestThePlanReadsTheProtocolModeBeforeARestore(t *testing.T) {
+	t.Parallel()
 	id := "engram.protocol-mode.claude-code"
 	t.Run("still slim", func(t *testing.T) {
 		opts, fake := installedWithPlugin(t, true)
@@ -129,6 +132,7 @@ func installedWithoutContext7(t *testing.T, before func(dir string)) Options {
 }
 
 func TestUninstallRemovesTheEmptyFilesEngramSetupCreated(t *testing.T) {
+	t.Parallel()
 	opts := installedWithoutContext7(t, nil)
 	dir := opts.Adapter.ConfigDir()
 	if err := Uninstall(opts); err != nil {
@@ -142,6 +146,7 @@ func TestUninstallRemovesTheEmptyFilesEngramSetupCreated(t *testing.T) {
 }
 
 func TestUninstallKeepsEmptyFilesThatExistedBeforeEngramSetup(t *testing.T) {
+	t.Parallel()
 	claudeJSON := func(dir string) string { return filepath.Join(dir, ".claude.json") }
 	registry := func(dir string) string { return filepath.Join(dir, "plugins", "installed_plugins.json") }
 	opts := installedWithoutContext7(t, func(dir string) {
@@ -161,6 +166,7 @@ func TestUninstallKeepsEmptyFilesThatExistedBeforeEngramSetup(t *testing.T) {
 }
 
 func TestUninstallLeavesAModeFileWithoutTheSlugUntouched(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	file := filepath.Join(t.TempDir(), "protocol-mode.json")
 	const doc = `{"other-agent": "slim"}`
@@ -181,6 +187,7 @@ func TestUninstallLeavesAModeFileWithoutTheSlugUntouched(t *testing.T) {
 }
 
 func TestCreatedFilesSurviveASetupRerun(t *testing.T) {
+	t.Parallel()
 	opts, fake, _ := installedWithSetupKeys(t)
 	dir := opts.Adapter.ConfigDir()
 	m, _ := manifest.Load(dir)
@@ -205,6 +212,7 @@ func TestCreatedFilesSurviveASetupRerun(t *testing.T) {
 }
 
 func TestUninstallKeepsCreatedFilesThatHoldData(t *testing.T) {
+	t.Parallel()
 	t.Run("registry with another plugin", func(t *testing.T) {
 		opts, _, _ := installedWithSetupKeys(t)
 		reg := filepath.Join(opts.Adapter.ConfigDir(), "plugins", "installed_plugins.json")

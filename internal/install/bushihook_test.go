@@ -50,6 +50,7 @@ func foreignFinding(opts Options) string {
 }
 
 func TestAHandWrittenBushiHookIsTakenOverAndRestoredOnUninstall(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	original := `{"matcher":"Write|Edit","hooks":[{"type":"command","command":"` + postCommand + `"}]}`
 	path := seedPostToolUse(t, opts, original)
@@ -74,6 +75,7 @@ func TestAHandWrittenBushiHookIsTakenOverAndRestoredOnUninstall(t *testing.T) {
 }
 
 func TestAHookEntryMixingAUserCommandWithBushisStaysForeign(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	original := `{"matcher":"Write|Edit","hooks":[{"type":"command","command":"/u/fmt"},{"type":"command","command":"` + postCommand + `"}]}`
 	path := seedPostToolUse(t, opts, original)
@@ -95,6 +97,7 @@ func TestAHookEntryMixingAUserCommandWithBushisStaysForeign(t *testing.T) {
 }
 
 func TestAHandWrittenEntryRunningTwoBushiHooksIsTakenOverOnceAndRestoredOnce(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	out := &bytes.Buffer{}
 	opts.Out = out
@@ -148,6 +151,7 @@ func bushiEntry(commands ...string) string {
 }
 
 func TestHandWrittenMultiCommandEntriesAreTakenOverOnceAndRestoredOnce(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, event string
 		commands    []string
@@ -198,6 +202,7 @@ func TestHandWrittenMultiCommandEntriesAreTakenOverOnceAndRestoredOnce(t *testin
 }
 
 func TestReinstallingOverATakenOverEntryChangesNothing(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	path := seedPostToolUse(t, opts, bushiEntry("post-tool-use", "post-tool-use-agent"))
 	if err := Install(opts); err != nil {

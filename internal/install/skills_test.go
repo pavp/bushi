@@ -9,6 +9,7 @@ import (
 )
 
 func TestReinstallRemovesARetiredSkillWithItsDirectories(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)

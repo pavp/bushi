@@ -49,6 +49,7 @@ func owns(t *testing.T, opts Options, id string) bool {
 }
 
 func TestInstallAddsContext7AndUninstallRestoresClaudeJSON(t *testing.T) {
+	t.Parallel()
 	opts, path := context7Setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -68,6 +69,7 @@ func TestInstallAddsContext7AndUninstallRestoresClaudeJSON(t *testing.T) {
 }
 
 func TestForeignContext7EntryOfAnyShapeIsNeverTouched(t *testing.T) {
+	t.Parallel()
 	for _, entry := range []string{
 		`{"type":"stdio","command":"npx","args":["-y","@upstash/context7-mcp"]}`,
 		context7Entry,
@@ -91,6 +93,7 @@ func TestForeignContext7EntryOfAnyShapeIsNeverTouched(t *testing.T) {
 }
 
 func TestUninstallKeepsAContext7EntryTheUserModified(t *testing.T) {
+	t.Parallel()
 	opts, path := context7Setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -106,6 +109,7 @@ func TestUninstallKeepsAContext7EntryTheUserModified(t *testing.T) {
 }
 
 func TestNoContext7PersistsTheOptOutAndRemovesBushisEntry(t *testing.T) {
+	t.Parallel()
 	opts, path := context7Setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -134,6 +138,7 @@ func TestNoContext7PersistsTheOptOutAndRemovesBushisEntry(t *testing.T) {
 }
 
 func TestNoContext7DryRunPersistsNothing(t *testing.T) {
+	t.Parallel()
 	opts, _ := context7Setup(t)
 	opts.NoContext7, opts.DryRun = true, true
 	if err := Install(opts); err != nil {
@@ -145,6 +150,7 @@ func TestNoContext7DryRunPersistsNothing(t *testing.T) {
 }
 
 func TestOptingOutLeavesAModifiedEntryAndForgetsIt(t *testing.T) {
+	t.Parallel()
 	opts, path := context7Setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -173,6 +179,7 @@ func compactJSON(t *testing.T, s string) string {
 }
 
 func TestOptingOutDeletesTheClaudeJSONBushiCreated(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	path := filepath.Join(opts.Adapter.ConfigDir(), ".claude.json")
 	if err := Install(opts); err != nil {
@@ -188,6 +195,7 @@ func TestOptingOutDeletesTheClaudeJSONBushiCreated(t *testing.T) {
 }
 
 func TestOptingOutPrunesOnlyTheContainerBushiCreated(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	path := filepath.Join(opts.Adapter.ConfigDir(), ".claude.json")
 	if err := os.WriteFile(path, []byte("{\"numStartups\": 3}\n"), 0o600); err != nil {

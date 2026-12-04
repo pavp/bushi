@@ -71,6 +71,7 @@ func (f *fakeEngram) deps() engram.Deps {
 }
 
 func TestInstallInstallsAMissingEngramAndRecordsOwnership(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{brew: true}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()
@@ -84,6 +85,7 @@ func TestInstallInstallsAMissingEngramAndRecordsOwnership(t *testing.T) {
 }
 
 func TestInstallReusesAnEngramOnPathWithoutOwningIt(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{present: true, brew: true}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()
@@ -101,6 +103,7 @@ func TestInstallReusesAnEngramOnPathWithoutOwningIt(t *testing.T) {
 }
 
 func TestAnEngramFailureWarnsAndNeverFailsTheInstall(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()
@@ -120,6 +123,7 @@ func TestAnEngramFailureWarnsAndNeverFailsTheInstall(t *testing.T) {
 }
 
 func TestInstallSkipsEngramWhenOptedOutAndPlansItOnADryRun(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEngram{brew: true}
 	opts := withRecord(t, setup(t))
 	opts.Engram = fake.deps()

@@ -8,6 +8,7 @@ import (
 )
 
 func TestReinstallFromTheStablePathReplacesTheResolvedHook(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	resolved, stable := "/opt/homebrew/Cellar/bushi/1.0.0/bin/bushi", "/opt/homebrew/bin/bushi"
 	opts.BushiPath = resolved

@@ -13,6 +13,7 @@ import (
 )
 
 func TestUninstallDeletesSettingsItCreated(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		userEdit string
@@ -49,6 +50,7 @@ func TestUninstallDeletesSettingsItCreated(t *testing.T) {
 }
 
 func TestUninstallWithoutManifestReportsLeftoversAndDeletesNothing(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		break_ func(dir string)
@@ -94,6 +96,7 @@ func TestUninstallWithoutManifestReportsLeftoversAndDeletesNothing(t *testing.T)
 }
 
 func TestUninstallAsksBeforeChangingAnything(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		answer  bool

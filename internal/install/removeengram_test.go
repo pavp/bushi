@@ -38,6 +38,7 @@ func downloadedBinary(t *testing.T, opts Options, content string) (string, strin
 }
 
 func TestRemoveEngramDeletesADownloadedBinaryWithAMatchingHash(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	path, hash := downloadedBinary(t, opts, "bin")
 	setBinary(t, opts, globalrecord.EngramBinary{Method: globalrecord.MethodDownload, Path: path, Hash: hash})
@@ -60,6 +61,7 @@ func TestRemoveEngramDeletesADownloadedBinaryWithAMatchingHash(t *testing.T) {
 }
 
 func TestRemoveEngramRefusesAChangedDownload(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	path, _ := downloadedBinary(t, opts, "bin")
 	setBinary(t, opts, globalrecord.EngramBinary{Method: globalrecord.MethodDownload, Path: path, Hash: strings.Repeat("0", 64)})
@@ -77,6 +79,7 @@ func TestRemoveEngramRefusesAChangedDownload(t *testing.T) {
 }
 
 func TestRemoveEngramRunsBrewWhenEngramStillResolvesToTheFormula(t *testing.T) {
+	t.Parallel()
 	opts, fake := installedWithPlugin(t, true)
 	cellar := filepath.Join(t.TempDir(), "Cellar", "engram")
 	real := filepath.Join(cellar, "3.7.2", "bin", "engram")
@@ -112,6 +115,7 @@ func TestRemoveEngramRunsBrewWhenEngramStillResolvesToTheFormula(t *testing.T) {
 }
 
 func TestRemoveEngramIsSkippedWithAReason(t *testing.T) {
+	t.Parallel()
 	t.Run("not installed by Bushi", func(t *testing.T) {
 		opts, _ := installedWithPlugin(t, true)
 		var out bytes.Buffer
@@ -164,6 +168,7 @@ func TestRemoveEngramIsSkippedWithAReason(t *testing.T) {
 }
 
 func TestRemoveEngramDryRunOnlyPlans(t *testing.T) {
+	t.Parallel()
 	opts, _ := installedWithPlugin(t, true)
 	path, hash := downloadedBinary(t, opts, "bin")
 	setBinary(t, opts, globalrecord.EngramBinary{Method: globalrecord.MethodDownload, Path: path, Hash: hash})

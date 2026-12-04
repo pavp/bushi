@@ -91,6 +91,7 @@ func read(t *testing.T, path string) []byte {
 }
 
 func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatalf("Install: %v", err)
@@ -141,6 +142,7 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 }
 
 func TestInstallTwiceIsUnchanged(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -160,6 +162,7 @@ func TestInstallTwiceIsUnchanged(t *testing.T) {
 }
 
 func TestDryRunPrintsPlanAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	out := &bytes.Buffer{}
 	opts.Out, opts.DryRun = out, true
@@ -180,6 +183,7 @@ func TestDryRunPrintsPlanAndWritesNothing(t *testing.T) {
 }
 
 func TestUserModifiedArtifactIsSkippedAndKept(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -200,6 +204,7 @@ func TestUserModifiedArtifactIsSkippedAndKept(t *testing.T) {
 }
 
 func TestMalformedSettingsFailsBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	os.WriteFile(filepath.Join(opts.Adapter.ConfigDir(), "settings.json"), []byte(`{"theme":`), 0o644)
 	if err := Install(opts); !errors.Is(err, jsonedit.ErrMalformed) {
@@ -213,6 +218,7 @@ func TestMalformedSettingsFailsBeforeAnyWrite(t *testing.T) {
 }
 
 func TestConcurrentInstallIsRefused(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	release, _, _, err := lock(opts.Adapter.ConfigDir())
 	if err != nil {
@@ -225,6 +231,7 @@ func TestConcurrentInstallIsRefused(t *testing.T) {
 }
 
 func TestInstallConvergesTheUntimedSessionStartHook(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -265,6 +272,7 @@ func TestInstallConvergesTheUntimedSessionStartHook(t *testing.T) {
 }
 
 func TestUpgradeKeepsAHandEditedSessionStartHook(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
@@ -327,6 +335,7 @@ func TestUpgradeKeepsAHandEditedSessionStartHook(t *testing.T) {
 }
 
 func TestUninstallRestoresSettingsWithUserHooks(t *testing.T) {
+	t.Parallel()
 	opts := setup(t)
 	settingsPath := filepath.Join(opts.Adapter.ConfigDir(), "settings.json")
 	seeded, err := jsonedit.Apply([]byte(fixtureSettings), []jsonedit.Op{jsonedit.SetOp([]string{"hooks"}, []byte(`{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine"}]}],"SessionStart":[{"hooks":[{"type":"command","command":"also-mine"}]}]}`))})
