@@ -10,6 +10,7 @@ import (
 // threadDoc turns the coordinator's gate document into thread 1's own, holding only slice 2 and its task.
 func threadDoc(src, row string) string {
 	src = strings.Replace(src, "slices:\n  - 1 one T1\n  - 2 two T2\n", "thread: 1\nslices:\n  - "+row+"\n", 1)
+	src = strings.Replace(src, "- 1 100-200: one.go\n", "", 1)
 	return strings.Replace(src, "- [ ] T1 S1 one: a. Route: inline.\n", "", 1)
 }
 
@@ -19,12 +20,29 @@ func threadWorktree(t *testing.T, row string, approved bool) (wt, parent, worker
 	return threadWorktreeWith(t, row, approved, nil)
 }
 
+// threadSlices lists the files of each slice of the gate document: slice 1 holds one.go, slice 2 main.go
+// and internal/x/**.
+const threadSlices = "## Slices\n\n- 1 100-200: one.go\n- 2 300-400: main.go, internal/x/**\n\n"
+
+func withSlices(src, section string) string {
+	return strings.Replace(src, "## Log", section+"## Log", 1)
+}
+
 // threadWorktreeWith is threadWorktree with edit applied to thread 1's document before it is written.
 func threadWorktreeWith(t *testing.T, row string, approved bool, edit func(string) string) (wt, parent, worker string) {
 	t.Helper()
+	return threadWorktreeFrom(t, threadSlices, row, approved, edit)
+}
+
+// threadWorktreeFrom is threadWorktreeWith for a coordinator's plan whose ## Slices section is slices.
+func threadWorktreeFrom(t *testing.T, slices, row string, approved bool, edit func(string) string) (wt, parent, worker string) {
+	t.Helper()
 	repo, parent := gateRepo(t, "")
+	writeGateDoc(t, repo, parent, withSlices(strings.Replace(gateDoc, "DELIVERY", "", 1), slices))
 	if approved {
-		approve(t, repo, parent, "chain", "yes, approved, chain")
+		const reply = "yes, approved, chain"
+		userSays(t, repo, reply)
+		writeGateDoc(t, repo, parent, withSlices(withLog("chain", approval(2, reply)), slices))
 	}
 	wt = filepath.Join(t.TempDir(), "thread")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt)
@@ -121,7 +139,7 @@ func TestAThreadPlanTheCoordinatorsPlanDoesNotHoldIsNotApproved(t *testing.T) {
 		{"no thread line", "no thread", func(s string) string { return strings.Replace(s, "thread: 1\n", "", 1) }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			wt, parent, worker := threadWorktreeWith(t, "2 two T2", true, tt.edit)
+			wt, parent, worker := threadWorktreeFrom(t, "", "2 two T2", true, tt.edit)
 			if err := ApproveThread(wt, parent, worker); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want it to name %q", err, tt.want)
 			}

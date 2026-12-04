@@ -233,7 +233,7 @@ func TestStartMiddleSetDocumentApprovalAndEnv(t *testing.T) {
 	if res.Branch != "feat/x-3-three" {
 		t.Errorf("branch %s", res.Branch)
 	}
-	if r := editRefusal(t, res.Worktree, "Edit", filepath.Join(res.Worktree, "main.go")); r != "" {
+	if r := editRefusal(t, res.Worktree, "Edit", filepath.Join(res.Worktree, "c", "main.go")); r != "" {
 		t.Errorf("refused: %s", r)
 	}
 	sp := f.launched[0]

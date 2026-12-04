@@ -397,8 +397,8 @@ func skipPlan(cwd string, st map[string]planApproval) bool {
 	return true
 }
 
-// planRefusal is planWaits for an edit of path; the task documents under .bushi/ and paths outside the
-// repository stay editable.
+// planRefusal is planWaits for an edit of path, and inside a thread, threadFilesRefusal; the task documents
+// under .bushi/ and paths outside the repository stay editable.
 func planRefusal(cwd, path string) (string, error) {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil || path == "" {
@@ -412,7 +412,10 @@ func planRefusal(cwd, path string) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".bushi" || strings.HasPrefix(rel, ".bushi"+string(filepath.Separator)) {
 		return "", nil
 	}
-	return planWaits(cwd, "edit", "pre-tool-use-edit")
+	if reason, err := planWaits(cwd, "edit", "pre-tool-use-edit"); reason != "" || err != nil {
+		return reason, err
+	}
+	return threadFilesRefusal(cwd, filepath.ToSlash(rel))
 }
 
 // planWaits names the next step, ending with "then <again> again", while the current branch's plan waits

@@ -45,7 +45,7 @@ func TestAThreadPlanWithItsParentsDependenciesAndFilesIsApproved(t *testing.T) {
 	if err := ApproveThread(wt, parent, worker); err != nil {
 		t.Fatal(err)
 	}
-	if got := editRefusal(t, wt, "Edit", filepath.Join(wt, "main.go")); got != "" {
+	if got := editRefusal(t, wt, "Edit", filepath.Join(wt, "b", "main.go")); got != "" {
 		t.Fatalf("an approved thread plan refused an edit: %s", got)
 	}
 }

@@ -141,7 +141,7 @@ func TestThreadStartOpensItsSetInItsOwnApprovedWorktree(t *testing.T) {
 	if err != nil || !strings.Contains(string(src), "thread: 2\nslices:\n  - 2 two T2 "+start+"\n---") || strings.Contains(string(src), "T1 S1") {
 		t.Fatalf("worker document:\n%s", src)
 	}
-	if r := editRefusal(t, wt, "Edit", filepath.Join(wt, "main.go")); r != "" {
+	if r := editRefusal(t, wt, "Edit", filepath.Join(wt, "b", "main.go")); r != "" {
 		t.Fatalf("the thread's plan was not approved from the coordinator's: %s", r)
 	}
 	s, err := recorded(t, repo, 2)
