@@ -87,6 +87,7 @@ func TestAThreadEditThroughASymlinkIsCheckedWhereItLands(t *testing.T) {
 	symlink(t, filepath.Join("internal", "x"), filepath.Join(wt, "alias"))
 	symlink(t, filepath.Join("..", "..", "one.go"), filepath.Join(x, "esc.go"))
 	symlink(t, other, filepath.Join(x, "out"))
+	symlink(t, filepath.Join("..", "..", "two.go"), filepath.Join(x, "dang.go"))
 	for _, tt := range []struct {
 		name, path string
 		refused    bool
@@ -95,6 +96,7 @@ func TestAThreadEditThroughASymlinkIsCheckedWhereItLands(t *testing.T) {
 		{"a new file through a link to its directory", filepath.Join(wt, "alias", "b.go"), false},
 		{"a link inside its glob to another slice's file", filepath.Join(x, "esc.go"), true},
 		{"a new file through a linked directory inside its glob", filepath.Join(x, "out", "new.go"), true},
+		{"a dangling link inside its glob to another slice's missing file", filepath.Join(x, "dang.go"), true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := editRefusal(t, wt, "Write", tt.path)
@@ -128,5 +130,28 @@ func TestThreadFilesNeverRefuseACommitOrALaunch(t *testing.T) {
 	prompt := "Spec: .bushi/tasks/x.md, T2, S1. Read it until ## Log.\n\n## Edit surfaces\ny.go\n"
 	if reason := launchDecision(t, wt, "bushi-writer", prompt); strings.Contains(reason, "thread's files") {
 		t.Fatalf("a launch was refused for the thread's files: %s", reason)
+	}
+}
+
+func TestAThreadPathSpelledInAnotherCaseIsStillChecked(t *testing.T) {
+	wt, _ := approvedThread(t, threadSlices)
+	if err := os.WriteFile(filepath.Join(wt, "one.go"), []byte("package one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir, base := filepath.Split(wt)
+	upper := filepath.Join(dir, strings.ToUpper(base))
+	if _, err := os.Stat(upper); err != nil {
+		t.Skip("the file system is case-sensitive")
+	}
+	if got := editRefusal(t, wt, "Edit", filepath.Join(upper, "one.go")); !strings.Contains(got, "one.go is outside this thread's files") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestAnUnapprovedThreadIsToldItsPlanWaitsBeforeItsFiles(t *testing.T) {
+	wt, _, _ := threadWorktree(t, "2 two T2", false)
+	got := editRefusal(t, wt, "Edit", filepath.Join(wt, "one.go"))
+	if !strings.Contains(got, "only the coordinator approves a thread's plan") || strings.Contains(got, "outside this thread's files") {
+		t.Fatalf("got %q", got)
 	}
 }

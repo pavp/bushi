@@ -407,7 +407,7 @@ func planRefusal(cwd, path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(cwd, path)
 	}
-	root = realPath(root)
+	root = trueCase(realPath(root))
 	rel, err := filepath.Rel(root, resolveMissing(path))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".bushi" || strings.HasPrefix(rel, ".bushi"+string(filepath.Separator)) {
 		return "", nil
@@ -516,19 +516,79 @@ func PreToolUseEdit(in io.Reader, out io.Writer) error {
 }
 
 // resolveMissing resolves symlinks through the nearest existing ancestor of path, for a file a Write is
-// about to create in directories that do not exist yet.
+// about to create in directories that do not exist yet, following a link whose target is missing to where
+// a write through it would land, and spells the existing part as its directories list it.
 func resolveMissing(path string) string {
-	path = filepath.Clean(path)
+	for hops := 0; ; hops++ {
+		r, tail := existingAncestor(filepath.Clean(path))
+		if len(tail) == 0 {
+			return trueCase(r)
+		}
+		target, err := os.Readlink(filepath.Join(r, tail[0]))
+		if err != nil || hops == 40 {
+			return filepath.Join(append([]string{trueCase(r)}, tail...)...)
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(r, target)
+		}
+		path = filepath.Join(append([]string{target}, tail[1:]...)...)
+	}
+}
+
+// existingAncestor returns the nearest existing ancestor of path, symlinks resolved, and the names below it.
+func existingAncestor(path string) (string, []string) {
 	var tail []string
 	for dir := path; ; dir = filepath.Dir(dir) {
 		if r, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(append([]string{r}, tail...)...)
+			return r, tail
 		}
 		if filepath.Dir(dir) == dir {
-			return path
+			return path, nil
 		}
 		tail = append([]string{filepath.Base(dir)}, tail...)
 	}
+}
+
+// trueCase spells an existing absolute path as its directories list it, so on a case-insensitive file
+// system another spelling of the same file compares as the file it names.
+func trueCase(p string) string {
+	sep := string(filepath.Separator)
+	if !filepath.IsAbs(p) {
+		return p
+	}
+	out := sep
+	for _, name := range strings.Split(strings.TrimPrefix(p, sep), sep) {
+		if name != "" {
+			out = filepath.Join(out, listedName(out, name))
+		}
+	}
+	return out
+}
+
+// listedName is the entry of dir that is the same file as dir/name: name itself when listed, else an
+// entry differing only in case.
+func listedName(dir, name string) string {
+	want, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		return name
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return name
+	}
+	for _, e := range entries {
+		if e.Name() == name {
+			return name
+		}
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), name) {
+			if info, err := os.Lstat(filepath.Join(dir, e.Name())); err == nil && os.SameFile(info, want) {
+				return e.Name()
+			}
+		}
+	}
+	return name
 }
 
 func logGate(event string, err error) {
