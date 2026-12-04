@@ -29,6 +29,16 @@ var agentSpecs = []struct {
 	{"bushi-verifier", "Independent read-only verifier that gives one verdict per spec item with reproduced evidence.", "verifier.md.tmpl", AccessRead},
 }
 
+// AgentRole returns an agent's one-line description, empty for a name Bushi does not ship.
+func AgentRole(name string) string {
+	for _, s := range agentSpecs {
+		if s.name == name {
+			return s.description
+		}
+	}
+	return ""
+}
+
 // Agents returns Bushi's agent definitions in install order.
 func Agents(th Thresholds, f Features) ([]Agent, error) {
 	out := make([]Agent, 0, len(agentSpecs))

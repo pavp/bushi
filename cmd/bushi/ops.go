@@ -78,7 +78,7 @@ func (cliOps) Models() (ops.Models, error) {
 	}
 	m := ops.Models{Catalog: adapter.Models()}
 	for _, name := range content.AgentNames() {
-		m.Agents = append(m.Agents, ops.Agent{Name: name, Override: cfg.Agents[name]})
+		m.Agents = append(m.Agents, ops.Agent{Name: name, Override: cfg.Agents[name], Role: content.AgentRole(name)})
 	}
 	for _, f := range adapter.RuntimeChecks(self) {
 		if f.ID == "model-override" && f.Level == check.Warn {

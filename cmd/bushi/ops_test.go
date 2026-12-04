@@ -178,6 +178,9 @@ func TestModelsListsEveryAgentTheCatalogAndTheEnvWarning(t *testing.T) {
 	names := map[string]config.AgentOverride{}
 	for _, a := range got.Agents {
 		names[a.Name] = a.Override
+		if a.Role == "" {
+			t.Errorf("%s has no role", a.Name)
+		}
 	}
 	if len(got.Agents) != len(content.AgentNames()) || names["bushi-verifier"] != (config.AgentOverride{Model: "opus", Effort: "high"}) || names["bushi-writer"] != (config.AgentOverride{}) {
 		t.Errorf("agents %+v, want every agent with the verifier pinned", got.Agents)

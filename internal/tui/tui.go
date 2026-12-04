@@ -61,9 +61,7 @@ const (
 	confirmScreen
 	agentsScreen
 	modelScreen
-	effortScreen
 	typeScreen
-	reviewScreen
 )
 
 type Model struct {
@@ -95,10 +93,10 @@ type Model struct {
 	modelsErr    error
 	agent        int
 	sel          int
-	pending      config.AgentOverride
-	typed        string
-	efforts      []string
-	freeID       bool
+	// staged holds the Models table's unapplied overrides by agent name; notice is its one-line message.
+	staged map[string]config.AgentOverride
+	notice string
+	typed  string
 	// question and onYes describe the confirmation that follows a successful dry-run plan.
 	question string
 	onYes    func(Model) (tea.Model, tea.Cmd)
@@ -202,7 +200,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	switch m.screen {
-	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
+	case agentsScreen, modelScreen, typeScreen:
 		return m.modelsKey(msg)
 	case runScreen:
 		if k == "ctrl+c" {
@@ -251,7 +249,7 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	case "Quit":
 		return m.quit()
 	case "Models":
-		m.screen, m.sel = agentsScreen, 0
+		m.screen, m.agent, m.staged, m.notice = agentsScreen, 0, nil, ""
 		m.models, m.modelsErr = m.ops.Models()
 		return m, nil
 	case "Upgrade":
@@ -305,7 +303,7 @@ func (m Model) View() tea.View {
 		var menu strings.Builder
 		m.viewMenu(&menu)
 		b.WriteString(margin(menu.String()))
-	case agentsScreen, modelScreen, effortScreen, typeScreen, reviewScreen:
+	case agentsScreen, modelScreen, typeScreen:
 		m.viewModels(&b)
 	case uninstallScreen:
 		b.WriteString(margin(m.viewUninstall()))
