@@ -172,3 +172,20 @@ func TestAWorkerDocumentKeepsOnlyItsSlicesFiles(t *testing.T) {
 		t.Fatalf("worker document does not hold only slices 3 and 4's lines:\n%s", s)
 	}
 }
+
+func TestAFencedTaskLineStaysOnlyInItsOwnThread(t *testing.T) {
+	F := strings.Repeat(string(rune(96)), 3)
+	src := strings.Replace(parentDoc, "## Notes\n", "## Notes\n\n"+F+"\n## Tasks\n- [ ] T3 S1 three: z. Route: inline.\n"+F+"\n\nAfter.\n", 1)
+	for k, want := range map[int]bool{1: false, 2: true} {
+		got, _, err := WorkerDocument([]byte(src), k, "def5678")
+		if err != nil {
+			t.Fatalf("thread %d: %v", k, err)
+		}
+		if has := strings.Contains(string(got), F+"\n## Tasks\n- [ ] T3 S1 three: z."); has != want {
+			t.Errorf("thread %d keeps the fenced T3: %v, want %v:\n%s", k, has, want, got)
+		}
+		if !strings.Contains(string(got), "## Tasks\n") || !strings.Contains(string(got), "\nAfter.\n") {
+			t.Errorf("thread %d lost the rest of the fenced block:\n%s", k, got)
+		}
+	}
+}
