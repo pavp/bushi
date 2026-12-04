@@ -51,10 +51,10 @@ func TestInstallStreamsItsOutputAndReturnsToTheMenu(t *testing.T) {
 		fmt.Fprint(o.Out, " (3 files)\nwrote hooks\npartial")
 		return nil
 	}}
-	m, cmd := choose(t, New(f), "Install")
+	m, cmd := confirmInstall(t, New(f))
 	m = settle(t, m, cmd)
-	if len(f.calls) != 1 || f.calls[0] != "install" {
-		t.Fatalf("calls %v, want one install", f.calls)
+	if len(f.installs) != 2 || f.installs[1].DryRun {
+		t.Fatalf("calls %+v, want the plan and one install", f.installs)
 	}
 	view := plain(m)
 	for _, w := range []string{"wrote agents (3 files)", "wrote hooks", "partial", "Install finished in"} {
@@ -74,7 +74,7 @@ func TestAFailedOrPanickingOperationShowsItsError(t *testing.T) {
 		"error": func(install.Options) error { return fmt.Errorf("lock held by another bushi") },
 		"panic": func(install.Options) error { panic("lock held by another bushi") },
 	} {
-		m, cmd := choose(t, New(&fakeOps{install: op}), "Install")
+		m, cmd := confirmInstall(t, New(&fakeOps{install: op}))
 		view := plain(settle(t, m, cmd))
 		if !strings.Contains(view, "Install failed") || !strings.Contains(view, "lock held by another bushi") {
 			t.Errorf("%s: result lacks the failure:\n%s", name, view)
@@ -85,7 +85,7 @@ func TestAFailedOrPanickingOperationShowsItsError(t *testing.T) {
 func TestQuitIsIgnoredWhileAnOperationRuns(t *testing.T) {
 	release := make(chan struct{})
 	f := &fakeOps{install: func(install.Options) error { <-release; return nil }}
-	m, cmd := choose(t, New(f), "Install")
+	m, cmd := confirmInstall(t, New(f))
 	for _, k := range []string{"q", "ctrl+c", "esc", "enter"} {
 		var c tea.Cmd
 		m, c = m.Update(key(k))

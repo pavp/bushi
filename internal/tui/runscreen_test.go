@@ -20,7 +20,7 @@ func running(t *testing.T) (tea.Model, chan struct{}) {
 	t.Helper()
 	release := make(chan struct{})
 	f := &fakeOps{status: ops.Status{ConfigDir: "/c"}, install: func(install.Options) error { <-release; return nil }}
-	m, _ := choose(t, New(f), "Install")
+	m, _ := confirmInstall(t, New(f))
 	return m, release
 }
 
@@ -54,7 +54,7 @@ func TestCtrlCWhileRunningExplainsInsteadOfQuitting(t *testing.T) {
 
 func TestEachRunStateNamesItsKeys(t *testing.T) {
 	f := &fakeOps{}
-	m, cmd := choose(t, New(f), "Install")
+	m, cmd := confirmInstall(t, New(f))
 	m = settle(t, m, cmd)
 	if v := plain(m); !strings.Contains(v, "✓ Install finished in 0 s") || !strings.Contains(v, "enter back to the menu") {
 		t.Errorf("result screen:\n%s", v)
@@ -75,7 +75,7 @@ func TestALongOutputLineIsCutToTheBox(t *testing.T) {
 		return err
 	}}
 	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 60, Height: 30})
-	m, cmd := choose(t, m, "Install")
+	m, cmd := confirmInstall(t, m)
 	v := plain(settle(t, m, cmd))
 	if !strings.Contains(v, "│ "+strings.Repeat("x", 49)+"… │") {
 		t.Errorf("a 200-column line is not cut to the 60-column box:\n%s", v)
@@ -84,7 +84,7 @@ func TestALongOutputLineIsCutToTheBox(t *testing.T) {
 
 func TestAFailedRunSaysSoInItsColour(t *testing.T) {
 	f := &fakeOps{install: func(install.Options) error { return errors.New("lock held") }}
-	m, cmd := choose(t, New(f), "Install")
+	m, cmd := confirmInstall(t, New(f))
 	if v := plain(settle(t, m, cmd)); !strings.Contains(v, "✗ Install failed: lock held") {
 		t.Errorf("failed run:\n%s", v)
 	}
@@ -103,7 +103,7 @@ func longRun(t *testing.T, w, h int) (tea.Model, chan struct{}) {
 		return nil
 	}}
 	m, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
-	m, cmd := choose(t, m, "Install")
+	m, cmd := confirmInstall(t, m)
 	next := cmd().(tea.BatchMsg)[0]
 	for range 200 {
 		m, next = m.Update(next())
@@ -127,7 +127,7 @@ func TestEveryOverflowingScreenShowsEveryScrollKeyWithinTheWidth(t *testing.T) {
 			return nil
 		}
 		r, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
-		r, cmd := choose(t, r, "Install")
+		r, cmd := confirmInstall(t, r)
 		screens["result"] = settle(t, r, cmd)
 		c, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
 		c, _ = choose(t, c, "Uninstall")
@@ -167,14 +167,18 @@ func TestNoScreenUsesCJKOrEmojiGlyphs(t *testing.T) {
 	screens := map[string]tea.Model{}
 	m, release := longRun(t, 80, 24)
 	screens["run"] = m
+	m, cmd := choose(t, New(&fakeOps{}), "Install")
+	screens["install plan"] = settle(t, m, cmd)
+	screens["upgrade"] = openUpgrade(t, brewUpdate(), true, 80, 24)
+	screens["upgrade checking"] = openUpgrade(t, brewUpdate(), false, 80, 24)
 	m, _ = m.Update(key("ctrl+c"))
 	screens["ctrl+c"] = m
 	close(release)
 	f := &fakeOps{status: ops.Status{ConfigDir: "/c"}}
-	m, cmd := choose(t, New(f), "Install")
+	m, cmd = confirmInstall(t, New(f))
 	screens["result"] = settle(t, m, cmd)
 	failing := &fakeOps{install: func(install.Options) error { return errors.New("lock held") }}
-	m, cmd = choose(t, New(failing), "Install")
+	m, cmd = confirmInstall(t, New(failing))
 	screens["failed"] = settle(t, m, cmd)
 	for name, keys := range map[string][]string{
 		"models table": {"right", "down", "r", "esc"}, "picker": {"enter"}, "open picker": {"enter", "down", "down", "right"},

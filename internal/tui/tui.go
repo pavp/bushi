@@ -64,6 +64,7 @@ const (
 	typeScreen
 	reviewScreen
 	doctorScreen
+	upgradeScreen
 )
 
 type Model struct {
@@ -91,10 +92,12 @@ type Model struct {
 	update       updateState
 	report       selfupdate.Report
 	upgrade      bool
-	models       ops.Models
-	modelsErr    error
-	agent        int
-	sel          int
+	// upgradeCancel moves the Upgrade screen's choice to Cancel.
+	upgradeCancel bool
+	models        ops.Models
+	modelsErr     error
+	agent         int
+	sel           int
 	// staged holds the Models table's unapplied overrides by agent name; notice is its one-line message.
 	staged map[string]config.AgentOverride
 	notice string
@@ -213,6 +216,8 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.modelsKey(msg)
 	case doctorScreen:
 		return m.doctorKey(k)
+	case upgradeScreen:
+		return m.upgradeKey(k)
 	case runScreen:
 		if k == "ctrl+c" {
 			m.stopAsked = true
@@ -270,15 +275,13 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 		m.models, m.modelsErr = m.ops.Models()
 		return m, nil
 	case "Upgrade":
-		m.upgrade = true
-		return m.quit()
+		m.screen, m.upgradeCancel = upgradeScreen, false
+		return m, nil
 	case "Uninstall":
 		m.screen, m.removeEngram = uninstallScreen, false
 		return m, nil
 	case "Install":
-		return m.run("install", func(w *lineWriter) (string, error) {
-			return "", m.ops.Install(install.Options{Out: w})
-		})
+		return m.install(true)
 	case "Doctor":
 		return m.openDoctor()
 	}
@@ -316,6 +319,8 @@ func (m Model) View() tea.View {
 		b.WriteString(margin(m.viewUninstall()))
 	case doctorScreen:
 		b.WriteString(margin(m.viewDoctor()))
+	case upgradeScreen:
+		b.WriteString(margin(m.viewUpgrade()))
 	default:
 		b.WriteString(margin(m.viewRun()))
 	}

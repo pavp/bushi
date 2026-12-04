@@ -151,7 +151,7 @@ func TestUpgradeFromTheTUIRunsTheUpgradeCommandAfterItExits(t *testing.T) {
 	applied := 0
 	applyUpgrade = func(stdout, stderr io.Writer) int { applied++; return 4 }
 	m := tea.Model(tui.New(&fakeOps{}))
-	for _, k := range []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyEnter}} {
+	for _, k := range []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyEnter}, {Code: tea.KeyEnter}} {
 		m, _ = m.Update(k)
 	}
 	var stdout, stderr bytes.Buffer
