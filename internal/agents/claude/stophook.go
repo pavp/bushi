@@ -164,19 +164,17 @@ func taskBase(root string) string {
 }
 
 // heldFork returns the commit branch was created at when its reflog still records that creation from a
-// local branch and another worktree's checked-out branch, not stacked on this one, holds it: the commits up
-// to it are that branch's own, so this branch does not answer for them. Without that record it returns "", so a
-// branch never loses commits it cannot prove another one owns.
+// local branch and another worktree's checked-out branch, created before that commit and not stacked on this
+// one, holds it: the commit was made on that branch, so the commits up to it are its own and this branch does
+// not answer for them. Without those records it returns "", so a branch never loses commits it cannot prove
+// another one owns.
 func heldFork(root, branch string) string {
 	tip, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	if err != nil {
 		return ""
 	}
-	out, _ := gitOutput(root, "reflog", "show", "--format=%H%x09%gs", "refs/heads/"+branch, "--")
-	entries := strings.Split(strings.TrimSpace(out), "\n")
-	fork, source, _ := strings.Cut(entries[len(entries)-1], "\t")
-	source, created := strings.CutPrefix(source, "branch: Created from ")
-	if !created || fork == "" || strings.HasPrefix(source, "refs/remotes/") || remoteRef(root, source) || !isAncestor(root, fork, tip) {
+	fork, source := createdAt(root, branch)
+	if fork == "" || strings.HasPrefix(source, "refs/remotes/") || remoteRef(root, source) || !isAncestor(root, fork, tip) {
 		return ""
 	}
 	list, _ := gitOutput(root, "worktree", "list", "--porcelain")
@@ -192,11 +190,26 @@ func heldFork(root, branch string) string {
 				break
 			}
 		}
-		if other != "" && other != branch && head != tip && !isAncestor(root, tip, head) && isAncestor(root, fork, head) {
+		if other == "" || other == branch || head == tip || isAncestor(root, tip, head) || !isAncestor(root, fork, head) {
+			continue
+		}
+		if start, _ := createdAt(root, other); start != "" && start != fork && isAncestor(root, start, fork) {
 			return fork
 		}
 	}
 	return ""
+}
+
+// createdAt returns the commit branch was created at and what it was created from, as its oldest reflog entry
+// records them, or "" once that entry expired.
+func createdAt(root, branch string) (sha, source string) {
+	out, _ := gitOutput(root, "reflog", "show", "--format=%H%x09%gs", "refs/heads/"+branch, "--")
+	entries := strings.Split(strings.TrimSpace(out), "\n")
+	sha, subject, _ := strings.Cut(entries[len(entries)-1], "\t")
+	if source, ok := strings.CutPrefix(subject, "branch: Created from "); ok {
+		return sha, source
+	}
+	return "", ""
 }
 
 // remoteRef reports whether name starts with one of root's remotes, as origin/feat does.

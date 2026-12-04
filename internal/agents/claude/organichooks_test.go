@@ -208,3 +208,21 @@ func TestACommitMadeAfterTheStartStaysUncreditedWhileOneBelowIsCredited(t *testi
 		t.Errorf("an ancestor of the start HEAD: %q", got)
 	}
 }
+
+func TestSiblingBranchesFromOneSourceStillOweItsCommits(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a")
+	b := filepath.Join(t.TempDir(), "b")
+	c := filepath.Join(t.TempDir(), "c")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", b, "feat/a")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/c", c, "feat/a")
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, b, "b.go", "package x\n", "feat: b")
+	commitFile(t, c, "c.go", "package x\n", "feat: c")
+	for _, wt := range []string{b, c} {
+		if got := runPreToolUseBash(t, wt, "git push -u origin HEAD", ""); !strings.Contains(got, "feat(auth): a (item 2)") {
+			t.Errorf("pushing from %s published an unverified commit no worktree owns: %q", filepath.Base(wt), got)
+		}
+	}
+}

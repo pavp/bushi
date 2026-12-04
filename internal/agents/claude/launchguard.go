@@ -33,7 +33,7 @@ var (
 // worktree, checkout, switch or stash, and the one it breaks by asking to remove scratch.
 var definitionRules = map[string][2]string{
 	"bushi-writer":   {"bushi-writer never changes git state, the parent owns git and the tree", "bushi-writer reports every scratch path it created and never deletes one; you remove them"},
-	"bushi-verifier": {"bushi-verifier builds its copies with git archive and never uses git checkout, git worktree or git stash", "bushi-verifier reports every scratch directory it created and never deletes one; you remove them"},
+	"bushi-verifier": {"bushi-verifier builds its copies with git archive and never uses git checkout, git stash or a git worktree command other than list", "bushi-verifier reports every scratch directory it created and never deletes one; you remove them"},
 }
 
 // PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
