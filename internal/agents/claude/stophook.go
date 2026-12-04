@@ -133,43 +133,7 @@ func ownCommits(root, from, to string) []string {
 			args = append(args, "^"+ref)
 		}
 	}
-	if fork := heldFork(root); fork != "" {
-		args = append(args, "^"+fork)
-	}
 	return args
-}
-
-// heldFork returns the commit root's branch was created at when another worktree's checked-out branch holds
-// it: the commits up to it are that branch's own, so a branch made from it does not inherit their checks.
-func heldFork(root string) string {
-	branch, err := gitOutput(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err != nil {
-		return ""
-	}
-	out, err := gitOutput(root, "reflog", "show", "--format=%H", "refs/heads/"+branch, "--")
-	created := strings.Fields(out)
-	if err != nil || len(created) == 0 {
-		return ""
-	}
-	fork := created[len(created)-1]
-	list, _ := gitOutput(root, "worktree", "list", "--porcelain")
-	for _, entry := range strings.Split(list, "\n\n") {
-		var head, other string
-		for _, line := range strings.Split(entry, "\n") {
-			if s, ok := strings.CutPrefix(line, "HEAD "); ok {
-				head = s
-			} else if s, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
-				other = s
-			} else if strings.HasPrefix(line, "prunable") {
-				other = ""
-				break
-			}
-		}
-		if other != "" && other != branch && isAncestor(root, fork, head) {
-			return fork
-		}
-	}
-	return ""
 }
 
 func workChanged(root, base, session string) (bool, error) {
@@ -192,7 +156,53 @@ func workChanged(root, base, session string) (bool, error) {
 // default branch.
 func taskBase(root string) string {
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	return risk.Base(root, branchDocuments(root, branch)...)
+	base := risk.Base(root, branchDocuments(root, branch)...)
+	if fork := heldFork(root, branch); fork != "" && isAncestor(root, base, fork) {
+		return fork
+	}
+	return base
+}
+
+// heldFork returns the commit branch was created at when its reflog still records that creation from a
+// local branch and another worktree's checked-out branch, not stacked on this one, holds it: the commits up
+// to it are that branch's own, so this branch does not answer for them. Without that record it returns "", so a
+// branch never loses commits it cannot prove another one owns.
+func heldFork(root, branch string) string {
+	tip, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err != nil {
+		return ""
+	}
+	out, _ := gitOutput(root, "reflog", "show", "--format=%H%x09%gs", "refs/heads/"+branch, "--")
+	entries := strings.Split(strings.TrimSpace(out), "\n")
+	fork, source, _ := strings.Cut(entries[len(entries)-1], "\t")
+	source, created := strings.CutPrefix(source, "branch: Created from ")
+	if !created || fork == "" || strings.HasPrefix(source, "refs/remotes/") || remoteRef(root, source) || !isAncestor(root, fork, tip) {
+		return ""
+	}
+	list, _ := gitOutput(root, "worktree", "list", "--porcelain")
+	for _, entry := range strings.Split(list, "\n\n") {
+		var head, other string
+		for _, line := range strings.Split(entry, "\n") {
+			if s, ok := strings.CutPrefix(line, "HEAD "); ok {
+				head = s
+			} else if s, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+				other = s
+			} else if strings.HasPrefix(line, "prunable") {
+				other = ""
+				break
+			}
+		}
+		if other != "" && other != branch && head != tip && !isAncestor(root, tip, head) && isAncestor(root, fork, head) {
+			return fork
+		}
+	}
+	return ""
+}
+
+// remoteRef reports whether name starts with one of root's remotes, as origin/feat does.
+func remoteRef(root, name string) bool {
+	remotes, _ := gitOutput(root, "remote")
+	return slices.ContainsFunc(strings.Fields(remotes), func(r string) bool { return strings.HasPrefix(name, r+"/") })
 }
 
 func seedFingerprint(root, session string, docs []string) {

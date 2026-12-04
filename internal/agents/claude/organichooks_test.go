@@ -35,8 +35,8 @@ func TestACommitNamingItemOneOrTwoSaysTheVerifierIsDueAtTheSliceClose(t *testing
 			!strings.Contains(got, "baseline "+base) || !strings.Contains(got, "HEAD "+head) {
 			t.Errorf("%s: note = %q", c.name, got)
 		}
-		if strings.Contains(got, "git ") || strings.Contains(got, "remove") || strings.Contains(got, "clean") {
-			t.Errorf("%s: the note names git commands or cleanup: %q", c.name, got)
+		if !strings.Contains(got, "its launch prompt names no git command and no cleanup") {
+			t.Errorf("%s: the note leaves out what the launch prompt must not name: %q", c.name, got)
 		}
 	}
 }
@@ -100,4 +100,61 @@ func TestABranchKeepsTheCommitsItInheritedOnceNoWorktreeHoldsThem(t *testing.T) 
 	if got := stopReason(t, repo); !strings.Contains(got, "feat(auth): a (item 2)") {
 		t.Errorf("an inherited commit no worktree holds went unowned: %q", got)
 	}
+}
+
+func TestMergingAnotherWorktreesBranchStillOwesItsCommits(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt, "feat/a")
+	commitFile(t, wt, "b.go", "package x\n", "feat: b")
+	if got := runPreToolUseBash(t, wt, "gh pr merge feat/a", ""); !strings.Contains(got, "feat(auth): a (item 2)") {
+		t.Errorf("merging feat/a from feat/b's worktree: %q", got)
+	}
+}
+
+func TestABranchMadeFromAnotherWorktreesBranchAnswersOnlyForItsOwnPaths(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/a")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a\n\nRisk: item 2 (auth)")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt, "feat/a")
+	stop := func() hookOutput {
+		return runStop(t, map[string]any{"session_id": "s1", "cwd": wt, "last_assistant_message": "Done.\n\nRisk: none"})
+	}
+	stop()
+	commitFile(t, wt, "b.go", "package x\n", "feat: b\n\nRisk: none")
+	if got := stop(); got.Decision != "" {
+		t.Errorf("feat/b answers for feat/a's paths: %+v", got)
+	}
+}
+
+func TestALowerBranchKeepsItsCommitsWithoutACreationEntry(t *testing.T) {
+	t.Run("expired reflog", func(t *testing.T) {
+		withBushiConfig(t)
+		repo := repoOnBranch(t, "feat/a")
+		commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a1")
+		gitIn(t, repo, "reflog", "expire", "--expire=now", "--all")
+		commitFile(t, repo, "internal/auth/a2.go", "package auth\n", "feat(auth): a2")
+		wt := filepath.Join(t.TempDir(), "wt")
+		gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt, "feat/a")
+		if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, "feat(auth): a1") || !strings.Contains(got, "feat(auth): a2") {
+			t.Errorf("feat/a lost its own commits: %q", got)
+		}
+	})
+	t.Run("checked out from a remote", func(t *testing.T) {
+		withBushiConfig(t)
+		up := repoOnBranch(t, "feat/a")
+		commitFile(t, up, "internal/auth/a.go", "package auth\n", "feat(auth): a1")
+		gitIn(t, up, "switch", "-q", "main")
+		clone := filepath.Join(t.TempDir(), "clone")
+		gitIn(t, up, "clone", "-q", up, clone)
+		gitIn(t, clone, "switch", "-q", "feat/a")
+		wt := filepath.Join(t.TempDir(), "wt")
+		gitIn(t, clone, "worktree", "add", "-q", "-b", "feat/b", wt, "feat/a")
+		if got := unverifiedProblem(clone, "HEAD"); !strings.Contains(got, "feat(auth): a1") {
+			t.Errorf("feat/a lost its own commits once feat/b stacked on it: %q", got)
+		}
+	})
 }

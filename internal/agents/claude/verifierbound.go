@@ -404,7 +404,7 @@ func verifierDue(cwd string) string {
 	for _, item := range []int{content.RiskData, content.RiskSecurity} {
 		if slices.Contains(commits[len(commits)-1].items, item) {
 			base, _ := gitOutput(root, "rev-parse", "--short", boundary)
-			return stamp("Commit %s names item %d, so a bushi-verifier is due at this slice's close: baseline %s, HEAD %s.", head, item, base, head)
+			return stamp("Commit %s names item %d, so a bushi-verifier is due at this slice's close: baseline %s, HEAD %s; its launch prompt names no git command and no cleanup.", head, item, base, head)
 		}
 	}
 	return ""
