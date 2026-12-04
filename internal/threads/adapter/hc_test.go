@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -111,6 +112,35 @@ func TestLaunchBlockedAtStartUpNeverSendsOrPressesKeys(t *testing.T) {
 		if strings.HasPrefix(c, "hc send") || strings.HasPrefix(c, "hc keys") {
 			t.Fatalf("typed into a blocked thread: %q", c)
 		}
+	}
+}
+
+func TestLaunchReadsTheThreadsStatusWhenAMessageEndsTheWait(t *testing.T) {
+	message := reply{out: `{"terminal":"t2a0","ended":false,"reason":"message","turn":0,"children":[]}`}
+	f := happy()
+	f.replies["hc wait t2a0 --json"] = message
+	f.replies["hc get t2a0 --json"] = reply{out: `{"address":"t2a0","labels":{},"status":{"app":"claude-code","kind":"permission","msg":"trust this folder","state":"blocked"}}`}
+	got, err := newHC(f, map[string]string{"HC_TERMINAL_ID": "t1f7"}).Launch(spec)
+	if err != nil || got.Handle != "t2a0" || got.Blocked != "trust" {
+		t.Fatalf("blocked: Launch = %+v, %v", got, err)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "hc send") || strings.HasPrefix(c, "hc keys") {
+			t.Fatalf("typed into a blocked thread: %q", c)
+		}
+	}
+	f = happy()
+	f.replies["hc wait t2a0 --json"] = message
+	f.replies["hc get t2a0 --json"] = reply{out: `{"address":"t2a0","labels":{"herdr.tab":"tb9"},"status":{"state":"idle"}}`}
+	got, err = newHC(f, map[string]string{"HC_TERMINAL_ID": "t1f7"}).Launch(spec)
+	if err != nil || got.Blocked != "" || !slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "hc send t2a0 ") }) {
+		t.Fatalf("idle: Launch = %+v, %v, calls %v", got, err, f.calls)
+	}
+	f = happy()
+	f.replies["hc wait t2a0 --json"] = message
+	f.replies["hc get t2a0 --json"] = reply{out: `{"address":"t2a0","labels":{},"status":{"state":"working"}}`}
+	if got, err := newHC(f, map[string]string{"HC_TERMINAL_ID": "t1f7"}).Launch(spec); err == nil || got.Handle != "t2a0" {
+		t.Fatalf("still working: Launch = %+v, %v; want an error naming the handle", got, err)
 	}
 }
 

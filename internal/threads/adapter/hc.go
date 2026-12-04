@@ -115,6 +115,9 @@ func (h HC) WorktreeDir(repo, branch string) (string, error) {
 type terminal struct {
 	Address string            `json:"address"`
 	Labels  map[string]string `json:"labels"`
+	Status  struct {
+		State string `json:"state"`
+	} `json:"status"`
 }
 
 type waitResult struct {
@@ -166,8 +169,8 @@ func (h HC) Launch(s Spec) (Started, error) {
 		return Started{}, err
 	}
 	st := Started{Handle: t.Address}
-	var w waitResult
-	if _, err := h.hc(&w, "wait", t.Address, "--json", "--timeout", startupWait); err != nil {
+	w, err := h.settle(t.Address)
+	if err != nil {
 		return st, err
 	}
 	switch {
@@ -185,6 +188,26 @@ func (h HC) Launch(s Spec) (Started, error) {
 	}
 	st.Notes = h.nameTab(t.Address, s.Name)
 	return st, nil
+}
+
+// settle waits for the thread's first idle or prompt. A message to the coordinator also ends hc wait, and
+// Herdr sends one when the thread blocks, so on a message the thread's own status decides, and a thread still
+// working is waited on again.
+func (h HC) settle(handle string) (waitResult, error) {
+	var w waitResult
+	for range 5 {
+		if _, err := h.hc(&w, "wait", handle, "--json", "--timeout", startupWait); err != nil || w.Reason != "message" {
+			return w, err
+		}
+		var t terminal
+		if _, err := h.hc(&t, "get", handle, "--json"); err != nil {
+			return w, err
+		}
+		if t.Status.State == "blocked" || t.Status.State == "idle" {
+			return waitResult{Terminal: handle, Ended: true, Reason: "status", Status: t.Status.State}, nil
+		}
+	}
+	return w, nil
 }
 
 // nameTab names the thread's tab after it; Herdr names a new tab by its number otherwise.
