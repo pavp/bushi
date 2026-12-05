@@ -110,9 +110,18 @@ func TestStreamWritesEachLineAsItArrivesWithoutCarriageReturnsOrColours(t *testi
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	got := strings.Join(rec.lines, "|")
-	want := "==> Upgrading pavp/tap/bushi\n|==> Pouring bushi.tar.gz\n|######  100.0%\n|"
-	if !strings.HasPrefix(got, want) || !strings.Contains(got, "|Warning: tap lags\n") || !strings.HasSuffix(got, "no newline\n") || len(rec.lines) != 5 {
+	// stdout and stderr come through separate pipes, so only each stream keeps its order.
+	var stdout []string
+	warnings := 0
+	for _, l := range rec.lines {
+		if l == "Warning: tap lags\n" {
+			warnings++
+			continue
+		}
+		stdout = append(stdout, l)
+	}
+	want := "==> Upgrading pavp/tap/bushi\n|==> Pouring bushi.tar.gz\n|######  100.0%\n|no newline\n"
+	if strings.Join(stdout, "|") != want || warnings != 1 {
 		t.Errorf("lines = %q", rec.lines)
 	}
 	if !strings.Contains(string(res.Stdout), "\033[34m") || string(res.Stderr) != "Warning: tap lags\n" {
