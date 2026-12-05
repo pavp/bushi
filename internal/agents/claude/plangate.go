@@ -506,7 +506,7 @@ func skipPlan(cwd string, st map[string]planApproval) bool {
 
 // planRefusal is planWaits for an edit of path; the task documents under .bushi/, the evidence folder under
 // the git common directory and paths outside the repository stay editable.
-func planRefusal(cwd, path string) (string, error) {
+func planRefusal(cwd, session, path string) (string, error) {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil || path == "" {
 		return "", nil
@@ -525,14 +525,14 @@ func planRefusal(cwd, path string) (string, error) {
 			return "", nil
 		}
 	}
-	return planWaits(cwd, "edit", "pre-tool-use-edit")
+	return planWaits(cwd, session, "edit", "pre-tool-use-edit")
 }
 
 // planWaits names the next step, ending with "then <again> again", while the current branch's plan waits
 // for the user, the delivery value differs from the strategy the user picked, or a finished substack waits
 // for the user's answer, deliver now or later; empty lets the action run, as does the plan gate opt-out. A
 // plan the user let through with skipWords passes the plan's own refusals only.
-func planWaits(cwd, again, event string) (string, error) {
+func planWaits(cwd, session, again, event string) (string, error) {
 	if optedOut(config.OptOutPlanGate) {
 		return "", nil
 	}
@@ -601,6 +601,11 @@ func planWaits(cwd, again, event string) (string, error) {
 		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
 	}
 	if sub, waits := substackWaits(a); waits {
+		if told, err := substackTold(session, doc, sub); err != nil {
+			logGate(event, err)
+		} else if told {
+			return fmt.Sprintf("substack %s in %s is finished and you already asked the user in this session whether to deliver it now or later: do not ask again; stop and wait for their answer, then add the Log entry - L<n> <date> approval: substack %s: \"<their reply, word for word>\", then %s again.%s", sub, name, sub, again, unbind), nil
+		}
 		return fmt.Sprintf("substack %s in %s is finished and the user has not said whether to deliver it now or later: ask them in one line; after their answer, add the Log entry - L<n> <date> approval: substack %s: \"<their reply, word for word>\", then %s again.%s", sub, name, sub, again, unbind), nil
 	}
 	return "", nil
@@ -618,7 +623,7 @@ func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	if path == "" {
 		path = input.ToolInput.NotebookPath
 	}
-	reason, err := planRefusal(input.Cwd, path)
+	reason, err := planRefusal(input.Cwd, input.SessionID, path)
 	if err != nil {
 		logGate("pre-tool-use-edit", err)
 		return nil

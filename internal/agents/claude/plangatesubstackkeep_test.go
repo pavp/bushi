@@ -65,6 +65,26 @@ func TestStopNeverAsksTwiceForTheSameSubstackInASession(t *testing.T) {
 	}
 }
 
+func TestTheGateAndStopAskAboutAFinishedSubstackOncePerSession(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	finishSubstack(t, repo, doc)
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."}); got.Decision != "block" {
+		t.Fatalf("first stop: %+v", got)
+	}
+	got := editRefusalFor(t, repo, "s1", "Edit", filepath.Join(repo, "a.go"))
+	for _, want := range []string{"already asked", "do not ask again", substackEntry, "then edit again"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("edit after Stop asked in s1 lacks %q: %q", want, got)
+		}
+	}
+	if got := editRefusalFor(t, repo, "s2", "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "ask them in one line") || strings.Contains(got, "already asked") {
+		t.Errorf("edit in a session never asked: %q", got)
+	}
+	if got := runStop(t, map[string]any{"session_id": "s2", "cwd": repo, "last_assistant_message": "Done."}); got.Decision != "" {
+		t.Errorf("Stop asked again after the gate asked in s2: %+v", got)
+	}
+}
+
 func TestASubstackAnsweredBeforeTheRangeListIsKeptWhenItStopsBeingReady(t *testing.T) {
 	one := taskdoc.Substack{First: 1, Last: 1}
 	w := settleSubstack(substackWait{Substack: one, SubstackMark: 2, SubstackAnswered: true}, 5, []byte(addTaskToSlice1(substackGateDoc(true), false)))

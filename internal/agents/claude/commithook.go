@@ -53,7 +53,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	var problems, secrets []string
 	calls := commitCalls(input.ToolInput.Command, input.Cwd)
 	for _, c := range calls {
-		p, s := commitProblems(c)
+		p, s := commitProblems(c, input.SessionID)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
 	for _, p := range publishProblems(input.ToolInput.Command, input.Cwd) {
@@ -90,7 +90,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 }
 
 // commitProblems returns the problems that deny the commit and its secret findings.
-func commitProblems(c commitCall) ([]string, []string) {
+func commitProblems(c commitCall, session string) ([]string, []string) {
 	root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, nil
@@ -125,7 +125,7 @@ func commitProblems(c commitCall) ([]string, []string) {
 	if p := defaultBranchProblem(root); p != "" {
 		problems = append(problems, p)
 	}
-	if p := planProblem(root, c, blind); p != "" {
+	if p := planProblem(root, c, blind, session); p != "" {
 		problems = append(problems, p)
 	}
 	return problems, secrets
@@ -133,7 +133,7 @@ func commitProblems(c commitCall) ([]string, []string) {
 
 // planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
 // user; a commit of task documents alone under .bushi/ passes.
-func planProblem(root string, c commitCall, blind bool) string {
+func planProblem(root string, c commitCall, blind bool, session string) string {
 	// Without an absolute directory the root is resolved from the process's own, not the session's.
 	if !filepath.IsAbs(c.dir) {
 		return ""
@@ -144,7 +144,7 @@ func planProblem(root string, c commitCall, blind bool) string {
 			return ""
 		}
 	}
-	reason, err := planWaits(root, "commit", "pre-tool-use-bash")
+	reason, err := planWaits(root, session, "commit", "pre-tool-use-bash")
 	if err != nil {
 		logGate("pre-tool-use-bash", err)
 	}

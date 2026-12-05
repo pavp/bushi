@@ -199,22 +199,31 @@ func substackAsk(root, session string) (string, error) {
 	if err != nil || !waits {
 		return "", err
 	}
+	if told, err := substackTold(session, doc, sub); err != nil || told {
+		return "", err
+	}
+	return fmt.Sprintf("Substack %s is finished: run its evidence pass, then ask the user in one line whether to deliver it now or later, and stop.", sub), nil
+}
+
+// substackTold records in session that the user is asked about substack sub of doc and reports whether
+// they already were; Stop and the plan gate share the record, so neither asks again what the other asked.
+func substackTold(session, doc string, sub taskdoc.Substack) (bool, error) {
 	dir, err := configDir()
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	told := doc + " " + sub.String()
 	prev, _, err := sessionstate.Get(dir, "substack", session)
-	if err != nil || slices.Contains(strings.Split(prev, "\n"), told) {
-		return "", err
+	if err != nil {
+		return false, err
+	}
+	if slices.Contains(strings.Split(prev, "\n"), told) {
+		return true, nil
 	}
 	if prev != "" {
 		told = prev + "\n" + told
 	}
-	if err := sessionstate.Put(dir, "substack", session, told, time.Now()); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("Substack %s is finished: run its evidence pass, then ask the user in one line whether to deliver it now or later, and stop.", sub), nil
+	return false, sessionstate.Put(dir, "substack", session, told, time.Now())
 }
 
 // workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
