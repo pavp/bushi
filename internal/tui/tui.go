@@ -93,7 +93,8 @@ type Model struct {
 	cancelCheck  context.CancelFunc
 	update       updateState
 	report       selfupdate.Report
-	upgrade      bool
+	// handoff is the running upgrade's, set when it replaced the binary.
+	handoff *handoff
 	// upgradeCancel moves the Upgrade screen's choice to Cancel.
 	upgradeCancel bool
 	models        ops.Models
@@ -167,9 +168,14 @@ func (m Model) Init() tea.Cmd {
 	return tea.Batch(check, tea.RequestBackgroundColor)
 }
 
-// UpgradeRequested reports that the user chose Upgrade: the caller runs it once the terminal is
-// restored, because the upgrade ends by exec'ing the new binary, which skips the program's cleanup.
-func (m Model) UpgradeRequested() bool { return m.upgrade }
+// Handoff is set when an upgrade replaced the binary: the caller runs it once the terminal is restored,
+// because it execs the new binary, which skips the program's cleanup.
+func (m Model) Handoff() func() error {
+	if m.handoff == nil {
+		return nil
+	}
+	return m.handoff.run
+}
 
 func released(version string) bool {
 	_, ok := selfupdate.ParseVersion(version)
@@ -219,6 +225,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.screen, m.result, m.op = resultScreen, msg, nil
 		m.elapsed = time.Since(m.started)
+		if m.Handoff() != nil {
+			return m.quit()
+		}
 		if m.planning && msg.err == nil {
 			m.screen = confirmScreen
 		}
@@ -257,7 +266,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case resultScreen:
-		if k == "l" && (m.running == "install" || m.running == "models") {
+		if k == "l" && (m.running == "install" || m.running == "models" || m.running == "upgrade") {
 			m.showLog = !m.showLog
 		}
 		if k == "enter" || k == "esc" || k == "q" {
@@ -652,9 +661,13 @@ func (m Model) title(name, right string) string {
 	return spread(m.contentWidth(), m.heading(name), m.st.dim.Render(right))
 }
 
-// heading is a screen's name and the config dir.
+// heading is a screen's name and the config dir, or all installs for Upgrade, which converges each.
 func (m Model) heading(name string) string {
-	return m.st.bold.Render(strings.ToUpper(name[:1])+name[1:]) + "  " + m.st.dim.Render(home(m.status.ConfigDir))
+	where := home(m.status.ConfigDir)
+	if name == "upgrade" {
+		where = "all installs"
+	}
+	return m.st.bold.Render(strings.ToUpper(name[:1])+name[1:]) + "  " + m.st.dim.Render(where)
 }
 
 // stopNotice is the boxed answer to ctrl+c while an operation runs; it wraps on a narrow terminal.
@@ -676,7 +689,7 @@ func (m Model) viewUninstall() string {
 }
 
 // verbs names what each operation is doing while it runs.
-var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "models": "Applying"}
+var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "models": "Applying", "upgrade": "Upgrading"}
 
 // runStatus is the line, or lines, between the run screen's title and its output box, fitted to the width.
 func (m Model) runStatus() string {
@@ -687,6 +700,9 @@ func (m Model) runStatus() string {
 		return s.warn.Render(spinner[m.frame%len(spinner)]) + " " + s.ink.Render(fitWords(verbs[m.running], w-2))
 	case m.screen == confirmScreen:
 		return s.accent.Bold(true).Render(fitWords(m.question, w))
+	case m.running == "upgrade":
+		head := m.upgradeLines()[0]
+		return head.style.Render(fitWords(head.text, w))
 	case m.result.err != nil:
 		return s.fail.Render(fitWords(fmt.Sprintf("✗ %s failed: %v", name, m.result.err), w))
 	case m.result.summary != "":
@@ -753,7 +769,7 @@ func (m Model) runKeys(overflow bool) [][2]string {
 	if m.running == "models" && m.screen == resultScreen && !m.leaveAfter {
 		keys = [][2]string{{"enter", "back to Models"}, {"esc", "home"}}
 	}
-	if m.screen == resultScreen && (m.running == "install" || m.running == "models") {
+	if m.screen == resultScreen && (m.running == "install" || m.running == "models" || m.running == "upgrade") {
 		keys = append(keys, [2]string{"l", map[bool]string{true: "summary", false: "log"}[m.showLog]})
 	}
 	if overflow {

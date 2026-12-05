@@ -77,8 +77,8 @@ func TestTheSelectorOpensTheChosenInstallAndTheShellsDirComesBack(t *testing.T) 
 	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "~/.claude-work  ● installed, current") {
 		t.Errorf("home does not show the chosen install:\n%s", v)
 	}
-	var stdout, stderr bytes.Buffer
-	afterTUI(m, &stdout, &stderr)
+	var stderr bytes.Buffer
+	afterTUI(m, &stderr)
 	if v, set := os.LookupEnv("CLAUDE_CONFIG_DIR"); set {
 		t.Errorf("after the TUI CLAUDE_CONFIG_DIR=%q; want the shell's unset variable", v)
 	}

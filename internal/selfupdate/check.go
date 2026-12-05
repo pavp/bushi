@@ -19,8 +19,10 @@ const (
 )
 
 type Deps struct {
-	HTTP     *http.Client
-	Run      execrun.Runner
+	HTTP *http.Client
+	Run  execrun.Runner
+	// Stream runs the brew commands that replace bushi or refresh its tap, whose output Apply shows.
+	Stream   execrun.Streamer
 	LookPath func(string) (string, error)
 	Writable func(dir string) bool
 	Repo     string

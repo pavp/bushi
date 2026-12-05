@@ -30,6 +30,7 @@ import (
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/selfpath"
 	"github.com/pavp/bushi/internal/selfupdate"
@@ -53,9 +54,8 @@ var (
 			fmt.Fprintf(stderr, "bushi: %v\n", err)
 			return 1
 		}
-		return afterTUI(final, stdout, stderr)
+		return afterTUI(final, stderr)
 	}
-	applyUpgrade = runUpgradeApply
 )
 
 const usage = `Usage: bushi <command>
@@ -249,10 +249,13 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 	"user-prompt-submit": claude.UserPromptSubmit,
 }
 
-func afterTUI(final tea.Model, stdout, stderr io.Writer) int {
+// afterTUI runs an upgrade's handoff to the replaced binary once the terminal is restored, with the
+// shell's CLAUDE_CONFIG_DIR back, since the new binary converges every install.
+func afterTUI(final tea.Model, stderr io.Writer) int {
 	restoreShellConfigDir()
-	if m, ok := final.(tui.Model); ok && m.UpgradeRequested() {
-		return applyUpgrade(stdout, stderr)
+	if m, ok := final.(tui.Model); ok && m.Handoff() != nil {
+		fmt.Fprintf(stderr, "bushi upgrade: %v\n", m.Handoff()())
+		return selfupdate.ExitFailed
 	}
 	return 0
 }
@@ -928,7 +931,7 @@ var upgradeDeps = func() selfupdate.Deps {
 	if err != nil {
 		resolved = exe
 	}
-	return selfupdate.Deps{HTTP: &http.Client{Timeout: 2 * time.Minute}, Run: execrun.Exec, LookPath: exec.LookPath,
+	return selfupdate.Deps{HTTP: &http.Client{Timeout: 2 * time.Minute}, Run: execrun.Exec, Stream: execrun.Stream, LookPath: exec.LookPath,
 		Writable: selfupdate.Writable, Repo: selfupdate.Repo, Version: version, Resolved: resolved,
 		Stable: selfpath.Stable(os.Args[0], exe, exec.LookPath), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
 }
@@ -991,27 +994,33 @@ func adapterFor(base claude.Adapter, configDir, home string) (claude.Adapter, er
 }
 
 // convergeRecorded converges every install the global record lists, under the global lock the caller holds.
-func convergeRecorded(recordDir string, stdout io.Writer) (failed int, err error) {
+func convergeRecorded(recordDir string, stdout io.Writer) (converged []string, failed []ops.InstallFailure, err error) {
 	record, err := globalrecord.Load(recordDir)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	base, self, err := resolve()
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	home, _ := os.UserHomeDir()
 	var dirs []string
 	for _, i := range record.Installs {
 		dirs = append(dirs, i.ConfigDir)
 	}
-	return selfupdate.ConvergeAll(stdout, dirs, func(dir string) error {
+	selfupdate.ConvergeAll(stdout, dirs, func(dir string) error {
 		a, err := adapterFor(base, dir, home)
-		if err != nil {
-			return err
+		if err == nil {
+			err = install.Install(install.Options{Adapter: a, BushiPath: self, RecordDir: recordDir, RecordLocked: true, Engram: engramDeps(home), Out: io.Discard})
 		}
-		return install.Install(install.Options{Adapter: a, BushiPath: self, RecordDir: recordDir, RecordLocked: true, Engram: engramDeps(home), Out: io.Discard})
-	}), nil
+		if err != nil {
+			failed = append(failed, ops.InstallFailure{Dir: dir, Err: err})
+		} else {
+			converged = append(converged, dir)
+		}
+		return err
+	})
+	return converged, failed, nil
 }
 
 func runUpgradeApply(stdout, stderr io.Writer) int {
@@ -1038,10 +1047,73 @@ func runUpgradeApply(stdout, stderr io.Writer) int {
 	if !o.Replaced {
 		return convergeAndReport(recordDir, "", stdout, stderr)
 	}
-	err = execUpgraded(d.Stable, lock, o.From)
-	runtime.KeepAlive(lock)
-	fmt.Fprintf(stderr, "bushi upgrade: bushi %s is installed, but it could not start (%v); run bushi upgrade again\n", o.To, err)
+	fmt.Fprintf(stderr, "bushi upgrade: %v\n", handOff(d.Stable, lock, o))
 	return selfupdate.ExitFailed
+}
+
+// handOff execs the replaced binary with the global lock; it returns only when that failed.
+func handOff(stable string, lock *os.File, o selfupdate.Outcome) error {
+	err := execUpgraded(stable, lock, o.From)
+	runtime.KeepAlive(lock)
+	return fmt.Errorf("bushi %s is installed, but it could not start (%v); run bushi upgrade again", o.To, err)
+}
+
+// Upgrade is bushi upgrade for the menu. It holds the global lock until it returns or, when the binary
+// was replaced, until the handoff passes the lock to the new binary.
+func (cliOps) Upgrade(out io.Writer) (ops.Upgraded, error) {
+	home, _ := os.UserHomeDir()
+	recordDir, err := globalrecord.Dir(os.Getenv, home)
+	if err != nil {
+		return ops.Upgraded{}, err
+	}
+	lock, release, err := globalrecord.LockHandle(recordDir, 5*time.Second)
+	if err != nil {
+		return ops.Upgraded{}, err
+	}
+	d := upgradeDeps()
+	last := &lastLine{w: out}
+	o := selfupdate.Apply(context.Background(), d, last)
+	switch {
+	case o.Code == selfupdate.ExitManual:
+		release()
+		return ops.Upgraded{Reason: o.Installed.Reason, Command: o.Installed.Command}, nil
+	case o.Code != selfupdate.ExitOK:
+		release()
+		return ops.Upgraded{}, errors.New(last.line)
+	case o.Replaced:
+		return ops.Upgraded{From: o.From, To: o.To, Handoff: func() error {
+			defer release()
+			return handOff(d.Stable, lock, o)
+		}}, nil
+	}
+	defer release()
+	// Install's subprocesses read CLAUDE_CONFIG_DIR, which the menu may point at one install; the run
+	// screen accepts no key that could change it meanwhile.
+	selected, set := os.LookupEnv("CLAUDE_CONFIG_DIR")
+	restoreShellConfigDir()
+	defer func() {
+		if set {
+			os.Setenv("CLAUDE_CONFIG_DIR", selected)
+		} else {
+			os.Unsetenv("CLAUDE_CONFIG_DIR")
+		}
+	}()
+	return refreshInstalls(recordDir, out)
+}
+
+// lastLine passes writes through to w and keeps the last non-blank line, which says why Apply failed.
+type lastLine struct {
+	w    io.Writer
+	line string
+}
+
+func (l *lastLine) Write(p []byte) (int, error) {
+	for _, s := range strings.Split(string(p), "\n") {
+		if s = strings.TrimSpace(s); s != "" {
+			l.line = s
+		}
+	}
+	return l.w.Write(p)
 }
 
 // finishUpgrade is the replaced binary's half: it takes over the inherited lock, then converges.
@@ -1069,14 +1141,7 @@ var upgradeEngram = func(recordDir string) engram.Upgraded {
 }
 
 func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
-	u := upgradeEngram(recordDir)
-	if u.Replaced != nil {
-		if err := recordReplacedEngram(recordDir, *u.Replaced); err != nil {
-			u.Notes = append(u.Notes, fmt.Sprintf("could not record the new engram hash (%v); bushi uninstall --remove-engram will refuse to remove it", err))
-		}
-	}
-	writeEngramUpgrade(stdout, u)
-	failed, err := convergeRecorded(recordDir, stdout)
+	u, err := refreshInstalls(recordDir, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
 		return selfupdate.ExitFailed
@@ -1084,10 +1149,29 @@ func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
 	if from != "" {
 		fmt.Fprintln(stdout, "\nRestart your Claude Code sessions: running ones keep the old hooks and engram.")
 	}
-	if failed > 0 {
+	if len(u.Failed) > 0 {
 		return selfupdate.ExitFailed
 	}
 	return selfupdate.ExitOK
+}
+
+// refreshInstalls upgrades engram, then converges every recorded install, under the global lock the
+// caller holds, writing what it did to out.
+func refreshInstalls(recordDir string, out io.Writer) (ops.Upgraded, error) {
+	e := upgradeEngram(recordDir)
+	if e.Replaced != nil {
+		if err := recordReplacedEngram(recordDir, *e.Replaced); err != nil {
+			e.Notes = append(e.Notes, fmt.Sprintf("could not record the new engram hash (%v); bushi uninstall --remove-engram will refuse to remove it", err))
+		}
+	}
+	writeEngramUpgrade(out, e)
+	u := ops.Upgraded{Notes: e.Notes}
+	if e.From != e.To {
+		u.EngramFrom, u.EngramTo = e.From, e.To
+	}
+	var err error
+	u.Converged, u.Failed, err = convergeRecorded(recordDir, out)
+	return u, err
 }
 
 func writeEngramUpgrade(w io.Writer, u engram.Upgraded) {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -62,5 +63,68 @@ func TestExecKillsTheWholeProcessGroupOnTimeout(t *testing.T) {
 func TestExecReportsAMissingBinary(t *testing.T) {
 	if _, err := Exec(context.Background(), []string{filepath.Join(t.TempDir(), "absent")}, time.Second); err == nil {
 		t.Error("missing binary ran")
+	}
+}
+
+// lineRecorder keeps each Write as one line and signals the first one.
+type lineRecorder struct {
+	mu    sync.Mutex
+	lines []string
+	first chan struct{}
+}
+
+func (r *lineRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.lines) == 0 {
+		close(r.first)
+	}
+	r.lines = append(r.lines, string(p))
+	return len(p), nil
+}
+
+func TestStreamWritesEachLineAsItArrivesWithoutCarriageReturnsOrColours(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	p := script(t, "printf '==> Upgrading pavp/tap/bushi\\r\\n'\n"+
+		"while [ ! -e "+gate+" ]; do sleep 0.05; done\n"+
+		"printf '\\033[34m==>\\033[0m \\033[1mPouring\\033[0m bushi.tar.gz\\n'\n"+
+		"printf '#   10%%\\r###   60%%\\r######  100.0%%\\n'\n"+
+		"echo 'Warning: tap lags' >&2\n"+
+		"printf 'no newline'\n")
+	rec := &lineRecorder{first: make(chan struct{})}
+	done := make(chan error, 1)
+	var res Result
+	go func() {
+		var err error
+		res, err = Stream(context.Background(), []string{p}, 10*time.Second, rec)
+		done <- err
+	}()
+	select {
+	case <-rec.first:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first line did not arrive while the command ran")
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(rec.lines, "|")
+	want := "==> Upgrading pavp/tap/bushi\n|==> Pouring bushi.tar.gz\n|######  100.0%\n|"
+	if !strings.HasPrefix(got, want) || !strings.Contains(got, "|Warning: tap lags\n") || !strings.HasSuffix(got, "no newline\n") || len(rec.lines) != 5 {
+		t.Errorf("lines = %q", rec.lines)
+	}
+	if !strings.Contains(string(res.Stdout), "\033[34m") || string(res.Stderr) != "Warning: tap lags\n" {
+		t.Errorf("the result does not keep the raw output: %+v", res)
+	}
+}
+
+func TestStreamReportsANonZeroExitLikeExec(t *testing.T) {
+	p := script(t, "echo broken >&2; exit 3\n")
+	var out strings.Builder
+	res, err := Stream(context.Background(), []string{p}, 5*time.Second, &out)
+	if err == nil || res.ExitCode != 3 || !strings.Contains(err.Error(), "exit 3: broken") || out.String() != "broken\n" {
+		t.Errorf("res = %+v, err = %v, out = %q", res, err, out.String())
 	}
 }

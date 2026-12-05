@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -38,6 +39,10 @@ type fakeOps struct {
 	// selected lists the Select calls; selectStatus is the status each selected directory reads as.
 	selected     []string
 	selectStatus map[string]ops.Status
+	// upgraded and upgradeErr are what Upgrade returns once it has printed upgradeOut.
+	upgraded   ops.Upgraded
+	upgradeErr error
+	upgradeOut []string
 }
 
 func (f *fakeOps) Status() (ops.Status, error) {
@@ -98,6 +103,14 @@ func (f *fakeOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
 	f.calls = append(f.calls, "check-update")
 	f.checkCtx = ctx
 	return f.update, f.updateErr
+}
+
+func (f *fakeOps) Upgrade(out io.Writer) (ops.Upgraded, error) {
+	f.calls = append(f.calls, "upgrade")
+	for _, l := range f.upgradeOut {
+		fmt.Fprintln(out, l)
+	}
+	return f.upgraded, f.upgradeErr
 }
 
 // plain is a view's text without its colours, which is what the tests read.

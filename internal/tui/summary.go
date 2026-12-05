@@ -126,7 +126,7 @@ func (m Model) summarized() bool {
 	case confirmScreen:
 		return m.running == "install" || m.running == "uninstall"
 	case resultScreen:
-		return m.running == "install" || m.running == "models"
+		return m.running == "install" || m.running == "models" || m.running == "upgrade"
 	}
 	return false
 }
@@ -146,6 +146,9 @@ func (m Model) viewSummary() string {
 	s, dir := m.st, home(m.status.ConfigDir)
 	footer := s.footer(m.contentWidth(), m.runKeys(false)...)
 	done := m.screen == resultScreen
+	if m.running == "upgrade" {
+		return m.upgradeSummaryView(footer)
+	}
 	if done && m.result.err != nil {
 		return m.fitSummary(m.title(m.running, ""), []styledLine{{s.fail, fmt.Sprintf("✗ %s failed: %v", m.name(), m.result.err)}}, nil, nil, footer)
 	}

@@ -75,8 +75,8 @@ func TestModelsSaveReachesTheOnlyRecordedInstallWhenTheShellNamesNoConfigDir(t *
 	if _, err := os.Stat(def); err == nil {
 		t.Errorf("%s was created", def)
 	}
-	var stdout, stderr bytes.Buffer
-	afterTUI(m, &stdout, &stderr)
+	var stderr bytes.Buffer
+	afterTUI(m, &stderr)
 	if v, set := os.LookupEnv("CLAUDE_CONFIG_DIR"); set {
 		t.Errorf("after the TUI CLAUDE_CONFIG_DIR=%q; want the shell's unset variable", v)
 	}
@@ -166,8 +166,8 @@ func TestTheShellsNamedConfigDirIsRestoredAfterTheTUI(t *testing.T) {
 	if err := operations.Select(filepath.Join(home, "elsewhere")); err != nil {
 		t.Fatal(err)
 	}
-	var stdout, stderr bytes.Buffer
-	afterTUI(m, &stdout, &stderr)
+	var stderr bytes.Buffer
+	afterTUI(m, &stderr)
 	if got := os.Getenv("CLAUDE_CONFIG_DIR"); got != other {
 		t.Errorf("after the TUI CLAUDE_CONFIG_DIR=%q; want the shell's %s", got, other)
 	}

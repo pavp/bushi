@@ -56,8 +56,8 @@ func TestCtrlCQuitsFromEveryScreenButARunningOperation(t *testing.T) {
 			if !quits(cmd) {
 				t.Fatalf("ctrl+c does not quit:\n%s", plain(out))
 			}
-			if out.(Model).UpgradeRequested() {
-				t.Error("ctrl+c asked for an upgrade")
+			if out.(Model).Handoff() != nil {
+				t.Error("ctrl+c handed over to an upgrade")
 			}
 			if out.(Model).typed != before.typed {
 				t.Errorf("ctrl+c typed into the model ID: %q, was %q", out.(Model).typed, before.typed)

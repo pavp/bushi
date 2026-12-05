@@ -3,6 +3,7 @@ package ops
 
 import (
 	"context"
+	"io"
 
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
@@ -56,6 +57,27 @@ type Models struct {
 	Warning string
 }
 
+// Upgraded is what Upgrade did. Handoff is set when the binary was replaced: it starts the new binary,
+// which takes over the global lock and converges the installs, and returns only when it could not.
+// Reason and Command are set when Bushi cannot replace this install. Otherwise the installs were
+// converged in this process: From and To are set when that followed a replacement.
+type Upgraded struct {
+	Handoff         func() error
+	Reason, Command string
+	From, To        string
+	Converged       []string
+	Failed          []InstallFailure
+	// EngramFrom and EngramTo are set when engram changed version; Notes are its warnings.
+	EngramFrom, EngramTo string
+	Notes                []string
+}
+
+// InstallFailure is an install that could not be converged.
+type InstallFailure struct {
+	Dir string
+	Err error
+}
+
 // Ops callers set only the request fields of install.Options (DryRun, opt-outs, Agent, Confirm, Out);
 // the implementation fills the adapter, paths and Engram dependencies.
 type Ops interface {
@@ -65,6 +87,9 @@ type Ops interface {
 	Doctor(offline bool) (doctor.Report, error)
 	DoctorAll(offline bool) (DoctorAll, error)
 	CheckUpdate(ctx context.Context) (selfupdate.Report, error)
+	// Upgrade replaces bushi with the latest release, or converges every recorded install when it is
+	// current, writing its progress to out; an error carries the last line it wrote.
+	Upgrade(out io.Writer) (Upgraded, error)
 	Models() (Models, error)
 	// Select points every later call, and the programs they start, at another config directory.
 	Select(configDir string) error
