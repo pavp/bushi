@@ -160,6 +160,22 @@ func TestDisabledHooksFail(t *testing.T) {
 	}
 }
 
+func TestAnotherToolsHooksAreReportedWithoutAdviceAndOnlyByDoctor(t *testing.T) {
+	f := newSettingsFixture(t)
+	f.write(t, filepath.Join(f.config, "settings.json"), `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "bash ~/.claude/hooks/herdr-agent-state.sh session"}, {"type": "command", "command": "node other.mjs"}]}]}}`)
+	got := only(f.adapter(f.project).RuntimeChecks("/opt/bin/bushi"), "foreign-hooks")
+	if len(got) != 1 {
+		t.Fatalf("foreign-hooks = %+v, want one finding", got)
+	}
+	g := got[0]
+	if g.Level != check.OK || g.Remedy != "" || !strings.Contains(g.Message, "2 hook command(s)") || !strings.Contains(g.Message, "leaves them as they are") {
+		t.Errorf("foreign-hooks = %+v, want ok, no remedy, counting 2 commands Bushi leaves as they are", g)
+	}
+	if len(g.Consumers) != 1 || g.Consumers[0] != check.Doctor {
+		t.Errorf("foreign-hooks consumers = %v, want doctor only, so install plans and the Models save screen do not show it", g.Consumers)
+	}
+}
+
 func TestABushiHookFromAnotherPathIsNotForeign(t *testing.T) {
 	f := newSettingsFixture(t)
 	f.write(t, filepath.Join(f.config, "settings.json"), `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/old/prefix/bin/bushi hook session-start"}]}]}}`)

@@ -135,8 +135,9 @@ func existingConfigFindings(dir string) []check.Finding {
 		out = append(out, check.Finding{ID: "existing-instructions", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: "no instructions in " + filepath.Join(dir, "CLAUDE.md")})
 	}
 	if n, err := foreignHooks(filepath.Join(dir, "settings.json")); err == nil && n > 0 {
-		out = append(out, check.Finding{ID: "foreign-hooks", Level: check.Warn, Consumers: consumers, Message: fmt.Sprintf(
-			"%s has %d hook command(s) Bushi does not own; Bushi does not migrate or remove them", filepath.Join(dir, "settings.json"), n), Remedy: isolationAdvice})
+		// Other tools (a terminal app, an editor) add their own hooks on purpose: report them, but there is nothing to fix.
+		out = append(out, check.Finding{ID: "foreign-hooks", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: fmt.Sprintf(
+			"%s has %d hook command(s) from other tools; Bushi leaves them as they are", filepath.Join(dir, "settings.json"), n)})
 	} else if err == nil {
 		out = append(out, check.Finding{ID: "foreign-hooks", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: "no hooks Bushi does not own"})
 	}
