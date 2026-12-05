@@ -33,10 +33,11 @@ func shown(m tea.Model, from, to int) bool {
 
 func TestALongPlanScrollsAndTheQuestionWaits(t *testing.T) {
 	f := longPlan(30)
-	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 80, Height: 16})
+	// The plan's footer wraps to two lines at 80 columns.
+	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 80, Height: 17})
 	m, _ = choose(t, m, "Uninstall")
 	m, cmd := m.Update(key("enter"))
-	m = settle(t, m, cmd)
+	m = showLog(settle(t, m, cmd))
 	if !shown(m, 25, 30) || !strings.Contains(plain(m), "lines 25-30 of 30") {
 		t.Fatalf("plan tail:\n%s", plain(m))
 	}
@@ -69,7 +70,7 @@ func TestAPlanThatFitsShowsNoScrollHint(t *testing.T) {
 	m, _ := New(longPlan(3)).Update(tea.WindowSizeMsg{Width: 80, Height: 16})
 	m, _ = choose(t, m, "Uninstall")
 	m, cmd := m.Update(key("enter"))
-	m = settle(t, m, cmd)
+	m = showLog(settle(t, m, cmd))
 	if !shown(m, 1, 3) || strings.Contains(plain(m), "scroll") {
 		t.Errorf("short plan:\n%s", plain(m))
 	}

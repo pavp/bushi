@@ -113,6 +113,8 @@ type Model struct {
 	onYes    func(Model) (tea.Model, tea.Cmd)
 	// back counts the output lines scrolled up from the end; 0 follows the tail.
 	back int
+	// showLog shows a result's or confirmation's full output instead of its summary.
+	showLog bool
 	// started, frame and elapsed time the running operation; stopAsked shows that ctrl+c cannot stop it.
 	started   time.Time
 	frame     int
@@ -234,7 +236,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.quit()
 	}
 	// The Models save confirmation shows no output to scroll: every key but y goes back to the table.
-	if m.screen == runScreen || m.screen == resultScreen || (m.screen == confirmScreen && m.running != "models") {
+	if (m.screen == runScreen || m.screen == resultScreen || (m.screen == confirmScreen && m.running != "models")) && !m.summarized() {
 		if back, ok := m.scroll(k); ok {
 			m.back = back
 			return m, nil
@@ -255,8 +257,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case resultScreen:
+		if k == "l" && (m.running == "install" || m.running == "models") {
+			m.showLog = !m.showLog
+		}
 		if k == "enter" || k == "esc" || k == "q" {
-			m.screen, m.lines = menuScreen, nil
+			m.screen, m.lines, m.showLog = menuScreen, nil, false
 			m.refresh()
 			if m.running == "models" && k == "enter" && !m.leaveAfter {
 				m = m.backToModels()
@@ -279,7 +284,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if k == "y" || k == "Y" {
 			return m.onYes(m)
 		}
-		m.screen, m.lines = menuScreen, nil
+		if k == "l" && m.running != "models" {
+			m.showLog = !m.showLog
+			return m, nil
+		}
+		m.screen, m.lines, m.showLog = menuScreen, nil, false
 		if m.running == "models" {
 			m.screen, m.leaveAfter = agentsScreen, false
 		}
@@ -347,7 +356,7 @@ func (m Model) uninstall(dryRun bool) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) run(name string, op func(w *lineWriter) (string, error)) (tea.Model, tea.Cmd) {
-	m.screen, m.running, m.lines, m.back = runScreen, name, nil, 0
+	m.screen, m.running, m.lines, m.back, m.showLog = runScreen, name, nil, 0, false
 	m.started, m.frame, m.stopAsked = time.Now(), 0, false
 	m.op = start(op)
 	return m, tea.Batch(m.op.next(), tick())
@@ -699,6 +708,9 @@ func fitWords(s string, w int) string {
 }
 
 func (m Model) viewRun() string {
+	if m.summarized() {
+		return m.viewSummary()
+	}
 	s, w := m.st, m.contentWidth()
 	right := ""
 	if m.screen == runScreen {
@@ -734,12 +746,15 @@ func (m Model) runKeys(overflow bool) [][2]string {
 	var keys [][2]string
 	switch m.screen {
 	case confirmScreen:
-		keys = [][2]string{{"y", "proceed"}, {"any other key", "cancels"}}
+		keys = [][2]string{{"y", "proceed"}, {"l", map[bool]string{true: "summary", false: "plan"}[m.showLog]}, {"any other key", "cancels"}}
 	case resultScreen:
 		keys = [][2]string{{"enter", "back to the menu"}}
 	}
 	if m.running == "models" && m.screen == resultScreen && !m.leaveAfter {
 		keys = [][2]string{{"enter", "back to Models"}, {"esc", "home"}}
+	}
+	if m.screen == resultScreen && (m.running == "install" || m.running == "models") {
+		keys = append(keys, [2]string{"l", map[bool]string{true: "summary", false: "log"}[m.showLog]})
 	}
 	if overflow {
 		keys = append(keys, [2]string{"↑/↓ pgup/pgdn", "scroll"}, [2]string{"g/G", "top/follow"})

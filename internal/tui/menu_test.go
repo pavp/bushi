@@ -33,6 +33,8 @@ type fakeOps struct {
 	models       ops.Models
 	installs     []install.Options
 	uninstallOut func(install.Options)
+	// installOut, when set, prints Install's dry-run plan instead of the default line.
+	installOut func(install.Options)
 	// selected lists the Select calls; selectStatus is the status each selected directory reads as.
 	selected     []string
 	selectStatus map[string]ops.Status
@@ -49,6 +51,10 @@ func (f *fakeOps) Install(o install.Options) error {
 		return errors.New("install called without a plain Out writer")
 	}
 	if o.DryRun {
+		if f.installOut != nil {
+			f.installOut(o)
+			return nil
+		}
 		fmt.Fprintln(o.Out, "would write agents/bushi-writer.md")
 		return f.planErr
 	}
