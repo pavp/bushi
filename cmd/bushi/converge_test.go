@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/globalrecord"
+	"github.com/pavp/bushi/internal/selfupdate"
 )
 
 var defaultUpgradeEngram = upgradeEngram
@@ -135,9 +137,9 @@ func TestConvergeRecordedRepairsEveryInstallAndSkipsALockedOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	failed, err := convergeRecorded(home, &out)
-	if err != nil || failed != 1 {
-		t.Fatalf("failed = %d, err = %v, output:\n%s", failed, err, out.String())
+	converged, failed, err := convergeRecorded(home, &out)
+	if err != nil || len(failed) != 1 || failed[0].Dir != b || !slices.Equal(converged, []string{a}) {
+		t.Fatalf("converged %v, failed %v, err = %v, output:\n%s", converged, failed, err, out.String())
 	}
 	if _, err := os.Stat(agent); err != nil {
 		t.Errorf("the removed agent was not restored in %s: %v", a, err)
@@ -152,5 +154,16 @@ func TestEngramReportSaysCurrentOnlyWhenVerified(t *testing.T) {
 	writeEngramUpgrade(&out, engram.Upgraded{From: "3.6.0", To: "3.6.0", Notes: []string{"could not download the latest engram"}})
 	if !strings.Contains(out.String(), "engram 3.6.0 was not upgraded") || strings.Contains(out.String(), "is current") {
 		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestAFailedHandoffSaysTheNewVersionIsInstalledButCouldNotStart(t *testing.T) {
+	prev := execUpgraded
+	t.Cleanup(func() { execUpgraded = prev })
+	var from string
+	execUpgraded = func(_ string, _ *os.File, f string) error { from = f; return syscall.ENOEXEC }
+	err := handOff("/opt/homebrew/bin/bushi", nil, selfupdate.Outcome{From: "1.3.0", To: "1.4.0", Replaced: true})
+	if from != "1.3.0" || err == nil || err.Error() != "bushi 1.4.0 is installed, but it could not start (exec format error); run bushi upgrade again" {
+		t.Errorf("from %q, err %v", from, err)
 	}
 }

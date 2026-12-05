@@ -1,25 +1,27 @@
 package tui
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/selfupdate"
 )
 
-// upgradeKey answers the Upgrade confirm screen; confirming hands over to bushi upgrade once the menu exits.
+// upgradeKey answers the Upgrade confirm screen; confirming runs the upgrade on the run screen.
 func (m Model) upgradeKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "left", "h", "right", "l", "tab":
 		m.upgradeCancel = !m.upgradeCancel
 	case "enter":
 		if !m.upgradeCancel {
-			m.upgrade = true
-			return m.quit()
+			return m.runUpgrade()
 		}
 		m.screen = menuScreen
 	case "esc", "q":
@@ -57,7 +59,7 @@ func (m Model) viewUpgrade() string {
 	note := "Bushi closes this menu and runs the upgrade in the terminal; run bushi again to reopen the menu."
 	if m.update == updateCurrent {
 		action, then = "Refresh installs", "updates engram and every recorded install (all installs)"
-		note = "Bushi is up to date. Refresh installs closes this menu and runs in the terminal; run bushi again to reopen the menu."
+		note = "Bushi is up to date. Refresh installs runs here and shows its result in this menu."
 	}
 	panel := s.panel.Width(w).Render(strings.Join([]string{
 		line("Installed", installed), line("Latest", latest), line("Then", then),
@@ -68,6 +70,103 @@ func (m Model) viewUpgrade() string {
 	}
 	return s.bold.Render("Upgrade bushi") + "\n\n" + panel + "\n\n" + lipgloss.NewStyle().Width(w).Render(note) + "\n\n" + now + "  " + cancel + "\n\n" +
 		s.footer(w, [2]string{"←/→", "choose"}, [2]string{"enter", "confirm"}, [2]string{"esc", "back"})
+}
+
+// handoff carries a replaced binary's handoff from the upgrade's goroutine; the done message that follows
+// its write is what the program loop reads it after.
+type handoff struct{ run func() error }
+
+// runUpgrade runs Upgrade on the run screen. A replaced binary closes the menu for the new one; any
+// other outcome ends on the result, its summary written by upgradeSummary.
+func (m Model) runUpgrade() (tea.Model, tea.Cmd) {
+	h, from := &handoff{}, m.status.Version
+	m.handoff = h
+	return m.run("upgrade", func(w *lineWriter) (string, error) {
+		started := time.Now()
+		u, err := m.ops.Upgrade(w)
+		if err != nil {
+			return fmt.Sprintf("bushi stays at %s.", from), err
+		}
+		h.run = u.Handoff
+		return upgradeSummary(u, time.Since(started)), nil
+	})
+}
+
+// upgradeSummary is the upgrade result's lines, the status line first. A tab starts a line's detail,
+// which a short terminal leaves out.
+func upgradeSummary(u ops.Upgraded, took time.Duration) string {
+	if u.Reason != "" {
+		return "● Bushi cannot upgrade this install: " + u.Reason + "\nRun: " + u.Command
+	}
+	head := fmt.Sprintf("Installs refreshed in %d s", int(took.Seconds()))
+	if u.From != "" {
+		head = fmt.Sprintf("Upgraded bushi %s → %s", u.From, u.To)
+	}
+	lines := []string{"✓ " + head}
+	if len(u.Failed) > 0 {
+		lines = []string{fmt.Sprintf("✗ %s; %d of %d installs failed", head, len(u.Failed), len(u.Failed)+len(u.Converged))}
+		for _, f := range u.Failed {
+			lines = append(lines, fmt.Sprintf("✗ %s: %v", home(f.Dir), f.Err))
+		}
+	}
+	if n := len(u.Converged); n > 0 {
+		dirs := make([]string, n)
+		for i, d := range u.Converged {
+			dirs[i] = home(d)
+		}
+		noun := "installs"
+		if n == 1 {
+			noun = "install"
+		}
+		lines = append(lines, fmt.Sprintf("%d %s updated\t: %s", n, noun, strings.Join(dirs, ", ")))
+	}
+	if u.EngramFrom != u.EngramTo {
+		lines = append(lines, fmt.Sprintf("engram %s → %s", u.EngramFrom, u.EngramTo))
+	}
+	for _, n := range u.Notes {
+		lines = append(lines, "● "+n)
+	}
+	if u.From != "" {
+		lines = append(lines, "Restart your Claude Code sessions: running ones keep the old hooks and engram.")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// upgradeLines are the result's lines as the summary shows them, styled by their mark.
+func (m Model) upgradeLines() []styledLine {
+	s := m.st
+	var out []styledLine
+	if m.result.err != nil {
+		out = append(out, styledLine{s.fail.Bold(true), fmt.Sprintf("✗ Upgrade failed: %v", m.result.err)})
+	}
+	for _, l := range strings.Split(m.result.summary, "\n") {
+		text, detail, _ := strings.Cut(l, "\t")
+		if !m.compact() {
+			text += detail
+		}
+		switch {
+		case text == "":
+			continue
+		case strings.HasPrefix(text, "✓ "):
+			out = append(out, styledLine{s.ok.Bold(true), text})
+		case strings.HasPrefix(text, "✗ "):
+			out = append(out, styledLine{s.fail.Bold(true), text})
+		case strings.HasPrefix(text, "● "):
+			out = append(out, styledLine{s.warn, text})
+		default:
+			out = append(out, styledLine{s.ink, text})
+		}
+	}
+	return out
+}
+
+// upgradeSummaryView is the upgrade result with its summary in place of the log.
+func (m Model) upgradeSummaryView(footer string) string {
+	title := m.title("upgrade", "")
+	if m.compact() {
+		title = m.st.bold.Render("Upgrade")
+	}
+	return m.fitSummary(title, m.upgradeLines(), nil, nil, footer)
 }
 
 // upgradeMethod says how bushi was installed and where, once the update check has found out.

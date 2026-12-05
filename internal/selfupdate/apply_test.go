@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -66,8 +67,12 @@ func TestApplyDoesNotReplaceTheLatestRelease(t *testing.T) {
 func TestApplyPrintsTheCommandForAManualInstall(t *testing.T) {
 	d, _ := releaseDeps(t, "dev", func(string) string { return "" })
 	var out bytes.Buffer
-	if o := Apply(context.Background(), d, &out); o.Code != ExitManual || o.Replaced {
+	o := Apply(context.Background(), d, &out)
+	if o.Code != ExitManual || o.Replaced {
 		t.Fatalf("outcome = %+v, output:\n%s", o, out.String())
+	}
+	if !strings.Contains(o.Installed.Reason, "development build") || o.Installed.Command != installHint {
+		t.Errorf("outcome %+v does not say why or how to upgrade by hand", o.Installed)
 	}
 }
 
@@ -75,7 +80,7 @@ func brewDeps(t *testing.T, after string, upgradeErr error) (Deps, *fakeRun) {
 	srv := fakeGitHub(t, "v1.4.0", nil, http.StatusFound)
 	f := &fakeRun{out: map[string]string{"version": after, "info --json=v2 " + Formula: `{"formulae":[{"versions":{"stable":"1.4.0"}}]}`},
 		err: map[string]error{"upgrade " + Formula: upgradeErr}}
-	return Deps{HTTP: srv.Client(), Run: f.run, LookPath: func(string) (string, error) { return "/opt/homebrew/bin/brew", nil },
+	return Deps{HTTP: srv.Client(), Run: f.run, Stream: f.stream, LookPath: func(string) (string, error) { return "/opt/homebrew/bin/brew", nil },
 		Writable: writable, Repo: srv.URL, Version: "1.3.0", Resolved: "/opt/homebrew/Cellar/bushi/1.3.0/bin/bushi", Stable: "/opt/homebrew/bin/bushi"}, f
 }
 
@@ -139,12 +144,12 @@ func staleTap(t *testing.T, afterUpdate string, updateErr error) (Deps, *fakeRun
 	d, f := brewDeps(t, "bushi 1.4.0\n", nil)
 	f.out["info --json=v2 "+Formula] = `{"formulae":[{"versions":{"stable":"1.3.0"}}]}`
 	f.err["update"] = updateErr
-	run := d.Run
-	d.Run = func(ctx context.Context, argv []string, to time.Duration) (execrun.Result, error) {
+	stream := d.Stream
+	d.Stream = func(ctx context.Context, argv []string, to time.Duration, w io.Writer) (execrun.Result, error) {
 		if strings.Join(argv[1:], " ") == "update" && updateErr == nil {
 			f.out["info --json=v2 "+Formula] = `{"formulae":[{"versions":{"stable":"` + afterUpdate + `"}}]}`
 		}
-		return run(ctx, argv, to)
+		return stream(ctx, argv, to, w)
 	}
 	return d, f
 }
@@ -168,6 +173,26 @@ func TestApplyUpdatesAStaleTapThenUpgrades(t *testing.T) {
 	// The head line said the formula lags; the refresh that changed that must say so before the upgrade.
 	if !strings.Contains(out.String(), "brew update refreshed the formula; brew now offers 1.4.0\n") {
 		t.Errorf("output does not report the refresh:\n%s", out.String())
+	}
+}
+
+func TestApplyStreamsBrewUpdateAndUpgradeButNotBrewInfo(t *testing.T) {
+	d, f := staleTap(t, "1.4.0", nil)
+	f.out["update"], f.out["upgrade "+Formula] = "Updated 1 tap (pavp/tap).\n", "==> Pouring bushi--1.4.0.bottle.tar.gz\n"
+	var out bytes.Buffer
+	if o := Apply(context.Background(), d, &out); !o.Replaced {
+		t.Fatalf("outcome = %+v, output:\n%s", o, out.String())
+	}
+	if strings.Join(f.streamed, ",") != "update,upgrade "+Formula {
+		t.Errorf("streamed %q, want brew update and brew upgrade only", f.streamed)
+	}
+	for _, w := range []string{"Updated 1 tap (pavp/tap).\n", "==> Pouring bushi--1.4.0.bottle.tar.gz\nreplaced bushi 1.3.0 with 1.4.0\n"} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("output lacks %q:\n%s", w, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "formulae") {
+		t.Errorf("brew info reached the output:\n%s", out.String())
 	}
 }
 

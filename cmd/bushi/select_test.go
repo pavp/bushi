@@ -2,15 +2,13 @@ package main
 
 import (
 	"bytes"
-	"io"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/pavp/bushi/internal/globalrecord"
-	"github.com/pavp/bushi/internal/tui"
+	"github.com/pavp/bushi/internal/ops"
 )
 
 // selectHome gives the test a home with a default config dir and another one, and restores shellConfigDir.
@@ -62,22 +60,19 @@ func TestStatusSaysWhenTheShellNamesTheConfigDir(t *testing.T) {
 	}
 }
 
-func TestTheShellsConfigDirIsBackBeforeTheUpgradeRuns(t *testing.T) {
+func TestTheShellsConfigDirIsBackBeforeTheHandoffRuns(t *testing.T) {
 	_, other := selectHome(t, "")
 	if err := operations.Select(other); err != nil {
 		t.Fatal(err)
 	}
-	prev := applyUpgrade
-	t.Cleanup(func() { applyUpgrade = prev })
 	seen, set := "", true
-	applyUpgrade = func(stdout, stderr io.Writer) int { seen, set = os.LookupEnv("CLAUDE_CONFIG_DIR"); return 0 }
-	m := tea.Model(tui.New(&fakeOps{}))
-	for _, k := range []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyEnter}, {Code: tea.KeyEnter}} {
-		m, _ = m.Update(k)
-	}
-	var stdout, stderr bytes.Buffer
-	afterTUI(m, &stdout, &stderr)
+	m := upgradeInTUI(t, &fakeOps{upgraded: ops.Upgraded{Handoff: func() error {
+		seen, set = os.LookupEnv("CLAUDE_CONFIG_DIR")
+		return errors.New("no exec")
+	}}})
+	var stderr bytes.Buffer
+	afterTUI(m, &stderr)
 	if set {
-		t.Errorf("the upgrade ran with CLAUDE_CONFIG_DIR=%q; want the shell's unset variable", seen)
+		t.Errorf("the new binary would start with CLAUDE_CONFIG_DIR=%q; want the shell's unset variable", seen)
 	}
 }

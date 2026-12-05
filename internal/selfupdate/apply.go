@@ -5,19 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
+
+	"github.com/pavp/bushi/internal/execrun"
 )
 
 type Outcome struct {
 	Code     int
 	Replaced bool
 	From, To string
+	// Installed says how bushi was installed: for ExitManual, why it cannot be replaced and the command that can.
+	Installed Installed
 }
 
 // Apply replaces the running bushi with the latest release when one is newer, with brew or from the
 // release download. It never converges: the caller does, in the new binary when Replaced.
 func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
 	r, err := Check(ctx, d)
-	o := Outcome{From: d.Version}
+	o := Outcome{From: d.Version, Installed: r.Installed}
 	if code, done := writeHead(w, r, err); done {
 		o.Code = code
 		return o
@@ -36,7 +41,7 @@ func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
 	}
 	prev, _ := ParseVersion(d.Version)
 	if r.Installed.Method == Brew && r.BrewTarget != nil && !prev.Less(*r.BrewTarget) {
-		fresh, err := BrewRefresh(ctx, d.Run, r.Installed.Brew, Formula)
+		fresh, err := brewRefresh(ctx, streamTo(d, w), d.Run, r.Installed.Brew, Formula)
 		if err != nil {
 			fmt.Fprintf(w, "bushi upgrade failed: %v; bushi stays at %s\n", err, d.Version)
 			o.Code = ExitFailed
@@ -53,7 +58,7 @@ func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
 	}
 	var to Version
 	if r.Installed.Method == Brew {
-		to, err = upgradeWithBrew(ctx, d, r.Installed.Brew, prev)
+		to, err = upgradeWithBrew(ctx, d, w, r.Installed.Brew, prev)
 	} else {
 		to, err = r.Latest, replaceFromRelease(ctx, d, r.Latest)
 	}
@@ -67,8 +72,15 @@ func Apply(ctx context.Context, d Deps, w io.Writer) Outcome {
 	return o
 }
 
-func upgradeWithBrew(ctx context.Context, d Deps, brew string, prev Version) (Version, error) {
-	if err := BrewUpgrade(ctx, d.Run, brew); err != nil {
+// streamTo runs a command through d.Stream with its output going to w.
+func streamTo(d Deps, w io.Writer) execrun.Runner {
+	return func(ctx context.Context, argv []string, timeout time.Duration) (execrun.Result, error) {
+		return d.Stream(ctx, argv, timeout, w)
+	}
+}
+
+func upgradeWithBrew(ctx context.Context, d Deps, w io.Writer, brew string, prev Version) (Version, error) {
+	if err := BrewUpgrade(ctx, streamTo(d, w), brew); err != nil {
 		return Version{}, err
 	}
 	got, err := VersionOf(ctx, d.Run, d.Stable)

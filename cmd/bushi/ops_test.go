@@ -31,7 +31,11 @@ type call struct {
 	offline bool
 }
 
-type fakeOps struct{ calls []call }
+type fakeOps struct {
+	calls []call
+	// upgraded is what Upgrade returns.
+	upgraded ops.Upgraded
+}
 
 func (f *fakeOps) Status() (ops.Status, error) { return ops.Status{}, nil }
 func (f *fakeOps) Install(o install.Options) error {
@@ -55,6 +59,11 @@ func (f *fakeOps) Select(string) error         { return nil }
 func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	f.calls = append(f.calls, call{op: "doctor-all", offline: offline})
 	return ops.DoctorAll{}, nil
+}
+
+func (f *fakeOps) Upgrade(io.Writer) (ops.Upgraded, error) {
+	f.calls = append(f.calls, call{op: "upgrade"})
+	return f.upgraded, nil
 }
 
 func withFakeOps(t *testing.T) *fakeOps {
@@ -173,21 +182,54 @@ func TestStatusListsTheRecordedInstallsOtherThanTheTarget(t *testing.T) {
 	}
 }
 
-func TestUpgradeFromTheTUIRunsTheUpgradeCommandAfterItExits(t *testing.T) {
-	prev := applyUpgrade
-	t.Cleanup(func() { applyUpgrade = prev })
-	applied := 0
-	applyUpgrade = func(stdout, stderr io.Writer) int { applied++; return 4 }
-	m := tea.Model(tui.New(&fakeOps{}))
+// upgradeInTUI chooses Upgrade now in a menu on f and runs the upgrade to its end, or until the menu quits.
+func upgradeInTUI(t *testing.T, f *fakeOps) tea.Model {
+	t.Helper()
+	m := tea.Model(tui.New(f))
+	var cmd tea.Cmd
 	for _, k := range []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyEnter}, {Code: tea.KeyEnter}} {
-		m, _ = m.Update(k)
+		m, cmd = m.Update(k)
 	}
-	var stdout, stderr bytes.Buffer
-	if code := afterTUI(m, &stdout, &stderr); code != 4 || applied != 1 {
-		t.Errorf("after Upgrade: exit %d, applied %d; want the upgrade's 4, once", code, applied)
+	for i := 0; cmd != nil; i++ {
+		if i > 100 {
+			t.Fatal("the upgrade never ends")
+		}
+		msg := cmd()
+		if _, ok := msg.(tea.QuitMsg); ok {
+			break
+		}
+		// The run's first command reads its output; the others turn the spinner.
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			msg = batch[0]()
+		}
+		m, cmd = m.Update(msg)
 	}
-	if code := afterTUI(tui.New(&fakeOps{}), &stdout, &stderr); code != 0 || applied != 1 {
-		t.Errorf("after quit: exit %d, applied %d; want 0 and no upgrade", code, applied)
+	return m
+}
+
+func TestAnUpgradeThatReplacedBushiHandsOverAfterTheTUIExits(t *testing.T) {
+	handed := 0
+	f := &fakeOps{upgraded: ops.Upgraded{From: "0.12.1", To: "0.13.0", Handoff: func() error {
+		handed++
+		return errors.New("bushi 0.13.0 is installed, but it could not start (exec format error); run bushi upgrade again")
+	}}}
+	m := upgradeInTUI(t, f)
+	if handed != 0 {
+		t.Fatal("the handoff ran inside the TUI")
+	}
+	var stderr bytes.Buffer
+	if code := afterTUI(m, &stderr); code != selfupdate.ExitFailed || handed != 1 {
+		t.Errorf("after Upgrade: exit %d, handed over %d times; want 1, once", code, handed)
+	}
+	if stderr.String() != "bushi upgrade: bushi 0.13.0 is installed, but it could not start (exec format error); run bushi upgrade again\n" {
+		t.Errorf("stderr = %q", stderr.String())
+	}
+	stderr.Reset()
+	if code := afterTUI(upgradeInTUI(t, &fakeOps{}), &stderr); code != 0 || stderr.Len() != 0 {
+		t.Errorf("after an upgrade that ended in the menu: exit %d, stderr %q; want 0 and nothing", code, stderr.String())
+	}
+	if code := afterTUI(tui.New(&fakeOps{}), &stderr); code != 0 || handed != 1 {
+		t.Errorf("after quit: exit %d, handed over %d; want 0 and no handoff", code, handed)
 	}
 }
 

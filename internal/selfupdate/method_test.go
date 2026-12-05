@@ -3,6 +3,7 @@ package selfupdate
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,14 +56,23 @@ func TestDetectMethod(t *testing.T) {
 
 type fakeRun struct {
 	calls [][]string
-	out   map[string]string
-	err   map[string]error
+	// streamed lists the calls made through stream, by their arguments.
+	streamed []string
+	out      map[string]string
+	err      map[string]error
 }
 
 func (f *fakeRun) run(_ context.Context, argv []string, _ time.Duration) (execrun.Result, error) {
 	f.calls = append(f.calls, argv)
 	key := strings.Join(argv[1:], " ")
 	return execrun.Result{Stdout: []byte(f.out[key])}, f.err[key]
+}
+
+func (f *fakeRun) stream(ctx context.Context, argv []string, to time.Duration, w io.Writer) (execrun.Result, error) {
+	f.streamed = append(f.streamed, strings.Join(argv[1:], " "))
+	res, err := f.run(ctx, argv, to)
+	w.Write(res.Stdout)
+	return res, err
 }
 
 func TestBrewUpgradeRunsTheFormula(t *testing.T) {
