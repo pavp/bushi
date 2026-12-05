@@ -33,6 +33,7 @@ func TestARowWithoutABudgetParsesAsBefore(t *testing.T) {
 		{"  - 2 rules T2,T3 1a2b3c4 junk", "[1/parse/]", "[[T1]]", `ends with "junk"`},
 		{"  - 2 rules T2,T3 1a2b3c4 Budget=600", "[1/parse/]", "[[T1]]", `ends with "Budget=600"`},
 		{"  - 2 rules T2,T3 1a2b3c4 budget=600 junk", "[1/parse/]", "[[T1]]", "has 6 fields"},
+		{"  - 2 rules T2,T3 budget=5 1a2b3c4", "[1/parse/]", "[[T1]]", `ends with "1a2b3c4"`},
 	} {
 		src := withRow2(tt.row)
 		var rows []string
