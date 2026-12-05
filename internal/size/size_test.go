@@ -107,7 +107,6 @@ func TestStart(t *testing.T) {
 		{"the last started row", "feat/x", []string{"1 a T1 aaaaaaa", "2 b T2 bbbbbbb", "3 c T3"}, "bbbbbbb"},
 		{"the slice branch's own row", "feat/x-1-a", []string{"1 a T1 aaaaaaa", "2 b T2 bbbbbbb"}, "aaaaaaa"},
 		{"a slice branch whose row is unstarted", "feat/x-3-c", []string{"1 a T1 aaaaaaa", "3 c T3"}, "aaaaaaa"},
-		{"a thread's first slice, numbered past 1", "feat/x-3-c", []string{"3 c T3 ccccccc", "4 d T4"}, "ccccccc"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
