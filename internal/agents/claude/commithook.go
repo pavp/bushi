@@ -1004,7 +1004,7 @@ func shellSegments(command string) [][]string {
 func trailerProblem(message string, files []string) string {
 	declared, found := risk.Trailer(message)
 	if !found {
-		return `the message has no Risk trailer: end it with a line "Risk: none" or "Risk: item N (reason)" naming the high-risk items the commit touches, for example git commit -m "feat: x" -m "Risk: none"`
+		return `the message has no Risk trailer: end it with a line "Risk: none" or "Risk: item N (reason)" naming the high-risk items the commit touches, for example git commit -m "feat: x" -m "Risk: none"; before writing "Risk: none", check whether the diff changes code that existing behavior the request did not mention also uses (shared options, parsers, helpers): that is item 3`
 	}
 	raised := risk.Classify(files)
 	missing := risk.Missing(raised, declared)
