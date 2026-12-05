@@ -19,6 +19,10 @@ import (
 // TestMain keeps the package's SessionStart tests off any Engram server running on this machine.
 func TestMain(m *testing.M) {
 	testgit.PreferReal()
+	// A hook given no cwd must never find this checkout's state through the package directory.
+	if wd, err := os.Getwd(); err == nil {
+		os.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(wd))
+	}
 	engramIndex = func(string, int, time.Duration) string { return "" }
 	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
 	os.Exit(m.Run())

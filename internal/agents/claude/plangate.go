@@ -57,6 +57,10 @@ const (
 
 // planGateFile lives in the common git directory, keyed by task document path, so every worktree shares it.
 func planGateFile(dir string) (string, bool) {
+	// Without a directory git would answer for the process's own, which is not the session's repository.
+	if dir == "" {
+		return "", false
+	}
 	common, err := commonDir(dir)
 	return filepath.Join(common, "bushi", "plan-gate.json"), err == nil
 }
@@ -104,6 +108,7 @@ func lockState(file string) func() {
 }
 
 func savePlanGate(file string, st map[string]planApproval) error {
+	logRevoked(file, st)
 	data, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -113,6 +118,20 @@ func savePlanGate(file string, st map[string]planApproval) error {
 	}
 	_, err = atomicfile.Write(file, data, 0o644)
 	return err
+}
+
+// logRevoked writes one hook log line for each plan the saved state had approved and st no longer does, so a
+// refusal the user did not expect can be traced to the write that revoked the approval.
+func logRevoked(file string, st map[string]planApproval) {
+	old, err := loadPlanGate(file)
+	if err != nil {
+		return
+	}
+	for doc, was := range old {
+		if now, ok := st[doc]; was.Approved && ok && !now.Approved {
+			logGate("approval", fmt.Errorf("approval reset for %s: fingerprint %s -> %s (bushi %s)", doc, was.Fingerprint, now.Fingerprint, Version))
+		}
+	}
 }
 
 // planFingerprint covers the slice rows without their start sha, the task IDs and how the plan publishes
