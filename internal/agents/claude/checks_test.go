@@ -70,7 +70,8 @@ func TestFindingsCarryAStableIDALevelAndARemedy(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "other-tool"}]}]}}`), 0o644)
 	os.MkdirAll(filepath.Join(dir, "skills", "slice-plan"), 0o755)
 	got := problems(Adapter{Root: Root{Dir: dir}, Version: stubVersion("2.0.1", nil)}.RuntimeChecks("/opt/bin/bushi"))
-	want := []string{"claude-version", "existing-instructions", "foreign-hooks", "same-purpose-skill"}
+	// Another tool's hook is reported as ok: it is not a problem.
+	want := []string{"claude-version", "existing-instructions", "same-purpose-skill"}
 	if len(got) != len(want) {
 		t.Fatalf("findings = %+v, want %v", got, want)
 	}
@@ -111,14 +112,15 @@ func TestExistingConfigurationFindings(t *testing.T) {
 		"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "other-tool check"}]}]
 	}}`), 0o644)
 	got := problems(Adapter{Root: Root{Dir: dir}}.RuntimeChecks("/opt/bin/bushi"))
-	if len(got) != 2 {
-		t.Fatalf("findings = %+v, want CLAUDE.md and one foreign hook", got)
+	if len(got) != 1 {
+		t.Fatalf("findings = %+v, want only CLAUDE.md: another tool's hook is not a problem", got)
 	}
 	if !strings.Contains(got[0].Message, "about 1000 tokens") || !strings.Contains(got[0].Text(), "CLAUDE_CONFIG_DIR") {
 		t.Errorf("CLAUDE.md finding = %q", got[0].Message)
 	}
-	if !strings.Contains(got[1].Message, "1 hook command(s) Bushi does not own") {
-		t.Errorf("hook finding = %q", got[1].Message)
+	hooks := only(Adapter{Root: Root{Dir: dir}}.RuntimeChecks("/opt/bin/bushi"), "foreign-hooks")
+	if len(hooks) != 1 || !strings.Contains(hooks[0].Message, "1 hook command(s) from other tools") {
+		t.Errorf("hook finding = %+v", hooks)
 	}
 }
 
