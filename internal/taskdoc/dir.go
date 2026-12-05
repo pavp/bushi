@@ -83,19 +83,36 @@ type SliceRow struct {
 	Name   string
 	// Start is the commit the slice starts at, empty until the slice starts.
 	Start string
+	// Budget is the row's own budget=<n> or budget=exception value, empty when the row has none.
+	Budget string
 }
 
-// SliceRows returns the frontmatter's slices rows that parse as "<number> <name> <tasks> [<start sha>]".
+// SliceRows returns the frontmatter's slices rows that parse as "<number> <name> <tasks> [<start sha>] [budget=<n>]".
 func SliceRows(src []byte) []SliceRow {
 	var out []SliceRow
 	for _, f := range sliceFields(src) {
 		row := SliceRow{Number: f.n, Name: f.fields[1]}
-		if len(f.fields) == 4 && sha.MatchString(f.fields[3]) {
-			row.Start = f.fields[3]
+		rest := f.fields[3:]
+		if k := len(rest) - 1; k >= 0 && strings.HasPrefix(rest[k], budgetToken) {
+			row.Budget = strings.TrimPrefix(rest[k], budgetToken)
+			rest = rest[:k]
+		}
+		if len(rest) == 1 && sha.MatchString(rest[0]) {
+			row.Start = rest[0]
 		}
 		out = append(out, row)
 	}
 	return out
+}
+
+const budgetToken = "budget="
+
+// SliceBudget returns the budget row is measured against: its own budget= value, else the document's budget.
+func SliceBudget(src []byte, row SliceRow) string {
+	if row.Budget != "" {
+		return row.Budget
+	}
+	return FrontmatterValue(src, "budget")
 }
 
 // Publish returns when the task's PRs open: the publish value, or when it is empty, substack while
@@ -147,7 +164,7 @@ func sliceFields(src []byte) []sliceRow {
 		if m := sliceLine.FindStringSubmatch(l); m != nil && inSlices {
 			f := strings.Fields(m[1])
 			n, err := strconv.Atoi(f[0])
-			if err == nil && len(f) >= 3 && len(f) <= 4 {
+			if err == nil && len(f) >= 3 && len(f) <= 5 {
 				out = append(out, sliceRow{n, f})
 			}
 			continue

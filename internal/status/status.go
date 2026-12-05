@@ -49,12 +49,20 @@ func writeSlice(w io.Writer, in Input) {
 		fmt.Fprintf(w, "slice: %d %s since %s: cannot measure: %v\n", row.Number, row.Name, row.Start, err)
 		return
 	}
-	budget := taskdoc.FrontmatterValue(in.Src, "budget")
+	budget := taskdoc.SliceBudget(in.Src, row)
 	if _, err := strconv.Atoi(budget); err != nil {
-		fmt.Fprintf(w, "slice: %d %s since %s: %d committed changed lines (budget: %s)\n", row.Number, row.Name, row.Start, lines, budget)
+		kind := "budget"
+		if row.Budget != "" {
+			kind = "slice budget"
+		}
+		fmt.Fprintf(w, "slice: %d %s since %s: %d committed changed lines (%s: %s)\n", row.Number, row.Name, row.Start, lines, kind, budget)
 		return
 	}
-	fmt.Fprintf(w, "slice: %d %s since %s: %d of %s committed changed lines\n", row.Number, row.Name, row.Start, lines, budget)
+	own := ""
+	if row.Budget != "" {
+		own = " (slice budget)"
+	}
+	fmt.Fprintf(w, "slice: %d %s since %s: %d of %s committed changed lines%s\n", row.Number, row.Name, row.Start, lines, budget, own)
 }
 
 // writeSubstacks prints the slice ranges that land together and, when the task publishes by substack,
