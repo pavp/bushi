@@ -30,6 +30,68 @@ func TestACommitWithoutACwdNeverTouchesThePlanState(t *testing.T) {
 	}
 }
 
+// commitWithoutACwd stages a change in repo, grows its approved plan on disk and runs the commit hook from
+// dir, with cwd as the hook's cwd, returning the output and whether plan-gate.json changed.
+func commitHookRun(t *testing.T, cwd, dir, command string, repo, doc string) (string, bool) {
+	t.Helper()
+	file, _ := planGateFile(repo)
+	before := mustRead(t, file)
+	t.Chdir(dir)
+	input := map[string]any{"session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": command}}
+	if cwd != "" {
+		input["cwd"] = cwd
+	}
+	raw, _ := json.Marshal(input)
+	var out bytes.Buffer
+	if err := PreToolUseBash(bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.String(), string(mustRead(t, file)) != string(before)
+}
+
+func grownApprovedRepo(t *testing.T) (repo, doc string) {
+	t.Helper()
+	repo, doc = gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	grown := strings.Replace(growPlan(withLog("stacked", approval(2, "si, stacked"))), "BASE", shortRef(t, repo, "main"), 1)
+	if err := os.WriteFile(doc, []byte(grown), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stage(t, repo, "a.txt", "a\n")
+	return repo, doc
+}
+
+func TestACommitHookWithoutACwdNamingARelativeDirNeverTouchesThePlanState(t *testing.T) {
+	for _, command := range []string{`git -C . commit -m "feat: x" -m "Risk: none"`, `cd . && git commit -m "feat: x" -m "Risk: none"`} {
+		repo, doc := grownApprovedRepo(t)
+		if out, changed := commitHookRun(t, "", repo, command, repo, doc); changed || strings.Contains(out, "changed since the user approved it") {
+			t.Errorf("%s: state changed %v, output %q", command, changed, out)
+		}
+	}
+}
+
+func TestACommitWithADirectoryStillGetsThePlanRefusal(t *testing.T) {
+	cases := map[string]func(repo string) (cwd, dir, command string){
+		"cwd": func(repo string) (string, string, string) {
+			return repo, repo, `git commit -m "feat: x" -m "Risk: none"`
+		},
+		"git -C": func(repo string) (string, string, string) {
+			o := t.TempDir()
+			return o, o, "git -C " + repo + ` commit -m "feat: x" -m "Risk: none"`
+		},
+		"absolute no cwd": func(repo string) (string, string, string) {
+			return "", t.TempDir(), "git -C " + repo + ` commit -m "feat: x" -m "Risk: none"`
+		},
+	}
+	for name, c := range cases {
+		repo, doc := grownApprovedRepo(t)
+		cwd, dir, command := c(repo)
+		if out, _ := commitHookRun(t, cwd, dir, command, repo, doc); !strings.Contains(out, "changed since the user approved it") || !strings.Contains(out, `"permissionDecision":"deny"`) {
+			t.Errorf("%s: output %q", name, out)
+		}
+	}
+}
+
 // Approving, re-approving and skipping never log a reset.
 func TestApprovalsAndSkipsLogNoReset(t *testing.T) {
 	repo, doc := gateRepo(t, "")

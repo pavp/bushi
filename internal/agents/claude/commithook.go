@@ -134,8 +134,8 @@ func commitProblems(c commitCall) ([]string, []string) {
 // planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
 // user; a commit of task documents alone under .bushi/ passes.
 func planProblem(root string, c commitCall, blind bool) string {
-	// Without a directory the root is the process's own repository, not the session's.
-	if c.dir == "" {
+	// Without an absolute directory the root is resolved from the process's own, not the session's.
+	if !filepath.IsAbs(c.dir) {
 		return ""
 	}
 	if !blind {
