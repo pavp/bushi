@@ -108,7 +108,7 @@ Steps:
 2. Open the tracker PR to the base branch; mark it draft/no-merge.
 3. Create PR #1 from a child branch and target it to the tracker branch.
 4. Create each later child branch from the previous PR branch and target it to that parent branch.
-5. Merge/integrate children in order; merge the tracker only after the chain is complete.
+5. Merge/integrate children in order; merge the tracker only after every slice planned for that landing is merged into it (the whole chain, or the current substack's slices).
 
 ## Stacked PRs to Base
 
