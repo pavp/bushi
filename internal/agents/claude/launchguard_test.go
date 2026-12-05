@@ -249,6 +249,20 @@ func TestPreToolUseAgentDeniesAPromptThatContradictsTheAgentDefinition(t *testin
 	}
 }
 
+func TestPreToolUseAgentKeepsItsDecisionsOnRemovalWording(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	for _, p := range []string{"Check that the hook blocks deleting the scratch directory.", "Verify the new command for cleaning up temp dirs.", "Cleaning up worktrees is the parent's job.", "Removes the worktree."} {
+		if got := launchDecision(t, repo, "bushi-verifier", p); got != "" {
+			t.Errorf("%q denied: %s", p, got)
+		}
+	}
+	for _, p := range []string{"Use git worktree add /tmp/x HEAD.", "Delete the scratch dirs when done.", "Remove the worktree afterwards.", "Clean up the temporary directory.", "rm -rf the scratch directory at the end."} {
+		if got := launchDecision(t, repo, "bushi-verifier", p); !strings.Contains(got, "write instead:") {
+			t.Errorf("%q: want a refusal with its wording, got %q", p, got)
+		}
+	}
+}
+
 func TestPreToolUseAgentAllowsAPromptThatRestatesTheDefinition(t *testing.T) {
 	repo, _, _ := launchRepo(t, "")
 	for _, tt := range []struct{ agent, prompt string }{
