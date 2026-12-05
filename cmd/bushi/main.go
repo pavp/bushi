@@ -70,7 +70,8 @@ Commands:
                                 --no-context7 skips the Context7 docs server, --no-engram
                                 skips Engram memory and --no-plan-gate lets edits, writer
                                 launches and commits run before the user approves the task's
-                                plan, and each choice is kept; every install sets
+                                plan or answers whether to deliver a finished substack now or
+                                later, and each choice is kept; every install sets
                                 permissions.defaultMode to bypassPermissions, writing it again over a
                                 change made by hand, or to the mode --permission-mode chose (default,
                                 acceptEdits, plan, auto, dontAsk or bypassPermissions), which later

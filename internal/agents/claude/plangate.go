@@ -42,6 +42,7 @@ type planApproval struct {
 	Released []string `json:"released,omitempty"`
 	// Skip is the fingerprint the user let through without approval by typing skipWords.
 	Skip string `json:"skip,omitempty"`
+	substackWait
 }
 
 const (
@@ -205,13 +206,16 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	}
 	last := lastLogEntry(src)
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
+	seen := a.Seen
 	switch {
 	case !known:
 		a = planApproval{Fingerprint: fp, Mark: last}
+		seen = last
 	case a.Fingerprint != fp:
-		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released}
+		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
 	}
 	a.Seen = last
+	a.substackWait = settleSubstack(a.substackWait, seen, src)
 	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
 		a.Approved, a.Delivery, a.Prompts, a.Mark = true, delivery, nil, last
 	}
@@ -233,7 +237,8 @@ func finished(src []byte) bool {
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
 		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
-		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip
+		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip &&
+		equalWait(x.substackWait, y.substackWait)
 }
 
 var (
@@ -259,20 +264,25 @@ func atoiOr0(s string) int {
 // The quote ends at any closing double quote on the line, so text the agent adds after it is allowed.
 func quotesAPrompt(src []byte, a planApproval) bool {
 	for _, m := range approvalEntry.FindAllSubmatch(src, -1) {
-		if atoiOr0(string(m[1])) <= a.Mark {
-			continue
+		if atoiOr0(string(m[1])) > a.Mark && quotesIn(string(m[2]), a.Prompts) {
+			return true
 		}
-		rest := string(m[2])
-		for i := strings.Index(rest, `"`); i >= 0; {
-			if quoted(collapse(rest[:i]), a.Prompts) {
-				return true
-			}
-			j := strings.Index(rest[i+1:], `"`)
-			if j < 0 {
-				break
-			}
-			i += j + 1
+	}
+	return false
+}
+
+// quotesIn reports whether rest, the text after an entry's opening double quote, quotes one of prompts up
+// to one of its closing double quotes.
+func quotesIn(rest string, prompts []string) bool {
+	for i := strings.Index(rest, `"`); i >= 0; {
+		if quoted(collapse(rest[:i]), prompts) {
+			return true
 		}
+		j := strings.Index(rest[i+1:], `"`)
+		if j < 0 {
+			break
+		}
+		i += j + 1
 	}
 	return false
 }
@@ -319,6 +329,7 @@ func wordRuneAt(s string, i int) bool {
 }
 
 // answerPlan keeps the user's prompt for the plan of cwd's branch, the words an approval entry may quote,
+// and apart from those for the substack that waits for its answer,
 // releases the branch from its plan when the user types releaseWords alone, and lets the plan through
 // when the user types skipWords alone. A turn Claude Code starts itself opens with a tag and is never kept.
 func answerPlan(cwd, prompt string) error {
@@ -351,15 +362,33 @@ func answerPlan(cwd, prompt string) error {
 		}
 		return nil
 	}
+	// A task document written by other means than an Edit or Write is settled first, so that a substack it
+	// finished keeps this reply.
+	if src, err := os.ReadFile(doc); err == nil {
+		var keep bool
+		if a, keep = settle(a, true, src); !keep {
+			delete(st, doc)
+			return savePlanGate(file, st)
+		}
+	}
 	if r := []rune(prompt); len(r) > keptPromptSize {
 		prompt = string(r[:keptPromptSize])
 	}
-	a.Prompts = append(a.Prompts, prompt)
-	if len(a.Prompts) > keptPrompts {
-		a.Prompts = a.Prompts[len(a.Prompts)-keptPrompts:]
+	a.Prompts = keepPrompt(a.Prompts, prompt)
+	if _, waits := substackWaits(a); waits {
+		a.SubstackPrompts = keepPrompt(a.SubstackPrompts, prompt)
 	}
 	st[doc] = a
 	return savePlanGate(file, st)
+}
+
+// keepPrompt appends prompt to kept, dropping the oldest beyond keptPrompts.
+func keepPrompt(kept []string, prompt string) []string {
+	kept = append(kept, prompt)
+	if len(kept) > keptPrompts {
+		kept = kept[len(kept)-keptPrompts:]
+	}
+	return kept
 }
 
 // skipPlan marks the current plan of cwd's branch as let through, as it reads now.
@@ -401,8 +430,9 @@ func planRefusal(cwd, path string) (string, error) {
 }
 
 // planWaits names the next step, ending with "then <again> again", while the current branch's plan waits
-// for the user, or the delivery value differs from the strategy the user picked; empty lets the action
-// run, as does the plan gate opt-out and a plan the user let through with skipWords.
+// for the user, the delivery value differs from the strategy the user picked, or a finished substack waits
+// for the user's answer, deliver now or later; empty lets the action run, as does the plan gate opt-out. A
+// plan the user let through with skipWords passes the plan's own refusals only.
 func planWaits(cwd, again, event string) (string, error) {
 	if optedOut(config.OptOutPlanGate) {
 		return "", nil
@@ -448,26 +478,33 @@ func planWaits(cwd, again, event string) (string, error) {
 	}
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	name := relTo(root, doc)
-	release := ""
+	unbind := ""
 	if bound {
-		release = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
+		unbind = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
 	}
-	release += fmt.Sprintf(" To go ahead without approving this plan, the user can type %q.", skipWords)
+	release := unbind + fmt.Sprintf(" To go ahead without approving this plan, the user can type %q.", skipWords)
 	const entry = `add the Log entry - L<n> <date> approval: "<their reply, word for word>"`
 	switch {
-	case !keep || a.Skip == a.Fingerprint || a.Approved && delivery == a.Delivery:
+	case !keep:
 		return "", nil
-	case finished(src) && (a.Approved || a.Delivery == ""):
+	case finished(src) && (a.Approved || a.Delivery == "" || a.Skip == a.Fingerprint):
 		// A plan that changed since its approval still waits, done or not: its new tasks may be marked done.
+		// Its last substack has nothing left to refuse.
 		return "", nil
+	case a.Skip == a.Fingerprint || a.Approved && delivery == a.Delivery:
 	case a.Approved && delivery == "":
 		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then %s again.%s", a.Delivery, name, a.Delivery, again, release), nil
 	case a.Approved:
 		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then %s again.%s", a.Delivery, name, delivery, a.Delivery, entry, again, release), nil
 	case a.Delivery != "":
 		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, entry, again, release), nil
+	default:
+		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
 	}
-	return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
+	if sub, waits := substackWaits(a); waits {
+		return fmt.Sprintf("substack %s in %s is finished and the user has not said whether to deliver it now or later: ask them in one line; after their answer, add the Log entry - L<n> <date> approval: substack %s: \"<their reply, word for word>\", then %s again.%s", sub, name, sub, again, unbind), nil
+	}
+	return "", nil
 }
 
 // PreToolUseEdit refuses an Edit, Write or NotebookEdit inside the repository while the current branch's

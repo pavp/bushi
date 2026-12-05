@@ -157,6 +157,23 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 	}
 }
 
+func TestSlicePlanStopsForTheSubstackAnswer(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-slice-plan"))
+	for _, w := range []string{
+		"offer that substack's PRs in one line, asking whether to deliver it now or later, and stop for the answer: nothing of the next substack is built until the user replies.",
+		"Record the reply word for word as `- L<n> <date> approval: substack <first>-<last>: \"<reply>\"` and open the PRs only on the user's yes;",
+		"Under Chain, slice 1 bases on the tracker and each later slice on the previous slice's branch; the first slice of each later substack bases on the tracker after it moves to the base's new tip.",
+	} {
+		if !strings.Contains(text, w) {
+			t.Errorf("bushi-slice-plan lacks %q", w)
+		}
+	}
+}
+
 func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
 	if err != nil {
@@ -193,12 +210,12 @@ func TestPRDescriptionKeepsTheRepoTemplateRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := skillText(skillByName(t, skills, "bushi-pr-description"))
-	for _, w := range []string{"A repo template wins", "never merge them", "`assets/pr-template.md`", ".github/PULL_REQUEST_TEMPLATE/", "`bushi-evidence`", "$(git rev-parse --git-common-dir)/bushi/evidence/<branch>", "## Bushi task documents", "Never add a verdict word", "one plain first line saying what was proven", "`Proven in #<N>.`", "pointing to the tracker PR's evidence", "First line: what was proven, in one plain sentence", "**The markers hold all the evidence.**", "goes between them too", "`Before (main branch)`", "the earlier pull requests this one builds on", "Proven in a later pull request that builds on this one, not open yet.", "update each of those lines to `Proven in #<N>.`", "A banned word is allowed only quoted exactly as the user sees or types it", "Between the markers: `Proven: nothing runs differently; only the text changed.`", "stated once, there and nowhere else"} {
+	for _, w := range []string{"A repo template wins", "never merge them", "`assets/pr-template.md`", ".github/PULL_REQUEST_TEMPLATE/", "`bushi-evidence`", "$(git rev-parse --git-common-dir)/bushi/evidence/<branch>", "## Bushi task documents", "Never add a verdict word", "one plain first line saying what was proven", "`Proven in #<N>.`", "pointing to the tracker PR's evidence", "First line: what was proven, in one plain sentence", "**The markers hold all the evidence.**", "goes between them too", "`Before (main branch)`", "the earlier pull requests this one builds on", "Proven in a later pull request that builds on this one, not open yet.", "update each of those lines to `Proven in #<N>.`", "A banned word is allowed only quoted exactly as the user sees or types it", "Between the markers: `Proven: nothing runs differently; only the text changed.`", "stated once, there and nowhere else", "the first slice of each substack targets the tracker, every other slice the previous slice's branch"} {
 		if !strings.Contains(text, w) {
 			t.Errorf("bushi-pr-description lacks %q", w)
 		}
 	}
-	for _, noise := range []string{"names the tree it was observed on", "its line names the commit", "keeps the block's own opening sentence", "The markers hold a `pr-block.md` or nothing", "which stay empty", "Only a change to that tooling itself names it", "never between them"} {
+	for _, noise := range []string{"names the tree it was observed on", "its line names the commit", "keeps the block's own opening sentence", "The markers hold a `pr-block.md` or nothing", "which stay empty", "Only a change to that tooling itself names it", "never between them", "the first slice's the tracker"} {
 		if strings.Contains(text, noise) {
 			t.Errorf("bushi-pr-description still holds %q", noise)
 		}

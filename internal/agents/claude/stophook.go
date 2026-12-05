@@ -24,7 +24,8 @@ type stopInput struct {
 // Stop checks the final message's Risk line, with the Risk trailers of the branch's commits for committed
 // work, when the work changed since the last check. It blocks when the changed paths raise an item nobody declares, and once
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
-// a bushi-verifier started on HEAD still runs in the background; a missing declaration only tells the user,
+// a bushi-verifier started on HEAD still runs in the background. It also blocks once per session when a
+// finished substack waits for the user's answer, deliver now or later; a missing declaration only tells the user,
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
 // since most delegated turns end with one.
 func Stop(in io.Reader, out io.Writer) error {
@@ -45,6 +46,14 @@ func Stop(in io.Reader, out io.Writer) error {
 	}
 	if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
 		block = strings.TrimPrefix(block+"\n"+v, "\n")
+	}
+	// A broken gate state must not cost the blocks already built above.
+	ask, err := substackAsk(root, input.SessionID)
+	if err != nil {
+		logGate("stop", err)
+	}
+	if ask != "" {
+		block = strings.TrimPrefix(block+"\n"+stamp("%s", ask), "\n")
 	}
 	if block != "" {
 		return json.NewEncoder(out).Encode(hookOutput{Decision: "block", Reason: limit(block)})
@@ -127,6 +136,28 @@ func ownCommits(root, from, to string) []string {
 		}
 	}
 	return args
+}
+
+// substackAsk returns the request to ask the user about the finished substack that waits for their answer,
+// once per session and substack: the plan gate refuses the next action until the answer, and asking here
+// brings the question into the turn that finished it, the last substack included, which the gate never refuses.
+func substackAsk(root, session string) (string, error) {
+	doc, sub, waits, err := waitingSubstack(root)
+	if err != nil || !waits {
+		return "", err
+	}
+	dir, err := configDir()
+	if err != nil {
+		return "", err
+	}
+	told := doc + " " + sub.String()
+	if prev, _, err := sessionstate.Get(dir, "substack", session); err != nil || prev == told {
+		return "", err
+	}
+	if err := sessionstate.Put(dir, "substack", session, told, time.Now()); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Substack %s is finished: run its evidence pass, then ask the user in one line whether to deliver it now or later, and stop.", sub), nil
 }
 
 // workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
