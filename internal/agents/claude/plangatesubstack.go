@@ -21,6 +21,9 @@ type substackWait struct {
 	// SubstackPrompts are the user's prompts since Substack started waiting, the only words its answer may
 	// quote; kept apart from the plan's prompts so that a plan approval never quotes them.
 	SubstackPrompts []string `json:"substackprompts,omitempty"`
+	// SubstacksAnswered are the ranges the user has answered, kept across plan changes so a substack that
+	// stops and starts being ready again, as when a task is added to it, is not asked twice.
+	SubstacksAnswered []taskdoc.Substack `json:"substacksanswered,omitempty"`
 }
 
 var substackAnswerEntry = regexp.MustCompile(`(?m)^- L([1-9]\d*) \d{4}-\d{2}-\d{2} approval(?: \[[^\]]*\])?: substack ([1-9]\d*)-([1-9]\d*): "(.*)$`)
@@ -32,15 +35,20 @@ func substackWaits(a planApproval) (taskdoc.Substack, bool) {
 
 // settleSubstack brings the wait up to the document: a newly ready substack waits from seen, the last Log
 // entry the gate read before; an answer entry after that mark naming its range and quoting a prompt kept
-// for it answers it.
+// for it answers it. A range answered once stays answered.
 func settleSubstack(w substackWait, seen int, src []byte) substackWait {
+	answered := w.SubstacksAnswered
+	if w.SubstackAnswered && !slices.Contains(answered, w.Substack) {
+		answered = append(answered, w.Substack)
+	}
 	ready, ok := taskdoc.ReadySubstack(src)
 	if !ok {
-		return substackWait{}
+		return substackWait{SubstacksAnswered: answered}
 	}
 	if ready != w.Substack {
-		w = substackWait{Substack: ready, SubstackMark: seen}
+		w = substackWait{Substack: ready, SubstackMark: seen, SubstackAnswered: slices.Contains(answered, ready)}
 	}
+	w.SubstacksAnswered = answered
 	if w.SubstackAnswered {
 		return w
 	}
@@ -49,6 +57,7 @@ func settleSubstack(w substackWait, seen int, src []byte) substackWait {
 			atoiOr0(string(m[3])) == ready.Last && quotesIn(string(m[4]), w.SubstackPrompts) {
 			// The answered state is kept, so the prompts are no longer needed.
 			w.SubstackAnswered, w.SubstackPrompts = true, nil
+			w.SubstacksAnswered = append(answered, ready)
 			break
 		}
 	}
@@ -86,5 +95,6 @@ func waitingSubstack(cwd string) (doc string, sub taskdoc.Substack, ok bool, err
 
 func equalWait(x, y substackWait) bool {
 	return x.Substack == y.Substack && x.SubstackMark == y.SubstackMark &&
-		x.SubstackAnswered == y.SubstackAnswered && slices.Equal(x.SubstackPrompts, y.SubstackPrompts)
+		x.SubstackAnswered == y.SubstackAnswered && slices.Equal(x.SubstackPrompts, y.SubstackPrompts) &&
+		slices.Equal(x.SubstacksAnswered, y.SubstacksAnswered)
 }

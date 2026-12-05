@@ -139,7 +139,7 @@ func ownCommits(root, from, to string) []string {
 }
 
 // substackAsk returns the request to ask the user about the finished substack that waits for their answer,
-// once per session and substack: the plan gate refuses the next action until the answer, and asking here
+// once per session and substack, however often other substacks are asked in between: the plan gate refuses the next action until the answer, and asking here
 // brings the question into the turn that finished it, the last substack included, which the gate never refuses.
 func substackAsk(root, session string) (string, error) {
 	doc, sub, waits, err := waitingSubstack(root)
@@ -151,8 +151,12 @@ func substackAsk(root, session string) (string, error) {
 		return "", err
 	}
 	told := doc + " " + sub.String()
-	if prev, _, err := sessionstate.Get(dir, "substack", session); err != nil || prev == told {
+	prev, _, err := sessionstate.Get(dir, "substack", session)
+	if err != nil || slices.Contains(strings.Split(prev, "\n"), told) {
 		return "", err
+	}
+	if prev != "" {
+		told = prev + "\n" + told
 	}
 	if err := sessionstate.Put(dir, "substack", session, told, time.Now()); err != nil {
 		return "", err
