@@ -134,7 +134,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/references/slicing-details.md",
     "Match": "",
-    "Hash": "3aa0aa34ec30ca6cbffb69dcd06e2861fd025a1c6439aea84da414af777d4c0a",
+    "Hash": "b07b41848ea6da7b52cda856d00d7dc39cba13617fe87a9b3a38d9177342b982",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -144,7 +144,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/SKILL.md",
     "Match": "",
-    "Hash": "5046f3aebf30e8e3b6764be774298c282a667e8d9bb7e6a13d9490e1a9e100af",
+    "Hash": "f07dabe8a8552320ad66dc5423c647653c1eb42c7eb9f73cea3c8c5606ef880f",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -154,7 +154,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
     "Match": "",
-    "Hash": "0d1e1feb037baa7f7a72bb6a18585d1cafb6b172c17138ce0e5ebcda1287dcb7",
+    "Hash": "2b597fe95fa723809b64d5c8c2ae893d354a666cd4003033352632a5555bba1c",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

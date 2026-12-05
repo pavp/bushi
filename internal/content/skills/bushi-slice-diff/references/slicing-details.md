@@ -69,10 +69,10 @@ A grouping call that fails, or a missing client, is not one of those failures: t
 
 Never auto-select. Always present both and let the user choose; the skill's job is to recommend, not decide — the pick is often a team convention (speed-first vs. coordinated release), not a purely technical call.
 
-Judge shippability from the cut: does each slice, merged alone, deliver behavior a user can reach — or does it land code that stays unreachable until a later slice arrives? Every slice already builds on its own (Hard Rules), so building proves nothing here.
+Judge the cut by the landing test: a slice lands safely when, merged alone, the base still builds, passes its suite and exposes no reachable behavior that does not work; complete code that nothing calls yet lands safely. Every slice already builds on its own (Hard Rules), so building proves nothing here. First order the slices so each entry point (command, flag, route, registration) arrives in the last slice of what it exposes: types, logic and wiring land as complete code nothing calls yet, and the entry point lands last.
 
-- **Every slice shippable alone** → recommend **Stacked PRs to base** (simplest, each ships in order).
-- **A slice lands unreachable or half-wired code** until the chain completes → recommend **Feature Branch Chain**. Here Stacked is not just weaker — it is unsafe: merging slice 1 alone breaks or half-ships the feature. If the user still picks Stacked, warn them of that consequence before executing; do not silently comply.
+- **Every slice lands safely** → recommend **Stacked PRs to base**, the default (simplest, each lands in order).
+- **A slice exposes reachable behavior that does not work** until a later slice arrives, and no order of the cut avoids it, or the user wants the whole change to land at once → recommend **Feature Branch Chain**. Here Stacked is not just weaker — it is unsafe: merging that slice alone breaks or half-ships the feature. If the user still picks Stacked, warn them of that consequence before executing; do not silently comply.
 
 Grouping the chain into a native stack (see "Native Stacks") does not lift that warning. A stack merges a PR together with every unmerged PR below it, which forecloses an upper slice landing without its dependencies — but merging slice 1 by itself stays available, and that is the hazard the warning names. Recommend on shippability alone, and never let grouping decide the strategy.
 
@@ -82,7 +82,7 @@ Grouping the chain into a native stack (see "Native Stacks") does not lift that 
 |---|---|---|
 | Speed | Each slice ships in order | Full feature waits for tracker merge |
 | Rollback | Revert individual base-branch PRs | Revert/hold the whole feature branch |
-| Risk | Partial behavior may land | Nothing lands until the chain completes |
+| Risk | Complete code may land before its entry point; nothing broken is reachable | Nothing reaches the base until the tracker merges |
 | Complexity | Simpler retarget/rebase | Requires tracker and strict diff hygiene |
 
 The Risk and Complexity rows describe an ungrouped chain. Grouped into a native stack, Stacked's retarget cost drops to zero and no slice can land ahead of the slices below it — but the bottom PR still merges alone, so the Risk row's partial landing survives.
@@ -108,7 +108,7 @@ Steps:
 2. Open the tracker PR to the base branch; mark it draft/no-merge.
 3. Create PR #1 from a child branch and target it to the tracker branch.
 4. Create each later child branch from the previous PR branch and target it to that parent branch.
-5. Merge/integrate children in order; merge the tracker only after the chain is complete.
+5. Merge/integrate children in order; merge the tracker only after every slice planned for that landing is merged into it (the whole chain, or the current substack's slices).
 
 ## Stacked PRs to Base
 
