@@ -75,7 +75,8 @@ func TestStopProbeAnAnswerQuotingAPromptFromBeforeTheFinishDoesNotCount(t *testi
 	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "substack 1-1") {
 		t.Errorf("edit not refused: %q", got)
 	}
-	if got := stopAs(t, repo, "s1"); got.Decision != "block" {
+	// The edit refusal already asked in s1; another session shows the substack still waits.
+	if got := stopAs(t, repo, "s2"); got.Decision != "block" {
 		t.Errorf("stop: %+v", got)
 	}
 }

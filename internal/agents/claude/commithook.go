@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/pavp/bushi/internal/commitmsg"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -53,7 +54,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	var problems, secrets []string
 	calls := commitCalls(input.ToolInput.Command, input.Cwd)
 	for _, c := range calls {
-		p, s := commitProblems(c)
+		p, s := commitProblems(c, input.SessionID)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
 	for _, p := range publishProblems(input.ToolInput.Command, input.Cwd) {
@@ -90,7 +91,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 }
 
 // commitProblems returns the problems that deny the commit and its secret findings.
-func commitProblems(c commitCall) ([]string, []string) {
+func commitProblems(c commitCall, session string) ([]string, []string) {
 	root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, nil
@@ -125,7 +126,7 @@ func commitProblems(c commitCall) ([]string, []string) {
 	if p := defaultBranchProblem(root); p != "" {
 		problems = append(problems, p)
 	}
-	if p := planProblem(root, c, blind); p != "" {
+	if p := planProblem(root, c, blind, session); p != "" {
 		problems = append(problems, p)
 	}
 	return problems, secrets
@@ -133,7 +134,7 @@ func commitProblems(c commitCall) ([]string, []string) {
 
 // planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
 // user; a commit of task documents alone under .bushi/ passes.
-func planProblem(root string, c commitCall, blind bool) string {
+func planProblem(root string, c commitCall, blind bool, session string) string {
 	// Without an absolute directory the root is resolved from the process's own, not the session's.
 	if !filepath.IsAbs(c.dir) {
 		return ""
@@ -144,11 +145,21 @@ func planProblem(root string, c commitCall, blind bool) string {
 			return ""
 		}
 	}
-	reason, err := planWaits(root, "commit", "pre-tool-use-bash")
+	reason, err := planWaits(root, session, "commit", "pre-tool-use-bash")
 	if err != nil {
 		logGate("pre-tool-use-bash", err)
 	}
 	return reason
+}
+
+// defaultSliceBudget is the slice budget a task document without one is measured against: the Bushi
+// config's, else the built-in default.
+func defaultSliceBudget() int {
+	dir, err := configDir()
+	if err != nil {
+		return content.DefaultThresholds.SliceBudget
+	}
+	return hookConfig(dir).Resolve(nil).SliceBudget
 }
 
 func sizeProblem(root string, c commitCall) string {
@@ -162,8 +173,22 @@ func sizeProblem(root string, c commitCall) string {
 			continue
 		}
 		row, lines, err := size.Slice(root, src, branch, &size.Next{Worktree: c.all, Paths: c.paths})
-		budget, nan := strconv.Atoi(taskdoc.SliceBudget(src, row))
-		if nan != nil || budget < 1 || err != nil || row.Start == "" || lines <= budget {
+		if err != nil || row.Start == "" {
+			return ""
+		}
+		value := taskdoc.SliceBudget(src, row)
+		if value == "" {
+			value = strconv.Itoa(defaultSliceBudget())
+		}
+		if !taskdoc.ValidBudget(value) {
+			given := "budget: " + value
+			if row.Budget != "" {
+				given = "budget=" + value + " in its slices row"
+			}
+			return fmt.Sprintf("task document %s gives the current slice %s, which is invalid: end the slice's row with budget=<n> for a positive number of changed lines or budget=exception, or write a positive budget for every slice, with the user's words in its Log, then commit again", path, given)
+		}
+		budget, nan := strconv.Atoi(value)
+		if nan != nil || lines <= budget {
 			return ""
 		}
 		return fmt.Sprintf("with this commit the current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped): split it with bushi-slice-diff, or, if the user accepts the overrun, end this slice's row in slices with budget=<n> for the number they accept or budget=exception, rather than budget: exception for every slice, and record the user's words in its Log", path, lines, row.Start, budget)

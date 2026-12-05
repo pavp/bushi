@@ -29,7 +29,7 @@ func TestStateWriterProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 	case "gate":
-		if _, err := planWaits(cwd, "edit", "pre-tool-use-edit"); err != nil {
+		if _, err := planWaits(cwd, "s1", "edit", "pre-tool-use-edit"); err != nil {
 			t.Fatal(err)
 		}
 	case "stop":
@@ -183,7 +183,7 @@ func TestALockThatCannotBeTakenStillWrites(t *testing.T) {
 	if err := answerPlan(repo, "hello there"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := planWaits(repo, "edit", "pre-tool-use-edit"); err != nil {
+	if _, err := planWaits(repo, "s1", "edit", "pre-tool-use-edit"); err != nil {
 		t.Fatal(err)
 	}
 	recordVerifierStart(repo, "running")

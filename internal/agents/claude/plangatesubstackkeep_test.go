@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -62,6 +64,68 @@ func TestStopNeverAsksTwiceForTheSameSubstackInASession(t *testing.T) {
 	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, "- L4 2026-12-02 note: T2 reopened")...))
 	if got := stop(); got.Decision != "" {
 		t.Errorf("Stop asked again for 1-1 in the same session: %+v", got)
+	}
+}
+
+func TestTheGateAndStopAskAboutAFinishedSubstackOncePerSession(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	finishSubstack(t, repo, doc)
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."}); got.Decision != "block" {
+		t.Fatalf("first stop: %+v", got)
+	}
+	got := editRefusalFor(t, repo, "s1", "Edit", filepath.Join(repo, "a.go"))
+	for _, want := range []string{"already asked", "do not ask again", substackEntry, "then edit again"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("edit after Stop asked in s1 lacks %q: %q", want, got)
+		}
+	}
+	if got := editRefusalFor(t, repo, "s2", "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "ask them in one line") || strings.Contains(got, "already asked") {
+		t.Errorf("edit in a session never asked: %q", got)
+	}
+	if got := runStop(t, map[string]any{"session_id": "s2", "cwd": repo, "last_assistant_message": "Done."}); got.Decision != "" {
+		t.Errorf("Stop asked again after the gate asked in s2: %+v", got)
+	}
+}
+
+// runPreToolUseBashAs runs the Bash gate for command in session and returns its deny reason, empty when it allows.
+func runPreToolUseBashAs(t *testing.T, cwd, session, command string) string {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"cwd": cwd, "session_id": session, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+	var out bytes.Buffer
+	if err := PreToolUseBash(bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() == 0 {
+		return ""
+	}
+	var o hookOutput
+	if err := json.Unmarshal(out.Bytes(), &o); err != nil || o.HookSpecificOutput == nil {
+		t.Fatalf("gate output %s", out.String())
+	}
+	return o.HookSpecificOutput.PermissionDecisionReason
+}
+
+func TestTheGateAsksAboutAFinishedSubstackOnceAcrossEditsAndCommits(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	finishSubstack(t, repo, doc)
+	a := filepath.Join(repo, "a.go")
+	if got := editRefusalFor(t, repo, "s1", "Edit", a); !strings.Contains(got, "run its evidence pass") || !strings.Contains(got, "ask them in one line") {
+		t.Errorf("first edit in s1: %q", got)
+	}
+	if got := editRefusalFor(t, repo, "s1", "Edit", a); !strings.Contains(got, "already asked") {
+		t.Errorf("second edit in s1: %q", got)
+	}
+	stage(t, repo, "a.go", "package a\n")
+	if got := runPreToolUseBashAs(t, repo, "s1", commitA); !strings.Contains(got, "already asked") || !strings.Contains(got, "then commit again") {
+		t.Errorf("commit in s1: %q", got)
+	}
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."}); got.Decision != "" {
+		t.Errorf("Stop in s1 after the gate asked: %+v", got)
+	}
+	for i := range 2 {
+		if got := editRefusalFor(t, repo, "", "Edit", a); !strings.Contains(got, "ask them in one line") {
+			t.Errorf("edit %d without a session: %q", i+1, got)
+		}
 	}
 }
 
