@@ -151,8 +151,9 @@ func TestTheMenusUpgradeHoldsTheLockUntilTheHandoffWhenReplaced(t *testing.T) {
 	t.Cleanup(func() { execUpgraded = prev })
 	var gotLock *os.File
 	var gotPath, gotFrom string
-	execUpgraded = func(p string, l *os.File, f string) error {
-		gotPath, gotLock, gotFrom = p, l, f
+	gotMenu := false
+	execUpgraded = func(p string, l *os.File, f string, menu bool) error {
+		gotPath, gotLock, gotFrom, gotMenu = p, l, f, menu
 		return os.ErrPermission
 	}
 	var out bytes.Buffer
@@ -168,8 +169,8 @@ func TestTheMenusUpgradeHoldsTheLockUntilTheHandoffWhenReplaced(t *testing.T) {
 		t.Fatal("lock released before the handoff")
 	}
 	herr := u.Handoff()
-	if gotLock == nil || gotPath != stable || gotFrom != "1.3.0" {
-		t.Errorf("handoff got path %q lock %v from %q", gotPath, gotLock, gotFrom)
+	if gotLock == nil || gotPath != stable || gotFrom != "1.3.0" || !gotMenu {
+		t.Errorf("handoff got path %q lock %v from %q menu %v", gotPath, gotLock, gotFrom, gotMenu)
 	}
 	if herr == nil || herr.Error() != "bushi 1.4.0 is installed, but it could not start (permission denied); run bushi upgrade again" {
 		t.Errorf("handoff err %v", herr)

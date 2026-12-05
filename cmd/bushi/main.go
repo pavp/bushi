@@ -48,8 +48,9 @@ var (
 	stdin            io.Reader = os.Stdin
 	stdinIsTerminal            = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 	stdoutIsTerminal           = func() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
-	runTUI                     = func(stdout, stderr io.Writer) int {
-		final, err := tea.NewProgram(tui.New(operations)).Run()
+	runTUI                     = func(stdout, stderr io.Writer) int { return openTUI(tui.New(operations), stderr) }
+	openTUI                    = func(m tui.Model, stderr io.Writer) int {
+		final, err := tea.NewProgram(m).Run()
 		if err != nil {
 			fmt.Fprintf(stderr, "bushi: %v\n", err)
 			return 1
@@ -936,19 +937,31 @@ var upgradeDeps = func() selfupdate.Deps {
 		Stable: selfpath.Stable(os.Args[0], exe, exec.LookPath), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
 }
 
-// The replaced binary learns from these that it runs the second half of bushi upgrade.
+// The replaced binary learns from these that it runs the second half of bushi upgrade, and from
+// upgradeMenuEnv that the menu started it, so it runs that half in the menu.
 const (
 	upgradeLockFDEnv = "BUSHI_UPGRADE_LOCK_FD"
 	upgradeFromEnv   = "BUSHI_UPGRADE_FROM"
+	upgradeMenuEnv   = "BUSHI_UPGRADE_MENU"
 )
 
 // execUpgraded runs the new binary through the stable path with the lock descriptor inherited; it returns only on failure.
-var execUpgraded = func(stable string, lock *os.File, from string) error {
+var execUpgraded = func(stable string, lock *os.File, from string, menu bool) error {
 	if err := globalrecord.Inherit(lock); err != nil {
 		return err
 	}
-	env := append(os.Environ(), fmt.Sprintf("%s=%d", upgradeLockFDEnv, lock.Fd()), upgradeFromEnv+"="+from)
-	return syscall.Exec(stable, []string{stable, "upgrade"}, env)
+	return syscall.Exec(stable, []string{stable, "upgrade"}, handoffEnv(lock.Fd(), from, menu))
+}
+
+// handoffEnv is this process's environment plus what the replaced binary reads; the menu flag comes
+// only from menu, never from the inherited environment.
+func handoffEnv(fd uintptr, from string, menu bool) []string {
+	env := slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, upgradeMenuEnv+"=") })
+	env = append(env, fmt.Sprintf("%s=%d", upgradeLockFDEnv, fd), upgradeFromEnv+"="+from)
+	if menu {
+		env = append(env, upgradeMenuEnv+"=1")
+	}
+	return env
 }
 
 func runUpgrade(args []string, stdout, stderr io.Writer) int {
@@ -1051,13 +1064,14 @@ func runUpgradeApply(stdout, stderr io.Writer) int {
 	if !o.Replaced {
 		return convergeAndReport(recordDir, "", stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "bushi upgrade: %v\n", handOff(d.Stable, lock, o))
+	fmt.Fprintf(stderr, "bushi upgrade: %v\n", handOff(d.Stable, lock, o, false))
 	return selfupdate.ExitFailed
 }
 
-// handOff execs the replaced binary with the global lock; it returns only when that failed.
-func handOff(stable string, lock *os.File, o selfupdate.Outcome) error {
-	err := execUpgraded(stable, lock, o.From)
+// handOff execs the replaced binary with the global lock, asking it to open the menu when menu is set;
+// it returns only when that failed.
+func handOff(stable string, lock *os.File, o selfupdate.Outcome, menu bool) error {
+	err := execUpgraded(stable, lock, o.From, menu)
 	runtime.KeepAlive(lock)
 	return fmt.Errorf("bushi %s is installed, but it could not start (%v); run bushi upgrade again", o.To, err)
 }
@@ -1087,7 +1101,7 @@ func (cliOps) Upgrade(out io.Writer) (ops.Upgraded, error) {
 	case o.Replaced:
 		return ops.Upgraded{From: o.From, To: o.To, Handoff: func() error {
 			defer release()
-			return handOff(d.Stable, lock, o)
+			return handOff(d.Stable, lock, o, true)
 		}}, nil
 	}
 	defer release()
@@ -1120,10 +1134,13 @@ func (l *lastLine) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// finishUpgrade is the replaced binary's half: it takes over the inherited lock, then converges.
+// finishUpgrade is the replaced binary's half: it takes over the inherited lock, then converges, on
+// the menu's run screen when the menu started the upgrade and the terminal can show it.
 func finishUpgrade(recordDir, fd, from string, stdout, stderr io.Writer) int {
+	menu := os.Getenv(upgradeMenuEnv) != ""
 	os.Unsetenv(upgradeLockFDEnv)
 	os.Unsetenv(upgradeFromEnv)
+	os.Unsetenv(upgradeMenuEnv)
 	n, err := strconv.ParseUint(fd, 10, 32)
 	var release func()
 	if err == nil {
@@ -1132,6 +1149,16 @@ func finishUpgrade(recordDir, fd, from string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi upgrade: bushi %s is installed, but it could not take over the lock (%v); run bushi install in each config directory\n", version, err)
 		return selfupdate.ExitFailed
+	}
+	if menu && stdinIsTerminal() && stdoutIsTerminal() {
+		return openTUI(tui.AfterUpgrade(operations, func(out io.Writer) (ops.Upgraded, error) {
+			// The menu that opens next takes the lock for its own operations.
+			defer release()
+			fmt.Fprintf(out, "upgraded bushi %s -> %s\n", from, version)
+			u, err := refreshInstalls(recordDir, out)
+			u.From, u.To = from, version
+			return u, err
+		}), stderr)
 	}
 	defer release()
 	fmt.Fprintf(stdout, "upgraded bushi %s -> %s\n", from, version)

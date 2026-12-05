@@ -161,8 +161,8 @@ func TestAFailedHandoffSaysTheNewVersionIsInstalledButCouldNotStart(t *testing.T
 	prev := execUpgraded
 	t.Cleanup(func() { execUpgraded = prev })
 	var from string
-	execUpgraded = func(_ string, _ *os.File, f string) error { from = f; return syscall.ENOEXEC }
-	err := handOff("/opt/homebrew/bin/bushi", nil, selfupdate.Outcome{From: "1.3.0", To: "1.4.0", Replaced: true})
+	execUpgraded = func(_ string, _ *os.File, f string, _ bool) error { from = f; return syscall.ENOEXEC }
+	err := handOff("/opt/homebrew/bin/bushi", nil, selfupdate.Outcome{From: "1.3.0", To: "1.4.0", Replaced: true}, false)
 	if from != "1.3.0" || err == nil || err.Error() != "bushi 1.4.0 is installed, but it could not start (exec format error); run bushi upgrade again" {
 		t.Errorf("from %q, err %v", from, err)
 	}

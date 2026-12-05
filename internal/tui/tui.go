@@ -95,6 +95,9 @@ type Model struct {
 	report       selfupdate.Report
 	// handoff is the running upgrade's, set when it replaced the binary.
 	handoff *handoff
+	// afterUpgrade marks the replaced binary's run: the menu opens under the start-up rules once its
+	// result is left.
+	afterUpgrade bool
 	// upgradeCancel moves the Upgrade screen's choice to Cancel.
 	upgradeCancel bool
 	models        ops.Models
@@ -130,11 +133,16 @@ type Model struct {
 func New(o ops.Ops) Model {
 	m := Model{ops: o, st: newStyles(true)}
 	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
+	m.open()
+	return m
+}
+
+// open applies the start-up rules: it reads the install, picks the one to open and places the cursor.
+func (m *Model) open() {
 	m.refresh()
 	m.openOnlyRecorded()
 	m.openSelector()
 	m.cursor = m.suggestedIndex()
-	return m
 }
 
 // openOnlyRecorded opens the one install the global record lists when the shell names no config
@@ -164,6 +172,9 @@ func (m Model) Init() tea.Cmd {
 	check := func() tea.Msg {
 		r, err := m.ops.CheckUpdate(m.check)
 		return updateMsg{r, err}
+	}
+	if m.op != nil {
+		return tea.Batch(check, tea.RequestBackgroundColor, m.op.next(), tick())
 	}
 	return tea.Batch(check, tea.RequestBackgroundColor)
 }
@@ -271,6 +282,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if k == "enter" || k == "esc" || k == "q" {
 			m.screen, m.lines, m.showLog = menuScreen, nil, false
+			if m.afterUpgrade {
+				m.afterUpgrade = false
+				m.open()
+				return m, nil
+			}
 			m.refresh()
 			if m.running == "models" && k == "enter" && !m.leaveAfter {
 				m = m.backToModels()
@@ -564,7 +580,7 @@ func (m Model) describe(item string) string {
 		case selfupdate.Release:
 			via = " via a release download"
 		}
-		return fmt.Sprintf("%s → %s%s in the terminal; reopen with bushi", m.report.Version, m.report.Latest, via)
+		return fmt.Sprintf("%s → %s%s; the menu reopens on the new version", m.report.Version, m.report.Latest, via)
 	case "Models":
 		return "Model and effort for writer, explorer and verifier"
 	case "Doctor":
@@ -697,7 +713,11 @@ func (m Model) runStatus() string {
 	name := strings.ToUpper(m.running[:1]) + m.running[1:]
 	switch {
 	case m.screen == runScreen:
-		return s.warn.Render(spinner[m.frame%len(spinner)]) + " " + s.ink.Render(fitWords(verbs[m.running], w-2))
+		verb := verbs[m.running]
+		if m.afterUpgrade {
+			verb = "Updating installs"
+		}
+		return s.warn.Render(spinner[m.frame%len(spinner)]) + " " + s.ink.Render(fitWords(verb, w-2))
 	case m.screen == confirmScreen:
 		return s.accent.Bold(true).Render(fitWords(m.question, w))
 	case m.running == "upgrade":
