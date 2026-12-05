@@ -19,9 +19,6 @@ var (
 
 var taskName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// ValidName reports whether name is a task name bushi task new accepts.
-func ValidName(name string) bool { return taskName.MatchString(name) }
-
 type NewOptions struct {
 	Repo, Name, Test, BudgetSource, Today string
 	Budget                                int
