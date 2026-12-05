@@ -336,8 +336,9 @@ func parseAdded(diff string) []addedLine {
 	return added
 }
 
-// rootCommit reports whether the commit starts the repository's history: a first commit, or an amend of
-// it. No Risk trailer is asked of it, since there is no earlier behavior it could change.
+// rootCommit reports whether the commit has no parent: a repository's first commit, an orphan branch's
+// first commit, or an amend of one. No Risk trailer is asked of it: no range the Stop check or the verifier
+// bound reads (see taskBase and ownCommits) can hold it, and the verifier has no parent to use as baseline.
 func rootCommit(root string, c commitCall) bool {
 	ref := "HEAD"
 	if c.amend {
