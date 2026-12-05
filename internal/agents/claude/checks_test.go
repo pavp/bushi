@@ -65,11 +65,13 @@ func TestSamePurposeSkillsAreReported(t *testing.T) {
 }
 
 func TestFindingsCarryAStableIDALevelAndARemedy(t *testing.T) {
-	dir := t.TempDir()
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude")
+	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("Always use tabs."), 0o644)
 	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "other-tool"}]}]}}`), 0o644)
 	os.MkdirAll(filepath.Join(dir, "skills", "slice-plan"), 0o755)
-	got := problems(Adapter{Root: Root{Dir: dir}, Version: stubVersion("2.0.1", nil)}.RuntimeChecks("/opt/bin/bushi"))
+	got := problems(Adapter{Root: Root{Dir: dir}, Home: home, Version: stubVersion("2.0.1", nil)}.RuntimeChecks("/opt/bin/bushi"))
 	// Another tool's hook is reported as ok: it is not a problem.
 	want := []string{"claude-version", "existing-instructions", "same-purpose-skill"}
 	if len(got) != len(want) {
@@ -105,13 +107,15 @@ func TestNilVersionSkipsTheCheck(t *testing.T) {
 }
 
 func TestExistingConfigurationFindings(t *testing.T) {
-	dir := t.TempDir()
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude")
+	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte(strings.Repeat("x", 4000)), 0o644)
 	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"hooks": {
 		"SessionStart": [{"hooks": [{"type": "command", "command": "/opt/bin/bushi hook session-start"}]}],
 		"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "other-tool check"}]}]
 	}}`), 0o644)
-	got := problems(Adapter{Root: Root{Dir: dir}}.RuntimeChecks("/opt/bin/bushi"))
+	got := problems(Adapter{Root: Root{Dir: dir}, Home: home}.RuntimeChecks("/opt/bin/bushi"))
 	if len(got) != 1 {
 		t.Fatalf("findings = %+v, want only CLAUDE.md: another tool's hook is not a problem", got)
 	}
@@ -121,6 +125,20 @@ func TestExistingConfigurationFindings(t *testing.T) {
 	hooks := only(Adapter{Root: Root{Dir: dir}}.RuntimeChecks("/opt/bin/bushi"), "foreign-hooks")
 	if len(hooks) != 1 || !strings.Contains(hooks[0].Message, "1 hook command(s) from other tools") {
 		t.Errorf("hook finding = %+v", hooks)
+	}
+}
+
+func TestExistingInstructionsAdviseIsolationOnlyInTheDefaultDirectory(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude-bushi")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("my own rules"), 0o644)
+	got := only(Adapter{Root: Root{Dir: dir}, Home: home}.RuntimeChecks("/opt/bin/bushi"), "existing-instructions")
+	if len(got) != 1 || got[0].Level != check.Warn {
+		t.Fatalf("findings = %+v, want one existing-instructions warning", got)
+	}
+	if got[0].Remedy != "" || strings.Contains(got[0].Text(), "CLAUDE_CONFIG_DIR") {
+		t.Errorf("finding = %q, want no advice to move into an isolated directory: it already is one", got[0].Text())
 	}
 }
 

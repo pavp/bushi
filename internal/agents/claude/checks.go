@@ -73,7 +73,7 @@ func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
 		out = append(out, overrideFindings(a.Root.Dir, layers)...)
 		out = append(out, a.ancestorMemoryFinding(layers))
 	}
-	out = append(out, existingConfigFindings(a.Root.Dir)...)
+	out = append(out, existingConfigFindings(a.Root.Dir, a.Home)...)
 	return append(out, samePurposeSkillFindings(a.Root.Dir)...)
 }
 
@@ -124,13 +124,20 @@ func versionFinding(version func(context.Context) (string, error)) check.Finding
 
 const isolationAdvice = "for a clean setup, install into an isolated config directory: CLAUDE_CONFIG_DIR=~/.claude-bushi bushi install"
 
-func existingConfigFindings(dir string) []check.Finding {
+func existingConfigFindings(dir, home string) []check.Finding {
 	consumers := []check.Consumer{check.Install, check.Doctor}
 	var out []check.Finding
 	if data, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		out = append(out, check.Finding{ID: "existing-instructions", Level: check.Warn, Consumers: consumers, Message: fmt.Sprintf(
+		f := check.Finding{ID: "existing-instructions", Level: check.Warn, Consumers: consumers, Message: fmt.Sprintf(
 			"%s already holds instructions (about %d tokens) that load alongside Bushi's; Bushi does not migrate or remove them",
-			filepath.Join(dir, "CLAUDE.md"), len(data)/4), Remedy: isolationAdvice})
+			filepath.Join(dir, "CLAUDE.md"), len(data)/4)}
+		// Only the default directory is shared with the user's own setup; any other one is already isolated.
+		if def, err := ResolveRoot(func(string) string { return "" }, home); err == nil {
+			if real, err := resolve(dir); err == nil && real == def.Dir {
+				f.Remedy = isolationAdvice
+			}
+		}
+		out = append(out, f)
 	} else {
 		out = append(out, check.Finding{ID: "existing-instructions", Level: check.OK, Consumers: []check.Consumer{check.Doctor}, Message: "no instructions in " + filepath.Join(dir, "CLAUDE.md")})
 	}
