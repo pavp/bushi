@@ -232,7 +232,9 @@ func TestPreToolUseAgentDeniesAPromptThatContradictsTheAgentDefinition(t *testin
 		{"writer asked for worktrees and cleanup", "bushi-writer", completePrompt + "Use git worktree under a mktemp -d dir; delete the scratch dirs before finishing.\n",
 			[]string{"bushi-writer launch", "\"git worktree\"", "the parent owns git", "\"delete the scratch dirs\"", "never deletes"}},
 		{"verifier asked for a worktree and its removal", "bushi-verifier", "Allowed command forms: `git worktree add --detach <path in a mktemp -d> cca3962` and removing that worktree afterwards.",
-			[]string{"\"git worktree\"", "\"removing that worktree\"", "write instead: \"build each copy with git archive <commit> | tar -x -C <a fresh mktemp -d directory>\"", "write instead: \"list every scratch directory you created in your report\""}},
+			[]string{"\"git worktree\"", "write instead: \"build each copy with git archive <commit> | tar -x -C <a fresh mktemp -d directory>\""}},
+		{"verifier asked to remove scratch", "bushi-verifier", "Verify T4. Remove the temporary directories when done.",
+			[]string{"\"Remove the temporary directories\"", "write instead: \"list every scratch directory you created in your report\""}},
 		{"writer asked to clean up", "bushi-writer", completePrompt + "Use git switch feat/x, then delete the temporary directory.\n",
 			[]string{"write instead: \"work on the branch and worktree already checked out; the parent runs git\"", "write instead: \"report every scratch path you created\""}},
 	} {
@@ -255,6 +257,9 @@ func TestPreToolUseAgentAllowsAPromptThatRestatesTheDefinition(t *testing.T) {
 		{"Explore", "Find where git worktree add is called and remove every scratch directory."},
 		{"bushi-writer", completePrompt + "Work in the git worktree /tmp/wt-index (branch feat/x, baseline commit 2dfccea).\n"},
 		{"bushi-verifier", "Verify T4 in the git checkout at /tmp/wt-index."},
+		{"bushi-verifier", "Verify the fix for removing stale worktrees in bushi prune."},
+		{"bushi-verifier", "Avoid removing the scratch directory; report it."},
+		{"bushi-writer", completePrompt + "Fix the code path removing stale worktrees in internal/wt.\n"},
 	} {
 		if got := launchDecision(t, repo, tt.agent, tt.prompt); got != "" {
 			t.Errorf("%s launch denied: %s", tt.agent, got)
