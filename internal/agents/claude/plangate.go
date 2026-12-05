@@ -57,6 +57,10 @@ const (
 
 // planGateFile lives in the common git directory, keyed by task document path, so every worktree shares it.
 func planGateFile(dir string) (string, bool) {
+	// Without a directory git would answer for the process's own, which is not the session's repository.
+	if dir == "" {
+		return "", false
+	}
 	common, err := commonDir(dir)
 	return filepath.Join(common, "bushi", "plan-gate.json"), err == nil
 }
@@ -104,6 +108,7 @@ func lockState(file string) func() {
 }
 
 func savePlanGate(file string, st map[string]planApproval) error {
+	logRevoked(file, st)
 	data, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -115,27 +120,47 @@ func savePlanGate(file string, st map[string]planApproval) error {
 	return err
 }
 
-// planFingerprint covers the slice rows without their start sha, the task IDs and how the plan publishes
-// (the effective publish value and the substack ranges), so starting a slice or writing the Log keeps it, and
-// adding a task or slice or changing where the plan lands changes it; empty when the document has no slices.
+// logRevoked writes one hook log line for each plan the saved state had approved and st no longer does, so a
+// refusal the user did not expect can be traced to the write that revoked the approval.
+func logRevoked(file string, st map[string]planApproval) {
+	old, err := loadPlanGate(file)
+	if err != nil {
+		return
+	}
+	for doc, was := range old {
+		if now, ok := st[doc]; was.Approved && ok && !now.Approved {
+			logGate("approval", fmt.Errorf("approval reset for %s: fingerprint %s -> %s (bushi %s)", doc, was.Fingerprint, now.Fingerprint, Version))
+		}
+	}
+}
+
+// planFingerprint covers the slice numbers with their task IDs, the task IDs and how the plan publishes
+// (the effective publish value and the substack ranges), so starting or renaming a slice or writing the Log
+// keeps it, and adding a task or slice, moving a task between slices or changing where the plan lands changes
+// it; empty when the document has no slices.
 // A plan without cuts that publishes at the end hashes as its core.
 func planFingerprint(src []byte) string {
-	return fingerprint(src, true)
+	return fingerprint(src, true, false)
 }
 
 // coreFingerprint is planFingerprint without the publishing lines, the whole fingerprint before they existed.
 func coreFingerprint(src []byte) string {
-	return fingerprint(src, false)
+	return fingerprint(src, false, false)
 }
 
-func fingerprint(src []byte, publishing bool) string {
+// fingerprint hashes the plan; named adds the slice names, as fingerprints did before a rename kept approval.
+func fingerprint(src []byte, publishing, named bool) string {
 	rows := taskdoc.SliceRows(src)
 	if len(rows) == 0 {
 		return ""
 	}
 	h := sha256.New()
 	for i, ids := range taskdoc.SliceTasks(src) {
-		fmt.Fprintf(h, "slice %d %s %s\n", rows[i].Number, rows[i].Name, strings.Join(ids, ","))
+		if named {
+			fmt.Fprintf(h, "slice %d %s %s\n", rows[i].Number, rows[i].Name, strings.Join(ids, ","))
+		} else {
+			fmt.Fprintf(h, "slice %d %s\n", rows[i].Number, strings.Join(ids, ","))
+		}
 	}
 	for _, t := range taskdoc.Tasks(src) {
 		fmt.Fprintf(h, "task %s\n", t.ID)
@@ -182,6 +207,26 @@ func recordPlan(cwd, doc string) error {
 		st[doc] = a
 	}
 	return savePlanGate(file, st)
+}
+
+// settleShellWrite records the current branch's task document after a Bash call, which may have written it
+// (a heredoc, sed -i, a script) without the Write or Edit event that records it otherwise; documents of other
+// branches are left alone, since a write cannot be told apart from an untouched file.
+func settleShellWrite(cwd string) {
+	file, ok := planGateFile(cwd)
+	if cwd == "" || !ok {
+		return
+	}
+	st, err := loadPlanGate(file)
+	if err != nil {
+		logGate("post-tool-use-bash", err)
+		return
+	}
+	if doc, _, _ := resolvePlan(cwd, st); doc != "" {
+		if err := recordPlan(cwd, doc); err != nil {
+			logGate("post-tool-use-bash", err)
+		}
+	}
 }
 
 // planState is the gate state of doc's plan. A document the state does not know, such as a linked
@@ -231,8 +276,8 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	seen := a.Seen
 	core := coreFingerprint(src)
-	if known && a.Core == "" {
-		a = adoptFingerprint(a, core, fp)
+	if known && a.Core != core {
+		a = adoptFingerprint(a, src, core, fp)
 	}
 	switch {
 	case !known:
@@ -252,14 +297,18 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	return a, true
 }
 
-// adoptFingerprint carries a state saved before the fingerprint covered publishing over to the current
-// fingerprint when the document still matches the plan it recorded, so an upgrade alone never reads as a
-// changed plan.
-func adoptFingerprint(a planApproval, core, fp string) planApproval {
-	if a.Fingerprint != core {
+// adoptFingerprint carries a state saved by an earlier fingerprint (before it covered publishing, or while it
+// hashed slice names) over to the current one when the document still matches the plan it recorded, so an
+// upgrade alone never reads as a changed plan.
+func adoptFingerprint(a planApproval, src []byte, core, fp string) planApproval {
+	old := a.Fingerprint
+	switch {
+	case a.Core == "" && (old == core || old == fingerprint(src, false, true)):
+	case a.Core != "" && a.Core == fingerprint(src, false, true) && old == fingerprint(src, true, true):
+	default:
 		return a
 	}
-	if a.Skip == core {
+	if a.Skip == old {
 		a.Skip = fp
 	}
 	a.Fingerprint, a.Core = fp, core
@@ -455,8 +504,8 @@ func skipPlan(cwd string, st map[string]planApproval) bool {
 	return true
 }
 
-// planRefusal is planWaits for an edit of path; the task documents under .bushi/ and paths outside the
-// repository stay editable.
+// planRefusal is planWaits for an edit of path; the task documents under .bushi/, the evidence folder under
+// the git common directory and paths outside the repository stay editable.
 func planRefusal(cwd, path string) (string, error) {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil || path == "" {
@@ -469,6 +518,12 @@ func planRefusal(cwd, path string) (string, error) {
 	rel, err := filepath.Rel(root, resolveMissing(path))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".bushi" || strings.HasPrefix(rel, ".bushi"+string(filepath.Separator)) {
 		return "", nil
+	}
+	if common, err := commonDir(cwd); err == nil {
+		ev, err := filepath.Rel(filepath.Join(realPath(common), "bushi", "evidence"), resolveMissing(path))
+		if err == nil && ev != ".." && !strings.HasPrefix(ev, ".."+string(filepath.Separator)) {
+			return "", nil
+		}
 	}
 	return planWaits(cwd, "edit", "pre-tool-use-edit")
 }

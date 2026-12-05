@@ -70,7 +70,7 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	bashCommand := bushiPath + " hook post-tool-use-bash"
 	bashEntry, err := json.Marshal(map[string]any{
 		"matcher": "Bash",
-		"hooks":   []map[string]any{{"type": "command", "command": bashCommand, "timeout": 5, "if": "Bash(git *)"}},
+		"hooks":   []map[string]any{{"type": "command", "command": bashCommand, "timeout": 5}},
 	})
 	if err != nil {
 		return nil, err

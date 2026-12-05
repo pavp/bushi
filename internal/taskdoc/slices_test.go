@@ -7,7 +7,7 @@ import (
 
 func TestSliceRows(t *testing.T) {
 	src := []byte("---\ntask: x\nslices:\n  - 1 a T1 aaaaaaa\n  - 2 b T2,T3\n  - 3 c T4 not-a-sha\n  - bad\n---\n  - 9 z T9 bbbbbbb\n")
-	want := []SliceRow{{1, "a", "aaaaaaa"}, {2, "b", ""}, {3, "c", ""}}
+	want := []SliceRow{{Number: 1, Name: "a", Start: "aaaaaaa"}, {Number: 2, Name: "b"}, {Number: 3, Name: "c"}}
 	if got := SliceRows(src); !slices.Equal(got, want) {
 		t.Errorf("SliceRows = %+v, want %+v", got, want)
 	}

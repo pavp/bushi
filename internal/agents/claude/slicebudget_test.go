@@ -1,0 +1,61 @@
+package claude
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/pavp/bushi/internal/taskdoc"
+)
+
+// rowBudgetDoc is a document for feat/demo with a budget of 5 whose one slice starts at main and ends with row.
+func rowBudgetDoc(t *testing.T, repo, row string) string {
+	t.Helper()
+	base := shortRef(t, repo, "main")
+	doc := strings.NewReplacer("base-commit: b850a76", "base-commit: "+base, "budget: 400", "budget: 5", "slices:\n", "slices:\n  - 1 demo T1 "+base+row+"\n").Replace(hookDoc)
+	return putDoc(t, repo, "demo", doc)
+}
+
+func TestTheCommitHookMeasuresTheSliceAgainstItsRowBudget(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	rowBudgetDoc(t, repo, " budget=10")
+	stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+		t.Errorf("6 lines against the row's budget of 10: %q", got)
+	}
+	stage(t, repo, "b.txt", "1\n2\n3\n4\n5\n")
+	got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+	for _, want := range []string{"11 changed lines", "budget of 10", "budget=exception", "slices"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason lacks %q: %q", want, got)
+		}
+	}
+	rowBudgetDoc(t, repo, " budget=exception")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+		t.Errorf("under the row's budget=exception: %q", got)
+	}
+}
+
+func TestTheCommitHookUsesTheDocumentBudgetForARowWithout(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	rowBudgetDoc(t, repo, "")
+	stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "budget of 5") {
+		t.Errorf("6 lines against the document's budget of 5: %q", got)
+	}
+}
+
+func TestASliceBudgetKeepsTheSliceInTheFingerprintAndSubstacks(t *testing.T) {
+	plan := func(row2 string) []byte {
+		return []byte("---\ntask: x\nbudget: 400\nsubstacks: 1\nslices:\n  - 1 a T1 aaaaaaa\n" + row2 + "---\n\n## Tasks\n\n- [ ] T1 S1 a: a. Route: inline.\n- [ ] T2 S1 b: b. Route: inline.\n")
+	}
+	with := plan("  - 2 b T2 bbbbbbb budget=600\n")
+	if planFingerprint(with) != planFingerprint(plan("  - 2 b T2 bbbbbbb\n")) {
+		t.Error("a slice budget changed the plan fingerprint")
+	}
+	if planFingerprint(with) == planFingerprint(plan("")) {
+		t.Error("the row with a budget dropped out of the plan fingerprint")
+	}
+	if subs, ok := taskdoc.Substacks(with); !ok || len(subs) != 2 || subs[1].String() != "2-2" {
+		t.Errorf("substacks = %v, %v, want 1-1, 2-2", subs, ok)
+	}
+}

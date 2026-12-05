@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "05fac446b92912a9ecb6c3f7dcc2960f2a1df3db8b53513e3f12e7b1b4308cdf",
+    "Hash": "51397b6fd5ae968e38918dceefa045fc7957e511c1a1e1b4652aac063601d218",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -144,7 +144,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/SKILL.md",
     "Match": "",
-    "Hash": "f07dabe8a8552320ad66dc5423c647653c1eb42c7eb9f73cea3c8c5606ef880f",
+    "Hash": "4bef3e344b553e83c0d65f4d8a8e61db36ee757f688a6e5a10663611c4dcae25",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -154,7 +154,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
     "Match": "",
-    "Hash": "657d6ef3bd70aadfca3fb37fa80bbcf038a0d885d973ccfdbc2ca76330625030",
+    "Hash": "85d487e1f98b1c9155c19125ca39eb688e1aa2200db06d16bb39347e6959601b",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -164,7 +164,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-work-unit-commits/SKILL.md",
     "Match": "",
-    "Hash": "ad74ba94c410137f988915e2b8f0a398c937a2e29123fb7dcd1e4c8920fc76ad",
+    "Hash": "375f7740a8b06c026238f5db198ea610c5c3abbe3890c2e2b49464505c333a3d",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -224,13 +224,13 @@
     "Kind": "json-element",
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook post-tool-use-bash",
-    "Hash": "3df1b7732e043bce8ccc0000dfba3b39d614abf89268b164aa78c80c877bdbeb",
+    "Hash": "f75ffbdedd5e8b57c2fd01d3a75b565670f4acf54c8ab558e725176c7755458e",
     "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PostToolUse"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-bash\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
   },
   {
     "ID": "settings.hooks.PreToolUse.Bash",

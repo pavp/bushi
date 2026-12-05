@@ -31,11 +31,14 @@ type Report struct {
 // Start returns the commit the current slice starts at: the slice branch's own row, else where it
 // forked from the previous slice branch (the feature branch for slice 1), else the last started
 // row, else base-commit.
-func Start(repo string, doc []byte, branch string) string {
+func Start(repo string, doc []byte, branch string) string { return startRow(repo, doc, branch).Start }
+
+// startRow is the current slice's row, or a row holding only base-commit when no slice started.
+func startRow(repo string, doc []byte, branch string) taskdoc.SliceRow {
 	if r, ok := Current(repo, doc, branch); ok {
-		return r.Start
+		return r
 	}
-	return taskdoc.FrontmatterValue(doc, "base-commit")
+	return taskdoc.SliceRow{Start: taskdoc.FrontmatterValue(doc, "base-commit")}
 }
 
 // Current returns the slice branch's own started row, else that row starting where the branch forked
@@ -80,46 +83,47 @@ func Measure(repo, start string) (int, error) {
 	return measure(repo, start+"..HEAD")
 }
 
-// Slice returns where the current slice starts and its changed lines, adding what next would commit
-// when it is given. On the tracker of a delivery: chain the slices arrive through merges, each measured
-// on its own branch, so its slice is only the work committed on it directly since base-commit.
-func Slice(repo string, doc []byte, branch string, next *Next) (string, int, error) {
+// Slice returns the current slice's row, its Start where the slice starts, and its changed lines,
+// adding what next would commit when it is given. On the tracker of a delivery: chain the slices
+// arrive through merges, each measured on its own branch, so its slice is only the work committed on
+// it directly since base-commit, under a row holding only that start.
+func Slice(repo string, doc []byte, branch string, next *Next) (taskdoc.SliceRow, int, error) {
 	if taskdoc.FrontmatterValue(doc, "delivery") != "chain" || branch != taskdoc.FrontmatterValue(doc, "branch") {
-		start := Start(repo, doc, branch)
-		if start == "" {
-			return "", 0, nil
+		row := startRow(repo, doc, branch)
+		if row.Start == "" {
+			return row, 0, nil
 		}
 		if next == nil {
-			lines, err := Measure(repo, start)
-			return start, lines, err
+			lines, err := Measure(repo, row.Start)
+			return row, lines, err
 		}
-		lines, err := MeasureNext(repo, start, *next)
-		return start, lines, err
+		lines, err := MeasureNext(repo, row.Start, *next)
+		return row, lines, err
 	}
-	start := taskdoc.FrontmatterValue(doc, "base-commit")
-	if start == "" {
-		return "", 0, nil
+	row := taskdoc.SliceRow{Start: taskdoc.FrontmatterValue(doc, "base-commit")}
+	if row.Start == "" {
+		return row, 0, nil
 	}
-	commits, err := git(repo, "rev-list", "--first-parent", "--no-merges", start+"..HEAD")
+	commits, err := git(repo, "rev-list", "--first-parent", "--no-merges", row.Start+"..HEAD")
 	if err != nil {
-		return "", 0, err
+		return row, 0, err
 	}
 	total := 0
 	for _, c := range strings.Fields(commits) {
 		n, err := measure(repo, c+"^!")
 		if err != nil {
-			return "", 0, err
+			return row, 0, err
 		}
 		total += n
 	}
 	if next != nil {
 		n, err := MeasureNext(repo, "HEAD", *next)
 		if err != nil {
-			return "", 0, err
+			return row, 0, err
 		}
 		total += n
 	}
-	return start, total, nil
+	return row, total, nil
 }
 
 // Next is what the next commit takes: the index, the tracked working tree (commit -a), or HEAD with the
@@ -262,16 +266,16 @@ func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 }
 
 func over(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
-	budget, err := strconv.Atoi(taskdoc.FrontmatterValue(doc, "budget"))
-	if err != nil || budget < 1 {
+	row, lines, err := Slice(repo, doc, branch, nil)
+	budget, nan := strconv.Atoi(taskdoc.SliceBudget(doc, row))
+	if nan != nil || budget < 1 {
 		return Report{}, false, nil
 	}
-	start, lines, err := Slice(repo, doc, branch, nil)
-	if err != nil || start == "" {
+	if err != nil || row.Start == "" {
 		return Report{}, false, err
 	}
-	r := Report{Start: start, Lines: lines, Budget: budget}
-	return r, lines > budget && !slices.Contains(done, warned{start, budget}), nil
+	r := Report{Start: row.Start, Lines: lines, Budget: budget}
+	return r, lines > budget && !slices.Contains(done, warned{row.Start, budget}), nil
 }
 
 // forkPoint returns where HEAD left branch, abbreviated, when branch exists locally.

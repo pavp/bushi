@@ -134,6 +134,10 @@ func commitProblems(c commitCall) ([]string, []string) {
 // planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
 // user; a commit of task documents alone under .bushi/ passes.
 func planProblem(root string, c commitCall, blind bool) string {
+	// Without an absolute directory the root is resolved from the process's own, not the session's.
+	if !filepath.IsAbs(c.dir) {
+		return ""
+	}
 	if !blind {
 		files := committedPaths(root, c)
 		if len(files) > 0 && !slices.ContainsFunc(files, func(f string) bool { return !strings.HasPrefix(f, ".bushi/") }) {
@@ -157,15 +161,12 @@ func sizeProblem(root string, c commitCall) string {
 		if err != nil {
 			continue
 		}
-		budget, err := strconv.Atoi(taskdoc.FrontmatterValue(src, "budget"))
-		if err != nil || budget < 1 {
+		row, lines, err := size.Slice(root, src, branch, &size.Next{Worktree: c.all, Paths: c.paths})
+		budget, nan := strconv.Atoi(taskdoc.SliceBudget(src, row))
+		if nan != nil || budget < 1 || err != nil || row.Start == "" || lines <= budget {
 			return ""
 		}
-		start, lines, err := size.Slice(root, src, branch, &size.Next{Worktree: c.all, Paths: c.paths})
-		if err != nil || start == "" || lines <= budget {
-			return ""
-		}
-		return fmt.Sprintf("with this commit the current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped): split it with bushi-slice-diff, or, if the user accepts the overrun, set budget: exception in the document and record the user's words in its Log", path, lines, start, budget)
+		return fmt.Sprintf("with this commit the current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped): split it with bushi-slice-diff, or, if the user accepts the overrun, end this slice's row in slices with budget=<n> for the number they accept or budget=exception, rather than budget: exception for every slice, and record the user's words in its Log", path, lines, row.Start, budget)
 	}
 	return ""
 }

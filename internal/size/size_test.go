@@ -131,8 +131,8 @@ func TestSliceOnAChainTrackerCountsOnlyItsOwnCommits(t *testing.T) {
 	}
 	git("switch", "-q", "feat/x")
 	git("merge", "-q", "--no-ff", "-m", "merge slice 1", "feat/x-1-a")
-	if start, n, err := Slice(dir, chain, "feat/x", nil); err != nil || n != 0 || start != base {
-		t.Errorf("tracker after a merge = %q, %d, %v; want %q, 0: merged slices are measured on their branches", start, n, err, base)
+	if row, n, err := Slice(dir, chain, "feat/x", nil); err != nil || n != 0 || row.Start != base {
+		t.Errorf("tracker after a merge = %q, %d, %v; want %q, 0: merged slices are measured on their branches", row.Start, n, err, base)
 	}
 	if _, ok, err := Observe(dir, chain, "feat/x"); err != nil || ok {
 		t.Errorf("reported the merged chain on the tracker: %v, %v", ok, err)
