@@ -286,28 +286,28 @@ func TestEachBranchKeepsItsLatestTwentyVerdicts(t *testing.T) {
 }
 
 func TestAVerdictOfABranchOpenInAWorktreeOutlivesTheOverallCap(t *testing.T) {
-	vs := []verdict{{Branch: "feat/thread", Head: "thread"}}
+	vs := []verdict{{Branch: "feat/open", Head: "open"}}
 	for i := range verdictsKept + 5 {
 		vs = append(vs, verdict{Branch: fmt.Sprintf("feat/other-%d", i), Head: fmt.Sprintf("other-%d", i)})
 	}
-	kept := keepVerdicts(vs, map[string]bool{"feat/thread": true})
+	kept := keepVerdicts(vs, map[string]bool{"feat/open": true})
 	if len(kept) != verdictsKept {
 		t.Fatalf("kept %d verdicts, want %d", len(kept), verdictsKept)
 	}
-	if kept[0].Head != "thread" {
-		t.Fatalf("the open thread's verdict was dropped by the overall cap; oldest kept is %q", kept[0].Head)
+	if kept[0].Head != "open" {
+		t.Fatalf("the verdict of the branch open in a worktree was dropped by the overall cap; oldest kept is %q", kept[0].Head)
 	}
 	if want := fmt.Sprintf("other-%d", 6); kept[1].Head != want {
 		t.Fatalf("oldest kept closed verdict is %q, want %q: the cap drops the oldest closed ones", kept[1].Head, want)
 	}
 }
 
-func TestRecordingAVerdictPastTheOverallCapKeepsTheOpenThreadsVerdict(t *testing.T) {
+func TestRecordingAVerdictPastTheOverallCapKeepsTheVerdictOfABranchOpenInAWorktree(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/base")
-	thread := filepath.Join(t.TempDir(), "thread")
-	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/thread", thread)
-	kept := passOn(t, thread, "thread")
+	linked := filepath.Join(t.TempDir(), "linked")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/open", linked)
+	kept := passOn(t, linked, "open")
 	file, _ := verifierFile(repo)
 	st := loadVerifier(file)
 	for i := range verdictsKept {
@@ -317,13 +317,13 @@ func TestRecordingAVerdictPastTheOverallCapKeepsTheOpenThreadsVerdict(t *testing
 	passOn(t, repo, "base")
 	heads := verdictHeads(t, repo)
 	if !slices.Contains(heads, kept) {
-		t.Fatal("recording a verdict past the overall cap dropped the open thread's verdict")
+		t.Fatal("recording a verdict past the overall cap dropped the verdict of the branch open in a worktree")
 	}
 	if len(heads) != verdictsKept {
 		t.Fatalf("kept %d verdicts, want %d", len(heads), verdictsKept)
 	}
-	verifier, _ := verifierFile(thread)
-	if _, commits, _ := unverified(thread, loadVerifier(verifier), "HEAD"); len(commits) != 0 {
-		t.Fatalf("the open thread has %d unverified commits after a pass on its HEAD", len(commits))
+	verifier, _ := verifierFile(linked)
+	if _, commits, _ := unverified(linked, loadVerifier(verifier), "HEAD"); len(commits) != 0 {
+		t.Fatalf("the linked worktree has %d unverified commits after a pass on its HEAD", len(commits))
 	}
 }

@@ -53,7 +53,7 @@
 - List under `## {{.Sections.SkillsToLoad}}` only skills that match the task's own files and actions, copying each reference exactly as the runtime lists it; omit the section when none match.
 - When you cannot derive the edit surfaces, do not launch the writer; present the candidate paths for the user to approve or decline. Decide a writer's request for an extra path yourself when it serves the authorized objective and touches no other unit's surface; otherwise ask. Grant it by resending the full section with every still-needed path; an optional or cosmetic refactor is not a reason.
 - Name the existing helpers each unit must reuse for shared state and the invariants they keep (ordering, uniqueness, validation, normalization); parallel units cannot see each other. Whoever writes reuses the existing function and never re-implements it with a different shape.
-- Parallel writers: work in another repository goes in a fresh worktree from its main branch. Units in the same repository share the tree with disjoint edit surfaces; you own git; a shared file has one owner or you edit it last; check each writer's diff against its surface; run one seam check (the full suite, once). Separate worktrees are for threads, not shared files.
+- Parallel writers: work in another repository goes in a fresh worktree from its main branch. Units in the same repository share the tree with disjoint edit surfaces; you own git; a shared file has one owner or you edit it last; check each writer's diff against its surface; run one seam check (the full suite, once). Units that need the same file use separate worktrees.
 - For a large task, log the reason for each delegation in the task document's `## Log`, referencing the task.
 
 ### Verification
