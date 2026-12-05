@@ -1040,6 +1040,10 @@ func runUpgradeApply(stdout, stderr io.Writer) int {
 	}
 	defer release()
 	d := upgradeDeps()
+	// Only the menu shows brew's output; the command line keeps it buffered.
+	d.Stream = func(ctx context.Context, argv []string, timeout time.Duration, _ io.Writer) (execrun.Result, error) {
+		return d.Run(ctx, argv, timeout)
+	}
 	o := selfupdate.Apply(context.Background(), d, stdout)
 	if o.Code != selfupdate.ExitOK {
 		return o.Code
