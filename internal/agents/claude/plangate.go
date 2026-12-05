@@ -421,8 +421,9 @@ func planRefusal(cwd, path string) (string, error) {
 }
 
 // planWaits names the next step, ending with "then <again> again", while the current branch's plan waits
-// for the user, or the delivery value differs from the strategy the user picked; empty lets the action
-// run, as does the plan gate opt-out and a plan the user let through with skipWords.
+// for the user, the delivery value differs from the strategy the user picked, or a finished substack waits
+// for the user's answer, deliver now or later; empty lets the action run, as does the plan gate opt-out. A
+// plan the user let through with skipWords passes the plan's own refusals only.
 func planWaits(cwd, again, event string) (string, error) {
 	if optedOut(config.OptOutPlanGate) {
 		return "", nil
@@ -468,26 +469,33 @@ func planWaits(cwd, again, event string) (string, error) {
 	}
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	name := relTo(root, doc)
-	release := ""
+	unbind := ""
 	if bound {
-		release = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
+		unbind = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
 	}
-	release += fmt.Sprintf(" To go ahead without approving this plan, the user can type %q.", skipWords)
+	release := unbind + fmt.Sprintf(" To go ahead without approving this plan, the user can type %q.", skipWords)
 	const entry = `add the Log entry - L<n> <date> approval: "<their reply, word for word>"`
 	switch {
-	case !keep || a.Skip == a.Fingerprint || a.Approved && delivery == a.Delivery:
+	case !keep:
 		return "", nil
-	case finished(src) && (a.Approved || a.Delivery == ""):
+	case finished(src) && (a.Approved || a.Delivery == "" || a.Skip == a.Fingerprint):
 		// A plan that changed since its approval still waits, done or not: its new tasks may be marked done.
+		// Its last substack has nothing left to refuse.
 		return "", nil
+	case a.Skip == a.Fingerprint || a.Approved && delivery == a.Delivery:
 	case a.Approved && delivery == "":
 		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then %s again.%s", a.Delivery, name, a.Delivery, again, release), nil
 	case a.Approved:
 		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then %s again.%s", a.Delivery, name, delivery, a.Delivery, entry, again, release), nil
 	case a.Delivery != "":
 		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, entry, again, release), nil
+	default:
+		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
 	}
-	return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
+	if sub, waits := substackWaits(a); waits {
+		return fmt.Sprintf("substack %s in %s is finished and the user has not said whether to deliver it now or later: ask them in one line; after their answer, add the Log entry - L<n> <date> approval: substack %s: \"<their reply, word for word>\", then %s again.%s", sub, name, sub, again, unbind), nil
+	}
+	return "", nil
 }
 
 // PreToolUseEdit refuses an Edit, Write or NotebookEdit inside the repository while the current branch's

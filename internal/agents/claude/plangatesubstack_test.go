@@ -198,7 +198,7 @@ func TestASubstackAnswerWorksAfterThePlanWasApprovedWhileItWaited(t *testing.T) 
 	writeGateDoc(t, repo, doc, grown)
 	userSays(t, repo, "ok el plan nuevo")
 	writeGateDoc(t, repo, doc, grown+approval(4, "ok el plan nuevo")+"\n")
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got != "" {
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "substack 1-1 in") {
 		t.Fatalf("the changed plan was not approved: %q", got)
 	}
 	if a := docState(t, repo, doc); a.Prompts != nil {
@@ -267,5 +267,100 @@ func TestTheSubstackStateRoundTripsThroughPlanGateJSON(t *testing.T) {
 		if !strings.Contains(string(data), key) {
 			t.Errorf("plan-gate.json %s lacks %s", data, key)
 		}
+	}
+}
+
+const substackEntry = `add the Log entry - L<n> <date> approval: substack 1-1: "<their reply, word for word>"`
+
+func TestAFinishedSubstackRefusesEditsLaunchesAndCommitsUntilTheUserAnswers(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	stage(t, repo, "a.go", "package a\n")
+	for again, got := range map[string]string{
+		"edit":   refused(t, repo),
+		"launch": launchDecision(t, repo, "bushi-writer", writerPrompt),
+		"commit": runPreToolUseBash(t, repo, commitA, ""),
+	} {
+		if !strings.Contains(got, "substack 1-1") || !strings.Contains(got, "deliver it now or later") || !strings.Contains(got, substackEntry) || !strings.Contains(got, "then "+again+" again") {
+			t.Errorf("%s while substack 1-1 waits: %q", again, got)
+		}
+	}
+	if got := editRefusal(t, repo, "Edit", doc); got != "" {
+		t.Errorf("the task document while substack 1-1 waits: %q", got)
+	}
+	userSays(t, repo, "later")
+	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, substackAnswer(4, "1-1", "later"))...))
+	if got := refused(t, repo); got != "" {
+		t.Errorf("edit after the answer \"later\": %q", got)
+	}
+	if got := launchDecision(t, repo, "bushi-writer", writerPrompt); got != "" {
+		t.Errorf("launch after the answer: %q", got)
+	}
+	if got := runPreToolUseBash(t, repo, commitA, ""); got != "" {
+		t.Errorf("commit after the answer: %q", got)
+	}
+}
+
+func TestAFinishedSubstackStillRefusesAfterAnAnswerTheUserNeverSent(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, substackAnswer(4, "1-1", "later"))...))
+	if got := refused(t, repo); !strings.Contains(got, substackEntry) {
+		t.Errorf("edit after an answer quoting no prompt: %q", got)
+	}
+}
+
+func TestTheSubstackGateNeverRefusesWithoutPublishBySubstack(t *testing.T) {
+	for name, src := range map[string]string{
+		"publish: end":      strings.Replace(substackGateDoc(true, approval(2, "si, stacked")), "slices:\n", "publish: end\nslices:\n", 1),
+		"without substacks": strings.Replace(withLog("stacked", approval(2, "si, stacked")), "- [ ] T1 ", "- [x] T1 ", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, doc := gateRepo(t, "")
+			userSays(t, repo, "si, stacked")
+			writeGateDoc(t, repo, doc, src)
+			if got := refused(t, repo); got != "" {
+				t.Errorf("edit with T1 done: %q", got)
+			}
+		})
+	}
+}
+
+func TestThePlanGateOptOutTurnsTheSubstackGateOff(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	finishSubstack(t, repo, doc)
+	optOutOfThePlanGate(t)
+	stage(t, repo, "a.go", "package a\n")
+	if got := refused(t, repo); got != "" {
+		t.Errorf("edit with the plan gate opted out: %q", got)
+	}
+	if got := launchDecision(t, repo, "bushi-writer", writerPrompt); got != "" {
+		t.Errorf("launch with the plan gate opted out: %q", got)
+	}
+	if got := runPreToolUseBash(t, repo, commitA, ""); got != "" {
+		t.Errorf("commit with the plan gate opted out: %q", got)
+	}
+}
+
+func TestAPlanThatWaitsIsNamedBeforeTheFinishedSubstack(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	writeGateDoc(t, repo, doc, growPlan(substackGateDoc(true, lines...)))
+	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") || strings.Contains(got, "substack 1-1") {
+		t.Errorf("a changed plan while substack 1-1 waits: %q", got)
+	}
+}
+
+func TestTheLastSubstackIsNotRefusedByTheGate(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	userSays(t, repo, "later")
+	lines = append(lines, substackAnswer(4, "1-1", "later"))
+	writeGateDoc(t, repo, doc, strings.Replace(substackGateDoc(true, lines...), "- [ ] T2 ", "- [x] T2 ", 1))
+	if sub, waits := substackWaits(docState(t, repo, doc)); !waits || sub != (taskdoc.Substack{First: 2, Last: 2}) {
+		t.Fatalf("after T2 is done: substackWaits = %v, %v; want 2-2, true", sub, waits)
+	}
+	if got := refused(t, repo); got != "" {
+		t.Errorf("edit once every task is done: %q", got)
 	}
 }

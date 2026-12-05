@@ -102,9 +102,9 @@ func TestBushiSkipPlanLetsThePlanThroughUntilItChanges(t *testing.T) {
 	}
 }
 
-func TestTheBackstopsFollowThePlanGateOptOut(t *testing.T) {
-	repo, _ := gateRepo(t, "")
-	stage(t, repo, "a.go", "package a\n")
+// optOutOfThePlanGate writes the config --no-plan-gate leaves behind.
+func optOutOfThePlanGate(t *testing.T) {
+	t.Helper()
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if err := os.MkdirAll(filepath.Join(dir, "bushi"), 0o755); err != nil {
 		t.Fatal(err)
@@ -112,6 +112,12 @@ func TestTheBackstopsFollowThePlanGateOptOut(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bushi", "config.json"), []byte(`{"schema": 4, "optOuts": ["plan-gate"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestTheBackstopsFollowThePlanGateOptOut(t *testing.T) {
+	repo, _ := gateRepo(t, "")
+	stage(t, repo, "a.go", "package a\n")
+	optOutOfThePlanGate(t)
 	if got := launchDecision(t, repo, "bushi-writer", writerPrompt); got != "" {
 		t.Errorf("writer launch with the plan gate opted out: %q", got)
 	}
