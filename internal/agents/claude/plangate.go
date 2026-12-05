@@ -42,6 +42,8 @@ type planApproval struct {
 	Released []string `json:"released,omitempty"`
 	// Skip is the fingerprint the user let through without approval by typing skipWords.
 	Skip string `json:"skip,omitempty"`
+	// Core is the fingerprint of the tasks and slices alone; a state saved before it existed has none.
+	Core string `json:"core,omitempty"`
 	substackWait
 }
 
@@ -113,9 +115,20 @@ func savePlanGate(file string, st map[string]planApproval) error {
 	return err
 }
 
-// planFingerprint covers the slice rows without their start sha and the task IDs, so starting a slice or
-// writing the Log keeps it, and adding a task or slice changes it; empty when the document has no slices.
+// planFingerprint covers the slice rows without their start sha, the task IDs and how the plan publishes
+// (the effective publish value and the substack ranges), so starting a slice or writing the Log keeps it, and
+// adding a task or slice or changing where the plan lands changes it; empty when the document has no slices.
+// A plan without cuts that publishes at the end hashes as its core.
 func planFingerprint(src []byte) string {
+	return fingerprint(src, true)
+}
+
+// coreFingerprint is planFingerprint without the publishing lines, the whole fingerprint before they existed.
+func coreFingerprint(src []byte) string {
+	return fingerprint(src, false)
+}
+
+func fingerprint(src []byte, publishing bool) string {
 	rows := taskdoc.SliceRows(src)
 	if len(rows) == 0 {
 		return ""
@@ -126,6 +139,16 @@ func planFingerprint(src []byte) string {
 	}
 	for _, t := range taskdoc.Tasks(src) {
 		fmt.Fprintf(h, "task %s\n", t.ID)
+	}
+	if publishing {
+		if p := taskdoc.Publish(src); p != "end" {
+			fmt.Fprintf(h, "publish %s\n", p)
+		}
+		if subs, ok := taskdoc.Substacks(src); ok {
+			for _, s := range subs {
+				fmt.Fprintf(h, "substack %s\n", s)
+			}
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -207,12 +230,19 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	last := lastLogEntry(src)
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	seen := a.Seen
+	core := coreFingerprint(src)
+	if known && a.Core == "" {
+		a = adoptFingerprint(a, core, fp)
+	}
 	switch {
 	case !known:
-		a = planApproval{Fingerprint: fp, Mark: last}
+		a = planApproval{Fingerprint: fp, Core: core, Mark: last}
 		seen = last
+	case a.Fingerprint != fp && !a.Approved && a.Core == core:
+		// Only how the plan publishes changed while it waits: the reply the user gives next approves it as written.
+		a.Fingerprint = fp
 	case a.Fingerprint != fp:
-		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
+		a = planApproval{Fingerprint: fp, Core: core, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
 	}
 	a.Seen = last
 	a.substackWait = settleSubstack(a.substackWait, seen, src)
@@ -220,6 +250,20 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 		a.Approved, a.Delivery, a.Prompts, a.Mark = true, delivery, nil, last
 	}
 	return a, true
+}
+
+// adoptFingerprint carries a state saved before the fingerprint covered publishing over to the current
+// fingerprint when the document still matches the plan it recorded, so an upgrade alone never reads as a
+// changed plan.
+func adoptFingerprint(a planApproval, core, fp string) planApproval {
+	if a.Fingerprint != core {
+		return a
+	}
+	if a.Skip == core {
+		a.Skip = fp
+	}
+	a.Fingerprint, a.Core = fp, core
+	return a
 }
 
 // finished reports a plan whose tasks are all done: its work is over, so unless it changed since the user
@@ -237,7 +281,7 @@ func finished(src []byte) bool {
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
 		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
-		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip &&
+		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core &&
 		equalWait(x.substackWait, y.substackWait)
 }
 
