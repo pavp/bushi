@@ -44,3 +44,38 @@ func TestSliceReturnsTheResolvedRow(t *testing.T) {
 		t.Errorf("Slice row = %+v, %v", row, err)
 	}
 }
+
+func TestARowBudgetReachesOnlyTheCurrentSliceAndNeverTheTracker(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "--short", "HEAD")
+	writeFile(t, dir, "a.go", lines(6))
+	git("add", "-A")
+	git("commit", "-q", "-m", "a")
+	c1 := git("rev-parse", "--short", "HEAD")
+	writeFile(t, dir, "b.go", lines(3))
+	git("add", "-A")
+	git("commit", "-q", "-m", "b")
+	for _, tt := range []struct {
+		name, budget, delivery string
+		rows                   []string
+		lines, want            int
+	}{
+		{"slice 2 after slice 1's exception", "2", "", []string{"1 a T1 BASE budget=exception", "2 b T2 C1"}, 3, 2},
+		{"slice 2's budget under the document's exception", "exception", "", []string{"1 a T1 BASE", "2 b T2 C1 budget=2"}, 3, 2},
+		{"slice 2's budget under a larger document budget", "100", "", []string{"1 a T1 BASE", "2 b T2 C1 budget=2"}, 3, 2},
+		{"the chain tracker with a row exception", "2", "chain", []string{"1 a T1 BASE budget=exception"}, 9, 2},
+		{"two slices without budgets", "2", "", []string{"1 a T1 BASE", "2 b T2 C1"}, 3, 2},
+		{"one slice without a budget", "8", "", []string{"1 a T1 BASE"}, 9, 8},
+		{"no slices", "2", "", nil, 9, 2},
+	} {
+		src := strings.NewReplacer("BASE", base, "C1", c1, "delivery:\n", "delivery: "+tt.delivery+"\n").Replace(string(doc(tt.budget, tt.rows...)))
+		r, warn, err := over(dir, []byte(src), "feat/x", nil)
+		if err != nil || !warn || r.Lines != tt.lines || r.Budget != tt.want {
+			t.Errorf("%s: %+v, %v, %v; want %d lines over %d", tt.name, r, warn, err, tt.lines, tt.want)
+		}
+	}
+	r, warn, err := over(dir, []byte(strings.ReplaceAll(string(doc("exception", "1 a T1 BASE")), "BASE", base)), "feat/x", nil)
+	if err != nil || warn {
+		t.Errorf("reported under the document's exception: %+v, %v, %v", r, warn, err)
+	}
+}
