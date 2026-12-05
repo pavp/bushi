@@ -261,3 +261,80 @@ func TestEvidenceSkillNeverBansWhatItsTemplateAsks(t *testing.T) {
 		}
 	}
 }
+
+// TestSlicingSkillsRecommendByTheLandingTest pins one landing test for the strategy: Stacked by default,
+// Chain only when a slice exposes broken reachable behaviour no order avoids, or for one landing.
+func TestSlicingSkillsRecommendByTheLandingTest(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"a slice lands safely when, merged alone, the base still builds, passes its suite and exposes no reachable behavior that does not work",
+		"complete code that nothing calls yet lands safely",
+		"the default",
+		"order the slices so each entry point (command, flag, route, registration) arrives in the last slice of what it exposes",
+		"or when the user wants the whole change to land at once",
+	}
+	gone := []string{
+		"any slice that lands unreachable code until a later slice arrives",
+		"A slice lands unreachable code until a later one arrives",
+		"A slice lands unreachable or half-wired code",
+		"derive the strategy recommendation from the dependency column",
+		"justified by which slices ship reachable behavior alone",
+	}
+	for _, name := range []string{"bushi-slice-plan", "bushi-slice-diff"} {
+		text := skillText(skillByName(t, skills, name))
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%s lacks %q", name, w)
+			}
+		}
+		for _, g := range gone {
+			if strings.Contains(text, g) {
+				t.Errorf("%s still says %q", name, g)
+			}
+		}
+	}
+}
+
+// TestSlicingSkillsDeliverBySubstack pins a substack as a delivery under both strategies, grouped
+// per substack, with one tracker PR per substack under Chain, and behaviour-first slicing.
+func TestSlicingSkillsDeliverBySubstack(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := skillText(skillByName(t, skills, "bushi-slice-plan"))
+	diff := skillText(skillByName(t, skills, "bushi-slice-diff"))
+	for _, w := range []string{
+		"each substack as its own stack once that substack's last PR is open",
+		"A substack is a delivery under either strategy; `delivery` only says how its slices reach the base.",
+		"one tracker PR lands the substack on the base when it ends, a new tracker PR for each substack",
+		"a fast-forward after a merge commit, a reset after a squash or rebase merge",
+		"cut by deliverable behavior first",
+		"cut by layer or domain only when a behavior slice is still over the budget",
+		"what can be checked when it lands",
+	} {
+		if !strings.Contains(plan, w) {
+			t.Errorf("bushi-slice-plan lacks %q", w)
+		}
+	}
+	for _, w := range []string{
+		"each substack's PRs as their own stack once its last PR is open",
+		"merge the tracker only after every slice planned for that landing is merged into it",
+	} {
+		if !strings.Contains(diff, w) {
+			t.Errorf("bushi-slice-diff lacks %q", w)
+		}
+	}
+	for _, g := range []string{
+		"merge the tracker only after the chain is complete",
+		"the tracker lands on the base when the substack ends, and the next substack continues on the same tracker from the new base",
+		"sliced along natural boundaries (layer, domain, feature)",
+	} {
+		if strings.Contains(plan+diff, g) {
+			t.Errorf("slicing skills still say %q", g)
+		}
+	}
+}
