@@ -61,39 +61,22 @@ func writeSlice(w io.Writer, in Input) {
 // the last one whose tasks, and every earlier one's, are done; an unanswered or invalid key prints
 // nothing, since the check line already reports it.
 func writeSubstacks(w io.Writer, src []byte) {
-	switch v := taskdoc.FrontmatterValue(src, "substacks"); v {
+	switch taskdoc.FrontmatterValue(src, "substacks") {
 	case "":
 	case "none":
 		fmt.Fprintln(w, "substacks: one landing")
 	default:
-		rows := taskdoc.SliceTasks(src)
-		cuts, ok := taskdoc.SubstackCuts(v, len(rows))
+		subs, ok := taskdoc.Substacks(src)
 		if !ok {
 			return
 		}
-		done := map[string]bool{}
-		for _, t := range taskdoc.Tasks(src) {
-			done[t.ID] = t.Done
-		}
-		var ranges []string
-		ready, landed := "", true
-		first := 1
-		for _, cut := range append(cuts, len(rows)) {
-			r := fmt.Sprintf("%d-%d", first, cut)
-			ranges = append(ranges, r)
-			for _, ids := range rows[first-1 : cut] {
-				for _, id := range ids {
-					landed = landed && done[id]
-				}
-			}
-			if landed {
-				ready = r
-			}
-			first = cut + 1
+		ranges := make([]string, len(subs))
+		for i, s := range subs {
+			ranges[i] = s.String()
 		}
 		line := strings.Join(ranges, ", ")
-		if ready != "" && taskdoc.Publish(src) == "substack" {
-			line += "; ready to deliver: " + ready
+		if ready, ok := taskdoc.ReadySubstack(src); ok {
+			line += "; ready to deliver: " + ready.String()
 		}
 		fmt.Fprintf(w, "substacks: %s\n", line)
 	}

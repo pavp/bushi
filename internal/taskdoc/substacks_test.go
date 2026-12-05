@@ -94,3 +94,51 @@ func TestSubstacksSitsBetweenDeliveryAndSlices(t *testing.T) {
 		t.Errorf("errors %v, want one out-of-order error", r.Errors)
 	}
 }
+
+// readyDoc returns a document with three slices, one task each, cut after slice 1; done marks T1-T3.
+func readyDoc(publish, substacks, done string) []byte {
+	var tasks strings.Builder
+	for i, mark := range done {
+		fmt.Fprintf(&tasks, "- [%c] T%d S1 t%d: t. Route: inline.\n", mark, i+1, i+1)
+	}
+	fm := "---\ntask: x\nbranch: feat/x\nbase-commit:\nbudget: 400\n" + publish + "substacks: " + substacks + "\nslices:\n  - 1 a T1\n  - 2 b T2\n  - 3 c T3\n---\n"
+	return []byte(fm + "\n## Tasks\n\n" + tasks.String())
+}
+
+func TestReadySubstack(t *testing.T) {
+	for _, c := range []struct {
+		name, publish, substacks, done string
+		want                           Substack
+		ok                             bool
+	}{
+		{"no substacks", "", "", "xxx", Substack{}, false},
+		{"none", "", "none", "xxx", Substack{}, false},
+		{"invalid cuts", "", "3", "xxx", Substack{}, false},
+		{"cuts with no substack done", "", "1", "  x", Substack{}, false},
+		{"first substack done", "", "1", "xx ", Substack{1, 1}, true},
+		{"first substack done, publish substack", "publish: substack\n", "1", "x  ", Substack{1, 1}, true},
+		{"all done", "", "1", "xxx", Substack{2, 3}, true},
+		{"publish end", "publish: end\n", "1", "xxx", Substack{}, false},
+		{"publish slice", "publish: slice\n", "1", "x  ", Substack{}, false},
+	} {
+		got, ok := ReadySubstack(readyDoc(c.publish, c.substacks, c.done))
+		if got != c.want || ok != c.ok {
+			t.Errorf("%s: ReadySubstack = %v, %v; want %v, %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestSubstacksSplitsTheSlicesAtTheCuts(t *testing.T) {
+	got, ok := Substacks(planWith(6, "2,4"))
+	if want := []Substack{{1, 2}, {3, 4}, {5, 6}}; !ok || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Substacks = %v, %v; want %v, true", got, ok, want)
+	}
+	if got := fmt.Sprint(Substack{3, 4}); got != "3-4" {
+		t.Errorf("Substack{3, 4} prints %q, want 3-4", got)
+	}
+	for _, v := range []string{"-", "", "none", "4,2"} {
+		if got, ok := Substacks(planWith(6, v)); ok || got != nil {
+			t.Errorf("substacks %q: Substacks = %v, %v; want nil, false", v, got, ok)
+		}
+	}
+}
