@@ -39,8 +39,6 @@ func (m Model) selectKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.quit()
-	case "ctrl+c":
-		return m.quit()
 	case "up", "k":
 		m.pick = max(m.pick-1, 0)
 	case "down", "j":

@@ -182,7 +182,7 @@ func TestNoScreenUsesCJKOrEmojiGlyphs(t *testing.T) {
 	screens["failed"] = settle(t, m, cmd)
 	for name, keys := range map[string][]string{
 		"models table": {"right", "down", "r", "esc"}, "picker": {"enter"}, "open picker": {"enter", "down", "down", "right"},
-		"typed ID": {"enter", "up", "enter", "o", "p", "u", "s"}, "unknown typed ID": {"enter", "up", "enter", "x"}, "review": {"right", "a"},
+		"typed ID": {"enter", "up", "enter", "o", "p", "u", "s"}, "unknown typed ID": {"enter", "up", "enter", "x"}, "leave prompt": {"right", "esc"},
 	} {
 		m, _ = choose(t, New(modelsFake()), "Models")
 		m, _ = press(t, m, keys...)

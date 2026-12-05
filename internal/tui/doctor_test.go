@@ -144,8 +144,8 @@ func TestDoctorKeysAreInTheFooterAndLeaveAsTheOtherScreens(t *testing.T) {
 	if v := plain(m2); !strings.Contains(v[strings.LastIndex(v, "─"):], "enter collapse") {
 		t.Errorf("an expanded row's footer lacks enter collapse:\n%s", v)
 	}
-	if m2, cmd := press(t, m, "ctrl+c"); quits(cmd) || m2.(Model).screen != doctorScreen {
-		t.Errorf("ctrl+c quit or left Doctor")
+	if _, cmd := press(t, m, "ctrl+c"); !quits(cmd) {
+		t.Errorf("ctrl+c does not quit from Doctor, as it does from every other screen")
 	}
 	for _, k := range []string{"esc", "q"} {
 		if m2, cmd := press(t, m, k); quits(cmd) || m2.(Model).screen != menuScreen {
