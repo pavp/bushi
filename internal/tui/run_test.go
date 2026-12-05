@@ -56,7 +56,7 @@ func TestInstallStreamsItsOutputAndReturnsToTheMenu(t *testing.T) {
 	if len(f.installs) != 2 || f.installs[1].DryRun {
 		t.Fatalf("calls %+v, want the plan and one install", f.installs)
 	}
-	view := plain(m)
+	view := plain(showLog(m))
 	for _, w := range []string{"wrote agents (3 files)", "wrote hooks", "partial", "Install finished in"} {
 		if !strings.Contains(view, w) {
 			t.Errorf("result lacks %q:\n%s", w, view)

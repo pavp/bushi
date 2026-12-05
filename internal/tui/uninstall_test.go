@@ -23,7 +23,7 @@ func TestUninstallShowsTheDryRunPlanThenRunsWithTheSameChoice(t *testing.T) {
 	if len(f.uninstalls) != 1 || !f.uninstalls[0].DryRun || !f.uninstalls[0].RemoveEngram {
 		t.Fatalf("first call %+v, want one dry run with RemoveEngram", f.uninstalls)
 	}
-	view := plain(m)
+	view := plain(showLog(m))
 	if !strings.Contains(view, "would remove agents") || !strings.Contains(view, "Proceed with this uninstall? [y/N]") {
 		t.Fatalf("confirm screen lacks the plan or the question:\n%s", view)
 	}

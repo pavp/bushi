@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -16,7 +15,6 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/install"
-	"github.com/pavp/bushi/internal/plan"
 )
 
 type optionKind int
@@ -417,7 +415,7 @@ func (m Model) header() string {
 	badge := ""
 	n := len(m.changes())
 	switch {
-	case n == 0:
+	case n == 0 || m.screen == resultScreen:
 	case m.compact():
 		badge = s.accent.Render(fmt.Sprintf("%d staged", n))
 	case n == 1:
@@ -746,22 +744,8 @@ func (m Model) compactChanges(title styledLine, body []styledLine, footer string
 
 // planCounts are the files a dry run's plan lines write and remove; plan lines that change nothing count as neither.
 func planCounts(lines []string) (update, remove int) {
-	updated, removed := map[string]bool{}, map[string]bool{}
-	for _, l := range lines {
-		fields := strings.Fields(l)
-		// Plan lines are "state id file"; other lines, such as the engram ones, name no file.
-		if len(fields) < 3 || !filepath.IsAbs(fields[2]) {
-			continue
-		}
-		file := strings.Join(fields[2:], " ")
-		switch plan.State(fields[0]) {
-		case plan.Create, plan.Missing, plan.Update, plan.Overwrite:
-			updated[file] = true
-		case plan.Retire:
-			removed[file] = true
-		}
-	}
-	return len(updated), len(removed)
+	p := readPlan(lines)
+	return len(p.created) + len(p.updated), len(p.removed)
 }
 
 // changesPanel is the bordered list of staged changes, each agent with its saved and its new value. It

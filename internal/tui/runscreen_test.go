@@ -64,7 +64,7 @@ func TestEachRunStateNamesItsKeys(t *testing.T) {
 		t.Errorf("uninstall options:\n%s", v)
 	}
 	m, cmd = m.Update(key("enter"))
-	if v := plain(settle(t, m, cmd)); !strings.Contains(v, "y proceed • any other key cancels") {
+	if v := plain(settle(t, m, cmd)); !strings.Contains(v, "y proceed • l plan • any other key cancels") {
 		t.Errorf("confirm screen:\n%s", v)
 	}
 }
@@ -76,7 +76,7 @@ func TestALongOutputLineIsCutToTheBox(t *testing.T) {
 	}}
 	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 60, Height: 30})
 	m, cmd := confirmInstall(t, m)
-	v := plain(settle(t, m, cmd))
+	v := plain(showLog(settle(t, m, cmd)))
 	if !strings.Contains(v, "│ "+strings.Repeat("x", 49)+"… │") {
 		t.Errorf("a 200-column line is not cut to the 60-column box:\n%s", v)
 	}
@@ -128,11 +128,11 @@ func TestEveryOverflowingScreenShowsEveryScrollKeyWithinTheWidth(t *testing.T) {
 		}
 		r, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
 		r, cmd := confirmInstall(t, r)
-		screens["result"] = settle(t, r, cmd)
+		screens["result"] = showLog(settle(t, r, cmd))
 		c, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
 		c, _ = choose(t, c, "Uninstall")
 		c, cmd = c.Update(key("enter"))
-		screens["confirm"] = settle(t, c, cmd)
+		screens["confirm"] = showLog(settle(t, c, cmd))
 		for name, s := range screens {
 			v := plain(s)
 			rule := strings.LastIndex(v, "─")
