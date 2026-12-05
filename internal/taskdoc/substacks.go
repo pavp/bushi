@@ -3,7 +3,10 @@ package taskdoc
 import "fmt"
 
 // Substack is a range of slices that land together.
-type Substack struct{ First, Last int }
+type Substack struct {
+	First int `json:"first"`
+	Last  int `json:"last"`
+}
 
 func (s Substack) String() string { return fmt.Sprintf("%d-%d", s.First, s.Last) }
 
