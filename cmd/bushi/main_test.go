@@ -702,6 +702,22 @@ func TestHelpAfterACommandPrintsUsage(t *testing.T) {
 	}
 }
 
+func TestThreadIsAnUnknownCommand(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Chdir(t.TempDir())
+	stubTerminal(t, false, "")
+	for _, args := range [][]string{{"thread"}, {"thread", "start", "1"}} {
+		var stdout, stderr strings.Builder
+		code := run(args, &stdout, &stderr)
+		if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "bushi: unknown command \"thread\"") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
+		if strings.Contains(stderr.String(), "thread start") {
+			t.Errorf("%v: usage still names a thread command: %q", args, stderr.String())
+		}
+	}
+}
+
 func TestEvidencePruneFallsBackWhenGhFails(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{

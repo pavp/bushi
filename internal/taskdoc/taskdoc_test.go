@@ -97,6 +97,15 @@ func TestFrontmatterErrors(t *testing.T) {
 	}
 }
 
+func TestAThreadLineIsAnUnknownKey(t *testing.T) {
+	src := strings.Replace(validFrontmatter, "slices:\n", "thread: 2\nslices:\n", 1) + validBody
+	r := Check("demo", []byte(src))
+	if len(r.Errors) != 1 {
+		t.Fatalf("errors %v, want one unknown-key error", r.Errors)
+	}
+	assertError(t, r, 12, `unknown frontmatter key "thread"`)
+}
+
 func TestNoFrontmatter(t *testing.T) {
 	assertError(t, Check("demo", []byte(validBody)), 1, "must start with a --- frontmatter")
 }

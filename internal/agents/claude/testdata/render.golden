@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "5e024968b91a78d4d8af3110aca8dfabd318ae31ac2c92165881295700c45c31",
+    "Hash": "05fac446b92912a9ecb6c3f7dcc2960f2a1df3db8b53513e3f12e7b1b4308cdf",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -348,19 +348,6 @@
       "PreCompact"
     ],
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-compact\",\"timeout\":5,\"type\":\"command\"}]}"
-  },
-  {
-    "ID": "settings.hooks.Notification",
-    "Kind": "json-element",
-    "File": "/cfg/settings.json",
-    "Match": "/opt/bin/bushi hook notification",
-    "Hash": "86cdd819849a7143431727936d3f3240148e0253168d7aebaeadea9261742a20",
-    "OnForeign": "overwrite-if",
-    "JSONPath": [
-      "hooks",
-      "Notification"
-    ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook notification\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"permission_prompt|elicitation_dialog\"}"
   },
   {
     "ID": "settings.permissions.deny.Bash(rm -rf /)",
