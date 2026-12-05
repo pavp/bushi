@@ -167,6 +167,7 @@ func TestSlicePlanStopsForTheSubstackAnswer(t *testing.T) {
 		"offer that substack's PRs in one line, asking whether to deliver it now or later, and stop for the answer: nothing of the next substack is built until the user replies.",
 		"Record the reply word for word as `- L<n> <date> approval: substack <first>-<last>: \"<reply>\"` and open the PRs only on the user's yes;",
 		"Under Chain, slice 1 bases on the tracker and each later slice on the previous slice's branch; the first slice of each later substack bases on the tracker after it moves to the base's new tip.",
+		"an approved plan whose `substacks` or `publish` changes, or a new `delivery`, takes a new one;",
 	} {
 		if !strings.Contains(text, w) {
 			t.Errorf("bushi-slice-plan lacks %q", w)
