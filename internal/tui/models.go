@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/plan"
 )
 
 type optionKind int
@@ -195,12 +197,14 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m.chooseModel(o.model), nil
 			}
 		}
-	case reviewScreen:
+	case leaveScreen:
 		switch k {
-		case "enter":
-			m.planning = true
+		case "s":
+			m.planning, m.leaveAfter = true, true
 			return m.applyAgents(true)
-		case "esc", "q":
+		case "d":
+			m.screen, m.staged = menuScreen, nil
+		case "esc":
 			m.screen = agentsScreen
 		}
 	default:
@@ -211,8 +215,6 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 	n := len(m.models.Agents)
-	leaving := m.leaving
-	m.leaving = false
 	if n == 0 {
 		if k == "esc" || k == "q" {
 			m.screen = menuScreen
@@ -236,18 +238,18 @@ func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		m = m.openPicker()
-	case "a":
+	case "s":
 		if len(m.changes()) == 0 {
-			m.notice = "nothing to apply yet"
+			m.notice = "nothing to save yet"
 			return m, nil
 		}
-		m.screen = reviewScreen
+		m.planning, m.leaveAfter = true, false
+		return m.applyAgents(true)
 	case "esc", "q":
-		if c := len(m.changes()); c > 0 && !leaving {
-			m.leaving, m.notice = true, fmt.Sprintf("esc: %d staged change(s) would be lost; press esc again to leave", c)
-			return m, nil
+		m.screen, m.notice = menuScreen, ""
+		if len(m.changes()) > 0 {
+			m.screen = leaveScreen
 		}
-		m.screen = menuScreen
 	}
 	return m, nil
 }
@@ -255,7 +257,7 @@ func (m Model) tableKey(k string) (tea.Model, tea.Cmd) {
 // applyAgents runs every staged change in one install, a dry run first.
 func (m Model) applyAgents(dryRun bool) (tea.Model, tea.Cmd) {
 	changes := m.changes()
-	m.question = "Apply these changes? [y/N]"
+	m.question = "Save these changes? [y/N]"
 	m.onYes = func(m Model) (tea.Model, tea.Cmd) { return m.applyAgents(false) }
 	return m.run("models", func(w *lineWriter) (string, error) {
 		return "", m.ops.Install(install.Options{DryRun: dryRun, Agents: changes, Out: w})
@@ -283,8 +285,11 @@ func (m Model) viewModels(b *strings.Builder) {
 	case agentsScreen:
 		b.WriteString(margin(m.viewTable()))
 		return
-	case reviewScreen:
-		b.WriteString(margin(m.viewReview()))
+	case leaveScreen:
+		b.WriteString(margin(m.viewLeave()))
+		return
+	case confirmScreen:
+		b.WriteString(margin(m.viewSave()))
 		return
 	case modelScreen:
 		b.WriteString(margin(m.viewPicker()))
@@ -395,18 +400,57 @@ const (
 	effortColumn = 12
 )
 
-func (m Model) viewTable() string {
-	s, w := m.st, m.contentWidth()
+// compactWidth and compactHeight are the terminal sizes below which the Models screens drop their notes.
+const (
+	compactWidth  = 60
+	compactHeight = 20
+)
+
+func (m Model) compact() bool {
+	return m.width > 0 && m.width < compactWidth || m.height > 0 && m.height < compactHeight
+}
+
+// header is every Models screen's first line: the title, the config dir and the count of staged changes.
+func (m Model) header() string {
+	s := m.st
 	left := s.bold.Render("Models") + "  " + s.dim.Render(home(m.status.ConfigDir))
 	badge := ""
-	switch n := len(m.changes()); n {
-	case 0:
-	case 1:
+	n := len(m.changes())
+	switch {
+	case n == 0:
+	case m.compact():
+		badge = s.accent.Render(fmt.Sprintf("%d staged", n))
+	case n == 1:
 		badge = s.accent.Render("1 change staged")
 	default:
 		badge = s.accent.Render(fmt.Sprintf("%d changes staged", n))
 	}
-	lines := []string{spread(w, left, badge)}
+	w := m.contentWidth()
+	if m.compact() {
+		// The badge follows the directory, which is cut only when the line does not fit.
+		room := w - lipgloss.Width("Models  ")
+		if badge != "" {
+			room -= 2 + lipgloss.Width(badge)
+			badge = "  " + badge
+		}
+		dir := ansi.Truncate(home(m.status.ConfigDir), max(room, 1), "…")
+		return ansi.Truncate(s.bold.Render("Models")+"  "+s.dim.Render(dir)+badge, w, "…")
+	}
+	if lipgloss.Width(left)+2+lipgloss.Width(badge) > w {
+		dir := ansi.Truncate(home(m.status.ConfigDir), max(w-lipgloss.Width(badge)-10, 1), "…")
+		left = s.bold.Render("Models") + "  " + s.dim.Render(dir)
+	}
+	return ansi.Truncate(spread(w, left, badge), w, "…")
+}
+
+func (m Model) viewTable() string {
+	s, w := m.st, m.contentWidth()
+	footer := s.footer(w, [2]string{"↑/↓", "agent"}, [2]string{"enter", "model"}, [2]string{"←/→", "effort"},
+		[2]string{"r", "reset"}, [2]string{"R", "reset all"}, [2]string{"s", "save"}, [2]string{"esc", "back"})
+	if m.compact() {
+		return m.compactTable(footer)
+	}
+	lines := []string{m.header()}
 	if m.models.Warning != "" {
 		lines = append(lines, s.warn.Render(ansi.Truncate("warning: "+m.models.Warning, w, "…")))
 	}
@@ -457,50 +501,298 @@ func (m Model) viewTable() string {
 	if m.notice != "" {
 		lines = append(lines, "", s.warn.Render(ansi.Wordwrap(m.notice, w, "")))
 	}
-	lines = append(lines, "", s.footer(w, [2]string{"↑/↓", "agent"}, [2]string{"enter", "model"}, [2]string{"←/→", "effort"},
-		[2]string{"r", "reset"}, [2]string{"R", "reset all"}, [2]string{"a", "review"}, [2]string{"esc", "back"}))
+	lines = append(lines, "", footer)
 	return strings.Join(lines, "\n")
 }
 
-// viewReview lists each staged change old to new, checks it against the catalog and says what the run writes.
-func (m Model) viewReview() string {
+// The compact table's columns, which fit 34 columns of content with the cursor and the widest effort.
+const (
+	compactAgentColumn = 11
+	compactModelColumn = 11
+)
+
+// compactTable is the table below 60 columns or 20 rows: agent names without their bushi- prefix, a ● after
+// a changed one, model IDs cut to fit and no notes. The footer ends the screen; a terminal too short for
+// the rest loses, in turn, the blank lines, the warning and the rows away from the cursor.
+func (m Model) compactTable(footer string) string {
+	s, w := m.st, m.contentWidth()
+	warning, notice := "", ""
+	if m.models.Warning != "" {
+		warning = s.warn.Render(ansi.Truncate("warning: "+m.models.Warning, w, "…"))
+	}
+	if m.notice != "" {
+		notice = s.warn.Render(ansi.Wordwrap(m.notice, w, ""))
+	}
+	header := s.dim.Render(ansi.Truncate("  "+pad("Agent", compactAgentColumn)+pad("Model", compactModelColumn)+"Effort", w, "…"))
+	rows := make([]string, len(m.models.Agents))
+	for i, a := range m.models.Agents {
+		o, sel := m.current(i), i == m.agent
+		on := func(st lipgloss.Style) lipgloss.Style {
+			if sel {
+				return st.Background(s.p.selected)
+			}
+			return st
+		}
+		mark := "  "
+		if sel {
+			mark = "▸ "
+		}
+		name := strings.TrimPrefix(a.Name, "bushi-")
+		label := on(s.ink).Render(pad(ansi.Truncate(name, compactAgentColumn-1, "…"), compactAgentColumn))
+		if o != a.Override {
+			name = ansi.Truncate(name, compactAgentColumn-3, "…")
+			label = on(s.ink).Render(name+" ") + on(s.warn).Render("●") + on(s.ink).Render(pad("", compactAgentColumn-2-lipgloss.Width(name)))
+		}
+		model, tone := o.Model, s.pinned
+		switch {
+		case o.Model == "":
+			model, tone = "session", s.dim
+		case m.alias(o.Model):
+			tone = s.accent
+		}
+		effort := "‹ " + o.Effort + " ›"
+		switch {
+		case o.Model != "" && len(m.levels(o.Model)) == 0:
+			effort = "n/a"
+		case o.Effort == "":
+			effort = "—"
+		}
+		row := on(s.accent).Render(mark) + label +
+			on(tone.Bold(true)).Render(pad(ansi.Truncate(model, compactModelColumn-1, "…"), compactModelColumn)) + on(s.ink).Render(effort)
+		if sel {
+			row += lipgloss.NewStyle().Background(s.p.selected).Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
+		}
+		rows[i] = ansi.Truncate(row, w, "…")
+	}
+	build := func(blanks, warn bool, rows []string) []string {
+		lines := []string{m.header()}
+		if warn && warning != "" {
+			lines = append(lines, warning)
+		}
+		if blanks {
+			lines = append(lines, "")
+		}
+		lines = append(append(lines, header), rows...)
+		if notice != "" {
+			if blanks {
+				lines = append(lines, "")
+			}
+			lines = append(lines, notice)
+		}
+		return lines
+	}
+	// Blank lines fill the space above the footer, so the footer ends the screen.
+	view := func(lines []string, fill int) string {
+		return strings.Join(append(append(lines, make([]string, fill)...), footer), "\n")
+	}
+	if m.height == 0 {
+		return view(build(true, true, rows), 1)
+	}
+	// The margin adds one line above the view.
+	room, footerHeight := m.height-1, lipgloss.Height(footer)
+	for _, step := range []struct{ blanks, warn bool }{{true, true}, {false, true}, {false, false}} {
+		lines := build(step.blanks, step.warn, rows)
+		h := lipgloss.Height(strings.Join(lines, "\n"))
+		gap := 0
+		if step.blanks {
+			gap = 1
+		}
+		if h+gap+footerHeight <= room {
+			return view(lines, room-h-footerHeight)
+		}
+	}
+	others := lipgloss.Height(strings.Join(build(false, false, nil), "\n"))
+	n := min(max(room-others-footerHeight, 1), len(rows))
+	start := min(max(m.agent-n/2, 0), len(rows)-n)
+	all := strings.Split(view(build(false, false, rows[start:start+n]), 0), "\n")
+	return strings.Join(all[max(len(all)-room, 0):], "\n")
+}
+
+// viewLeave asks before leaving with unsaved changes; the catalog check shows only an override with a problem.
+func (m Model) viewLeave() string {
 	s, w := m.st, m.contentWidth()
 	changes := m.changes()
-	lines := []string{spread(w, s.bold.Render("Review changes"), s.accent.Render(fmt.Sprintf("%d staged", len(changes)))), ""}
-	var problems []string
+	noun := "changes"
+	if len(changes) == 1 {
+		noun = "change"
+	}
+	var body []styledLine
 	for _, c := range changes {
+		warnings, err := content.CheckOverride(m.models.Catalog, c.Override.Model, c.Override.Effort)
+		if err != nil {
+			body = append(body, styledLine{s.fail, "✗ " + c.Name + ": " + err.Error()})
+		}
+		for _, wn := range warnings {
+			body = append(body, styledLine{s.warn, "● " + c.Name + ": " + wn})
+		}
+	}
+	title := fmt.Sprintf("Save %d %s before leaving?", len(changes), noun)
+	footer := s.footer(w, [2]string{"s", "save"}, [2]string{"d", "discard and leave"}, [2]string{"esc", "stay"})
+	if m.compact() {
+		return m.compactChanges(styledLine{s.bold, title}, body, footer)
+	}
+	return m.fitChanges(s.bold.Render(ansi.Wordwrap(title, w, "")), body, footer)
+}
+
+// viewSave confirms a save after its dry run: the changes, what the plan touches and the question.
+func (m Model) viewSave() string {
+	s, w := m.st, m.contentWidth()
+	update, remove := planCounts(m.lines)
+	noun := "files"
+	if update == 1 {
+		noun = "file"
+	}
+	plan := fmt.Sprintf("Dry run: %d %s to update, %d to remove in %s.", update, noun, remove, home(m.status.ConfigDir))
+	if m.compact() {
+		plan = fmt.Sprintf("%d %s to update, %d to remove", update, noun, remove)
+	}
+	body := []styledLine{{s.dim, plan}}
+	for _, l := range m.lines {
+		if strings.HasPrefix(l, "warning: ") {
+			body = append(body, styledLine{s.warn, l})
+		}
+	}
+	body = append(body, styledLine{s.accent.Bold(true), m.question})
+	footer := s.footer(w, [2]string{"y", "save"}, [2]string{"", "any other key goes back to the table"})
+	if m.compact() {
+		return m.compactChanges(styledLine{s.bold, "Save changes"}, body, footer)
+	}
+	return m.fitChanges(s.bold.Render("Save changes"), body, footer)
+}
+
+// styledLine is a line of text that wraps to the screen's width, or is cut to one line when the screen is short.
+type styledLine struct {
+	style lipgloss.Style
+	text  string
+}
+
+// fitChanges lays out the header, a title, the changes panel, the body and the footer. A terminal too
+// short for it loses, in turn, the blank lines, the changes that do not fit, the body's wrapped lines
+// and then lines from the top, so the footer always ends the screen.
+func (m Model) fitChanges(title string, body []styledLine, footer string) string {
+	w := m.contentWidth()
+	// The margin adds one line above the view.
+	room := max(m.height-1, 1)
+	for step := 0; ; step++ {
+		lines := make([]string, len(body))
+		for i, l := range body {
+			if step >= 3 {
+				lines[i] = l.style.Render(ansi.Truncate(l.text, w, "…"))
+			} else {
+				lines[i] = l.style.Render(ansi.Wordwrap(l.text, w, ""))
+			}
+		}
+		panelRoom := math.MaxInt
+		if step >= 2 {
+			// The panel's border takes two lines.
+			panelRoom = room - lipgloss.Height(strings.Join(slices.Concat([]string{m.header(), title}, lines, []string{footer}), "\n")) - 2
+		}
+		parts := []string{m.header(), title, m.changesPanel(panelRoom)}
+		parts = append(parts, lines...)
+		if step == 0 {
+			parts = slices.Insert(parts, 1, "")
+			parts = append(parts, "")
+		}
+		view := strings.Join(append(parts, footer), "\n")
+		if m.height == 0 || lipgloss.Height(view) <= room {
+			return view
+		}
+		if step == 3 {
+			all := strings.Split(view, "\n")
+			return strings.Join(all[len(all)-room:], "\n")
+		}
+	}
+}
+
+// compactChanges is the save and leave layout below 60 columns or 20 rows: one line per change with its
+// new value and every other line cut to one. The footer ends the screen, with blank lines above it; a
+// terminal too short loses the blank line under the header, then the changes that do not fit, counted
+// on a last line, then lines from the top.
+func (m Model) compactChanges(title styledLine, body []styledLine, footer string) string {
+	s, w := m.st, m.contentWidth()
+	cut := func(l styledLine) string { return l.style.Render(ansi.Truncate(l.text, w, "…")) }
+	changes := m.changes()
+	rows := make([]string, len(changes))
+	for i, c := range changes {
+		rows[i] = ansi.Truncate(s.ink.Render(c.Name)+s.dim.Render(" → ")+s.accent.Render(describeOverride(c.Override)), w, "…")
+	}
+	var after []string
+	for _, l := range body {
+		after = append(after, cut(l))
+	}
+	build := func(blank bool, rows []string) []string {
+		lines := []string{m.header()}
+		if blank {
+			lines = append(lines, "")
+		}
+		return slices.Concat(lines, []string{cut(title)}, rows, after)
+	}
+	if m.height == 0 {
+		return strings.Join(append(build(true, rows), "", footer), "\n")
+	}
+	// The margin adds one line above the view.
+	room, footerHeight := m.height-1, lipgloss.Height(footer)
+	lines := build(true, rows)
+	if len(lines)+footerHeight > room {
+		lines = build(false, rows)
+	}
+	if over := len(lines) + footerHeight - room; over > 0 {
+		kept := max(len(rows)-over-1, 0)
+		lines = build(false, append(rows[:kept:kept], s.dim.Render(fmt.Sprintf("… %d more", len(rows)-kept))))
+	}
+	all := slices.Concat(lines, make([]string, max(room-len(lines)-footerHeight, 0)), strings.Split(footer, "\n"))
+	return strings.Join(all[max(len(all)-room, 0):], "\n")
+}
+
+// planCounts are the files a dry run's plan lines write and remove; plan lines that change nothing count as neither.
+func planCounts(lines []string) (update, remove int) {
+	updated, removed := map[string]bool{}, map[string]bool{}
+	for _, l := range lines {
+		fields := strings.Fields(l)
+		// Plan lines are "state id file"; other lines, such as the engram ones, name no file.
+		if len(fields) < 3 || !filepath.IsAbs(fields[2]) {
+			continue
+		}
+		file := strings.Join(fields[2:], " ")
+		switch plan.State(fields[0]) {
+		case plan.Create, plan.Missing, plan.Update, plan.Overwrite:
+			updated[file] = true
+		case plan.Retire:
+			removed[file] = true
+		}
+	}
+	return len(updated), len(removed)
+}
+
+// changesPanel is the bordered list of staged changes, each agent with its saved and its new value. It
+// keeps the changes that fit in room lines and counts the rest on a last line.
+func (m Model) changesPanel(room int) string {
+	s, w := m.st, m.contentWidth()
+	inner := w - 4
+	var rows []string
+	for _, c := range m.changes() {
 		var was config.AgentOverride
 		for _, a := range m.models.Agents {
 			if a.Name == c.Name {
 				was = a.Override
 			}
 		}
-		row := "  " + s.ink.Width(agentColumn).Render(c.Name) + s.dim.Render(describeOverride(was)) +
+		row := s.ink.Width(agentColumn).Render(c.Name) + s.dim.Render(describeOverride(was)) +
 			s.dim.Render("  →  ") + s.accent.Render(describeOverride(c.Override))
-		if lipgloss.Width(row) > w {
+		if lipgloss.Width(row) > inner {
 			// Too narrow for one line: the agent, then the old and the new value under it.
-			cut := func(v string) string { return ansi.Truncate(v, max(w-7, 1), "…") }
-			row = "  " + s.ink.Render(c.Name) + "\n    " + s.dim.Render(cut(describeOverride(was))) +
-				"\n    " + s.dim.Render("→  ") + s.accent.Render(cut(describeOverride(c.Override)))
+			cut := func(v string) string { return ansi.Truncate(v, max(inner-5, 1), "…") }
+			row = s.ink.Render(ansi.Truncate(c.Name, inner, "…")) + "\n  " + s.dim.Render(cut(describeOverride(was))) +
+				"\n  " + s.dim.Render("→  ") + s.accent.Render(cut(describeOverride(c.Override)))
 		}
-		lines = append(lines, row)
-		warnings, err := content.CheckOverride(m.models.Catalog, c.Override.Model, c.Override.Effort)
-		if err != nil {
-			problems = append(problems, s.fail.Render("✗ "+c.Name+": "+err.Error()))
-		}
-		for _, wn := range warnings {
-			problems = append(problems, s.warn.Render("● "+c.Name+": "+wn))
-		}
+		rows = append(rows, row)
 	}
-	if len(problems) == 0 {
-		problems = []string{s.ok.Render(ansi.Wordwrap("✓ Every override is valid for the catalog", w, ""))}
+	text := strings.Join(rows, "\n")
+	for kept := len(rows); lipgloss.Height(text) > room && kept > 0; {
+		kept--
+		text = strings.Join(append(rows[:kept:kept], s.dim.Render(fmt.Sprintf("… %d more", len(rows)-kept))), "\n")
 	}
-	dir := m.status.ConfigDir
-	lines = append(append(lines, ""), problems...)
-	lines = append(lines, s.dim.Render(ansi.Wordwrap(fmt.Sprintf("One install run rewrites the agent files in %s and saves %s.",
-		home(filepath.Join(dir, "agents")), home(config.Path(dir))), w, "")))
-	lines = append(lines, "", s.footer(w, [2]string{"enter", "dry run"}, [2]string{"esc", "back to the table"}))
-	return strings.Join(lines, "\n")
+	return s.panel.Width(w).Render(text)
 }
 
 func pad(s string, width int) string {
