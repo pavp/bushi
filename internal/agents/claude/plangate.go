@@ -606,7 +606,7 @@ func planWaits(cwd, session, again, event string) (string, error) {
 		} else if told {
 			return fmt.Sprintf("substack %s in %s is finished and you already asked the user in this session whether to deliver it now or later: do not ask again; stop and wait for their answer, then add the Log entry - L<n> <date> approval: substack %s: \"<their reply, word for word>\", then %s again.%s", sub, name, sub, again, unbind), nil
 		}
-		return fmt.Sprintf("substack %s in %s is finished and the user has not said whether to deliver it now or later: ask them in one line; after their answer, add the Log entry - L<n> <date> approval: substack %s: \"<their reply, word for word>\", then %s again.%s", sub, name, sub, again, unbind), nil
+		return fmt.Sprintf("substack %s in %s is finished and the user has not said whether to deliver it now or later: run its evidence pass if it has not run, then ask them in one line; after their answer, add the Log entry - L<n> <date> approval: substack %s: \"<their reply, word for word>\", then %s again.%s", sub, name, sub, again, unbind), nil
 	}
 	return "", nil
 }
