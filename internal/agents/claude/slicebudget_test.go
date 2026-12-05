@@ -73,6 +73,28 @@ func TestTheCommitHookRefusesAnInvalidSliceBudget(t *testing.T) {
 	}
 }
 
+func TestTheCommitHookMeasuresADocumentWithoutABudgetAgainstTheDefault(t *testing.T) {
+	for name, budget := range map[string]string{"empty": "budget:\n", "missing": ""} {
+		repo := repoOnBranch(t, "feat/demo")
+		path := rowBudgetDoc(t, repo, "")
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(src), "budget: 5\n", budget, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n")
+		if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+			t.Errorf("%s budget, 6 lines: %q", name, got)
+		}
+		stage(t, repo, "b.txt", strings.Repeat("x\n", 400))
+		if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "budget of 400") {
+			t.Errorf("%s budget, 406 lines: %q", name, got)
+		}
+	}
+}
+
 func TestASliceBudgetKeepsTheSliceInTheFingerprintAndSubstacks(t *testing.T) {
 	plan := func(row2 string) []byte {
 		return []byte("---\ntask: x\nbudget: 400\nsubstacks: 1\nslices:\n  - 1 a T1 aaaaaaa\n" + row2 + "---\n\n## Tasks\n\n- [ ] T1 S1 a: a. Route: inline.\n- [ ] T2 S1 b: b. Route: inline.\n")

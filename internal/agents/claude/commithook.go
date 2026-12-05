@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/pavp/bushi/internal/commitmsg"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -151,6 +152,16 @@ func planProblem(root string, c commitCall, blind bool, session string) string {
 	return reason
 }
 
+// defaultSliceBudget is the slice budget a task document without one is measured against: the Bushi
+// config's, else the built-in default.
+func defaultSliceBudget() int {
+	dir, err := configDir()
+	if err != nil {
+		return content.DefaultThresholds.SliceBudget
+	}
+	return hookConfig(dir).Resolve(nil).SliceBudget
+}
+
 func sizeProblem(root string, c commitCall) string {
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
@@ -166,7 +177,10 @@ func sizeProblem(root string, c commitCall) string {
 			return ""
 		}
 		value := taskdoc.SliceBudget(src, row)
-		if value != "" && !taskdoc.ValidBudget(value) {
+		if value == "" {
+			value = strconv.Itoa(defaultSliceBudget())
+		}
+		if !taskdoc.ValidBudget(value) {
 			given := "budget: " + value
 			if row.Budget != "" {
 				given = "budget=" + value + " in its slices row"
