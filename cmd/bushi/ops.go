@@ -18,6 +18,9 @@ import (
 
 var operations ops.Ops = cliOps{}
 
+// shellConfigDir is CLAUDE_CONFIG_DIR as the shell set it, read before Select can change it.
+var shellConfigDir = os.Getenv("CLAUDE_CONFIG_DIR")
+
 type cliOps struct{}
 
 func (cliOps) Status() (ops.Status, error) {
@@ -27,36 +30,101 @@ func (cliOps) Status() (ops.Status, error) {
 		return s, err
 	}
 	s.ConfigDir = adapter.ConfigDir()
-	s.Recorded = recordedElsewhere(s.ConfigDir)
+	var recorded []string
+	s.RecordPath, recorded = recordedInstalls()
+	for _, d := range recorded {
+		if !globalrecord.SameDir(d, s.ConfigDir) {
+			s.Recorded = append(s.Recorded, d)
+		}
+	}
+	home, _ := os.UserHomeDir()
+	shell, err := claude.ResolveRoot(shellGetenv, home)
+	if err != nil {
+		return s, err
+	}
+	s.ShellDir, s.ShellNamesDir = shell.Dir, shellConfigDir != ""
 	m, err := manifest.Load(s.ConfigDir)
 	if err != nil {
 		return s, err
 	}
+	digest, digestErr := content.Digest(adapter.RenderVersion())
 	s.Installed = len(m.Artifacts) > 0
-	digest, err := content.Digest(adapter.RenderVersion())
-	s.Current = err == nil && digest == m.Digest
+	s.Current = digestErr == nil && digest == m.Digest
+	s.Candidates = candidates(recorded, s.ShellDir, func(dir string) (installed, current bool) {
+		m, err := manifest.Load(dir)
+		if err != nil {
+			return false, false
+		}
+		return len(m.Artifacts) > 0, digestErr == nil && digest == m.Digest
+	})
 	return s, nil
 }
 
-// recordedElsewhere lists the installs the global record holds other than configDir. It reads without
-// the lock and lists none when the record is unreadable, so home still shows the target's own state.
-func recordedElsewhere(configDir string) []string {
+// candidates lists every recorded install, then the shell's target unless the record holds it.
+func candidates(recorded []string, shellDir string, state func(dir string) (installed, current bool)) []ops.Candidate {
+	var list []ops.Candidate
+	shellListed := false
+	for _, d := range recorded {
+		c := ops.Candidate{Dir: d, Recorded: true, Shell: globalrecord.SameDir(d, shellDir)}
+		c.Installed, c.Current = state(d)
+		shellListed = shellListed || c.Shell
+		list = append(list, c)
+	}
+	if !shellListed {
+		c := ops.Candidate{Dir: shellDir, Shell: true}
+		c.Installed, c.Current = state(shellDir)
+		list = append(list, c)
+	}
+	return list
+}
+
+func shellGetenv(k string) string {
+	if k == "CLAUDE_CONFIG_DIR" {
+		return shellConfigDir
+	}
+	return os.Getenv(k)
+}
+
+// Select sets CLAUDE_CONFIG_DIR in this process, so install's subprocesses (engram setup, claude plugin)
+// target the same directory; the default directory unsets it, since Claude Code keys its login by the
+// variable's spelling.
+func (cliOps) Select(configDir string) error {
+	home, _ := os.UserHomeDir()
+	def, err := claude.ResolveRoot(func(string) string { return "" }, home)
+	if err != nil {
+		return err
+	}
+	if globalrecord.SameDir(configDir, def.Dir) {
+		return os.Unsetenv("CLAUDE_CONFIG_DIR")
+	}
+	return os.Setenv("CLAUDE_CONFIG_DIR", configDir)
+}
+
+// restoreShellConfigDir puts back the shell's CLAUDE_CONFIG_DIR after the menu chose another directory.
+func restoreShellConfigDir() {
+	if shellConfigDir == "" {
+		os.Unsetenv("CLAUDE_CONFIG_DIR")
+		return
+	}
+	os.Setenv("CLAUDE_CONFIG_DIR", shellConfigDir)
+}
+
+// recordedInstalls is the global record's file and the installs it lists. It reads without the lock and
+// lists none when the record is unreadable, so home still shows the target's own state.
+func recordedInstalls() (path string, dirs []string) {
 	home, _ := os.UserHomeDir()
 	dir, err := globalrecord.Dir(os.Getenv, home)
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	record, err := globalrecord.Load(dir)
 	if err != nil {
-		return nil
+		return globalrecord.Path(dir), nil
 	}
-	var dirs []string
 	for _, i := range record.Installs {
-		if !globalrecord.SameDir(i.ConfigDir, configDir) {
-			dirs = append(dirs, i.ConfigDir)
-		}
+		dirs = append(dirs, i.ConfigDir)
 	}
-	return dirs
+	return globalrecord.Path(dir), dirs
 }
 
 func (cliOps) Install(opts install.Options) error   { return wired(install.Install, opts) }

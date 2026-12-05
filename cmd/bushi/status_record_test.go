@@ -28,7 +28,7 @@ func recordSetup(t *testing.T) (home, rec string) {
 	return
 }
 
-func TestHomeFromStatusPointsToTheOtherInstallAndLeavesTheRecordAlone(t *testing.T) {
+func TestHomeFromStatusSuggestsInstallWhenTheOnlyRecordedInstallHasNoManifestAndLeavesTheRecordAlone(t *testing.T) {
 	home, rec := recordSetup(t)
 	r := globalrecord.New()
 	r.Add(filepath.Join(home, ".claude-bushi"), "claude-code")
@@ -39,13 +39,15 @@ func TestHomeFromStatusPointsToTheOtherInstallAndLeavesTheRecordAlone(t *testing
 	st1, _ := os.Stat(globalrecord.Path(rec))
 	ents0, _ := os.ReadDir(rec)
 	v := recordView(t)
-	for _, w := range []string{"Installed in ~/.claude-bushi", "CLAUDE_CONFIG_DIR=~/.claude-bushi bushi"} {
+	for _, w := range []string{"~/.claude", "● not installed", "▸ Install Bushi in ~/.claude"} {
 		if !strings.Contains(v, w) {
-			t.Errorf("missing %q", w)
+			t.Errorf("missing %q\n%s", w, v)
 		}
 	}
-	if strings.Contains(v, "Suggested") || strings.Contains(v, "▸ Install") {
-		t.Errorf("install suggested")
+	for _, w := range []string{"Installed in", "CLAUDE_CONFIG_DIR=", "~/.claude-bushi"} {
+		if strings.Contains(v, w) {
+			t.Errorf("unexpected %q\n%s", w, v)
+		}
 	}
 	after, _ := os.ReadFile(globalrecord.Path(rec))
 	st2, _ := os.Stat(globalrecord.Path(rec))

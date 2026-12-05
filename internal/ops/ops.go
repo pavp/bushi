@@ -19,6 +19,22 @@ type Status struct {
 	Current bool
 	// Recorded lists the install directories the global record holds other than ConfigDir.
 	Recorded []string
+	// ShellDir is the config directory the shell that started bushi targets; ShellNamesDir says its
+	// CLAUDE_CONFIG_DIR names it, rather than the default directory.
+	ShellDir      string
+	ShellNamesDir bool
+	// RecordPath is the global record's file; Candidates are the installs the selector offers: every
+	// install the record lists, then the shell's target when the record lacks it.
+	RecordPath string
+	Candidates []Candidate
+}
+
+// Candidate is one install the selector offers. A Recorded candidate that is not Installed has lost its
+// manifest; Shell marks the shell's own target.
+type Candidate struct {
+	Dir                string
+	Installed, Current bool
+	Recorded, Shell    bool
 }
 
 type DoctorAll struct {
@@ -50,4 +66,6 @@ type Ops interface {
 	DoctorAll(offline bool) (DoctorAll, error)
 	CheckUpdate(ctx context.Context) (selfupdate.Report, error)
 	Models() (Models, error)
+	// Select points every later call, and the programs they start, at another config directory.
+	Select(configDir string) error
 }

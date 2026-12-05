@@ -24,9 +24,9 @@ func TestHomeDescribesEveryItemAndItsKeys(t *testing.T) {
 	view := plain(New(&f))
 	for _, want := range []string{
 		"Install       Repair or re-render Bushi in /c",
-		"Upgrade       Replace bushi with the latest release",
+		"Upgrade       Update the binary, then every recorded install (all installs)",
 		"Models        Model and effort for writer, explorer and verifier",
-		"Doctor        Check the install, hooks, engram and Context7",
+		"Doctor        Check this install; a toggle checks all installs",
 		"Uninstall     Remove Bushi from /c (shows the plan first)",
 		"Quit",
 		"↑/↓ move • enter select • q quit",
@@ -69,50 +69,6 @@ func TestHomeSuggestsTheActionTheStateCallsFor(t *testing.T) {
 				t.Errorf("Upgrade lacks the version change and method:\n%s", view)
 			}
 		})
-	}
-}
-
-func TestHomePointsToAnInstallRecordedElsewhere(t *testing.T) {
-	h, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip("no home directory")
-	}
-	f := fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Recorded: []string{h + "/.claude-bushi"}}}
-	m, _ := New(&f).Update(tea.WindowSizeMsg{Width: 60, Height: 40})
-	view := plain(m)
-	for _, want := range []string{"~/.claude  ● not installed", "Installed in ~/.claude-bushi\n", "CLAUDE_CONFIG_DIR=~/.claude-bushi bushi"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("home lacks %q:\n%s", want, view)
-		}
-	}
-	if strings.Contains(view, "Suggested") || strings.Contains(view, "▸ Install") {
-		t.Errorf("home suggests Install with an install recorded elsewhere:\n%s", view)
-	}
-	if got := menu[m.(Model).cursor]; got != "Quit" {
-		t.Errorf("cursor on %s with an install recorded elsewhere, want Quit", got)
-	}
-	f.update = selfupdate.Report{Version: "0.2.0", Latest: selfupdate.Version{Minor: 3}}
-	settled := settle(t, m, m.Init())
-	if view := plain(settled); strings.Contains(view, "Suggested") || menu[settled.(Model).cursor] != "Quit" {
-		t.Errorf("an update available adds a suggestion to the install recorded elsewhere:\n%s", view)
-	}
-}
-
-func TestHomeCountsTheRecordedInstallsThatDoNotFit(t *testing.T) {
-	h, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip("no home directory")
-	}
-	f := fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Recorded: []string{h + "/.claude-bushi", h + "/.claude-work"}}}
-	m, _ := New(&f).Update(tea.WindowSizeMsg{Width: 60, Height: 40})
-	if view := plain(m); !strings.Contains(view, "Installed in ~/.claude-bushi, ~/.claude-work\n") {
-		t.Errorf("two installs that fit are not both listed:\n%s", view)
-	}
-	f.status.Recorded = append(f.status.Recorded, "/opt/shared/team/.claude-bushi")
-	m, _ = New(&f).Update(tea.WindowSizeMsg{Width: 60, Height: 40})
-	view := plain(m)
-	if !strings.Contains(view, "Installed in ~/.claude-bushi and 2 more\n") || !strings.Contains(view, "CLAUDE_CONFIG_DIR=~/.claude-bushi bushi") {
-		t.Errorf("three installs over 60 columns do not show the first and a count:\n%s", view)
 	}
 }
 
@@ -235,7 +191,7 @@ func shortStates(t *testing.T) map[string]fakeOps {
 		return fakeOps{status: ops.Status{ConfigDir: h + "/.claude", Version: "0.2.0", Installed: installed, Current: current}, models: agents, update: update}
 	}
 	elsewhere := state(false, false)
-	elsewhere.status.Recorded = []string{h + "/.claude-bushi", h + "/.claude-work"}
+	elsewhere.status.Recorded, elsewhere.status.ShellNamesDir = []string{h + "/.claude-bushi", h + "/.claude-work"}, true
 	return map[string]fakeOps{"current": state(true, true), "another version": state(true, false), "missing": state(false, false), "elsewhere": elsewhere}
 }
 
@@ -260,6 +216,52 @@ func TestHomeFitsShortTerminals(t *testing.T) {
 				if !strings.Contains(view, item) {
 					t.Errorf("%dx%d %s: %s is missing:\n%s", w, h, name, item, view)
 				}
+			}
+		}
+	}
+}
+
+// fitsWithFooterLast checks a view against a terminal: no more lines than its height, none wider than
+// its width, and the footer's keys on the last line.
+func fitsWithFooterLast(t *testing.T, name, view string, w, h int, keys string) {
+	t.Helper()
+	lines := strings.Split(view, "\n")
+	if len(lines) > h {
+		t.Errorf("%dx%d %s: %d lines:\n%s", w, h, name, len(lines), view)
+	}
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != keys {
+		t.Errorf("%dx%d %s: the last line is %q, want the footer %q:\n%s", w, h, name, last, keys, view)
+	}
+	for _, l := range lines {
+		if lipgloss.Width(l) > w {
+			t.Errorf("%dx%d %s: a %d-column line: %q", w, h, name, lipgloss.Width(l), l)
+		}
+	}
+}
+
+func TestHomeWithSeveralInstallsKeepsItsFooterOnShortTerminals(t *testing.T) {
+	agents := ops.Models{Agents: []ops.Agent{
+		{Name: "bushi-writer"}, {Name: "bushi-explorer"},
+		{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}},
+	}}
+	for name, update := range map[string]selfupdate.Report{
+		"development build": {},
+		"update available":  {Version: "0.12.1", Latest: selfupdate.Version{Minor: 13}, Installed: selfupdate.Installed{Method: selfupdate.Brew}},
+	} {
+		for _, size := range [][2]int{{40, 15}, {60, 20}} {
+			f, _ := severalRecorded(t)
+			f.models, f.update = agents, update
+			m, _ := press(t, New(f), "enter")
+			m, _ = m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+			view := plain(settle(t, m, m.Init()))
+			fitsWithFooterLast(t, name, view, size[0], size[1], "↑/↓ move • enter select • q quit")
+			for _, item := range switchMenu {
+				if !strings.Contains(view, item) {
+					t.Errorf("%dx%d %s: %s is missing:\n%s", size[0], size[1], name, item, view)
+				}
+			}
+			if !strings.Contains(view, "this shell uses") {
+				t.Errorf("%dx%d %s: the shell's directory notice is gone:\n%s", size[0], size[1], name, view)
 			}
 		}
 	}

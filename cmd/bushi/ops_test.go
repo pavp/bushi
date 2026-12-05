@@ -51,6 +51,7 @@ func (f *fakeOps) CheckUpdate(context.Context) (selfupdate.Report, error) {
 	return selfupdate.Report{}, errors.New("offline")
 }
 func (f *fakeOps) Models() (ops.Models, error) { return ops.Models{}, nil }
+func (f *fakeOps) Select(string) error         { return nil }
 func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	f.calls = append(f.calls, call{op: "doctor-all", offline: offline})
 	return ops.DoctorAll{}, nil

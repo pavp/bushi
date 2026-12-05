@@ -39,7 +39,7 @@ type updateMsg struct {
 
 var menu = []string{"Install", "Upgrade", "Models", "Doctor", "Uninstall", "Quit"}
 
-// labelWidth is the menu's label column, wide enough for its longest item.
+// labelWidth is the status panel's label column and the menu's, unless Switch install widens it.
 const labelWidth = 14
 
 type updateState int
@@ -66,6 +66,7 @@ const (
 	leaveScreen
 	doctorScreen
 	upgradeScreen
+	selectScreen
 )
 
 type Model struct {
@@ -118,14 +119,33 @@ type Model struct {
 	elapsed   time.Duration
 	stopAsked bool
 	doc       doctorState
+	// pick is the install selector's highlighted candidate; switching marks a selector opened from the menu.
+	pick      int
+	switching bool
 }
 
 func New(o ops.Ops) Model {
 	m := Model{ops: o, st: newStyles(true)}
 	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
 	m.refresh()
+	m.openOnlyRecorded()
+	m.openSelector()
 	m.cursor = m.suggestedIndex()
 	return m
+}
+
+// openOnlyRecorded opens the one install the global record lists when the shell names no config
+// directory and its default has no Bushi; a recorded install that is gone leaves the shell's directory.
+func (m *Model) openOnlyRecorded() {
+	s := m.status
+	if m.statusErr != nil || s.Installed || s.ShellNamesDir || len(s.Recorded) != 1 || m.ops.Select(s.Recorded[0]) != nil {
+		return
+	}
+	m.refresh()
+	if m.statusErr != nil || !m.status.Installed {
+		_ = m.ops.Select(s.ConfigDir)
+		m.refresh()
+	}
 }
 
 // refresh re-reads what the home screen shows about the install.
@@ -192,6 +212,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tick()
 		}
 	case doneMsg:
+		if m.screen != runScreen {
+			return m, nil
+		}
 		m.screen, m.result, m.op = resultScreen, msg, nil
 		m.elapsed = time.Since(m.started)
 		if m.planning && msg.err == nil {
@@ -224,6 +247,8 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.doctorKey(k)
 	case upgradeScreen:
 		return m.upgradeKey(k)
+	case selectScreen:
+		return m.selectKey(k)
 	case runScreen:
 		if k == "ctrl+c" {
 			m.stopAsked = true
@@ -266,9 +291,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		m.cursor, m.moved = max(m.cursor-1, 0), true
 	case "down", "j":
-		m.cursor, m.moved = min(m.cursor+1, len(menu)-1), true
+		m.cursor, m.moved = min(m.cursor+1, len(m.items())-1), true
 	case "enter":
-		return m.choose(menu[m.cursor])
+		return m.choose(m.items()[m.cursor])
 	}
 	return m, nil
 }
@@ -291,8 +316,23 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 		return m.install(true)
 	case "Doctor":
 		return m.openDoctor()
+	case "Switch install":
+		// A check reads the install it started on, even one since replaced; Select would move it mid-run.
+		if m.doc.pending > 0 {
+			return m, nil
+		}
+		m.screen, m.switching, m.staged = selectScreen, true, nil
+		m.pick = max(slices.IndexFunc(m.status.Candidates, func(c ops.Candidate) bool { return c.Dir == m.status.ConfigDir }), 0)
 	}
 	return m, nil
+}
+
+// items are the menu's entries: Switch install only when the record lists another install to offer.
+func (m Model) items() []string {
+	if m.recorded() < 2 {
+		return menu
+	}
+	return append(slices.Clone(menu[:len(menu)-1]), "Switch install", "Quit")
 }
 
 // uninstall shows the plan with a dry run and then runs for real, so no lock is held while the user reads it.
@@ -334,6 +374,8 @@ func (m Model) View() tea.View {
 		b.WriteString(margin(m.viewDoctor()))
 	case upgradeScreen:
 		b.WriteString(margin(m.viewUpgrade()))
+	case selectScreen:
+		b.WriteString(margin(m.viewSelect()))
 	default:
 		b.WriteString(margin(m.viewRun()))
 	}
@@ -352,25 +394,28 @@ func (m Model) contentWidth() int {
 
 func (m Model) viewMenu(b *strings.Builder) {
 	s, w := m.st, m.contentWidth()
-	header := spread(w, s.bold.Render("bushi")+" "+s.dim.Render(m.status.Version), m.updateBadge())
-	rows := make([]string, len(menu))
-	for i, item := range menu {
-		rows[i] = s.row(w, i == m.cursor, item, m.describe(item), labelWidth)
+	name := s.bold.Render("bushi") + " " + s.dim.Render(m.status.Version)
+	header := spread(w, name, ansi.Truncate(m.updateBadge(), max(w-lipgloss.Width(name)-2, 0), "…"))
+	items, width := m.items(), labelWidth
+	for _, item := range items {
+		width = max(width, len(item)+2)
+	}
+	rows := make([]string, len(items))
+	for i, item := range items {
+		rows[i] = s.row(w, i == m.cursor, item, m.describe(item), width)
 	}
 	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "select"}, [2]string{"q", "quit"})
 	label, item, suggested := m.suggestion()
 	// A terminal too short for the full layout loses, in turn, the blank lines and the "Suggested"
-	// heading, then the panel's wrapped lines, so the items and their keys stay on screen.
+	// heading, the panel's wrapped lines, its Agents line and then the suggestion, whose item the
+	// cursor already starts on, so the items and their keys stay on screen.
 	var view string
-	for compact := 0; compact <= 2; compact++ {
-		parts := []string{header, m.statusPanel(w, compact == 2)}
-		if note := m.elsewhereNote(w, compact == 2); note != "" {
-			parts = append(parts, note)
-		}
-		if suggested {
+	for compact := 0; compact <= 4; compact++ {
+		parts := []string{header, m.statusPanel(w, compact >= 2, compact < 3)}
+		if suggested && compact < 4 {
 			// The button's padding and the enter hint take 11 columns.
 			button := s.primary.Render("▸ " + ansi.Truncate(label, max(w-11, 1), "…"))
-			if menu[m.cursor] == item {
+			if items[m.cursor] == item {
 				button += "  " + s.dim.Render("enter")
 			}
 			if compact == 0 {
@@ -406,8 +451,9 @@ func (m Model) updateBadge() string {
 	return s.dim.Render("checking for updates")
 }
 
-// statusPanel shows the target and the agents; oneLine cuts each value to its line instead of wrapping it.
-func (m Model) statusPanel(w int, oneLine bool) string {
+// statusPanel shows the target and, with agents, the agents; oneLine cuts each value to its line
+// instead of wrapping it.
+func (m Model) statusPanel(w int, oneLine, agents bool) string {
 	s := m.st
 	var state string
 	switch {
@@ -430,7 +476,10 @@ func (m Model) statusPanel(w int, oneLine bool) string {
 		return lipgloss.JoinHorizontal(lipgloss.Top, field.Render(label), value.Render(v))
 	}
 	lines := []string{line("Target", state)}
-	if len(m.agents) > 0 {
+	if sh := m.status.ShellDir; m.statusErr == nil && sh != "" && sh != m.status.ConfigDir {
+		lines = append(lines, line("", s.warn.Render("this shell uses "+home(sh)+"; Claude Code started here does not load this install")))
+	}
+	if agents && len(m.agents) > 0 {
 		parts := make([]string, len(m.agents))
 		for i, a := range m.agents {
 			parts[i] = s.ink.Render(strings.TrimPrefix(a.Name, "bushi-")) + " " + m.overrideText(a.Override)
@@ -460,7 +509,7 @@ func (m Model) overrideText(o config.AgentOverride) string {
 // suggestion is the one action the install's state calls for, if any, and the menu item that runs it.
 func (m Model) suggestion() (label, item string, ok bool) {
 	switch {
-	case m.statusErr != nil, m.elsewhere():
+	case m.statusErr != nil:
 		return "", "", false
 	case !m.status.Installed:
 		return "Install Bushi in " + home(m.status.ConfigDir), "Install", true
@@ -472,45 +521,10 @@ func (m Model) suggestion() (label, item string, ok bool) {
 	return "", "", false
 }
 
-// suggestedIndex is where the cursor starts: on the suggestion, else on Quit when Bushi is installed
-// only elsewhere, since reaching that install means running bushi again with its config dir.
+// suggestedIndex is where the cursor starts: on the suggestion, if any.
 func (m Model) suggestedIndex() int {
 	_, item, _ := m.suggestion()
-	if m.elsewhere() {
-		item = "Quit"
-	}
-	if i := slices.Index(menu, item); i >= 0 {
-		return i
-	}
-	return 0
-}
-
-// elsewhere reports that the target has no Bushi but the global record lists another install.
-func (m Model) elsewhere() bool {
-	return m.statusErr == nil && !m.status.Installed && len(m.status.Recorded) > 0
-}
-
-// elsewhereNote names the installs recorded outside the target, the first plus a count when the list
-// does not fit, and the command that opens the first; hintOnly keeps only the command.
-func (m Model) elsewhereNote(w int, hintOnly bool) string {
-	if !m.elsewhere() {
-		return ""
-	}
-	s, dirs := m.st, m.status.Recorded
-	first := home(dirs[0])
-	hint := s.accent.Render(ansi.Truncate("CLAUDE_CONFIG_DIR="+first+" bushi", w, "…"))
-	if hintOnly {
-		return hint
-	}
-	names := make([]string, len(dirs))
-	for i, d := range dirs {
-		names[i] = home(d)
-	}
-	list := strings.Join(names, ", ")
-	if len("Installed in ")+lipgloss.Width(list) > w {
-		list = fmt.Sprintf("%s and %d more", first, len(dirs)-1)
-	}
-	return ansi.Truncate(s.dim.Render("Installed in ")+s.ink.Render(list), w, "…") + "\n" + hint
+	return max(slices.Index(m.items(), item), 0)
 }
 
 func (m Model) describe(item string) string {
@@ -523,7 +537,7 @@ func (m Model) describe(item string) string {
 		return "Install Bushi in " + dir
 	case "Upgrade":
 		if m.update != updateAvailable {
-			return "Replace bushi with the latest release"
+			return "Update the binary, then every recorded install (all installs)"
 		}
 		via := ""
 		switch m.report.Installed.Method {
@@ -536,11 +550,31 @@ func (m Model) describe(item string) string {
 	case "Models":
 		return "Model and effort for writer, explorer and verifier"
 	case "Doctor":
-		return "Check the install, hooks, engram and Context7"
+		return "Check this install; a toggle checks all installs"
 	case "Uninstall":
 		return "Remove Bushi from " + dir + " (shows the plan first)"
+	case "Switch install":
+		return installsRecorded(m.recorded()) + "; choose another"
 	}
 	return ""
+}
+
+// recorded counts the candidates the global record lists; the shell's own target counts only when recorded.
+func (m Model) recorded() int {
+	n := 0
+	for _, c := range m.status.Candidates {
+		if c.Recorded {
+			n++
+		}
+	}
+	return n
+}
+
+func installsRecorded(n int) string {
+	if n == 1 {
+		return "1 install recorded"
+	}
+	return fmt.Sprintf("%d installs recorded", n)
 }
 
 // home shortens a path under the home directory to ~.
