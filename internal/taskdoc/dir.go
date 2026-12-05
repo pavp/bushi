@@ -164,7 +164,7 @@ func sliceFields(src []byte) []sliceRow {
 		if m := sliceLine.FindStringSubmatch(l); m != nil && inSlices {
 			f := strings.Fields(m[1])
 			n, err := strconv.Atoi(f[0])
-			if err == nil && len(f) >= 3 && len(f) <= 5 {
+			if err == nil && len(f) >= 3 && (len(f) <= 4 || len(f) == 5 && strings.HasPrefix(f[4], budgetToken)) {
 				out = append(out, sliceRow{n, f})
 			}
 			continue
