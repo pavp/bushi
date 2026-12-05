@@ -178,7 +178,7 @@ func brewUpdate() *fakeOps {
 func TestUpgradeShowsTheInstalledVersionMethodAndLatestFirst(t *testing.T) {
 	v := plain(openUpgrade(t, brewUpdate(), true, 0, 0))
 	for _, w := range []string{"Upgrade bushi", "Installed", "0.10.0  via Homebrew · /opt/homebrew/bin/bushi", "Latest", "0.11.0",
-		"Bushi closes this menu and runs the upgrade in the terminal;",
+		"Bushi upgrades here and reopens this menu on the new version.",
 		"▸ Upgrade now", "Cancel", "←/→ choose • enter confirm • esc back"} {
 		if !strings.Contains(v, w) {
 			t.Errorf("upgrade screen lacks %q:\n%s", w, v)
@@ -264,7 +264,7 @@ func TestUpgradeOffersTheActionEachUpdateStateCallsFor(t *testing.T) {
 			if strings.Contains(v, "Cellar") || tt.name == "checking" && strings.Contains(v, "via") {
 				t.Errorf("shows the resolved Cellar path, or a method before the check:\n%s", v)
 			}
-			note := "Bushi closes this menu and runs the upgrade in the terminal; run bushi again to reopen the menu."
+			note := "Bushi upgrades here and reopens this menu on the new version."
 			if tt.name == "current" {
 				note = "Bushi is up to date. Refresh installs runs here and shows its result in this menu."
 			}

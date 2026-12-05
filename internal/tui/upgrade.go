@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -56,7 +58,7 @@ func (m Model) viewUpgrade() string {
 		return s.dim.Width(field).Render(label) + ansi.Truncate(v, valueWidth, "…")
 	}
 	action, then := "Upgrade now", "re-renders every recorded install (all installs)"
-	note := "Bushi closes this menu and runs the upgrade in the terminal; run bushi again to reopen the menu."
+	note := "Bushi upgrades here and reopens this menu on the new version."
 	if m.update == updateCurrent {
 		action, then = "Refresh installs", "updates engram and every recorded install (all installs)"
 		note = "Bushi is up to date. Refresh installs runs here and shows its result in this menu."
@@ -90,6 +92,23 @@ func (m Model) runUpgrade() (tea.Model, tea.Cmd) {
 		h.run = u.Handoff
 		return upgradeSummary(u, time.Since(started)), nil
 	})
+}
+
+// AfterUpgrade is the replaced binary's menu: it opens on the run screen while converge updates the
+// installs and ends on the upgrade's result; leaving it opens the menu as New does. converge runs before
+// the start-up rules, so the installs update under the shell's CLAUDE_CONFIG_DIR.
+func AfterUpgrade(o ops.Ops, converge func(out io.Writer) (ops.Upgraded, error)) Model {
+	m := Model{ops: o, st: newStyles(true), afterUpgrade: true}
+	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
+	next, _ := m.run("upgrade", func(w *lineWriter) (string, error) {
+		started := time.Now()
+		u, err := converge(w)
+		if err != nil {
+			return fmt.Sprintf("bushi %s is installed; run bushi upgrade again to update the installs.", u.To), err
+		}
+		return upgradeSummary(u, time.Since(started)), nil
+	})
+	return next.(Model)
 }
 
 // upgradeSummary is the upgrade result's lines, the status line first. A tab starts a line's detail,

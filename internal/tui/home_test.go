@@ -65,7 +65,7 @@ func TestHomeSuggestsTheActionTheStateCallsFor(t *testing.T) {
 			if got := menu[m.(Model).cursor]; got != tt.cursor {
 				t.Errorf("cursor on %s, want %s", got, tt.cursor)
 			}
-			if tt.update && !strings.Contains(view, "0.2.0 → 0.3.0 via Homebrew in the terminal; reopen with bushi") {
+			if tt.update && !strings.Contains(view, "0.2.0 → 0.3.0 via Homebrew; the menu reopens on the new version") {
 				t.Errorf("Upgrade lacks the version change and method:\n%s", view)
 			}
 		})
