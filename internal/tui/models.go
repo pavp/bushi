@@ -626,8 +626,12 @@ func (m Model) viewLeave() string {
 			body = append(body, styledLine{s.warn, "● " + c.Name + ": " + wn})
 		}
 	}
-	return m.fitChanges(s.bold.Render(ansi.Wordwrap(fmt.Sprintf("Save %d %s before leaving?", len(changes), noun), w, "")), body,
-		s.footer(w, [2]string{"s", "save"}, [2]string{"d", "discard and leave"}, [2]string{"esc", "stay"}))
+	title := fmt.Sprintf("Save %d %s before leaving?", len(changes), noun)
+	footer := s.footer(w, [2]string{"s", "save"}, [2]string{"d", "discard and leave"}, [2]string{"esc", "stay"})
+	if m.compact() {
+		return m.compactChanges(styledLine{s.bold, title}, body, footer)
+	}
+	return m.fitChanges(s.bold.Render(ansi.Wordwrap(title, w, "")), body, footer)
 }
 
 // viewSave confirms a save after its dry run: the changes, what the plan touches and the question.
@@ -638,15 +642,22 @@ func (m Model) viewSave() string {
 	if update == 1 {
 		noun = "file"
 	}
-	body := []styledLine{{s.dim, fmt.Sprintf("Dry run: %d %s to update, %d to remove in %s.", update, noun, remove, home(m.status.ConfigDir))}}
+	plan := fmt.Sprintf("Dry run: %d %s to update, %d to remove in %s.", update, noun, remove, home(m.status.ConfigDir))
+	if m.compact() {
+		plan = fmt.Sprintf("%d %s to update, %d to remove", update, noun, remove)
+	}
+	body := []styledLine{{s.dim, plan}}
 	for _, l := range m.lines {
 		if strings.HasPrefix(l, "warning: ") {
 			body = append(body, styledLine{s.warn, l})
 		}
 	}
 	body = append(body, styledLine{s.accent.Bold(true), m.question})
-	return m.fitChanges(s.bold.Render("Save changes"), body,
-		s.footer(w, [2]string{"y", "save"}, [2]string{"", "any other key goes back to the table"}))
+	footer := s.footer(w, [2]string{"y", "save"}, [2]string{"", "any other key goes back to the table"})
+	if m.compact() {
+		return m.compactChanges(styledLine{s.bold, "Save changes"}, body, footer)
+	}
+	return m.fitChanges(s.bold.Render("Save changes"), body, footer)
 }
 
 // styledLine is a line of text that wraps to the screen's width, or is cut to one line when the screen is short.
@@ -691,6 +702,46 @@ func (m Model) fitChanges(title string, body []styledLine, footer string) string
 			return strings.Join(all[len(all)-room:], "\n")
 		}
 	}
+}
+
+// compactChanges is the save and leave layout below 60 columns or 20 rows: one line per change with its
+// new value and every other line cut to one. The footer ends the screen, with blank lines above it; a
+// terminal too short loses the blank line under the header, then the changes that do not fit, counted
+// on a last line, then lines from the top.
+func (m Model) compactChanges(title styledLine, body []styledLine, footer string) string {
+	s, w := m.st, m.contentWidth()
+	cut := func(l styledLine) string { return l.style.Render(ansi.Truncate(l.text, w, "…")) }
+	changes := m.changes()
+	rows := make([]string, len(changes))
+	for i, c := range changes {
+		rows[i] = ansi.Truncate(s.ink.Render(c.Name)+s.dim.Render(" → ")+s.accent.Render(describeOverride(c.Override)), w, "…")
+	}
+	var after []string
+	for _, l := range body {
+		after = append(after, cut(l))
+	}
+	build := func(blank bool, rows []string) []string {
+		lines := []string{m.header()}
+		if blank {
+			lines = append(lines, "")
+		}
+		return slices.Concat(lines, []string{cut(title)}, rows, after)
+	}
+	if m.height == 0 {
+		return strings.Join(append(build(true, rows), "", footer), "\n")
+	}
+	// The margin adds one line above the view.
+	room, footerHeight := m.height-1, lipgloss.Height(footer)
+	lines := build(true, rows)
+	if len(lines)+footerHeight > room {
+		lines = build(false, rows)
+	}
+	if over := len(lines) + footerHeight - room; over > 0 {
+		kept := max(len(rows)-over-1, 0)
+		lines = build(false, append(rows[:kept:kept], s.dim.Render(fmt.Sprintf("… %d more", len(rows)-kept))))
+	}
+	all := slices.Concat(lines, make([]string, max(room-len(lines)-footerHeight, 0)), strings.Split(footer, "\n"))
+	return strings.Join(all[max(len(all)-room, 0):], "\n")
 }
 
 // planCounts are the files a dry run's plan lines write and remove; plan lines that change nothing count as neither.

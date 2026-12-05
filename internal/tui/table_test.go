@@ -40,8 +40,15 @@ func TestTheModelsTableKeepsItsLayoutAtSixtyByTwentyAndWider(t *testing.T) {
 	}
 }
 
-// fitsTheTerminal checks that a view's lines fit the terminal and that the footer's rule and keys end it.
+// fitsTheTerminal checks that a view's lines fit the terminal and that the table's footer ends it.
 func fitsTheTerminal(t *testing.T, name, view string, width, height int) {
+	t.Helper()
+	fitsTheTerminalEndingWith(t, name, view, "esc back", width, height)
+}
+
+// fitsTheTerminalEndingWith checks that a view's lines fit the terminal and that the footer's rule and
+// keys, the last of them last, end it.
+func fitsTheTerminalEndingWith(t *testing.T, name, view, last string, width, height int) {
 	t.Helper()
 	lines := strings.Split(view, "\n")
 	if len(lines) > height {
@@ -58,7 +65,7 @@ func fitsTheTerminal(t *testing.T, name, view string, width, height int) {
 			rule = i
 		}
 	}
-	if rule < 0 || len(lines)-rule > 4 || !strings.HasSuffix(view, "esc back") {
+	if rule < 0 || len(lines)-rule > 4 || !strings.HasSuffix(view, last) {
 		t.Errorf("%s: the footer is not the last lines:\n%s", name, view)
 	}
 }

@@ -3,6 +3,8 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/ops"
 )
 
 // stagedTwo stages opus for the writer and a reset of the verifier.
@@ -260,48 +263,187 @@ func TestTheLeavePromptAndTheSaveConfirmationKeepTheirLayoutOnWideAndMediumTermi
 	}
 }
 
-func TestTheLeavePromptAndTheSaveConfirmationKeepTheirFooterOnShortTerminals(t *testing.T) {
-	screens := map[string][]string{
-		"esc": {"Save", "before leaving?", "s save", "d discard and leave", "esc stay"},
-		"s":   {"Save these changes? [y/N]", "y save", "any other key goes back to the table"},
+// boardStaged stages, in the config dir ~/.claude-bushi, sonnet for the writer, haiku for the explorer and,
+// with three, the session model for the verifier, as the ShortTerminals design does, on a terminal of the given size.
+func boardStaged(t *testing.T, three bool, width, height int) tea.Model {
+	t.Helper()
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
 	}
-	for _, size := range [][2]int{{40, 15}, {40, 10}} {
+	f := &fakeOps{models: ops.Models{
+		Agents: []ops.Agent{
+			{Name: "bushi-writer"},
+			{Name: "bushi-explorer"},
+			{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}},
+		},
+		Catalog: []content.Model{
+			{ID: "sonnet", Efforts: []string{"low", "medium", "high"}, Alias: true},
+			{ID: "haiku", Alias: true},
+			{ID: "opus", Efforts: content.EffortLevels, Alias: true},
+		},
+	}}
+	f.status.ConfigDir = filepath.Join(dir, ".claude-bushi")
+	m := pick(t, models(t, f, "bushi-writer"), "sonnet")
+	m, _ = press(t, m, "down")
+	m = pick(t, m, "haiku")
+	if three {
+		m, _ = press(t, m, "down", "r")
+	}
+	m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	return m
+}
+
+// boardSave opens the save confirmation of boardStaged with a plan that updates the three agent files.
+func boardSave(t *testing.T, width, height int) tea.Model {
+	t.Helper()
+	m, cmd := boardStaged(t, true, width, height).Update(key("s"))
+	mm := settle(t, m, cmd).(Model)
+	mm.lines = []string{
+		"update agent.bushi-writer /c/agents/bushi-writer.md",
+		"update agent.bushi-explorer /c/agents/bushi-explorer.md",
+		"update agent.bushi-verifier /c/agents/bushi-verifier.md",
+	}
+	return mm
+}
+
+func TestTheSaveConfirmationMatchesTheShortTerminalsDesignAtFortyByFifteen(t *testing.T) {
+	want := strings.Join([]string{
+		"",
+		"   Models  ~/.claude-bushi  3 staged",
+		"   ",
+		"   Save changes",
+		"   bushi-writer → sonnet · high",
+		"   bushi-explorer → haiku",
+		"   bushi-verifier → session model",
+		"   3 files to update, 0 to remove",
+		"   Save these changes? [y/N]",
+		"   ",
+		"   ",
+		"   ",
+		"   ──────────────────────────────────",
+		"   y save",
+		"   any other key goes back to the table",
+	}, "\n")
+	if got := plain(boardSave(t, 40, 15)); got != want {
+		t.Errorf("40x15:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestTheLeavePromptMatchesTheShortTerminalsDesignAtFortyByFifteen(t *testing.T) {
+	m, _ := boardStaged(t, false, 40, 15).Update(key("esc"))
+	want := strings.Join([]string{
+		"",
+		"   Models  ~/.claude-bushi  2 staged",
+		"   ",
+		"   Save 2 changes before leaving?",
+		"   bushi-writer → sonnet · high",
+		"   bushi-explorer → haiku",
+		"   ",
+		"   ",
+		"   ",
+		"   ",
+		"   ",
+		"   ",
+		"   ──────────────────────────────────",
+		"   s save • d discard and leave",
+		"   esc stay",
+	}, "\n")
+	if got := plain(m); got != want {
+		t.Errorf("40x15:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestTheSaveConfirmationCountsTheChangesItHidesAtFortyByTen(t *testing.T) {
+	want := strings.Join([]string{
+		"",
+		"   Models  ~/.claude-bushi  3 staged",
+		"   Save changes",
+		"   bushi-writer → sonnet · high",
+		"   … 2 more",
+		"   3 files to update, 0 to remove",
+		"   Save these changes? [y/N]",
+		"   ──────────────────────────────────",
+		"   y save",
+		"   any other key goes back to the table",
+	}, "\n")
+	if got := plain(boardSave(t, 40, 10)); got != want {
+		t.Errorf("40x10:\n%s\nwant:\n%s", got, want)
+	}
+	m, _ := boardStaged(t, true, 40, 10).Update(key("esc"))
+	want = strings.Join([]string{
+		"",
+		"   Models  ~/.claude-bushi  3 staged",
+		"   ",
+		"   Save 3 changes before leaving?",
+		"   bushi-writer → sonnet · high",
+		"   bushi-explorer → haiku",
+		"   bushi-verifier → session model",
+		"   ──────────────────────────────────",
+		"   s save • d discard and leave",
+		"   esc stay",
+	}, "\n")
+	if got := plain(m); got != want {
+		t.Errorf("40x10 leave:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestTheSaveConfirmationStillFitsSixtyByTwentyWithALongPlanWarning(t *testing.T) {
+	m, cmd := shortStaged(t, true, 60, 20).Update(key("s"))
+	mm := settle(t, m, cmd).(Model)
+	mm.lines = []string{`warning: could not read the Claude Code version (claude --version: exec: "claude": executable file not found in $PATH); put Claude Code 2.1.328 or later on PATH`}
+	v := plain(mm)
+	fitsTheTerminalEndingWith(t, "60x20", v, "any other key goes back to the table", 60, 20)
+	for _, want := range []string{"╭", "│ bushi-writer    session model  →  opus · high", "Dry run: 0 files to update", "found in $PATH)", "Save these changes? [y/N]"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("60x20 lacks %q:\n%s", want, v)
+		}
+	}
+}
+
+func TestTheCompactLeavePromptAndSaveConfirmationFitShortTerminals(t *testing.T) {
+	screens := map[string][]string{
+		"esc": {"before leaving?", "esc stay"},
+		"s":   {"Save these changes? [y/N]", "any other key goes back to the table"},
+	}
+	for _, size := range [][2]int{{40, 15}, {40, 10}, {40, 8}, {80, 15}} {
 		for _, two := range []bool{false, true} {
 			for leave, want := range screens {
 				m, cmd := shortStaged(t, two, size[0], size[1]).Update(key(leave))
 				v := plain(settle(t, m, cmd))
 				name := fmt.Sprintf("%dx%d, two changes %v, %s", size[0], size[1], two, leave)
-				lines := strings.Split(v, "\n")
-				if len(lines) > size[1] {
-					t.Errorf("%s: %d lines on a %d-line terminal:\n%s", name, len(lines), size[1], v)
+				fitsTheTerminalEndingWith(t, name, v, want[1], size[0], size[1])
+				if !strings.Contains(v, want[0]) {
+					t.Errorf("%s: lacks %q:\n%s", name, want[0], v)
 				}
-				for _, l := range lines {
-					if lipgloss.Width(l) > size[0] {
-						t.Errorf("%s: a %d-column line: %q", name, lipgloss.Width(l), l)
+				for _, gone := range []string{"╭", "Dry run", " in /home/user", "session model  →"} {
+					if strings.Contains(v, gone) {
+						t.Errorf("%s: shows %q:\n%s", name, gone, v)
 					}
-				}
-				for _, w := range want {
-					if !strings.Contains(v, w) {
-						t.Errorf("%s: lacks %q:\n%s", name, w, v)
-					}
-				}
-				// The footer's rule and keys are the last lines on screen.
-				tail := strings.Join(lines[max(len(lines)-3, 0):], "\n")
-				if last := want[len(want)-1]; !strings.HasSuffix(strings.TrimRight(v, " "), last) || !strings.Contains(tail, "──") || !strings.Contains(tail, want[len(want)-2]) {
-					t.Errorf("%s: the footer is not the last lines:\n%s", name, v)
 				}
 			}
 		}
 	}
-}
-
-func TestACutChangesPanelCountsTheChangesItHides(t *testing.T) {
-	m, cmd := shortStaged(t, true, 40, 15).Update(key("s"))
-	if v := plain(settle(t, m, cmd)); !strings.Contains(v, "│ … 2 more") {
-		t.Errorf("the cut panel does not count the hidden changes:\n%s", v)
+	m, cmd := shortStaged(t, true, 40, 8).Update(key("s"))
+	if v := plain(settle(t, m, cmd)); !strings.Contains(v, "   … 2 more\n") {
+		t.Errorf("40x8: the cut list does not count the hidden changes:\n%s", v)
 	}
-	m, _ = shortStaged(t, true, 40, 15).Update(key("esc"))
-	if v := plain(m); strings.Contains(v, "more") || !strings.Contains(v, "→  session model") {
-		t.Errorf("the leave prompt cut a panel that fits once the blank lines go:\n%s", v)
+	m, cmd = boardStaged(t, true, 40, 12).Update(key("s"))
+	mm := settle(t, m, cmd).(Model)
+	mm.staged["bushi-writer"] = config.AgentOverride{Model: "claude-a-model-id-longer-than-the-line"}
+	v := plain(mm)
+	if !strings.Contains(v, "   bushi-writer → claude-a-model-id-…\n") {
+		t.Errorf("a change longer than the line is not cut with …:\n%s", v)
+	}
+	mm.lines = []string{"warning: bushi-writer: model \"x\" is not in the catalog"}
+	if v := plain(mm); !strings.Contains(v, "\n   warning: bushi-writer: model \"x\" …\n   Save these changes? [y/N]\n") {
+		t.Errorf("the plan's warning is not one cut line above the question:\n%s", v)
+	}
+	m = boardStaged(t, false, 40, 15)
+	mm = m.(Model)
+	mm.staged["bushi-explorer"] = config.AgentOverride{Model: "haiku", Effort: "low"}
+	m, _ = mm.Update(key("esc"))
+	if v := plain(m); !strings.Contains(v, "   bushi-explorer → haiku · low\n   ● bushi-explorer: model \"haiku\" d…\n") {
+		t.Errorf("the leave prompt's catalog warning is not one cut line below the changes:\n%s", v)
 	}
 }
