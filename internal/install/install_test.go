@@ -43,7 +43,6 @@ var wantIDs = []string{
 	"settings.hooks.PostToolBatch",
 	"settings.hooks.PostToolUse",
 	"settings.hooks.PostToolUse.Bash",
-	"settings.hooks.Notification",
 	"settings.hooks.PreCompact",
 	"settings.hooks.PreToolUse.Agent",
 	"settings.hooks.PreToolUse.Bash",
