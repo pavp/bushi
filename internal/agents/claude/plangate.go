@@ -42,6 +42,7 @@ type planApproval struct {
 	Released []string `json:"released,omitempty"`
 	// Skip is the fingerprint the user let through without approval by typing skipWords.
 	Skip string `json:"skip,omitempty"`
+	substackWait
 }
 
 const (
@@ -205,13 +206,16 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	}
 	last := lastLogEntry(src)
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
+	seen := a.Seen
 	switch {
 	case !known:
 		a = planApproval{Fingerprint: fp, Mark: last}
+		seen = last
 	case a.Fingerprint != fp:
-		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released}
+		a = planApproval{Fingerprint: fp, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
 	}
 	a.Seen = last
+	a.substackWait = settleSubstack(a.substackWait, seen, src)
 	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
 		a.Approved, a.Delivery, a.Prompts, a.Mark = true, delivery, nil, last
 	}
@@ -233,7 +237,8 @@ func finished(src []byte) bool {
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
 		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
-		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip
+		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip &&
+		equalWait(x.substackWait, y.substackWait)
 }
 
 var (
@@ -259,20 +264,25 @@ func atoiOr0(s string) int {
 // The quote ends at any closing double quote on the line, so text the agent adds after it is allowed.
 func quotesAPrompt(src []byte, a planApproval) bool {
 	for _, m := range approvalEntry.FindAllSubmatch(src, -1) {
-		if atoiOr0(string(m[1])) <= a.Mark {
-			continue
+		if atoiOr0(string(m[1])) > a.Mark && quotesIn(string(m[2]), a.Prompts) {
+			return true
 		}
-		rest := string(m[2])
-		for i := strings.Index(rest, `"`); i >= 0; {
-			if quoted(collapse(rest[:i]), a.Prompts) {
-				return true
-			}
-			j := strings.Index(rest[i+1:], `"`)
-			if j < 0 {
-				break
-			}
-			i += j + 1
+	}
+	return false
+}
+
+// quotesIn reports whether rest, the text after an entry's opening double quote, quotes one of prompts up
+// to one of its closing double quotes.
+func quotesIn(rest string, prompts []string) bool {
+	for i := strings.Index(rest, `"`); i >= 0; {
+		if quoted(collapse(rest[:i]), prompts) {
+			return true
 		}
+		j := strings.Index(rest[i+1:], `"`)
+		if j < 0 {
+			break
+		}
+		i += j + 1
 	}
 	return false
 }
@@ -319,6 +329,7 @@ func wordRuneAt(s string, i int) bool {
 }
 
 // answerPlan keeps the user's prompt for the plan of cwd's branch, the words an approval entry may quote,
+// and apart from those for the substack that waits for its answer,
 // releases the branch from its plan when the user types releaseWords alone, and lets the plan through
 // when the user types skipWords alone. A turn Claude Code starts itself opens with a tag and is never kept.
 func answerPlan(cwd, prompt string) error {
@@ -354,12 +365,21 @@ func answerPlan(cwd, prompt string) error {
 	if r := []rune(prompt); len(r) > keptPromptSize {
 		prompt = string(r[:keptPromptSize])
 	}
-	a.Prompts = append(a.Prompts, prompt)
-	if len(a.Prompts) > keptPrompts {
-		a.Prompts = a.Prompts[len(a.Prompts)-keptPrompts:]
+	a.Prompts = keepPrompt(a.Prompts, prompt)
+	if _, waits := substackWaits(a); waits {
+		a.SubstackPrompts = keepPrompt(a.SubstackPrompts, prompt)
 	}
 	st[doc] = a
 	return savePlanGate(file, st)
+}
+
+// keepPrompt appends prompt to kept, dropping the oldest beyond keptPrompts.
+func keepPrompt(kept []string, prompt string) []string {
+	kept = append(kept, prompt)
+	if len(kept) > keptPrompts {
+		kept = kept[len(kept)-keptPrompts:]
+	}
+	return kept
 }
 
 // skipPlan marks the current plan of cwd's branch as let through, as it reads now.

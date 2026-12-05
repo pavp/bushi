@@ -1,0 +1,59 @@
+package claude
+
+import (
+	"regexp"
+	"slices"
+
+	"github.com/pavp/bushi/internal/taskdoc"
+)
+
+// substackWait is what the gate knows about the finished substack that waits for the user's answer,
+// deliver now or later.
+type substackWait struct {
+	// Substack is the ready substack the gate last saw; zero when none is ready.
+	Substack taskdoc.Substack `json:"substack,omitzero"`
+	// SubstackMark is the last Log entry number when Substack started waiting; only a later answer entry counts.
+	SubstackMark int `json:"substackmark,omitempty"`
+	// SubstackAnswered is set once an answer entry quoting a prompt kept for it names Substack.
+	SubstackAnswered bool `json:"substackanswered,omitempty"`
+	// SubstackPrompts are the user's prompts since Substack started waiting, the only words its answer may
+	// quote; kept apart from the plan's prompts so that a plan approval never quotes them.
+	SubstackPrompts []string `json:"substackprompts,omitempty"`
+}
+
+var substackAnswerEntry = regexp.MustCompile(`(?m)^- L([1-9]\d*) \d{4}-\d{2}-\d{2} approval(?: \[[^\]]*\])?: substack ([1-9]\d*)-([1-9]\d*): "(.*)$`)
+
+// substackWaits returns the substack that finished last and whether it still waits for the user's answer.
+func substackWaits(a planApproval) (taskdoc.Substack, bool) {
+	return a.Substack, a.Substack != (taskdoc.Substack{}) && !a.SubstackAnswered
+}
+
+// settleSubstack brings the wait up to the document: a newly ready substack waits from seen, the last Log
+// entry the gate read before; an answer entry after that mark naming its range and quoting a prompt kept
+// for it answers it.
+func settleSubstack(w substackWait, seen int, src []byte) substackWait {
+	ready, ok := taskdoc.ReadySubstack(src)
+	if !ok {
+		return substackWait{}
+	}
+	if ready != w.Substack {
+		w = substackWait{Substack: ready, SubstackMark: seen}
+	}
+	if w.SubstackAnswered {
+		return w
+	}
+	for _, m := range substackAnswerEntry.FindAllSubmatch(src, -1) {
+		if atoiOr0(string(m[1])) > w.SubstackMark && atoiOr0(string(m[2])) == ready.First &&
+			atoiOr0(string(m[3])) == ready.Last && quotesIn(string(m[4]), w.SubstackPrompts) {
+			// The answered state is kept, so the prompts are no longer needed.
+			w.SubstackAnswered, w.SubstackPrompts = true, nil
+			break
+		}
+	}
+	return w
+}
+
+func equalWait(x, y substackWait) bool {
+	return x.Substack == y.Substack && x.SubstackMark == y.SubstackMark &&
+		x.SubstackAnswered == y.SubstackAnswered && slices.Equal(x.SubstackPrompts, y.SubstackPrompts)
+}
