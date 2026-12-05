@@ -32,11 +32,7 @@ func Stop(in io.Reader, out io.Writer) error {
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
 	}
-	if input.AgentType != "" {
-		return nil
-	}
-	if input.StopHookActive {
-		threadStop(input.Cwd)
+	if input.StopHookActive || input.AgentType != "" {
 		return nil
 	}
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
@@ -53,7 +49,6 @@ func Stop(in io.Reader, out io.Writer) error {
 	if block != "" {
 		return json.NewEncoder(out).Encode(hookOutput{Decision: "block", Reason: limit(block)})
 	}
-	threadStop(root)
 	if notice != "" {
 		return json.NewEncoder(out).Encode(hookOutput{SystemMessage: notice})
 	}

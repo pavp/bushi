@@ -145,14 +145,6 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	notificationCommand := bushiPath + " hook notification"
-	notificationEntry, err := json.Marshal(map[string]any{
-		"matcher": "permission_prompt|elicitation_dialog",
-		"hooks":   []map[string]any{{"type": "command", "command": notificationCommand, "timeout": 5}},
-	})
-	if err != nil {
-		return nil, err
-	}
 	stopCommand := bushiPath + " hook stop"
 	stopEntry, err := json.Marshal(map[string]any{
 		"hooks": []map[string]any{{"type": "command", "command": stopCommand, "timeout": 5}},
@@ -231,15 +223,11 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	notification, err := jsonEntry("settings.hooks.Notification", manifest.KindJSONElement, settings, []string{"hooks", "Notification"}, notificationCommand, notificationEntry)
-	if err != nil {
-		return nil, err
-	}
-	for _, h := range []*plan.Desired{&hook, &post, &bash, &commit, &launch, &gate, &verifierStart, &verifierStop, &batch, &stop, &prompt, &compact, &notification} {
+	for _, h := range []*plan.Desired{&hook, &post, &bash, &commit, &launch, &gate, &verifierStart, &verifierStop, &batch, &stop, &prompt, &compact} {
 		h.OnForeign = plan.OverwriteIf
 		h.Overwritable = onlyBushiHooks
 	}
-	out = append(out, style, attribution, hook, post, bash, commit, launch, gate, verifierStart, verifierStop, batch, stop, prompt, compact, notification)
+	out = append(out, style, attribution, hook, post, bash, commit, launch, gate, verifierStart, verifierStop, batch, stop, prompt, compact)
 	var deny []string
 	for _, c := range state.Deny.Commands {
 		deny = append(deny, "Bash("+c+")")
