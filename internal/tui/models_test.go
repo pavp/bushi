@@ -72,7 +72,7 @@ func TestTheModelsTableShowsEachAgentsModelKindAndEffort(t *testing.T) {
 		"bushi-explorer  session model  default", "‹ low ›",
 		"bushi-verifier  opus  tracks latest", "‹ high ›",
 		"warning: CLAUDE_CODE_EFFORT_LEVEL",
-		"↑/↓ agent • enter model • ←/→ effort • r reset • R reset all • a review • esc back",
+		"↑/↓ agent • enter model • ←/→ effort • r reset • R reset all • s save • esc back",
 	} {
 		if !strings.Contains(view, want) {
 			t.Errorf("table lacks %q:\n%s", want, view)
@@ -188,10 +188,10 @@ func TestRechoosingTheSessionModelKeepsItsEffort(t *testing.T) {
 
 func TestTheModelsScreensFitFortyColumns(t *testing.T) {
 	screens := map[string][]string{
-		"esc warning": {"right", "down", "right", "down", "right", "esc"},
-		"picker":      {"enter"},
-		"open picker": {"enter", "down", "down", "right"},
-		"review":      {"right", "a"},
+		"table":        {"right", "down", "right", "down", "right"},
+		"leave prompt": {"right", "down", "right", "down", "right", "esc"},
+		"picker":       {"enter"},
+		"open picker":  {"enter", "down", "down", "right"},
 	}
 	for name, keys := range screens {
 		m, _ := New(modelsFake()).Update(tea.WindowSizeMsg{Width: 46, Height: 30})
@@ -201,6 +201,29 @@ func TestTheModelsScreensFitFortyColumns(t *testing.T) {
 			if lipgloss.Width(l) > 46 {
 				t.Errorf("%s: a %d-column line: %q", name, lipgloss.Width(l), l)
 			}
+		}
+		if name == "table" {
+			// Below 60 columns the table is compact: short names marked when changed, no notes.
+			v := plain(m)
+			fitsTheTerminal(t, name, v, 46, 30)
+			for _, want := range []string{"  writer ●", "  explorer ●", "▸ verifier ●", "‹ xhigh ›", "3 staged"} {
+				if !strings.Contains(v, want) {
+					t.Errorf("%s lacks %q:\n%s", name, want, v)
+				}
+			}
+			for _, gone := range []string{"bushi-", "tracks latest", "default", "Independent verifier.", "● was", "changes staged"} {
+				if strings.Contains(v, gone) {
+					t.Errorf("%s shows %q:\n%s", name, gone, v)
+				}
+			}
+		}
+	}
+	m, _ := New(modelsFake()).Update(tea.WindowSizeMsg{Width: 46, Height: 30})
+	m, _ = choose(t, m, "Models")
+	m, cmd := press(t, m, "right", "down", "right", "down", "right", "s")
+	for _, l := range strings.Split(plain(settle(t, m, cmd)), "\n") {
+		if lipgloss.Width(l) > 46 {
+			t.Errorf("save confirmation: a %d-column line: %q", lipgloss.Width(l), l)
 		}
 	}
 }

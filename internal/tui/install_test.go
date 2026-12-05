@@ -45,6 +45,15 @@ func TestInstallShowsTheDryRunPlanThenInstalls(t *testing.T) {
 	}
 }
 
+func TestTheInstallConfirmScreenReadsAsBefore(t *testing.T) {
+	m, _ := New(&fakeOps{status: ops.Status{ConfigDir: "/c"}}).Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	m, cmd := choose(t, m, "Install")
+	want := "\n   Install  /c                                                               \n   \n   Proceed with this install? [y/N]\n   ╭────────────────────────────────────────────────────────────────────────╮\n   │ would write agents/bushi-writer.md                                     │\n   ╰────────────────────────────────────────────────────────────────────────╯\n   \n   ──────────────────────────────────────────────────────────────────────────\n   y proceed • any other key cancels"
+	if got := plain(settle(t, m, cmd)); got != want {
+		t.Errorf("the Install confirm screen changed:\n%q\nwant\n%q", got, want)
+	}
+}
+
 func TestInstallDeclinedChangesNothing(t *testing.T) {
 	for _, answer := range []string{"n", "esc", "enter"} {
 		f := &fakeOps{}
