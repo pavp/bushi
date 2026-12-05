@@ -188,3 +188,76 @@ func TestStopReadsTheTrailersOfCommitsMergedIntoATracker(t *testing.T) {
 		t.Errorf("the merged slice's trailer declares item 5: %+v", got)
 	}
 }
+
+const wantSubstackAsk = "Substack 1-1 is finished: run its evidence pass, then ask the user in one line whether to deliver it now or later, and stop."
+
+func TestStopAsksOncePerSessionWhenASubstackFinishes(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	finishSubstack(t, repo, doc)
+	stop := func(session string, extra map[string]any) hookOutput {
+		in := map[string]any{"session_id": session, "cwd": repo, "last_assistant_message": "Done."}
+		for k, v := range extra {
+			in[k] = v
+		}
+		return runStop(t, in)
+	}
+	for name, extra := range map[string]map[string]any{
+		"stop_hook_active": {"stop_hook_active": true},
+		"subagent":         {"agent_type": "bushi-writer"},
+	} {
+		if got := stop("s1", extra); got.Decision != "" || got.SystemMessage != "" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := stop("s1", nil); got.Decision != "block" || !strings.HasPrefix(got.Reason, "bushi dev: ") || !strings.HasSuffix(got.Reason, wantSubstackAsk) {
+		t.Errorf("first stop once substack 1-1 is finished: %+v", got)
+	}
+	if got := stop("s1", nil); got.Decision != "" {
+		t.Errorf("second stop in the same session: %+v", got)
+	}
+	if got := stop("s2", nil); got.Decision != "block" || !strings.HasSuffix(got.Reason, wantSubstackAsk) {
+		t.Errorf("first stop in another session: %+v", got)
+	}
+}
+
+func TestStopAsksForTheLastSubstack(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	stop := func() hookOutput {
+		return runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."})
+	}
+	stop()
+	userSays(t, repo, "later")
+	lines = append(lines, substackAnswer(4, "1-1", "later"))
+	writeGateDoc(t, repo, doc, substackGateDoc(true, lines...))
+	if got := stop(); got.Decision != "" {
+		t.Errorf("stop after 1-1 was answered: %+v", got)
+	}
+	writeGateDoc(t, repo, doc, strings.Replace(substackGateDoc(true, lines...), "- [ ] T2 ", "- [x] T2 ", 1))
+	want := strings.ReplaceAll(wantSubstackAsk, "1-1", "2-2")
+	if got := stop(); got.Decision != "block" || !strings.HasSuffix(got.Reason, want) {
+		t.Errorf("stop once every task is done: %+v", got)
+	}
+}
+
+func TestStopNeverAsksWithoutPublishBySubstackOrWithThePlanGateOptedOut(t *testing.T) {
+	done := func(src string) string { return strings.Replace(src, "- [ ] T1 ", "- [x] T1 ", 1) }
+	for name, src := range map[string]string{
+		"publish: end":      strings.Replace(substackGateDoc(true, approval(2, "si, stacked")), "slices:\n", "publish: end\nslices:\n", 1),
+		"publish: slice":    strings.Replace(substackGateDoc(true, approval(2, "si, stacked")), "slices:\n", "publish: slice\nslices:\n", 1),
+		"without substacks": done(withLog("stacked", approval(2, "si, stacked"))),
+		"opted out":         substackGateDoc(true, approval(2, "si, stacked")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, doc := gateRepo(t, "")
+			userSays(t, repo, "si, stacked")
+			writeGateDoc(t, repo, doc, src)
+			if name == "opted out" {
+				optOutOfThePlanGate(t)
+			}
+			if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."}); got.Decision != "" {
+				t.Errorf("stop with T1 done: %+v", got)
+			}
+		})
+	}
+}

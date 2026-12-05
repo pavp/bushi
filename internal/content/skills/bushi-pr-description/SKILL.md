@@ -96,7 +96,7 @@ Commands:
 This section is Bushi's own; where it conflicts with the rules above, it wins.
 
 - In a Bushi task, take the ticket and the problem from its task document (L1 and `## Specs`) before asking.
-- A slice's PR targets the branch its slice row and `delivery` give; under `delivery: chain` that is the previous slice's branch, the first slice's the tracker.
+- A slice's PR targets the branch its slice row and `delivery` give; under `delivery: chain` the first slice of each substack targets the tracker, every other slice the previous slice's branch.
 - A slice's PR carries the evidence block of the criteria its slice completes. A slice that completes none carries one line between the markers, `Proven in #<N>.`, naming the PR that carries the evidence for the criteria its tasks cite, never drafted prose; that PR not open yet → `Proven in a later pull request that builds on this one, not open yet.` Under `publish: end` a slice PR carries only that line, pointing to the tracker PR's evidence.
 - Load this skill only when the user asked for a PR or its description. Without a remote, or when no PR was asked for, the close report carries the evidence instead.
 

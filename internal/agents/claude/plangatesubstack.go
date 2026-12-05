@@ -1,9 +1,11 @@
 package claude
 
 import (
+	"os"
 	"regexp"
 	"slices"
 
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
@@ -51,6 +53,35 @@ func settleSubstack(w substackWait, seen int, src []byte) substackWait {
 		}
 	}
 	return w
+}
+
+// waitingSubstack returns cwd's task document and its finished substack when that waits for the user's answer,
+// settling the document as the gate does without saving the state; ok is false when none waits or the plan
+// gate is opted out.
+func waitingSubstack(cwd string) (doc string, sub taskdoc.Substack, ok bool, err error) {
+	file, found := planGateFile(cwd)
+	if optedOut(config.OptOutPlanGate) || !found {
+		return "", taskdoc.Substack{}, false, nil
+	}
+	st, err := loadPlanGate(file)
+	if err != nil {
+		return "", taskdoc.Substack{}, false, err
+	}
+	doc, _, _ = resolvePlan(cwd, st)
+	if doc == "" {
+		return "", taskdoc.Substack{}, false, nil
+	}
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		return "", taskdoc.Substack{}, false, err
+	}
+	prev, known, _ := planState(st, doc, src)
+	if !known {
+		return "", taskdoc.Substack{}, false, nil
+	}
+	a, _ := settle(prev, known, src)
+	sub, ok = substackWaits(a)
+	return doc, sub, ok, nil
 }
 
 func equalWait(x, y substackWait) bool {

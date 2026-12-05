@@ -362,6 +362,15 @@ func answerPlan(cwd, prompt string) error {
 		}
 		return nil
 	}
+	// A task document written by other means than an Edit or Write is settled first, so that a substack it
+	// finished keeps this reply.
+	if src, err := os.ReadFile(doc); err == nil {
+		var keep bool
+		if a, keep = settle(a, true, src); !keep {
+			delete(st, doc)
+			return savePlanGate(file, st)
+		}
+	}
 	if r := []rune(prompt); len(r) > keptPromptSize {
 		prompt = string(r[:keptPromptSize])
 	}
