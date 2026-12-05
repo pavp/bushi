@@ -114,7 +114,7 @@ func commitProblems(c commitCall, session string) ([]string, []string) {
 	if c.known && !commitmsg.Conventional(c.subject) {
 		problems = append(problems, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject))
 	}
-	if c.known {
+	if c.known && !rootCommit(root, c) {
 		var files []string
 		if !blind {
 			files = committedPaths(root, c)
@@ -334,6 +334,17 @@ func parseAdded(diff string) []addedLine {
 		prev = l
 	}
 	return added
+}
+
+// rootCommit reports whether the commit starts the repository's history: a first commit, or an amend of
+// it. No Risk trailer is asked of it, since there is no earlier behavior it could change.
+func rootCommit(root string, c commitCall) bool {
+	ref := "HEAD"
+	if c.amend {
+		ref = "HEAD^"
+	}
+	_, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref)
+	return err != nil
 }
 
 // parentOrEmpty is HEAD's first parent, or git's empty tree for a root commit.

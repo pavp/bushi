@@ -85,3 +85,34 @@ func TestCommitHookCountsADeletedMigration(t *testing.T) {
 		t.Errorf("a deleted migration with Risk: none: %q", got)
 	}
 }
+
+func TestCommitHookLetsTheRootCommitGoWithoutARiskTrailer(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	stage(t, repo, "README.md", "# demo\n")
+	stage(t, repo, "go.mod", "module x\n")
+	if got := runPreToolUseBash(t, repo, `git commit -m "chore: initial commit"`, ""); got != "" {
+		t.Fatalf("root commit without a trailer denied: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "-m", "chore: initial commit")
+	stage(t, repo, "a.go", "package x\n")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: add a"`, ""); !strings.Contains(got, "no Risk trailer") {
+		t.Errorf("second commit without a trailer: %q", got)
+	}
+}
+
+func TestPostCheckLetsARootCommitGoWithoutARiskTrailer(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	stage(t, repo, "go.mod", "module x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: initial commit")
+	in := map[string]any{"cwd": repo, "tool_input": map[string]any{"command": "git commit -m x"}}
+	if got := runSizeHook(t, in); strings.Contains(got, "Risk") {
+		t.Errorf("post-check reports the root commit's trailer: %q", got)
+	}
+	stage(t, repo, "a.go", "package x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: add a")
+	if got := runSizeHook(t, in); !strings.Contains(got, "no Risk trailer") {
+		t.Errorf("post-check of a second commit without a trailer: %q", got)
+	}
+}
