@@ -66,7 +66,7 @@ func TestUpgradeAndDowngradeOfTheM7HooksKeepUserHooks(t *testing.T) {
 	want := map[string][]string{
 		"Stop":          {"/u/my-stop", "/opt/bin/bushi hook stop"},
 		"PostToolBatch": {"/opt/bin/bushi hook post-tool-batch"},
-		"PostToolUse":   {"/u/audit", "/opt/bin/bushi hook post-tool-use", "/opt/bin/bushi hook post-tool-use-bash Bash(git *)"},
+		"PostToolUse":   {"/u/audit", "/opt/bin/bushi hook post-tool-use", "/opt/bin/bushi hook post-tool-use-bash"},
 		"SubagentStop":  {"/opt/bin/bushi hook subagent-stop"},
 	}
 	for event, cmds := range want {

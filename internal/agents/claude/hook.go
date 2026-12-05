@@ -283,7 +283,8 @@ func announce(input hookInput, reserve int) (string, error) {
 	return limitTo(b.String(), fieldLimit-reserve), nil
 }
 
-// PostToolUseBash reports a commit that skipped the commit checks, in every agent, and, in the main
+// PostToolUseBash settles the current branch's task document, which the command may have written, reports a
+// commit that skipped the commit checks, in every agent, and, in the main
 // thread, once per slice start and budget, a slice over its budget after a git command moved HEAD, and
 // a pending zone change and, for a commit naming item 1 or 2, the verifier it makes due, on the call where
 // a commit landed.
@@ -292,6 +293,7 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
 	}
+	settleShellWrite(input.Cwd)
 	if !strings.Contains(input.ToolInput.Command, "git") {
 		return nil
 	}

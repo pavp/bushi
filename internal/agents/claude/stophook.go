@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/sessionstate"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -55,13 +58,63 @@ func Stop(in io.Reader, out io.Writer) error {
 	if ask != "" {
 		block = strings.TrimPrefix(block+"\n"+stamp("%s", ask), "\n")
 	}
-	if block != "" {
-		return json.NewEncoder(out).Encode(hookOutput{Decision: "block", Reason: limit(block)})
+	waiting, err := planNotice(root, input.SessionID)
+	if err != nil {
+		logGate("stop", err)
 	}
-	if notice != "" {
-		return json.NewEncoder(out).Encode(hookOutput{SystemMessage: notice})
+	if block != "" {
+		return json.NewEncoder(out).Encode(hookOutput{Decision: "block", Reason: limit(block), SystemMessage: waiting})
+	}
+	if msg := strings.Join(slices.DeleteFunc([]string{notice, waiting}, func(s string) bool { return s == "" }), "\n"); msg != "" {
+		return json.NewEncoder(out).Encode(hookOutput{SystemMessage: msg})
 	}
 	return nil
+}
+
+// planNotice tells the user, once per session and plan fingerprint, that the current branch's plan waits for
+// their approval, since the gate's refusal reaches only the model and only at its next edit; Stop never blocks
+// for it, so a plan the reply already asked about is not asked again.
+func planNotice(root, session string) (string, error) {
+	file, found := planGateFile(root)
+	if optedOut(config.OptOutPlanGate) || !found {
+		return "", nil
+	}
+	st, err := loadPlanGate(file)
+	if err != nil {
+		return "", err
+	}
+	doc, _, _ := resolvePlan(root, st)
+	if doc == "" {
+		return "", nil
+	}
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		return "", err
+	}
+	prev, known, _ := planState(st, doc, src)
+	if !known {
+		return "", nil
+	}
+	a, keep := settle(prev, known, src)
+	if !keep || a.Approved || a.Skip == a.Fingerprint || finished(src) && a.Delivery == "" {
+		return "", nil
+	}
+	dir, err := configDir()
+	if err != nil {
+		return "", err
+	}
+	told := doc + " " + a.Fingerprint
+	if prev, _, err := sessionstate.Get(dir, "plan", session); err != nil || prev == told {
+		return "", err
+	}
+	if err := sessionstate.Put(dir, "plan", session, told, time.Now()); err != nil {
+		return "", err
+	}
+	name, err := filepath.Rel(root, doc)
+	if err != nil {
+		name = doc
+	}
+	return stamp("the plan in %s waits for your approval: reply to approve it, or type \"bushi skip plan\" to go ahead without approving it.", name), nil
 }
 
 // riskLine returns the block reason for raised items nobody declares, or the notice when nothing declares the

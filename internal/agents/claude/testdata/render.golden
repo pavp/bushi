@@ -224,13 +224,13 @@
     "Kind": "json-element",
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook post-tool-use-bash",
-    "Hash": "3df1b7732e043bce8ccc0000dfba3b39d614abf89268b164aa78c80c877bdbeb",
+    "Hash": "f75ffbdedd5e8b57c2fd01d3a75b565670f4acf54c8ab558e725176c7755458e",
     "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PostToolUse"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-bash\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
   },
   {
     "ID": "settings.hooks.PreToolUse.Bash",

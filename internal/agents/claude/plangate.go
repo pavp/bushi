@@ -209,6 +209,26 @@ func recordPlan(cwd, doc string) error {
 	return savePlanGate(file, st)
 }
 
+// settleShellWrite records the current branch's task document after a Bash call, which may have written it
+// (a heredoc, sed -i, a script) without the Write or Edit event that records it otherwise; documents of other
+// branches are left alone, since a write cannot be told apart from an untouched file.
+func settleShellWrite(cwd string) {
+	file, ok := planGateFile(cwd)
+	if cwd == "" || !ok {
+		return
+	}
+	st, err := loadPlanGate(file)
+	if err != nil {
+		logGate("post-tool-use-bash", err)
+		return
+	}
+	if doc, _, _ := resolvePlan(cwd, st); doc != "" {
+		if err := recordPlan(cwd, doc); err != nil {
+			logGate("post-tool-use-bash", err)
+		}
+	}
+}
+
 // planState is the gate state of doc's plan. A document the state does not know, such as a linked
 // worktree's copy, starts from the state of another document of the same task (seeded), so its plan is
 // approved where the copy's plan matches and changed since approval where it does not.
