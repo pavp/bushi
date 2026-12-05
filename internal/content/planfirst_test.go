@@ -32,7 +32,7 @@ func TestSlicePlanLoadsOnAnyPlanningRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	slicing := section(t, style, "### Delivery and slicing")
-	if !strings.Contains(slicing, "on a planning request and before the forecast, `bushi-slice-plan`") {
+	if !strings.Contains(slicing, "on any planning request and before a large task's forecast, `bushi-slice-plan`") {
 		t.Error("slicing section does not load bushi-slice-plan on a planning request")
 	}
 }
