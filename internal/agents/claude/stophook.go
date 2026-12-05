@@ -47,9 +47,10 @@ func Stop(in io.Reader, out io.Writer) error {
 	if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
 		block = strings.TrimPrefix(block+"\n"+v, "\n")
 	}
+	// A broken gate state must not cost the blocks already built above.
 	ask, err := substackAsk(root, input.SessionID)
 	if err != nil {
-		return err
+		logGate("stop", err)
 	}
 	if ask != "" {
 		block = strings.TrimPrefix(block+"\n"+stamp("%s", ask), "\n")
