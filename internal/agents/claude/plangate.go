@@ -134,27 +134,33 @@ func logRevoked(file string, st map[string]planApproval) {
 	}
 }
 
-// planFingerprint covers the slice rows without their start sha, the task IDs and how the plan publishes
-// (the effective publish value and the substack ranges), so starting a slice or writing the Log keeps it, and
-// adding a task or slice or changing where the plan lands changes it; empty when the document has no slices.
+// planFingerprint covers the slice numbers with their task IDs, the task IDs and how the plan publishes
+// (the effective publish value and the substack ranges), so starting or renaming a slice or writing the Log
+// keeps it, and adding a task or slice, moving a task between slices or changing where the plan lands changes
+// it; empty when the document has no slices.
 // A plan without cuts that publishes at the end hashes as its core.
 func planFingerprint(src []byte) string {
-	return fingerprint(src, true)
+	return fingerprint(src, true, false)
 }
 
 // coreFingerprint is planFingerprint without the publishing lines, the whole fingerprint before they existed.
 func coreFingerprint(src []byte) string {
-	return fingerprint(src, false)
+	return fingerprint(src, false, false)
 }
 
-func fingerprint(src []byte, publishing bool) string {
+// fingerprint hashes the plan; named adds the slice names, as fingerprints did before a rename kept approval.
+func fingerprint(src []byte, publishing, named bool) string {
 	rows := taskdoc.SliceRows(src)
 	if len(rows) == 0 {
 		return ""
 	}
 	h := sha256.New()
 	for i, ids := range taskdoc.SliceTasks(src) {
-		fmt.Fprintf(h, "slice %d %s %s\n", rows[i].Number, rows[i].Name, strings.Join(ids, ","))
+		if named {
+			fmt.Fprintf(h, "slice %d %s %s\n", rows[i].Number, rows[i].Name, strings.Join(ids, ","))
+		} else {
+			fmt.Fprintf(h, "slice %d %s\n", rows[i].Number, strings.Join(ids, ","))
+		}
 	}
 	for _, t := range taskdoc.Tasks(src) {
 		fmt.Fprintf(h, "task %s\n", t.ID)
@@ -250,8 +256,8 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	seen := a.Seen
 	core := coreFingerprint(src)
-	if known && a.Core == "" {
-		a = adoptFingerprint(a, core, fp)
+	if known && a.Core != core {
+		a = adoptFingerprint(a, src, core, fp)
 	}
 	switch {
 	case !known:
@@ -271,14 +277,18 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	return a, true
 }
 
-// adoptFingerprint carries a state saved before the fingerprint covered publishing over to the current
-// fingerprint when the document still matches the plan it recorded, so an upgrade alone never reads as a
-// changed plan.
-func adoptFingerprint(a planApproval, core, fp string) planApproval {
-	if a.Fingerprint != core {
+// adoptFingerprint carries a state saved by an earlier fingerprint (before it covered publishing, or while it
+// hashed slice names) over to the current one when the document still matches the plan it recorded, so an
+// upgrade alone never reads as a changed plan.
+func adoptFingerprint(a planApproval, src []byte, core, fp string) planApproval {
+	old := a.Fingerprint
+	switch {
+	case a.Core == "" && (old == core || old == fingerprint(src, false, true)):
+	case a.Core != "" && a.Core == fingerprint(src, false, true) && old == fingerprint(src, true, true):
+	default:
 		return a
 	}
-	if a.Skip == core {
+	if a.Skip == old {
 		a.Skip = fp
 	}
 	a.Fingerprint, a.Core = fp, core
