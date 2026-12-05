@@ -14,6 +14,7 @@ func TestPreToolUseBashRequiresARiskTrailerNamingTheRaisedItems(t *testing.T) {
 	heredoc := "git commit -m \"$(cat <<'EOF'\nfeat: add the module\n\nBody.\n\n%s\nEOF\n)\""
 	for _, tt := range []struct{ name, cmd, want string }{
 		{"no trailer", `git commit -m "feat: add the module"`, "no Risk trailer"},
+		{"no trailer names shared code as item 3", `git commit -m "feat: add the module"`, "that is item 3"},
 		{"risk in prose", `git commit -m "feat: add the module" -m "Lowers the risk: none of it."`, "no Risk trailer"},
 		{"omits a raised item", `git commit -m "feat: add the module" -m "Risk: none"`, "Risk: item 5 (dependency manifest: go.mod)"},
 		{"heredoc omits an item", strings.Replace(heredoc, "%s", "Risk: item 2 (auth)", 1), "item 5"},
