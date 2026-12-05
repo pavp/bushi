@@ -188,6 +188,7 @@ func TestRechoosingTheSessionModelKeepsItsEffort(t *testing.T) {
 
 func TestTheModelsScreensFitFortyColumns(t *testing.T) {
 	screens := map[string][]string{
+		"table":        {"right", "down", "right", "down", "right"},
 		"leave prompt": {"right", "down", "right", "down", "right", "esc"},
 		"picker":       {"enter"},
 		"open picker":  {"enter", "down", "down", "right"},
@@ -199,6 +200,21 @@ func TestTheModelsScreensFitFortyColumns(t *testing.T) {
 		for _, l := range strings.Split(plain(m), "\n") {
 			if lipgloss.Width(l) > 46 {
 				t.Errorf("%s: a %d-column line: %q", name, lipgloss.Width(l), l)
+			}
+		}
+		if name == "table" {
+			// Below 60 columns the table is compact: short names marked when changed, no notes.
+			v := plain(m)
+			fitsTheTerminal(t, name, v, 46, 30)
+			for _, want := range []string{"  writer ●", "  explorer ●", "▸ verifier ●", "‹ xhigh ›", "3 staged"} {
+				if !strings.Contains(v, want) {
+					t.Errorf("%s lacks %q:\n%s", name, want, v)
+				}
+			}
+			for _, gone := range []string{"bushi-", "tracks latest", "default", "Independent verifier.", "● was", "changes staged"} {
+				if strings.Contains(v, gone) {
+					t.Errorf("%s shows %q:\n%s", name, gone, v)
+				}
 			}
 		}
 	}

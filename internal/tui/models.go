@@ -400,19 +400,42 @@ const (
 	effortColumn = 12
 )
 
+// compactWidth and compactHeight are the terminal sizes below which the Models screens drop their notes.
+const (
+	compactWidth  = 60
+	compactHeight = 20
+)
+
+func (m Model) compact() bool {
+	return m.width > 0 && m.width < compactWidth || m.height > 0 && m.height < compactHeight
+}
+
 // header is every Models screen's first line: the title, the config dir and the count of staged changes.
 func (m Model) header() string {
 	s := m.st
 	left := s.bold.Render("Models") + "  " + s.dim.Render(home(m.status.ConfigDir))
 	badge := ""
-	switch n := len(m.changes()); n {
-	case 0:
-	case 1:
+	n := len(m.changes())
+	switch {
+	case n == 0:
+	case m.compact():
+		badge = s.accent.Render(fmt.Sprintf("%d staged", n))
+	case n == 1:
 		badge = s.accent.Render("1 change staged")
 	default:
 		badge = s.accent.Render(fmt.Sprintf("%d changes staged", n))
 	}
 	w := m.contentWidth()
+	if m.compact() {
+		// The badge follows the directory, which is cut only when the line does not fit.
+		room := w - lipgloss.Width("Models  ")
+		if badge != "" {
+			room -= 2 + lipgloss.Width(badge)
+			badge = "  " + badge
+		}
+		dir := ansi.Truncate(home(m.status.ConfigDir), max(room, 1), "…")
+		return ansi.Truncate(s.bold.Render("Models")+"  "+s.dim.Render(dir)+badge, w, "…")
+	}
 	if lipgloss.Width(left)+2+lipgloss.Width(badge) > w {
 		dir := ansi.Truncate(home(m.status.ConfigDir), max(w-lipgloss.Width(badge)-10, 1), "…")
 		left = s.bold.Render("Models") + "  " + s.dim.Render(dir)
@@ -422,6 +445,11 @@ func (m Model) header() string {
 
 func (m Model) viewTable() string {
 	s, w := m.st, m.contentWidth()
+	footer := s.footer(w, [2]string{"↑/↓", "agent"}, [2]string{"enter", "model"}, [2]string{"←/→", "effort"},
+		[2]string{"r", "reset"}, [2]string{"R", "reset all"}, [2]string{"s", "save"}, [2]string{"esc", "back"})
+	if m.compact() {
+		return m.compactTable(footer)
+	}
 	lines := []string{m.header()}
 	if m.models.Warning != "" {
 		lines = append(lines, s.warn.Render(ansi.Truncate("warning: "+m.models.Warning, w, "…")))
@@ -473,9 +501,111 @@ func (m Model) viewTable() string {
 	if m.notice != "" {
 		lines = append(lines, "", s.warn.Render(ansi.Wordwrap(m.notice, w, "")))
 	}
-	lines = append(lines, "", s.footer(w, [2]string{"↑/↓", "agent"}, [2]string{"enter", "model"}, [2]string{"←/→", "effort"},
-		[2]string{"r", "reset"}, [2]string{"R", "reset all"}, [2]string{"s", "save"}, [2]string{"esc", "back"}))
+	lines = append(lines, "", footer)
 	return strings.Join(lines, "\n")
+}
+
+// The compact table's columns, which fit 34 columns of content with the cursor and the widest effort.
+const (
+	compactAgentColumn = 11
+	compactModelColumn = 11
+)
+
+// compactTable is the table below 60 columns or 20 rows: agent names without their bushi- prefix, a ● after
+// a changed one, model IDs cut to fit and no notes. The footer ends the screen; a terminal too short for
+// the rest loses, in turn, the blank lines, the warning and the rows away from the cursor.
+func (m Model) compactTable(footer string) string {
+	s, w := m.st, m.contentWidth()
+	warning, notice := "", ""
+	if m.models.Warning != "" {
+		warning = s.warn.Render(ansi.Truncate("warning: "+m.models.Warning, w, "…"))
+	}
+	if m.notice != "" {
+		notice = s.warn.Render(ansi.Wordwrap(m.notice, w, ""))
+	}
+	header := s.dim.Render(ansi.Truncate("  "+pad("Agent", compactAgentColumn)+pad("Model", compactModelColumn)+"Effort", w, "…"))
+	rows := make([]string, len(m.models.Agents))
+	for i, a := range m.models.Agents {
+		o, sel := m.current(i), i == m.agent
+		on := func(st lipgloss.Style) lipgloss.Style {
+			if sel {
+				return st.Background(s.p.selected)
+			}
+			return st
+		}
+		mark := "  "
+		if sel {
+			mark = "▸ "
+		}
+		name := strings.TrimPrefix(a.Name, "bushi-")
+		label := on(s.ink).Render(pad(ansi.Truncate(name, compactAgentColumn-1, "…"), compactAgentColumn))
+		if o != a.Override {
+			name = ansi.Truncate(name, compactAgentColumn-3, "…")
+			label = on(s.ink).Render(name+" ") + on(s.warn).Render("●") + on(s.ink).Render(pad("", compactAgentColumn-2-lipgloss.Width(name)))
+		}
+		model, tone := o.Model, s.pinned
+		switch {
+		case o.Model == "":
+			model, tone = "session", s.dim
+		case m.alias(o.Model):
+			tone = s.accent
+		}
+		effort := "‹ " + o.Effort + " ›"
+		switch {
+		case o.Model != "" && len(m.levels(o.Model)) == 0:
+			effort = "n/a"
+		case o.Effort == "":
+			effort = "—"
+		}
+		row := on(s.accent).Render(mark) + label +
+			on(tone.Bold(true)).Render(pad(ansi.Truncate(model, compactModelColumn-1, "…"), compactModelColumn)) + on(s.ink).Render(effort)
+		if sel {
+			row += lipgloss.NewStyle().Background(s.p.selected).Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
+		}
+		rows[i] = ansi.Truncate(row, w, "…")
+	}
+	build := func(blanks, warn bool, rows []string) []string {
+		lines := []string{m.header()}
+		if warn && warning != "" {
+			lines = append(lines, warning)
+		}
+		if blanks {
+			lines = append(lines, "")
+		}
+		lines = append(append(lines, header), rows...)
+		if notice != "" {
+			if blanks {
+				lines = append(lines, "")
+			}
+			lines = append(lines, notice)
+		}
+		return lines
+	}
+	// Blank lines fill the space above the footer, so the footer ends the screen.
+	view := func(lines []string, fill int) string {
+		return strings.Join(append(append(lines, make([]string, fill)...), footer), "\n")
+	}
+	if m.height == 0 {
+		return view(build(true, true, rows), 1)
+	}
+	// The margin adds one line above the view.
+	room, footerHeight := m.height-1, lipgloss.Height(footer)
+	for _, step := range []struct{ blanks, warn bool }{{true, true}, {false, true}, {false, false}} {
+		lines := build(step.blanks, step.warn, rows)
+		h := lipgloss.Height(strings.Join(lines, "\n"))
+		gap := 0
+		if step.blanks {
+			gap = 1
+		}
+		if h+gap+footerHeight <= room {
+			return view(lines, room-h-footerHeight)
+		}
+	}
+	others := lipgloss.Height(strings.Join(build(false, false, nil), "\n"))
+	n := min(max(room-others-footerHeight, 1), len(rows))
+	start := min(max(m.agent-n/2, 0), len(rows)-n)
+	all := strings.Split(view(build(false, false, rows[start:start+n]), 0), "\n")
+	return strings.Join(all[max(len(all)-room, 0):], "\n")
 }
 
 // viewLeave asks before leaving with unsaved changes; the catalog check shows only an override with a problem.
