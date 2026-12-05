@@ -22,7 +22,7 @@ const (
 	// startsKept bounds the verifiers recorded as running, across every worktree.
 	startsKept = 100
 	// Each branch keeps its latest verdictsPerBranch verdicts, and the file at most verdictsKept, dropping
-	// first those of branches no worktree has checked out: an open thread never loses its verdict to another's.
+	// first those of branches no worktree has checked out: a branch open in a worktree never loses its verdict to another branch's.
 	verdictsPerBranch = 20
 	verdictsKept      = 100
 )
