@@ -21,7 +21,7 @@ var (
 	surfacesHeading = regexp.MustCompile(`(?im)^(?:#+[ \t]+(?:\*\*)?` + surfacesTitle + `(?:\*\*)?|\*\*` + surfacesTitle + `\*\*:?|(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:)[ \t]*$`)
 	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*)`)
 	gitStateUse     = regexp.MustCompile(`(?i)\bgit\s+(?:worktree|checkout|switch|stash)\b|\bworktree\s+(?:add|remove|prune)\b`)
-	scratchRemoval  = regexp.MustCompile(`(?i)\b(?:remove|delete|clean\s+up|rm\s+-\w*r\w*)\b[^.;\n]*?\b(?:scratch(?:\s+(?:dir\w*|paths?))?|temp(?:orary)?\s+dir\w*|worktrees?)\b`)
+	scratchRemoval  = regexp.MustCompile(`(?i)\b(?:remov(?:e|ing)|delet(?:e|ing)|clean(?:ing)?\s+up|rm\s+-\w*r\w*)\b[^.;\n]*?\b(?:scratch(?:\s+(?:dir\w*|paths?))?|temp(?:orary)?\s+dir\w*|worktrees?)\b`)
 	negation        = regexp.MustCompile(`(?i)\b(?:never|not|don't|no)\b`)
 	determiner      = regexp.MustCompile(`(?i)\b(?:the|this|that|its|your|their|a|an|each)\s+$`)
 	placeFollows    = regexp.MustCompile(`(?i)^(?:\s*$|\s*[(,:]|\s+(?:[/~]|\.\.?/|(?:at|in|of|for|on|under|with|where)\b))`)
@@ -29,11 +29,20 @@ var (
 	worktreeList    = regexp.MustCompile(`(?i)^git\s+worktree\s+list\b`)
 )
 
+// definitionRule is a rule of an agent's definition and the wording a prompt that breaks it can use instead.
+type definitionRule struct{ rule, instead string }
+
 // definitionRules holds, per linted agent, the definition rule a prompt breaks by asking for a git
 // worktree, checkout, switch or stash, and the one it breaks by asking to remove scratch.
-var definitionRules = map[string][2]string{
-	"bushi-writer":   {"bushi-writer never changes git state, the parent owns git and the tree", "bushi-writer reports every scratch path it created and never deletes one; you remove them"},
-	"bushi-verifier": {"bushi-verifier builds its copies with git archive and never uses git checkout, git stash or a git worktree command other than list", "bushi-verifier reports every scratch directory it created and never deletes one; you remove them"},
+var definitionRules = map[string][2]definitionRule{
+	"bushi-writer": {
+		{"bushi-writer never changes git state, the parent owns git and the tree", "work on the branch and worktree already checked out; the parent runs git"},
+		{"bushi-writer reports every scratch path it created and never deletes one; you remove them", "report every scratch path you created"},
+	},
+	"bushi-verifier": {
+		{"bushi-verifier builds its copies with git archive and never uses git checkout, git stash or a git worktree command other than list", "build each copy with git archive <commit> | tar -x -C <a fresh mktemp -d directory>"},
+		{"bushi-verifier reports every scratch directory it created and never deletes one; you remove them", "list every scratch directory you created in your report"},
+	},
 }
 
 // PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
@@ -115,7 +124,7 @@ func contradictions(agent, prompt string) []string {
 				if negation.MatchString(before) || (re == gitStateUse && (worktreeList.MatchString(clause[loc[0]:]) || determiner.MatchString(before) && placeFollows.MatchString(clause[loc[1]:]))) {
 					continue
 				}
-				problems = append(problems, fmt.Sprintf("drop %q: %s", clause[loc[0]:loc[1]], rules[i]))
+				problems = append(problems, fmt.Sprintf("drop %q: %s; write instead: %q", clause[loc[0]:loc[1]], rules[i].rule, rules[i].instead))
 			}
 		}
 	}

@@ -231,6 +231,10 @@ func TestPreToolUseAgentDeniesAPromptThatContradictsTheAgentDefinition(t *testin
 		{"several commands in one clause", "bushi-verifier", "Verify T4: git stash, then git switch main, then git checkout -b x", []string{"\"git stash\"", "\"git switch\"", "\"git checkout\""}},
 		{"writer asked for worktrees and cleanup", "bushi-writer", completePrompt + "Use git worktree under a mktemp -d dir; delete the scratch dirs before finishing.\n",
 			[]string{"bushi-writer launch", "\"git worktree\"", "the parent owns git", "\"delete the scratch dirs\"", "never deletes"}},
+		{"verifier asked for a worktree and its removal", "bushi-verifier", "Allowed command forms: `git worktree add --detach <path in a mktemp -d> cca3962` and removing that worktree afterwards.",
+			[]string{"\"git worktree\"", "\"removing that worktree\"", "write instead: \"build each copy with git archive <commit> | tar -x -C <a fresh mktemp -d directory>\"", "write instead: \"list every scratch directory you created in your report\""}},
+		{"writer asked to clean up", "bushi-writer", completePrompt + "Use git switch feat/x, then delete the temporary directory.\n",
+			[]string{"write instead: \"work on the branch and worktree already checked out; the parent runs git\"", "write instead: \"report every scratch path you created\""}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := launchDecision(t, repo, tt.agent, tt.prompt)
