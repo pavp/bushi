@@ -611,3 +611,20 @@ func TestANewDeliveryNeedsANewerEntryQuotingALaterPrompt(t *testing.T) {
 		t.Errorf("back to stacked after chain was approved: %q", got)
 	}
 }
+
+func TestAPlanWithoutAThreadKeyGatesFromApprovalToAChangedPlan(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	src := filepath.Join(repo, "a.go")
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "waits for the user's approval") {
+		t.Fatalf("before the approval: %q", got)
+	}
+	approve(t, repo, doc, "chain", "si, apruebo con chain")
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Fatalf("after the approval: %q", got)
+	}
+	changed := strings.Replace(withLog("chain", approval(2, "si, apruebo con chain")), "  - 2 two T2\n", "  - 2 two T1,T2\n", 1)
+	writeGateDoc(t, repo, doc, changed)
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("after slice 2 changed its tasks: %q", got)
+	}
+}
