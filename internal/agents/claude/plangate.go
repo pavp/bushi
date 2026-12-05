@@ -484,8 +484,8 @@ func skipPlan(cwd string, st map[string]planApproval) bool {
 	return true
 }
 
-// planRefusal is planWaits for an edit of path; the task documents under .bushi/ and paths outside the
-// repository stay editable.
+// planRefusal is planWaits for an edit of path; the task documents under .bushi/, the evidence folder under
+// the git common directory and paths outside the repository stay editable.
 func planRefusal(cwd, path string) (string, error) {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil || path == "" {
@@ -498,6 +498,12 @@ func planRefusal(cwd, path string) (string, error) {
 	rel, err := filepath.Rel(root, resolveMissing(path))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".bushi" || strings.HasPrefix(rel, ".bushi"+string(filepath.Separator)) {
 		return "", nil
+	}
+	if common, err := commonDir(cwd); err == nil {
+		ev, err := filepath.Rel(filepath.Join(realPath(common), "bushi", "evidence"), resolveMissing(path))
+		if err == nil && ev != ".." && !strings.HasPrefix(ev, ".."+string(filepath.Separator)) {
+			return "", nil
+		}
 	}
 	return planWaits(cwd, "edit", "pre-tool-use-edit")
 }
