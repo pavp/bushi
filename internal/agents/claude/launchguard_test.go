@@ -231,6 +231,12 @@ func TestPreToolUseAgentDeniesAPromptThatContradictsTheAgentDefinition(t *testin
 		{"several commands in one clause", "bushi-verifier", "Verify T4: git stash, then git switch main, then git checkout -b x", []string{"\"git stash\"", "\"git switch\"", "\"git checkout\""}},
 		{"writer asked for worktrees and cleanup", "bushi-writer", completePrompt + "Use git worktree under a mktemp -d dir; delete the scratch dirs before finishing.\n",
 			[]string{"bushi-writer launch", "\"git worktree\"", "the parent owns git", "\"delete the scratch dirs\"", "never deletes"}},
+		{"verifier asked for a worktree and its removal", "bushi-verifier", "Allowed command forms: `git worktree add --detach <path in a mktemp -d> cca3962` and removing that worktree afterwards.",
+			[]string{"\"git worktree\"", "write instead: \"build each copy with git archive <commit> | tar -x -C <a fresh mktemp -d directory>\""}},
+		{"verifier asked to remove scratch", "bushi-verifier", "Verify T4. Remove the temporary directories when done.",
+			[]string{"\"Remove the temporary directories\"", "write instead: \"list every scratch directory you created in your report\""}},
+		{"writer asked to clean up", "bushi-writer", completePrompt + "Use git switch feat/x, then delete the temporary directory.\n",
+			[]string{"write instead: \"work on the branch and worktree already checked out; the parent runs git\"", "write instead: \"report every scratch path you created\""}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := launchDecision(t, repo, tt.agent, tt.prompt)
@@ -243,6 +249,20 @@ func TestPreToolUseAgentDeniesAPromptThatContradictsTheAgentDefinition(t *testin
 	}
 }
 
+func TestPreToolUseAgentKeepsItsDecisionsOnRemovalWording(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	for _, p := range []string{"Check that the hook blocks deleting the scratch directory.", "Verify the new command for cleaning up temp dirs.", "Cleaning up worktrees is the parent's job.", "Removes the worktree."} {
+		if got := launchDecision(t, repo, "bushi-verifier", p); got != "" {
+			t.Errorf("%q denied: %s", p, got)
+		}
+	}
+	for _, p := range []string{"Use git worktree add /tmp/x HEAD.", "Delete the scratch dirs when done.", "Remove the worktree afterwards.", "Clean up the temporary directory.", "rm -rf the scratch directory at the end."} {
+		if got := launchDecision(t, repo, "bushi-verifier", p); !strings.Contains(got, "write instead:") {
+			t.Errorf("%q: want a refusal with its wording, got %q", p, got)
+		}
+	}
+}
+
 func TestPreToolUseAgentAllowsAPromptThatRestatesTheDefinition(t *testing.T) {
 	repo, _, _ := launchRepo(t, "")
 	for _, tt := range []struct{ agent, prompt string }{
@@ -251,6 +271,9 @@ func TestPreToolUseAgentAllowsAPromptThatRestatesTheDefinition(t *testing.T) {
 		{"Explore", "Find where git worktree add is called and remove every scratch directory."},
 		{"bushi-writer", completePrompt + "Work in the git worktree /tmp/wt-index (branch feat/x, baseline commit 2dfccea).\n"},
 		{"bushi-verifier", "Verify T4 in the git checkout at /tmp/wt-index."},
+		{"bushi-verifier", "Verify the fix for removing stale worktrees in bushi prune."},
+		{"bushi-verifier", "Avoid removing the scratch directory; report it."},
+		{"bushi-writer", completePrompt + "Fix the code path removing stale worktrees in internal/wt.\n"},
 	} {
 		if got := launchDecision(t, repo, tt.agent, tt.prompt); got != "" {
 			t.Errorf("%s launch denied: %s", tt.agent, got)

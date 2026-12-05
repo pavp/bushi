@@ -104,7 +104,10 @@ func postCheck(cwd string) (report string, landed bool) {
 		return "", true
 	}
 	message, _ := gitOutput(root, "log", "-1", "--format=%B")
-	trailer := trailerProblem(message, committedPaths(root, commitCall{}))
+	var trailer string
+	if !rootCommit(root, commitCall{amend: true}) {
+		trailer = trailerProblem(message, committedPaths(root, commitCall{}))
+	}
 	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
 	if checked {
 		if trailer == "" {

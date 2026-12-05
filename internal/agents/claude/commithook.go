@@ -114,7 +114,7 @@ func commitProblems(c commitCall, session string) ([]string, []string) {
 	if c.known && !commitmsg.Conventional(c.subject) {
 		problems = append(problems, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject))
 	}
-	if c.known {
+	if c.known && !rootCommit(root, c) {
 		var files []string
 		if !blind {
 			files = committedPaths(root, c)
@@ -334,6 +334,18 @@ func parseAdded(diff string) []addedLine {
 		prev = l
 	}
 	return added
+}
+
+// rootCommit reports whether the commit has no parent: a repository's first commit, an orphan branch's
+// first commit, or an amend of one. No Risk trailer is asked of it: no range the Stop check or the verifier
+// bound reads (see taskBase and ownCommits) can hold it, and the verifier has no parent to use as baseline.
+func rootCommit(root string, c commitCall) bool {
+	ref := "HEAD"
+	if c.amend {
+		ref = "HEAD^"
+	}
+	_, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref)
+	return err != nil
 }
 
 // parentOrEmpty is HEAD's first parent, or git's empty tree for a root commit.
