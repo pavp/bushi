@@ -20,7 +20,7 @@ import (
 // Raised by 87 for the trigger line that loads them, provisionally on the same terms (pr-evidence, 2026-12-01).
 // Raised by 8 for the line that makes an approved plan's delta wait for the user (plan-gates, 2026-12-02).
 // Raised by 83 for the read-only rule's exception that creates an analysis document (analysis-document, 2026-12-02).
-const startupBudgetEstimate = 6268
+const startupBudgetEstimate = 6276
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})

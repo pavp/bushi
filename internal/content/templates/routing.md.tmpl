@@ -75,7 +75,7 @@
 - Before finishing, run each such sibling command with the new input against a copy of the base commit in a `mktemp -d` directory and against your change, comparing stdout, stderr and exit code; an unrequested difference is a regression to fix and pin with a test. Committed tests never read git history.
 - Each test asserts every observable effect of the rule (output, exit code, persisted data), covers the cases the rule names, and goes through the public interface.
 - A framework alone does not make a test applicable: for passive docs, an unavailable runner or no meaningful failing test, state the exception and run a proportionate functional or structural check.
-- Keep scratch state in a `mktemp -d` directory outside the worktree, every state-redirecting variable (HOME, TMPDIR, CLAUDE_CONFIG_DIR, BUSHI_HOME) pointed into it; inside the worktree, use a git-excluded path removed before finishing. Remove the scratch paths workers report.
+- Keep scratch state in a `mktemp -d` directory outside the worktree, never a fixed `/tmp` file, every state-redirecting variable (HOME, TMPDIR, CLAUDE_CONFIG_DIR, BUSHI_HOME) pointed into it; inside the worktree, use a git-excluded path removed before finishing. Remove the scratch paths workers report.
 - Never invent a runner.
 
 ### Questions and blocking prompts
