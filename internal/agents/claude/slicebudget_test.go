@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -41,6 +42,34 @@ func TestTheCommitHookUsesTheDocumentBudgetForARowWithout(t *testing.T) {
 	stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n")
 	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "budget of 5") {
 		t.Errorf("6 lines against the document's budget of 5: %q", got)
+	}
+}
+
+func TestTheCommitHookRefusesAnInvalidSliceBudget(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.txt", "1\n")
+	for _, row := range []string{" budget=0", " budget=abc", " budget=-4"} {
+		rowBudgetDoc(t, repo, row)
+		got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+		for _, want := range []string{strings.TrimSpace(row), "is invalid", "budget=exception"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("row%s: reason lacks %q: %q", row, want, got)
+			}
+		}
+	}
+	path := rowBudgetDoc(t, repo, "")
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(src), "budget: 5", "budget: abc", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+	for _, want := range []string{"budget: abc", "is invalid"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("document budget abc: reason lacks %q: %q", want, got)
+		}
 	}
 }
 

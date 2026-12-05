@@ -162,8 +162,19 @@ func sizeProblem(root string, c commitCall) string {
 			continue
 		}
 		row, lines, err := size.Slice(root, src, branch, &size.Next{Worktree: c.all, Paths: c.paths})
-		budget, nan := strconv.Atoi(taskdoc.SliceBudget(src, row))
-		if nan != nil || budget < 1 || err != nil || row.Start == "" || lines <= budget {
+		if err != nil || row.Start == "" {
+			return ""
+		}
+		value := taskdoc.SliceBudget(src, row)
+		if value != "" && !taskdoc.ValidBudget(value) {
+			given := "budget: " + value
+			if row.Budget != "" {
+				given = "budget=" + value + " in its slices row"
+			}
+			return fmt.Sprintf("task document %s gives the current slice %s, which is invalid: end the slice's row with budget=<n> for a positive number of changed lines or budget=exception, or write a positive budget for every slice, with the user's words in its Log, then commit again", path, given)
+		}
+		budget, nan := strconv.Atoi(value)
+		if nan != nil || lines <= budget {
 			return ""
 		}
 		return fmt.Sprintf("with this commit the current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped): split it with bushi-slice-diff, or, if the user accepts the overrun, end this slice's row in slices with budget=<n> for the number they accept or budget=exception, rather than budget: exception for every slice, and record the user's words in its Log", path, lines, row.Start, budget)
