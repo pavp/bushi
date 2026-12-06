@@ -118,8 +118,9 @@ func WriteCheck(w io.Writer, r Report, err error) int {
 	return finalCode(r)
 }
 
-// WriteDryRun prints the steps bushi upgrade would take for the installs the global record lists.
-func WriteDryRun(w io.Writer, r Report, err error, installs []string) int {
+// WriteDryRun prints the steps bushi upgrade would take for the installs the global record lists,
+// naming the ones it would skip because their hooks run another bushi.
+func WriteDryRun(w io.Writer, r Report, err error, installs []string, skipped []Skipped) int {
 	if code, done := writeHead(w, r, err); done {
 		return code
 	}
@@ -137,6 +138,9 @@ func WriteDryRun(w io.Writer, r Report, err error, installs []string) int {
 	}
 	for _, dir := range installs {
 		fmt.Fprintf(w, "would converge %s\n", dir)
+	}
+	for _, s := range skipped {
+		fmt.Fprintf(w, "would skip %s: hooks run %s\n", s.Dir, s.Binary)
 	}
 	fmt.Fprintln(w, "dry run: nothing changed")
 	return finalCode(r)

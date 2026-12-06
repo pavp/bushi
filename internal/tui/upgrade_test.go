@@ -83,6 +83,22 @@ func upgradeResult(t *testing.T, f *fakeOps, w, h int) tea.Model {
 	return m
 }
 
+func TestASkippedInstallReadsDimInTheUpgradeResult(t *testing.T) {
+	t.Setenv("HOME", "/h")
+	f := brewUpdate()
+	f.upgraded = ops.Upgraded{From: "0.16.0", To: "0.17.0", Converged: []string{"/h/.claude-bushi"}, Skipped: []selfupdate.Skipped{{Dir: "/h/.claude-bushi-dev", Binary: "/h/.bushi-dev/bin/bushi"}}}
+	m := upgradeResult(t, f, 100, 30).(Model)
+	for _, l := range m.upgradeLines() {
+		if strings.Contains(l.text, "skipped") {
+			if l.style.Render(l.text) != m.st.dim.Render(l.text) {
+				t.Errorf("the skipped line is not dim: %q", l.style.Render(l.text))
+			}
+			return
+		}
+	}
+	t.Errorf("no skipped line:\n%s", plain(m))
+}
+
 func TestTheUpgradeResultSaysWhatHappened(t *testing.T) {
 	t.Setenv("HOME", "/h")
 	restart := "Restart your Claude Code sessions: running ones keep the old hooks and engram."
@@ -97,6 +113,8 @@ func TestTheUpgradeResultSaysWhatHappened(t *testing.T) {
 			[]string{"✓ Upgraded bushi 0.10.0 → 0.11.0", "2 installs updated: ~/.claude, ~/.claude-bushi", "engram 1.4.0 → 1.5.0", restart}, []string{"✗"}, "✓ Upgraded bushi 0.10.0 → 0.11.0"},
 		{"one install failed", ops.Upgraded{From: "0.10.0", To: "0.11.0", Converged: []string{"/h/.claude"}, Failed: []ops.InstallFailure{{Dir: "/h/.claude-work", Err: errors.New("locked")}}}, nil,
 			[]string{"✗ Upgraded bushi 0.10.0 → 0.11.0; 1 of 2 installs failed", "✗ ~/.claude-work: locked", "1 install updated: ~/.claude", restart}, []string{"engram 1"}, "✗ Upgraded bushi 0.10.0 → 0.11.0; 1 of 2 installs failed"},
+		{"another bushi's install skipped", ops.Upgraded{From: "0.16.0", To: "0.17.0", Converged: []string{"/h/.claude-bushi"}, Skipped: []selfupdate.Skipped{{Dir: "/h/.claude-bushi-dev", Binary: "/h/.bushi-dev/bin/bushi"}}}, nil,
+			[]string{"✓ Upgraded bushi 0.16.0 → 0.17.0", "1 install updated: ~/.claude-bushi", "1 install skipped: ~/.claude-bushi-dev (hooks run ~/.bushi-dev/bin/bushi)", restart}, []string{"✗"}, "✓ Upgraded bushi 0.16.0 → 0.17.0"},
 		{"refresh installs", ops.Upgraded{Converged: []string{"/h/.claude", "/h/.claude-bushi"}, EngramFrom: "", EngramTo: ""}, nil,
 			[]string{"✓ Installs refreshed in 0 s", "2 installs updated: ~/.claude, ~/.claude-bushi"}, []string{"engram 1", "Restart", "Upgraded"}, "✓ Installs refreshed in 0 s"},
 		{"failed before replacing", ops.Upgraded{}, errors.New("bushi upgrade failed: brew upgrade: exit 1: Error: pinned"), []string{"✗ Upgrade failed: bushi upgrade failed: brew upgrade: exit 1: Error: pinned", "bushi stays at 0.10.0."},

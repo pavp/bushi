@@ -139,6 +139,17 @@ func upgradeSummary(u ops.Upgraded, took time.Duration) string {
 		}
 		lines = append(lines, fmt.Sprintf("%d %s updated\t: %s", n, noun, strings.Join(dirs, ", ")))
 	}
+	if n := len(u.Skipped); n > 0 {
+		dirs := make([]string, n)
+		for i, s := range u.Skipped {
+			dirs[i] = fmt.Sprintf("%s (hooks run %s)", home(s.Dir), home(s.Binary))
+		}
+		noun := "installs"
+		if n == 1 {
+			noun = "install"
+		}
+		lines = append(lines, fmt.Sprintf("%d %s skipped\t: %s", n, noun, strings.Join(dirs, ", ")))
+	}
 	if u.EngramFrom != u.EngramTo {
 		lines = append(lines, fmt.Sprintf("engram %s → %s", u.EngramFrom, u.EngramTo))
 	}
@@ -172,6 +183,8 @@ func (m Model) upgradeLines() []styledLine {
 			out = append(out, styledLine{s.fail.Bold(true), text})
 		case strings.HasPrefix(text, "● "):
 			out = append(out, styledLine{s.warn, text})
+		case strings.Contains(text, " skipped"):
+			out = append(out, styledLine{s.dim, text})
 		default:
 			out = append(out, styledLine{s.ink, text})
 		}

@@ -74,7 +74,7 @@ func TestCheckReportsManualEvenWhenOffline(t *testing.T) {
 func TestDryRunListsTheStepsWithoutDoingThem(t *testing.T) {
 	r, err := Check(context.Background(), checkDeps(t, "1.3.0", "/home/u/.local/bin/bushi", http.StatusFound, ""))
 	var out bytes.Buffer
-	code := WriteDryRun(&out, r, err, []string{"/home/u/.claude", "/home/u/.claude-work"})
+	code := WriteDryRun(&out, r, err, []string{"/home/u/.claude", "/home/u/.claude-work"}, nil)
 	want := []string{"would replace bushi 1.3.0 with 1.4.0 from the release download", "would converge /home/u/.claude", "would converge /home/u/.claude-work", "nothing changed"}
 	for _, w := range want {
 		if !strings.Contains(out.String(), w) {
@@ -86,6 +86,15 @@ func TestDryRunListsTheStepsWithoutDoingThem(t *testing.T) {
 	}
 }
 
+func TestDryRunNamesTheInstallsOfAnotherBushiItWouldSkip(t *testing.T) {
+	r, err := Check(context.Background(), checkDeps(t, "1.3.0", "/home/u/.local/bin/bushi", http.StatusFound, ""))
+	var out bytes.Buffer
+	WriteDryRun(&out, r, err, []string{"/home/u/.claude"}, []Skipped{{Dir: "/home/u/.claude-dev", Binary: "/home/u/dev/bushi"}})
+	if !strings.Contains(out.String(), "would converge /home/u/.claude\n") || !strings.Contains(out.String(), "would skip /home/u/.claude-dev: hooks run /home/u/dev/bushi\n") || strings.Contains(out.String(), "would converge /home/u/.claude-dev") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
 func TestCheckSaysWhenTheRunningReleaseIsNewerThanTheLatest(t *testing.T) {
 	r, err := Check(context.Background(), checkDeps(t, "1.5.0", "/home/u/.local/bin/bushi", http.StatusFound, ""))
 	var out bytes.Buffer
@@ -93,7 +102,7 @@ func TestCheckSaysWhenTheRunningReleaseIsNewerThanTheLatest(t *testing.T) {
 		t.Errorf("exit %d, output:\n%s", code, out.String())
 	}
 	out.Reset()
-	WriteDryRun(&out, r, err, nil)
+	WriteDryRun(&out, r, err, nil, nil)
 	if !strings.Contains(out.String(), "bushi 1.5.0 is newer than the latest release 1.4.0; would not replace it") {
 		t.Errorf("dry run output:\n%s", out.String())
 	}
@@ -126,7 +135,7 @@ func TestCheckAndDryRunExitManualOnAnInstallBushiCannotReplace(t *testing.T) {
 		if code := WriteCheck(&bytes.Buffer{}, r, err); code != ExitManual {
 			t.Errorf("%q --check exit %d, want %d", version, code, ExitManual)
 		}
-		if code := WriteDryRun(&bytes.Buffer{}, r, err, nil); code != ExitManual {
+		if code := WriteDryRun(&bytes.Buffer{}, r, err, nil, nil); code != ExitManual {
 			t.Errorf("%q --dry-run exit %d, want %d", version, code, ExitManual)
 		}
 		if o := Apply(context.Background(), d, &bytes.Buffer{}); o.Code != ExitManual {
@@ -141,7 +150,7 @@ func TestCheckAndDryRunExitOKOnAReplaceableInstall(t *testing.T) {
 		if code := WriteCheck(&bytes.Buffer{}, r, err); code != ExitOK {
 			t.Errorf("%s --check exit %d, want 0", version, code)
 		}
-		if code := WriteDryRun(&bytes.Buffer{}, r, err, nil); code != ExitOK {
+		if code := WriteDryRun(&bytes.Buffer{}, r, err, nil, nil); code != ExitOK {
 			t.Errorf("%s --dry-run exit %d, want 0", version, code)
 		}
 	}

@@ -67,6 +67,8 @@ type Upgraded struct {
 	From, To        string
 	Converged       []string
 	Failed          []InstallFailure
+	// Skipped are the recorded installs left alone because their hooks run another bushi.
+	Skipped []selfupdate.Skipped
 	// EngramFrom and EngramTo are set when engram changed version; Notes are its warnings.
 	EngramFrom, EngramTo string
 	Notes                []string
