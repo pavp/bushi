@@ -126,6 +126,11 @@ func commitProblems(c commitCall, session string) ([]string, []string) {
 	if p := defaultBranchProblem(root); p != "" {
 		problems = append(problems, p)
 	}
+	if !blind {
+		if p := defaultBranchRiskProblem(root, c); p != "" {
+			problems = append(problems, p)
+		}
+	}
 	if p := planProblem(root, c, blind, session); p != "" {
 		problems = append(problems, p)
 	}
@@ -408,6 +413,51 @@ func defaultBranchProblem(root string) string {
 		}
 	}
 	return ""
+}
+
+// defaultBranchRiskProblem refuses item 1 or 2 work on the default branch, where no range the Stop check
+// or the verifier bound reads holds it (see taskBase and ownCommits): the commit's paths raise the item, or
+// its trailer declares it. An amend answers only for what it adds to HEAD, so a message-only amend of a
+// commit already there passes. A commit without a parent keeps the root commit rule (rootExempt), and the
+// commit concluding a merge passes, since the merged branch was measured where it was made.
+func defaultBranchRiskProblem(root string, c commitCall) string {
+	def := taskdoc.DefaultBranch(root)
+	if branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); err != nil || branch != def || rootCommit(root, c) {
+		return ""
+	}
+	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); err == nil {
+		return ""
+	}
+	added := c
+	added.amend = false
+	var declared []int
+	if c.known && !c.amend {
+		declared, _ = risk.Trailer(c.message)
+	}
+	if items := verifierItems(changedBy(root, added, "--diff-filter=ACDMRT"), declared); len(items) > 0 {
+		return fmt.Sprintf("the commit puts %s work on the default branch %s, where no bushi-verifier check counts it: create a feature branch from here (git switch -c <branch>) and commit there, or leave the commit to the user", strings.Join(items, " and "), def)
+	}
+	return ""
+}
+
+// verifierItems describes the items 1 and 2 that paths raise or declared names, one entry per item.
+func verifierItems(paths []string, declared []int) []string {
+	var out []string
+	for _, item := range []int{content.RiskData, content.RiskSecurity} {
+		var raised []string
+		for _, f := range risk.Classify(paths) {
+			if f.Item == item {
+				raised = append(raised, f.Class+": "+f.Path)
+			}
+		}
+		switch {
+		case len(raised) > 0:
+			out = append(out, fmt.Sprintf("item %d (%s)", item, strings.Join(raised, ", ")))
+		case slices.Contains(declared, item):
+			out = append(out, fmt.Sprintf("item %d (declared in the Risk trailer)", item))
+		}
+	}
+	return out
 }
 
 // commitCalls finds the git commit invocations of a Bash command, following cd and git -C. It reads the
