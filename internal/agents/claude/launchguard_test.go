@@ -190,6 +190,31 @@ func TestPreToolUseAgentLetsASuiteOnlyWriterRunWithoutATask(t *testing.T) {
 	}
 }
 
+func TestPreToolUseAgentDeniesWriterSurfacesThatCoverTooMuch(t *testing.T) {
+	repo, _, config := launchRepo(t, "")
+	head := "Spec: .bushi/tasks/demo.md, T2, S3. Read it until ## Log.\n\n"
+	for _, tt := range []struct{ name, prompt, want string }{
+		{"the whole repository", head + "## Edit surfaces\n.\n", "drop \".\" from"},
+		{"the whole repository as ./", head + "## Edit surfaces\n- `./`\n- internal/a.go\n", "drop \"./\" from"},
+		{"an absolute path", head + "## Edit surfaces\n- internal/a.go\n- /etc/passwd\n", "replace \"/etc/passwd\""},
+		{"a home path", head + "**Edit surfaces**\n- ~/notes.md\n", "replace \"~/notes.md\""},
+		{"an empty section", head + "## Edit surfaces\n\n## Verification\ngo test ./...\n", "lists no path"},
+		{"a last section that covers too much", completePrompt + "\n## Edit surfaces\n.\n", "drop \".\" from"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := launchDecision(t, repo, "bushi-writer", tt.prompt); !strings.Contains(got, tt.want) || strings.Count(got, "\n- ") != 1 {
+				t.Errorf("reason = %q; want the one fix %q", got, tt.want)
+			}
+		})
+	}
+	if got := launchDecision(t, repo, "bushi-writer", head+"## Edit surfaces\n.\n\nCorrected:\n\n## Edit surfaces\n- internal/a.go\n- docs/*.md\n"); got != "" {
+		t.Errorf("a prompt whose last section is narrow was denied: %q", got)
+	}
+	if n := len(deniedLaunches(t, config)); n != 6 {
+		t.Errorf("zone log holds %d denied launches, want 6", n)
+	}
+}
+
 func TestPreToolUseAgentAcceptsHeadingAndTaskIDVariants(t *testing.T) {
 	repo, _, _ := launchRepo(t, "")
 	for name, prompt := range map[string]string{

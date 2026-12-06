@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -47,7 +48,8 @@ var definitionRules = map[string][2]definitionRule{
 
 // PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
 // definition; for bushi-writer also one whose prompt does not name the branch's task document, a task ID
-// or its edit surfaces, and, from zone high on, one whose task document is older than the last source
+// or its edit surfaces, one whose last edit-surfaces section lists no path without saying none, or holds
+// "." or an absolute path, and, from zone high on, one whose task document is older than the last source
 // edit, and while the branch's plan waits for the user, as the edit gate refuses edits; for bushi-verifier
 // also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers. Other agents pass.
 // Each deny is also written to the zone log.
@@ -69,6 +71,9 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	if agent == "bushi-writer" {
 		doc := gateDocument(input.Cwd)
 		problems = problemsOf(ruleLaunchPrompt, promptProblems(input.ToolInput.Prompt, doc)...)
+		if body, ok := surfacesSection(input.ToolInput.Prompt); ok {
+			problems = append(problems, problemsOf(ruleLaunchSurfaces, surfacesProblems(body)...)...)
+		}
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
 			problems = append(problems, problem{ruleLaunchStaleDocument, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc)})
 		}
@@ -116,10 +121,9 @@ func recheckProblem(cwd, session, dir string) string {
 // promptProblems names the fix for each element a writer prompt lacks; without a task document, or for
 // a writer whose edit surfaces are none (one that only runs suites), no document or task ID is needed.
 func promptProblems(prompt, doc string) []string {
-	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
 	var problems []string
-	heading := surfacesHeading.FindStringIndex(prompt)
-	if doc != "" && !(heading != nil && editsNothing(prompt[heading[1]:])) {
+	body, found := surfacesSection(prompt)
+	if doc != "" && !(found && editsNothing(body)) {
 		if ref := filepath.Join(taskdoc.Dir, filepath.Base(doc)); !strings.Contains(prompt, ref) {
 			problems = append(problems, "name the task document "+ref+" (its absolute path in another worktree) and tell the writer to read it up to ## Log")
 		}
@@ -127,7 +131,7 @@ func promptProblems(prompt, doc string) []string {
 			problems = append(problems, "name the task ID the writer works on, for example T2, with its spec IDs")
 		}
 	}
-	if heading == nil {
+	if !found {
 		problems = append(problems, "add a ## "+content.Sections.EditSurfaces+" section listing the paths the writer may change")
 	}
 	return problems
@@ -154,12 +158,46 @@ func contradictions(agent, prompt string) []string {
 	return problems
 }
 
-// editsNothing reports whether the edit-surfaces section starting at body says none.
-func editsNothing(body string) bool {
+// surfacesSection returns the body of the prompt's last edit-surfaces section, up to the next heading or
+// bold line, and whether the prompt has one.
+func surfacesSection(prompt string) (string, bool) {
+	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
+	headings := surfacesHeading.FindAllStringIndex(prompt, -1)
+	if headings == nil {
+		return "", false
+	}
+	body := prompt[headings[len(headings)-1][1]:]
 	if next := sectionStart.FindStringIndex(body); next != nil {
 		body = body[:next[0]]
 	}
+	return body, true
+}
+
+// editsNothing reports whether an edit-surfaces section body says none.
+func editsNothing(body string) bool {
 	return strings.EqualFold(strings.Trim(body, " \t\n`*."), "none")
+}
+
+// surfacesProblems names the fix for an edit-surfaces section body that lists no path without saying none,
+// and for each entry that covers the whole repository or is absolute.
+func surfacesProblems(body string) []string {
+	if editsNothing(body) {
+		return nil
+	}
+	entries := surfaceEntries(body)
+	if len(entries) == 0 {
+		return []string{"the ## " + content.Sections.EditSurfaces + " section lists no path: list the repository-relative paths the writer may change, or write none for a writer that only runs suites"}
+	}
+	var problems []string
+	for _, e := range entries {
+		switch {
+		case path.Clean(e) == ".":
+			problems = append(problems, fmt.Sprintf("drop %q from ## %s: it covers the whole repository; list exact repository-relative paths or narrow globs", e, content.Sections.EditSurfaces))
+		case filepath.IsAbs(e) || strings.HasPrefix(e, "~"):
+			problems = append(problems, fmt.Sprintf("replace %q in ## %s with its repository-relative path; a path outside the repository needs no surface", e, content.Sections.EditSurfaces))
+		}
+	}
+	return problems
 }
 
 // staleDocument reports whether the last source edit is newer than the task document. The last source

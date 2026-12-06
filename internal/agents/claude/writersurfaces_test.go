@@ -1,0 +1,119 @@
+package claude
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// writerTranscript writes a writer's transcript whose first user entry is prompt, under the parent
+// transcript's subagents directory, and returns the parent transcript's path.
+func writerTranscript(t *testing.T, agentID string, content any) string {
+	t.Helper()
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "sess.jsonl")
+	var lines []string
+	for _, e := range []map[string]any{
+		{"type": "system", "subtype": "init"},
+		{"type": "user", "isSidechain": true, "message": map[string]any{"role": "user", "content": content}},
+		{"type": "user", "isSidechain": true, "message": map[string]any{"role": "user", "content": "## Edit surfaces\n- elsewhere.go\n"}},
+	} {
+		raw, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(raw))
+	}
+	path := filepath.Join(dir, "sess", "subagents", "agent-"+agentID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return parent
+}
+
+func writerEdit(t *testing.T, cwd, agentType, transcript, path string) string {
+	t.Helper()
+	return hookText(t, PreToolUseEdit, map[string]any{"cwd": cwd, "session_id": "s1", "agent_id": "a491d275c31365759", "agent_type": agentType,
+		"transcript_path": transcript, "tool_name": "Edit", "tool_input": map[string]any{"file_path": path}})
+}
+
+const writerPromptText = "Task document: .bushi/tasks/demo.md, T2, S3.\n\n## Edit surfaces\n- internal/b.go\n\nLater the parent corrected it.\n\n**Edit surfaces:**\n- `internal/a.go` (new)\n- docs/\n* internal/*_test.go\n1. cmd/tool\n\n## Verification\n- go test ./...\n"
+
+func wantSurfaceRefusal(t *testing.T, what, out, rel string) {
+	t.Helper()
+	if !strings.Contains(out, "\"deny\"") || !strings.Contains(out, rel) || !strings.Contains(out, "outside this writer's ## Edit surfaces") {
+		t.Errorf("%s: want a refusal naming %s outside the writer's surfaces; got %s", what, rel, out)
+	}
+}
+
+func TestWriterEditOutsideItsSurfacesIsDenied(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	for _, tc := range []struct{ name, path, rel string }{
+		{"a file the last section leaves out", filepath.Join(repo, "internal", "c.go"), "internal/c.go"},
+		{"a file only an earlier section lists", filepath.Join(repo, "internal", "b.go"), "internal/b.go"},
+		{"a relative path", "README.md", "README.md"},
+		{"a file the glob's directory does not hold", filepath.Join(repo, "internal", "x", "a_test.go"), "internal/x/a_test.go"},
+		{"a sibling named like a directory entry", filepath.Join(repo, "docs2", "a.md"), "docs2/a.md"},
+	} {
+		wantSurfaceRefusal(t, tc.name, writerEdit(t, repo, "bushi-writer", tr, tc.path), tc.rel)
+	}
+}
+
+func TestWriterEditsInsideItsSurfacesOrOutsideTheRepositoryPass(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	for _, tc := range []struct{ name, path string }{
+		{"an exact path", filepath.Join(repo, "internal", "a.go")},
+		{"a relative exact path", "internal/a.go"},
+		{"a file under a directory entry", filepath.Join(repo, "docs", "x", "new.md")},
+		{"a glob", filepath.Join(repo, "internal", "a_test.go")},
+		{"a file under a directory without a trailing slash", filepath.Join(repo, "cmd", "tool", "main.go")},
+		{"a path outside the repository", filepath.Join(t.TempDir(), "scratch.txt")},
+	} {
+		if out := writerEdit(t, repo, "bushi-writer", tr, tc.path); out != "" {
+			t.Errorf("%s refused: %s", tc.name, out)
+		}
+	}
+}
+
+func TestASuiteOnlyWriterHasNoEditSurfaceInTheRepository(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	tr := writerTranscript(t, "a491d275c31365759", []map[string]any{{"type": "text", "text": "Run the suites.\n\n## Edit surfaces\nnone\n\n## Verification\ngo test ./...\n"}})
+	wantSurfaceRefusal(t, "a suite-only writer", writerEdit(t, repo, "bushi-writer", tr, filepath.Join(repo, "a.go")), "a.go")
+	if out := writerEdit(t, repo, "bushi-writer", tr, filepath.Join(t.TempDir(), "log.txt")); out != "" {
+		t.Errorf("a scratch file was refused: %s", out)
+	}
+}
+
+func TestTheWriterSurfaceCheckFailsOpen(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	path := filepath.Join(repo, "internal", "c.go")
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	noSection := writerTranscript(t, "a491d275c31365759", "Fix the parser in T2.\n")
+	for _, tc := range []struct{ name, agentType, transcript string }{
+		{"another agent", "bushi-explorer", tr},
+		{"the main thread", "", tr},
+		{"no transcript", "bushi-writer", ""},
+		{"a missing writer transcript", "bushi-writer", filepath.Join(t.TempDir(), "other.jsonl")},
+		{"a prompt without a surfaces section", "bushi-writer", noSection},
+	} {
+		if out := writerEdit(t, repo, tc.agentType, tc.transcript, path); out != "" {
+			t.Errorf("%s: refused: %s", tc.name, out)
+		}
+	}
+	out := hookText(t, PreToolUseEdit, map[string]any{"cwd": repo, "session_id": "s1", "agent_id": "../x", "agent_type": "bushi-writer",
+		"transcript_path": tr, "tool_name": "Edit", "tool_input": map[string]any{"file_path": path}})
+	if out != "" {
+		t.Errorf("an agent id with a path separator was read: %s", out)
+	}
+}

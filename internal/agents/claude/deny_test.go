@@ -133,6 +133,30 @@ var denyCases = []denyCase{
 		},
 	},
 	{
+		event: "pre-tool-use-agent", hook: PreToolUseAgent,
+		rules: []rule{ruleLaunchSurfaces},
+		setup: func(t *testing.T) (string, map[string]any, map[string]any) {
+			repo, _, config := launchRepo(t, "")
+			in := func(prompt string) map[string]any {
+				return map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Agent", "tool_input": map[string]any{"subagent_type": "bushi-writer", "prompt": prompt}}
+			}
+			return config, in(strings.Replace(completePrompt, "internal/a.go", ".", 1)), in(completePrompt)
+		},
+	},
+	{
+		event: "pre-tool-use-edit", hook: PreToolUseEdit, agent: "bushi-writer",
+		rules: []rule{ruleWriterSurfaces},
+		setup: func(t *testing.T) (string, map[string]any, map[string]any) {
+			config := withBushiConfig(t)
+			repo := repoOnBranch(t, "feat/demo")
+			tr := writerTranscript(t, "w1", completePrompt)
+			in := func(path string) map[string]any {
+				return map[string]any{"cwd": repo, "session_id": "s1", "agent_id": "w1", "agent_type": "bushi-writer", "transcript_path": tr, "tool_name": "Edit", "tool_input": map[string]any{"file_path": path}}
+			}
+			return config, in(filepath.Join(repo, "internal", "b.go")), in(filepath.Join(repo, "internal", "a.go"))
+		},
+	},
+	{
 		event: "stop", hook: Stop,
 		rules: []rule{ruleStopRisk},
 		setup: func(t *testing.T) (string, map[string]any, map[string]any) {
