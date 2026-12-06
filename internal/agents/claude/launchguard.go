@@ -95,8 +95,8 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 }
 
 // recheckProblem refuses a bushi-verifier launch while cwd's branch has verifierRechecks or more blocked verdicts
-// since its last pass and the session's last user prompt is not newer than the last of them; the prompt counter
-// keeps whole seconds, so a prompt in the verdict's own second waits for the next one.
+// since its last pass and the prompt the user last typed in the session is not newer than the last of them; that
+// time keeps whole seconds, so a prompt in the verdict's own second waits for the next one.
 func recheckProblem(cwd, session, dir string) string {
 	file, ok := verifierFile(cwd)
 	if !ok {
@@ -107,7 +107,7 @@ func recheckProblem(cwd, session, dir string) string {
 	if len(run) < verifierRechecks {
 		return ""
 	}
-	if _, prompt, _ := Prompts(dir, session); prompt.After(run[len(run)-1].At) {
+	if lastTyped(dir, session).After(run[len(run)-1].At) {
 		return ""
 	}
 	return fmt.Sprintf("the bushi-verifier blocked %d times in a row on %s since its last pass, so the open blockers go to the user: ask the user in one line how to go on, then launch again after they answer", len(run), branch)

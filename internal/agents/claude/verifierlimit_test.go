@@ -3,6 +3,7 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,5 +170,62 @@ func TestVerdictsWithoutATimeLoadAsOld(t *testing.T) {
 	userPrompt(t, repo)
 	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); got != "" {
 		t.Errorf("verdicts without a time refused a launch after a prompt: %q", got)
+	}
+}
+
+func TestATaskNotificationTurnDoesNotLiftTheRecheckLimit(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, id := range []string{"agent_1", "agent_2", "agent_3"} {
+		verifierReported(t, repo, id, blockedReport("S1: unmet"))
+	}
+	ageVerdicts(t, repo)
+	runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1", "cwd": repo, "prompt": "<task-notification>agent finished</task-notification>"})
+	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 3 times in a row") {
+		t.Fatalf("a turn Claude Code started lifted the refusal: %q", got)
+	}
+	userPrompt(t, repo)
+	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); got != "" {
+		t.Errorf("the user's prompt after the notification did not lift the refusal: %q", got)
+	}
+}
+
+func TestAnAgentSessionPromptLiftsTheRecheckLimit(t *testing.T) {
+	config := withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, id := range []string{"agent_1", "agent_2", "agent_3"} {
+		verifierReported(t, repo, id, blockedReport("S1: unmet"))
+	}
+	ageVerdicts(t, repo)
+	runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1", "cwd": repo, "agent_type": "my-agent", "prompt": "go on"})
+	if count, _, _ := Prompts(config, "s1"); count != 0 {
+		t.Errorf("a claude --agent prompt was counted: %d", count)
+	}
+	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); got != "" {
+		t.Errorf("a prompt typed in a claude --agent session did not lift the refusal: %q", got)
+	}
+}
+
+func TestASubagentPromptDoesNotLiftTheRecheckLimit(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, id := range []string{"agent_1", "agent_2", "agent_3"} {
+		verifierReported(t, repo, id, blockedReport("S1: unmet"))
+	}
+	ageVerdicts(t, repo)
+	runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1", "cwd": repo, "agent_type": "my-agent", "agent_id": "a1", "prompt": "go on"})
+	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 3 times in a row") {
+		t.Errorf("a subagent's prompt lifted the refusal: %q", got)
+	}
+}
+
+func TestBlockerLinesDropMarkersAndNotBlocking(t *testing.T) {
+	report := "- a.go:3 pre-existing, info (not blocking)\n- **S1: unmet** - no test\n\nVerdict: blocked"
+	if got := reportBlockers(report); !slices.Equal(got, []string{"**S1: unmet** - no test"}) {
+		t.Errorf("Blockers = %q", got)
+	}
+	numbered := "1. S2: unmet: TestB fails\n* b.go:9 blocking: nil map\n2) c.go:1 non-blocking nit\n3. d.go:2 no blocking issue"
+	if got := reportBlockers(numbered); !slices.Equal(got, []string{"S2: unmet: TestB fails", "b.go:9 blocking: nil map"}) {
+		t.Errorf("Blockers = %q", got)
 	}
 }

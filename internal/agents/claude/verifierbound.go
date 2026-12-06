@@ -139,11 +139,13 @@ var (
 	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked)[ \t*_`.]*\r?$")
 	verifiedLine = regexp.MustCompile("(?im)^[ \t*_`]*verified:[ \t*_`]*(?:([0-9a-f]{7,40})\\.\\.)?([0-9a-f]{7,40})[ \t*_`.]*\r?$")
 	// blockingLine matches a report line that blocks: a spec item not met, or a finding of blocking severity.
-	blockingLine = regexp.MustCompile("(?im)^[ \t*_`-]*(?:S\\d+[*_`]*:[ \t*_`]*(?:unmet|not implemented|unverified)\\b|.*\\bblocking\\b).*$")
-	notBlocking  = regexp.MustCompile(`(?i)\b(?:no|non-?)[ \t]*blocking\b`)
+	blockingLine = regexp.MustCompile("(?im)^[ \t*_`-]*(?:\\d+[.)][ \t*_`]*)?(?:S\\d+[*_`]*:[ \t*_`]*(?:unmet|not implemented|unverified)\\b|.*\\bblocking\\b).*$")
+	// notBlocking matches a line the report marks as not blocking, so it is never named as a blocker.
+	notBlocking = regexp.MustCompile(`(?i)\b(?:not?|non-?)[ \t]*blocking\b|\binfo\b|\bpre-existing\b`)
+	listMarker  = regexp.MustCompile(`^(?:[-*+]|\d+[.)])[ \t]+`)
 )
 
-// reportBlockers returns the first blockersKept lines of report that block, each cut to blockerWidth.
+// reportBlockers returns the first blockersKept lines of report that block, without their list marker, each cut to blockerWidth.
 func reportBlockers(report string) []string {
 	var out []string
 	for _, line := range blockingLine.FindAllString(report, -1) {
@@ -153,7 +155,7 @@ func reportBlockers(report string) []string {
 		if notBlocking.MatchString(line) {
 			continue
 		}
-		line = strings.TrimSpace(line)
+		line = listMarker.ReplaceAllString(strings.TrimSpace(line), "")
 		if r := []rune(line); len(r) > blockerWidth {
 			line = string(r[:blockerWidth-3]) + "..."
 		}
