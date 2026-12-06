@@ -1,0 +1,195 @@
+package claude
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/pavp/bushi/internal/content"
+)
+
+var (
+	agentIDForm  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	leadingCodes = regexp.MustCompile("^(?:`([^`]+)`[ \t,;]*)+")
+	codeSpan     = regexp.MustCompile("`([^`]+)`")
+)
+
+// surfaceEntries returns the paths an edit-surfaces section body lists: the backticked paths a line
+// starts with, or else its first word without bold markers, quotes or trailing punctuation, so
+// "- \`a.go\`, \`a_test.go\` (new)" lists a.go and a_test.go and "- **docs/***" lists docs/*.
+func surfaceEntries(body string) []string {
+	var out []string
+	for _, line := range strings.Split(body, "\n") {
+		line = listMarker.ReplaceAllString(strings.TrimSpace(line), "")
+		if lead := leadingCodes.FindString(line); lead != "" {
+			for _, m := range codeSpan.FindAllStringSubmatch(lead, -1) {
+				if e := strings.TrimSpace(m[1]); e != "" {
+					out = append(out, e)
+				}
+			}
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		e := strings.TrimRight(fields[0], ",;:")
+		if len(e) > 4 && strings.HasPrefix(e, "**") && strings.HasSuffix(e, "**") {
+			e = e[2 : len(e)-2]
+		}
+		if e = strings.Trim(e, "\"'"); e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// surfaceCovers reports whether entry, a repository-relative path, directory or glob, covers rel, a
+// slash-separated path relative to the repository root: rel or one of its parent directories is the
+// entry or matches it as a glob, or, for a glob without a slash such as *_test.go, rel's file name matches it.
+func surfaceCovers(entry, rel string) bool {
+	entry = path.Clean(entry)
+	if !strings.Contains(entry, "/") && strings.ContainsAny(entry, "*?[") {
+		if ok, _ := path.Match(entry, path.Base(rel)); ok {
+			return true
+		}
+	}
+	for p := rel; p != "."; p = path.Dir(p) {
+		if p == entry {
+			return true
+		}
+		if ok, _ := path.Match(entry, p); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// surfaceRefusal refuses, inside a bushi-writer, an edit of a path inside the repository that the last
+// edit-surfaces section of the writer's launch prompt does not cover. The prompt is the first user entry
+// of the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
+// when it or its section cannot be read, the edit passes.
+func surfaceRefusal(input hookInput, file string) string {
+	if input.AgentType != "bushi-writer" || file == "" || input.TranscriptPath == "" || !agentIDForm.MatchString(input.AgentID) {
+		return ""
+	}
+	prompt, ok := firstUserText(filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl"))
+	if !ok {
+		return ""
+	}
+	body, ok := surfacesSection(prompt)
+	if !ok {
+		return ""
+	}
+	abs := resolveMissing(joinDir(input.Cwd, file))
+	root, ok := fileWorktree(input.Cwd, abs)
+	if !ok {
+		return ""
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	rel = filepath.ToSlash(rel)
+	var entries []string
+	if !editsNothing(body) {
+		entries = surfaceEntries(body)
+	}
+	for _, e := range entries {
+		if surfaceCovers(e, rel) {
+			return ""
+		}
+	}
+	listed := "none"
+	if len(entries) > 0 {
+		listed = strings.Join(entries, ", ")
+	}
+	return fmt.Sprintf("this edit was not run: %s is outside this writer's ## %s (%s); stop and return this exact path to the parent with the reason it is needed", rel, content.Sections.EditSurfaces, listed)
+}
+
+// fileWorktree returns the root of the worktree holding abs when it belongs to the same repository as
+// cwd (the same git common dir), so a writer's surfaces hold in the main checkout and every linked
+// worktree; a file in a submodule or nested repository is held through the nearest enclosing worktree that
+// shares cwd's common dir; a path git places in no worktree (inside .git) falls back to cwd's root. ok is
+// false for another repository or clone, and for cwd outside git.
+func fileWorktree(cwd, abs string) (string, bool) {
+	common, err := commonDir(cwd)
+	if err != nil {
+		return "", false
+	}
+	dir := filepath.Dir(abs)
+	for {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			break
+		}
+		if filepath.Dir(dir) == dir {
+			return "", false
+		}
+		dir = filepath.Dir(dir)
+	}
+	out, err := gitOutput(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	for err == nil {
+		top, fileCommon, _ := strings.Cut(out, "\n")
+		if resolved, err := filepath.EvalSymlinks(fileCommon); err == nil {
+			fileCommon = resolved
+		}
+		if fileCommon == common {
+			return resolveMissing(top), true
+		}
+		if filepath.Dir(top) == top {
+			return "", false
+		}
+		if out, err = gitOutput(filepath.Dir(top), "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"); err != nil {
+			return "", false
+		}
+	}
+	top, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", false
+	}
+	return resolveMissing(top), true
+}
+
+// firstUserText returns the text of the transcript's first user entry.
+func firstUserText(transcript string) (string, bool) {
+	f, err := os.Open(transcript)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadBytes('\n')
+		var e struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &e) == nil && e.Type == "user" {
+			var text string
+			if json.Unmarshal(e.Message.Content, &text) == nil {
+				return text, true
+			}
+			var blocks []struct{ Type, Text string }
+			if json.Unmarshal(e.Message.Content, &blocks) != nil {
+				return "", false
+			}
+			var parts []string
+			for _, b := range blocks {
+				if b.Type == "text" {
+					parts = append(parts, b.Text)
+				}
+			}
+			return strings.Join(parts, "\n"), true
+		}
+		if err != nil {
+			return "", false
+		}
+	}
+}

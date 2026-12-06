@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "55386707fc816103bf1166b15d2e0ebab0a18363ac7653164de1c5d963255ec0",
+    "Hash": "dcb6ebd1315d64cf472d7d14dbb149c01915d7a8c28bfe8ac7ec849f333f5d11",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -34,7 +34,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-verifier.md",
     "Match": "",
-    "Hash": "397f8ad81fa073e69e813833ff86a565e181f8235a60caffb8b53419ea7c4c69",
+    "Hash": "817c0d5a30c693eb8bb04bcb6ebfe4659d8cd3ef2b1d7c099d8d4a0b10497558",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -237,13 +237,13 @@
     "Kind": "json-element",
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook pre-tool-use-bash",
-    "Hash": "5ca56a1e5dcc28023a21c01b2660f63e5caf285d722c6a132702238ca3d90b78",
+    "Hash": "ccdcf00cdd640d0e73c27e68ee4fc1796b81150cbf74b54251e488829f647fa5",
     "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PreToolUse"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(gh pr create*)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(gh pr merge*)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(env *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(command *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(bash *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(sh *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(zsh *)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
   },
   {
     "ID": "settings.hooks.PreToolUse.Agent",

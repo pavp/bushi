@@ -190,6 +190,35 @@ func TestPreToolUseAgentLetsASuiteOnlyWriterRunWithoutATask(t *testing.T) {
 	}
 }
 
+func TestPreToolUseAgentDeniesWriterSurfacesThatCoverTooMuch(t *testing.T) {
+	repo, _, config := launchRepo(t, "")
+	head := "Spec: .bushi/tasks/demo.md, T2, S3. Read it until ## Log.\n\n"
+	for _, tt := range []struct{ name, prompt, want string }{
+		{"the whole repository", head + "## Edit surfaces\n.\n", "drop \".\" from"},
+		{"the whole repository as ./", head + "## Edit surfaces\n- `./`\n- internal/a.go\n", "drop \"./\" from"},
+		{"an absolute path", head + "## Edit surfaces\n- internal/a.go\n- /etc/passwd\n", "replace \"/etc/passwd\""},
+		{"a home path", head + "**Edit surfaces**\n- ~/notes.md\n", "replace \"~/notes.md\""},
+		{"an empty section", head + "## Edit surfaces\n\n## Verification\ngo test ./...\n", "lists no path"},
+		{"a last section that covers too much", completePrompt + "\n## Edit surfaces\n.\n", "drop \".\" from"},
+		{"every file as *", head + "## Edit surfaces\n- *\n- internal/a.go\n", "drop \"*\" from"},
+		{"every file as **", head + "## Edit surfaces\n- **\n", "drop \"**\" from"},
+		{"every file as */*", head + "## Edit surfaces\n- `*/*`\n", "drop \"*/*\" from"},
+		{"every file as **/*", head + "## Edit surfaces\n- **/*\n", "drop \"**/*\" from"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := launchDecision(t, repo, "bushi-writer", tt.prompt); !strings.Contains(got, tt.want) || strings.Count(got, "\n- ") != 1 {
+				t.Errorf("reason = %q; want the one fix %q", got, tt.want)
+			}
+		})
+	}
+	if got := launchDecision(t, repo, "bushi-writer", head+"## Edit surfaces\n.\n\nCorrected:\n\n## Edit surfaces\n- internal/a.go\n- docs/*.md\n- docs/*\n- *.go\n"); got != "" {
+		t.Errorf("a prompt whose last section is narrow was denied: %q", got)
+	}
+	if n := len(deniedLaunches(t, config)); n != 10 {
+		t.Errorf("zone log holds %d denied launches, want 10", n)
+	}
+}
+
 func TestPreToolUseAgentAcceptsHeadingAndTaskIDVariants(t *testing.T) {
 	repo, _, _ := launchRepo(t, "")
 	for name, prompt := range map[string]string{
@@ -278,5 +307,21 @@ func TestPreToolUseAgentAllowsAPromptThatRestatesTheDefinition(t *testing.T) {
 		if got := launchDecision(t, repo, tt.agent, tt.prompt); got != "" {
 			t.Errorf("%s launch denied: %s", tt.agent, got)
 		}
+	}
+}
+
+func TestPreToolUseAgentLaunchesABoldOrListedNoneWriterAndEndsItsSurfacesAtABoldHeading(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	for _, prompt := range []string{
+		"Run the suites.\n\n## Edit surfaces\n**none**\n\n## Verification\ngo test ./...\n",
+		"Run the suites.\n\n## Edit surfaces\n- none\n",
+		"Run the suites.\n\n## Edit surfaces\n**none**\n\n**Verification**\n- go test ./...\n",
+	} {
+		if got := launchDecision(t, repo, "bushi-writer", prompt); got != "" {
+			t.Errorf("suite-only writer denied: %q\n%s", got, prompt)
+		}
+	}
+	if got := launchDecision(t, repo, "bushi-writer", completePrompt+"\n**Notes**\n- /etc/passwd\n"); got != "" {
+		t.Errorf("a bold heading after the surfaces was read as part of them: %q", got)
 	}
 }

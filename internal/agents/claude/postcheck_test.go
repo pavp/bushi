@@ -1,6 +1,9 @@
 package claude
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -49,5 +52,163 @@ func TestPostCheckSaysWhenTheLandedCommitIsClean(t *testing.T) {
 	got := runSizeHook(t, map[string]any{"cwd": repo, "tool_input": map[string]any{"command": "git ci -m x"}})
 	if !strings.Contains(got, "landed without the commit checks") || !strings.Contains(got, "found nothing") {
 		t.Errorf("report: %q", got)
+	}
+}
+
+// commitChecked commits the staged files as the commit hook lets them run, then returns the post-check.
+func commitChecked(t *testing.T, repo, subject string) string {
+	t.Helper()
+	cmd := `git commit -m "` + subject + `" -m "Risk: none"`
+	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+		t.Fatalf("pre-check denied: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "-m", subject, "-m", "Risk: none")
+	return runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": cmd}})
+}
+
+func TestPostCheckWarnsWhenATestOnlyCommitFollowsACodeOnlyOne(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "plangate.go", "package p\n")
+	if got := commitChecked(t, repo, "feat: p"); got != "" {
+		t.Fatalf("the code commit: %q", got)
+	}
+	stage(t, repo, "plangatebash_test.go", "package p\n")
+	got := commitChecked(t, repo, "test: p")
+	for _, want := range []string{"only tests", "plangatebash_test.go", "plangate.go", "one commit"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("warning lacks %q: %q", want, got)
+		}
+	}
+	if strings.Contains(got, "landed without the commit checks") {
+		t.Errorf("a pre-checked commit reported as unchecked: %q", got)
+	}
+}
+
+func TestPostCheckStaysQuietWhenTheSplitIsNotOnOneStem(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "plangate.go", "package p\n")
+	commitChecked(t, repo, "feat: p")
+	stage(t, repo, "launchguard_test.go", "package p\n")
+	if got := commitChecked(t, repo, "test: l"); got != "" {
+		t.Errorf("a test of another stem: %q", got)
+	}
+	stage(t, repo, "launch.go", "package p\n")
+	stage(t, repo, "launch_test.go", "package p\n")
+	commitChecked(t, repo, "feat: launch")
+	stage(t, repo, "launchguard_test.go", "package p\n\nvar x = 1\n")
+	if got := commitChecked(t, repo, "test: l"); got != "" {
+		t.Errorf("after a commit holding code and tests: %q", got)
+	}
+}
+
+// commitFromFile commits what is staged with git commit -F as the commit hook lets it run, then returns
+// the post-check.
+func commitFromFile(t *testing.T, repo, message string) string {
+	t.Helper()
+	msg := filepath.Join(t.TempDir(), "msg.txt")
+	if err := os.WriteFile(msg, []byte(message), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := "git commit -F " + msg
+	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+		t.Fatalf("pre-check denied: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "-F", msg)
+	return runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": cmd}})
+}
+
+func TestPostCheckStaysQuietOnAMovedTestUnderAMessageItCouldNotRead(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "plangate.go", "package p\n")
+	stage(t, repo, "plangate_test.go", "package p\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: p")
+	gitIn(t, repo, "mv", "plangate_test.go", "plangate_more_test.go")
+	if got := commitFromFile(t, repo, "test: move p\n\nRisk: none\n"); got != "" {
+		t.Errorf("a moved test was reported: %q", got)
+	}
+}
+
+func TestPostCheckReportsATestWeakenedUnderAnEditorMessage(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+	msg := filepath.Join(t.TempDir(), "msg.txt")
+	if err := os.WriteFile(msg, []byte("test: a\n\nRisk: none\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runPreToolUseBash(t, repo, "git commit", ""); got != "" {
+		t.Fatalf("pre-check denied: %q", got)
+	}
+	cmd := exec.Command("git", "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q")
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "GIT_EDITOR=cp "+msg)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	got := runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": "git commit"}})
+	for _, want := range []string{"a_test.go:1", "Risk: item 6"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("report lacks %q: %q", want, got)
+		}
+	}
+}
+
+func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) {
+	weaken := map[string]struct {
+		setup func(t *testing.T, repo string)
+		want  string
+	}{
+		"skip": {func(t *testing.T, repo string) {
+			stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+		}, "a_test.go:1"},
+		"delete": {func(t *testing.T, repo string) {
+			stage(t, repo, "plangate.go", "package p\n")
+			stage(t, repo, "plangate_test.go", "package p\n")
+			gitIn(t, repo, "commit", "-q", "-m", "feat: p")
+			gitIn(t, repo, "rm", "-q", "plangate_test.go")
+		}, "deletes plangate_test.go while its source plangate.go stays"},
+	}
+	for name, w := range weaken {
+		t.Run(name, func(t *testing.T) {
+			repo := repoOnBranch(t, "feat/demo")
+			w.setup(t, repo)
+			got := commitFromFile(t, repo, "test: a\n\nRisk: none\n")
+			for _, want := range []string{w.want, "Risk: item 6"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("report lacks %q: %q", want, got)
+				}
+			}
+			repo = repoOnBranch(t, "feat/demo")
+			w.setup(t, repo)
+			if got := commitFromFile(t, repo, "test: a\n\nRisk: item 6 (x)\n"); got != "" {
+				t.Errorf("under item 6: %q", got)
+			}
+		})
+	}
+}
+
+func TestPostCheckRiskSeesAFileMovedOutOfARiskyDirectory(t *testing.T) {
+	for _, c := range []struct{ from, to, item string }{
+		{"internal/auth/token.go", "internal/tok/token.go", "item 2"},
+		{"db/migrations/1.sql", "notes/1.sql", "item 1"},
+	} {
+		for _, viaHook := range []bool{true, false} {
+			repo := repoOnBranch(t, "feat/demo")
+			gitIn(t, repo, "switch", "-q", "main")
+			commitFile(t, repo, c.from, "x\n", "feat: add")
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, c.to)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, repo, "mv", c.from, c.to)
+			var got string
+			if viaHook {
+				got = commitFromFile(t, repo, "refactor: move\n\nRisk: none\n")
+			} else {
+				gitIn(t, repo, "commit", "-q", "-m", "refactor: move", "-m", "Risk: none")
+				got = runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": "git ci -m x"}})
+			}
+			if !strings.Contains(got, c.item) || !strings.Contains(got, c.from) || !strings.Contains(got, "no bushi-verifier check counts it") {
+				t.Errorf("%s moved to %s (pre-checked %v): report = %q", c.from, c.to, viaHook, got)
+			}
+		}
 	}
 }

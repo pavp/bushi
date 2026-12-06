@@ -16,16 +16,28 @@ import (
 	"github.com/pavp/bushi/internal/testgit"
 )
 
-// TestMain keeps the package's SessionStart tests off any Engram server running on this machine.
+// startConfigDir is the config directory the test process started with: the developer's real one.
+var startConfigDir string
+
+// TestMain keeps the package's SessionStart tests off any Engram server running on this machine, and
+// every hook a test runs without its own config directory off the real denial ledger and state.
 func TestMain(m *testing.M) {
 	testgit.PreferReal()
+	startConfigDir, _ = configDir()
+	config, err := os.MkdirTemp("", "bushi-claude-config-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("CLAUDE_CONFIG_DIR", config)
 	// A hook given no cwd must never find this checkout's state through the package directory.
 	if wd, err := os.Getwd(); err == nil {
 		os.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(wd))
 	}
 	engramIndex = func(string, int, time.Duration) string { return "" }
 	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
-	os.Exit(m.Run())
+	code := m.Run()
+	os.RemoveAll(config)
+	os.Exit(code)
 }
 
 func TestSessionStartAppendsTheEngramIndexOnEverySource(t *testing.T) {

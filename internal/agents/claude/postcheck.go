@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,7 +82,8 @@ func commitLanded(cwd string) bool {
 
 // postCheck reports, once per commit, a commit that landed without the commit hook letting it run (an
 // alias, a hook that failed open, an older bushi), with what the checks find on the landed commit;
-// landed reports whether this call is the first to see HEAD as a commit that just landed.
+// landed reports whether this call is the first to see HEAD as a commit that just landed. A commit
+// changing only the tests its parent's code-only change covers is reported either way (testSplitWarning).
 func postCheck(cwd string) (report string, landed bool) {
 	file, ok := postCheckFile(cwd)
 	if !ok {
@@ -109,12 +111,13 @@ func postCheck(cwd string) (report string, landed bool) {
 	unread := st.Unread
 	st.PreChecked, st.Unread = "", false
 	savePostCheck(file, st)
-	if checked && !unread {
-		return "", true
-	}
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", true
+	}
+	split := testSplitWarning(root)
+	if checked && !unread {
+		return split, true
 	}
 	message, _ := gitOutput(root, "log", "-1", "--format=%B")
 	var trailer string
@@ -122,25 +125,28 @@ func postCheck(cwd string) (report string, landed bool) {
 		trailer = trailerProblem(message, files)
 	}
 	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
+	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")
+	added := parseAdded(diff)
 	if checked {
 		var found []string
 		if trailer != "" {
 			found = append(found, trailer+"; fix it with git commit --amend")
 		}
+		if p := weakenedTestsProblem(root, commitCall{message: message}, added); p != "" {
+			found = append(found, p+"; fix it with git commit --amend")
+		}
 		if p := landedDefaultBranchRisk(root, message); p != "" {
 			found = append(found, p)
 		}
 		if len(found) == 0 {
-			return "", true
+			return split, true
 		}
-		return stamp("commit %s: %s.", short, strings.Join(found, "; ")), true
+		return joinLines(stamp("commit %s: %s.", short, strings.Join(found, "; ")), split), true
 	}
 	var found []string
 	if trailer != "" {
 		found = append(found, trailer)
 	}
-	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")
-	added := parseAdded(diff)
 	if markers := conflictMarkers(added); len(markers) > 0 {
 		found = append(found, "conflict markers at "+strings.Join(markers, ", "))
 	}
@@ -160,7 +166,12 @@ func postCheck(cwd string) (report string, landed bool) {
 	if len(found) > 0 {
 		result = "the checks run on it now found: " + strings.Join(found, "; ")
 	}
-	return stamp("commit %s landed without the commit checks (no pre-check let it run: an alias, a wrapper, or a commit hook that failed); %s.", short, result), true
+	return joinLines(stamp("commit %s landed without the commit checks (no pre-check let it run: an alias, a wrapper, or a commit hook that failed); %s.", short, result), split), true
+}
+
+// joinLines joins the non-empty reports, one per line.
+func joinLines(reports ...string) string {
+	return strings.Join(slices.DeleteFunc(reports, func(s string) bool { return s == "" }), "\n")
 }
 
 // landedDefaultBranchRisk states that a commit landed on the default branch holds item 1 or 2 work no

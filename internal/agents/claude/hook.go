@@ -114,6 +114,9 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	if o.Decision == "" && o.HookSpecificOutput == nil {
 		return nil
 	}
+	if o.Decision == "block" {
+		return deny(out, input, "post-tool-use", []rule{ruleTaskDocument}, o)
+	}
 	return json.NewEncoder(out).Encode(o)
 }
 

@@ -16,7 +16,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 12
+	RenderVersion = 13
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -78,16 +78,8 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	commitCommand := bushiPath + " hook pre-tool-use-bash"
 	commitEntry, err := json.Marshal(map[string]any{
 		"matcher": "Bash",
-		"hooks": []map[string]any{
-			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(git *)"},
-			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(gh pr create*)"},
-			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(gh pr merge*)"},
-			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(env *)"},
-			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(command *)"},
-			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(bash *)"},
-			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(sh *)"},
-			{"type": "command", "command": commitCommand, "timeout": 5, "if": "Bash(zsh *)"},
-		},
+		// No if condition: the state check needs bare writes such as rm or a redirect.
+		"hooks": []map[string]any{{"type": "command", "command": commitCommand, "timeout": 5}},
 	})
 	if err != nil {
 		return nil, err

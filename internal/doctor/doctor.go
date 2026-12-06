@@ -36,7 +36,7 @@ func Run(opts Options) (Report, error) {
 	if opts.Path != "" {
 		findings = append(findings, pathFinding(opts.Path))
 	}
-	findings = append(findings, hookLogFinding(opts.Adapter.ConfigDir(), time.Now()))
+	findings = append(findings, hookLogFinding(opts.Adapter.ConfigDir(), time.Now()), denialFinding(opts.Adapter.ConfigDir(), time.Now()))
 	findings = append(findings, engramFindings(opts)...)
 	if opts.RecordDir != "" {
 		findings = append(findings, staleFinding(opts.RecordDir))

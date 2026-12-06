@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
@@ -19,6 +20,11 @@ import (
 
 const (
 	verifierBound = 3
+	// verifierRechecks is how many blocked verdicts in a row on a branch send the next verifier launch to the user.
+	verifierRechecks = 3
+	// blockersKept bounds the blocking lines a verdict keeps, each cut to blockerWidth characters.
+	blockersKept = 5
+	blockerWidth = 160
 	// startsKept bounds the verifiers recorded as running, across every worktree.
 	startsKept = 100
 	// Each branch keeps its latest verdictsPerBranch verdicts, and the file at most verdictsKept, dropping
@@ -40,6 +46,8 @@ type verifierState struct {
 	Blocked map[string]string `json:"blocked,omitempty"`
 	// Uncredited says why the last passing verdict credited no commit, so the guards say how to fix it.
 	Uncredited uncreditedReason `json:"uncredited,omitempty"`
+	// Told maps a branch to the time of the last blocked verdict Stop told the user about, so it tells each once.
+	Told map[string]time.Time `json:"told,omitempty"`
 }
 
 // verifierFile lives in the common git directory, so every worktree of the repository shares it.
@@ -71,6 +79,10 @@ type verdict struct {
 	Pass bool   `json:"pass"`
 	// Branch is the branch the verifier ran on; empty for verdicts recorded before it existed.
 	Branch string `json:"branch,omitempty"`
+	// At is when the verdict was recorded; zero, so older than any prompt, for verdicts recorded before it existed.
+	At time.Time `json:"at,omitzero"`
+	// Blockers holds the report lines a blocked verdict named as blocking, so Stop can tell the user.
+	Blockers []string `json:"blockers,omitempty"`
 }
 
 // verdicts returns every recorded verdict, oldest first, the range-less passes first.
@@ -126,7 +138,46 @@ func worktreeHeads(cwd, head string) []string {
 var (
 	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked)[ \t*_`.]*\r?$")
 	verifiedLine = regexp.MustCompile("(?im)^[ \t*_`]*verified:[ \t*_`]*(?:([0-9a-f]{7,40})\\.\\.)?([0-9a-f]{7,40})[ \t*_`.]*\r?$")
+	// blockingLine matches a report line that blocks: a spec item not met, or a finding of blocking severity.
+	blockingLine = regexp.MustCompile("(?im)^[ \t*_`-]*(?:\\d+[.)][ \t*_`]*)?(?:S\\d+[*_`]*:[ \t*_`]*(?:unmet|not implemented|unverified)\\b|.*\\bblocking\\b).*$")
+	// notBlocking matches a line the report marks as not blocking, so it is never named as a blocker.
+	notBlocking = regexp.MustCompile(`(?i)\b(?:not?|non-?)[ \t]*blocking\b|\binfo\b|\bpre-existing\b`)
+	listMarker  = regexp.MustCompile(`^(?:[-*+]|\d+[.)])[ \t]+`)
 )
+
+// reportBlockers returns the first blockersKept lines of report that block, without their list marker, each cut to blockerWidth.
+func reportBlockers(report string) []string {
+	var out []string
+	for _, line := range blockingLine.FindAllString(report, -1) {
+		if len(out) == blockersKept {
+			break
+		}
+		if notBlocking.MatchString(line) {
+			continue
+		}
+		line = listMarker.ReplaceAllString(strings.TrimSpace(line), "")
+		if r := []rune(line); len(r) > blockerWidth {
+			line = string(r[:blockerWidth-3]) + "..."
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// blockedRun returns branch's blocked verdicts since its last passing one, oldest first.
+func blockedRun(st verifierState, branch string) []verdict {
+	var run []verdict
+	for _, v := range st.Verdicts {
+		switch {
+		case v.Branch != branch:
+		case v.Pass:
+			run = nil
+		default:
+			run = append(run, v)
+		}
+	}
+	return run
+}
 
 // finalVerdict returns the last verdict line of a bushi-verifier report: pass, blocked, or empty.
 func finalVerdict(report string) string {
@@ -160,9 +211,11 @@ func recordVerdict(cwd, id, report string) {
 	result := finalVerdict(report)
 	if start != nil && result != "" {
 		v, why := verdictRange(cwd, *start, report)
-		v.Pass = result == "pass"
+		v.Pass, v.At = result == "pass", time.Now()
 		if v.Pass {
 			st.Uncredited = why
+		} else {
+			v.Blockers = reportBlockers(report)
 		}
 		if v.Head != "" {
 			v.Branch, _ = gitOutput(cwd, "rev-parse", "--abbrev-ref", "HEAD")

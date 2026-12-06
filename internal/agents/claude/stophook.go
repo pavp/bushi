@@ -47,8 +47,13 @@ func Stop(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var rules []rule
+	if block != "" {
+		rules = append(rules, ruleStopRisk)
+	}
 	if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
 		block = strings.TrimPrefix(block+"\n"+v, "\n")
+		rules = append(rules, ruleStopVerifier)
 	}
 	// A broken gate state must not cost the blocks already built above.
 	ask, err := substackAsk(root, input.SessionID)
@@ -57,18 +62,60 @@ func Stop(in io.Reader, out io.Writer) error {
 	}
 	if ask != "" {
 		block = strings.TrimPrefix(block+"\n"+stamp("%s", ask), "\n")
+		rules = append(rules, ruleStopSubstack)
 	}
 	waiting, err := planNotice(root, input.SessionID)
 	if err != nil {
 		logGate("stop", err)
 	}
+	told := blockedNotice(root)
 	if block != "" {
-		return json.NewEncoder(out).Encode(hookOutput{Decision: "block", Reason: limit(block), SystemMessage: waiting})
+		return deny(out, input.hookInput, "stop", rules, hookOutput{Decision: "block", Reason: limit(block), SystemMessage: joinNotices(waiting, told)})
 	}
-	if msg := strings.Join(slices.DeleteFunc([]string{notice, waiting}, func(s string) bool { return s == "" }), "\n"); msg != "" {
+	if msg := joinNotices(notice, waiting, told); msg != "" {
 		return json.NewEncoder(out).Encode(hookOutput{SystemMessage: msg})
 	}
 	return nil
+}
+
+func joinNotices(notices ...string) string {
+	return strings.Join(slices.DeleteFunc(notices, func(s string) bool { return s == "" }), "\n")
+}
+
+// blockedNotice tells the user, once per new blocked verdict, that the branch's bushi-verifier verdicts since
+// its last pass are two or more blocked ones, naming the blockers of the last; it never blocks, since the
+// correction is the model's to run until the launch guard hands the next recheck to the user. A verdict
+// recorded before verdicts had a time is never told.
+func blockedNotice(root string) string {
+	file, ok := verifierFile(root)
+	if !ok {
+		return ""
+	}
+	defer lockState(file)()
+	st := loadVerifier(file)
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	run := blockedRun(st, branch)
+	if len(run) < 2 {
+		return ""
+	}
+	last := run[len(run)-1]
+	if last.At.IsZero() || st.Told[branch].Equal(last.At) {
+		return ""
+	}
+	if st.Told == nil {
+		st.Told = map[string]time.Time{}
+	}
+	st.Told[branch] = last.At
+	saveVerifier(file, st)
+	next := "one more blocked recheck hands the next bushi-verifier launch to you"
+	if len(run) >= verifierRechecks {
+		next = "the next bushi-verifier launch on it waits for your reply on how to go on"
+	}
+	blockers := "- the report named none Bushi could read; ask for its blocking findings\n"
+	if len(last.Blockers) > 0 {
+		blockers = "- " + strings.Join(last.Blockers, "\n- ") + "\n"
+	}
+	return stamp("the bushi-verifier blocked %d times in a row on %s since its last pass; %s. Open blockers:\n%s", len(run), branch, next, strings.TrimSuffix(blockers, "\n"))
 }
 
 // planNotice tells the user, once per session and plan fingerprint, that the current branch's plan waits for

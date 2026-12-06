@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,7 +20,7 @@ var (
 	taskID          = regexp.MustCompile(`(?i)\bT\d+\b`)
 	surfacesTitle   = `(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:?`
 	surfacesHeading = regexp.MustCompile(`(?im)^(?:#+[ \t]+(?:\*\*)?` + surfacesTitle + `(?:\*\*)?|\*\*` + surfacesTitle + `\*\*:?|(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:)[ \t]*$`)
-	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*)`)
+	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*).*$`)
 	gitStateUse     = regexp.MustCompile(`(?i)\bgit\s+(?:worktree|checkout|switch|stash)\b|\bworktree\s+(?:add|remove|prune)\b`)
 	scratchRemoval  = regexp.MustCompile(`(?i)\b(?:remove|delete|clean\s+up|rm\s+-\w*r\w*)\b[^.;\n]*?\b(?:scratch(?:\s+(?:dir\w*|paths?))?|temp(?:orary)?\s+dir\w*|worktrees?)\b`)
 	negation        = regexp.MustCompile(`(?i)\b(?:never|not|don't|no)\b`)
@@ -47,8 +48,10 @@ var definitionRules = map[string][2]definitionRule{
 
 // PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
 // definition; for bushi-writer also one whose prompt does not name the branch's task document, a task ID
-// or its edit surfaces, and, from zone high on, one whose task document is older than the last source
-// edit, and while the branch's plan waits for the user, as the edit gate refuses edits. Other agents pass.
+// or its edit surfaces, one whose last edit-surfaces section lists no path without saying none, or holds
+// an entry covering every file ("." or "*") or an absolute path, and, from zone high on, one whose task document is older than the last source
+// edit, and while the branch's plan waits for the user, as the edit gate refuses edits; for bushi-verifier
+// also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers. Other agents pass.
 // Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	var input hookInput
@@ -64,39 +67,63 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	if dirErr == nil {
 		zone, _ = zones.Current(dir, input.SessionID)
 	}
-	var problems []string
+	var problems []problem
 	if agent == "bushi-writer" {
 		doc := gateDocument(input.Cwd)
-		problems = promptProblems(input.ToolInput.Prompt, doc)
+		problems = problemsOf(ruleLaunchPrompt, promptProblems(input.ToolInput.Prompt, doc)...)
+		if body, ok := surfacesSection(input.ToolInput.Prompt); ok {
+			problems = append(problems, problemsOf(ruleLaunchSurfaces, surfacesProblems(body)...)...)
+		}
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
-			problems = append(problems, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc))
+			problems = append(problems, problem{ruleLaunchStaleDocument, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc)})
 		}
 		if reason, err := planWaits(input.Cwd, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
 			logGate("pre-tool-use-agent", err)
 		} else if reason != "" {
-			problems = append(problems, reason)
+			problems = append(problems, problem{rulePlanGate, reason})
 		}
 	}
-	problems = append(problems, contradictions(agent, input.ToolInput.Prompt)...)
+	if agent == "bushi-verifier" && dirErr == nil {
+		if p := recheckProblem(input.Cwd, input.SessionID, dir); p != "" {
+			problems = append(problems, problem{ruleVerifierRecheckLimit, p})
+		}
+	}
+	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.ToolInput.Prompt)...)...)
 	if len(problems) == 0 {
 		return nil
 	}
-	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, strings.Join(problems, "\n- "))
+	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, joinProblems(problems, "\n- "))
 	if dirErr == nil {
 		_ = zones.LogDenial(dir, zones.Observation{Time: time.Now(), Session: input.SessionID, Zone: zone, Denied: reason})
 	}
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
-		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: limit(reason),
-	}})
+	return deny(out, input, "pre-tool-use-agent", rulesOf(problems), refusal(reason))
+}
+
+// recheckProblem refuses a bushi-verifier launch while cwd's branch has verifierRechecks or more blocked verdicts
+// since its last pass and the prompt the user last typed in the session is not newer than the last of them; that
+// time keeps whole seconds, so a prompt in the verdict's own second waits for the next one.
+func recheckProblem(cwd, session, dir string) string {
+	file, ok := verifierFile(cwd)
+	if !ok {
+		return ""
+	}
+	branch, _ := gitOutput(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+	run := blockedRun(loadVerifier(file), branch)
+	if len(run) < verifierRechecks {
+		return ""
+	}
+	if lastTyped(dir, session).After(run[len(run)-1].At) {
+		return ""
+	}
+	return fmt.Sprintf("the bushi-verifier blocked %d times in a row on %s since its last pass, so the open blockers go to the user: ask the user in one line how to go on, then launch again after they answer", len(run), branch)
 }
 
 // promptProblems names the fix for each element a writer prompt lacks; without a task document, or for
 // a writer whose edit surfaces are none (one that only runs suites), no document or task ID is needed.
 func promptProblems(prompt, doc string) []string {
-	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
 	var problems []string
-	heading := surfacesHeading.FindStringIndex(prompt)
-	if doc != "" && !(heading != nil && editsNothing(prompt[heading[1]:])) {
+	body, found := surfacesSection(prompt)
+	if doc != "" && !(found && editsNothing(body)) {
 		if ref := filepath.Join(taskdoc.Dir, filepath.Base(doc)); !strings.Contains(prompt, ref) {
 			problems = append(problems, "name the task document "+ref+" (its absolute path in another worktree) and tell the writer to read it up to ## Log")
 		}
@@ -104,7 +131,7 @@ func promptProblems(prompt, doc string) []string {
 			problems = append(problems, "name the task ID the writer works on, for example T2, with its spec IDs")
 		}
 	}
-	if heading == nil {
+	if !found {
 		problems = append(problems, "add a ## "+content.Sections.EditSurfaces+" section listing the paths the writer may change")
 	}
 	return problems
@@ -131,12 +158,48 @@ func contradictions(agent, prompt string) []string {
 	return problems
 }
 
-// editsNothing reports whether the edit-surfaces section starting at body says none.
-func editsNothing(body string) bool {
-	if next := sectionStart.FindStringIndex(body); next != nil {
-		body = body[:next[0]]
+// surfacesSection returns the body of the prompt's last edit-surfaces section, up to the next heading or
+// bold line other than a bold none, and whether the prompt has one.
+func surfacesSection(prompt string) (string, bool) {
+	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
+	headings := surfacesHeading.FindAllStringIndex(prompt, -1)
+	if headings == nil {
+		return "", false
 	}
-	return strings.EqualFold(strings.Trim(body, " \t\n`*."), "none")
+	body := prompt[headings[len(headings)-1][1]:]
+	for _, next := range sectionStart.FindAllStringIndex(body, -1) {
+		if !editsNothing(body[next[0]:next[1]]) {
+			return body[:next[0]], true
+		}
+	}
+	return body, true
+}
+
+// editsNothing reports whether an edit-surfaces section body says none, bare or as one list item.
+func editsNothing(body string) bool {
+	return strings.EqualFold(strings.Trim(listMarker.ReplaceAllString(strings.TrimSpace(body), ""), " \t\n`*."), "none")
+}
+
+// surfacesProblems names the fix for an edit-surfaces section body that lists no path without saying none,
+// and for each entry that covers every file in the repository (".", "*", "**/*") or is absolute.
+func surfacesProblems(body string) []string {
+	if editsNothing(body) {
+		return nil
+	}
+	entries := surfaceEntries(body)
+	if len(entries) == 0 {
+		return []string{"the ## " + content.Sections.EditSurfaces + " section lists no path: list the repository-relative paths the writer may change, or write none for a writer that only runs suites"}
+	}
+	var problems []string
+	for _, e := range entries {
+		switch {
+		case path.Clean(e) == "." || strings.Trim(path.Clean(e), "*/") == "":
+			problems = append(problems, fmt.Sprintf("drop %q from ## %s: it covers the whole repository; list exact repository-relative paths or narrow globs", e, content.Sections.EditSurfaces))
+		case filepath.IsAbs(e) || strings.HasPrefix(e, "~"):
+			problems = append(problems, fmt.Sprintf("replace %q in ## %s with its repository-relative path; a path outside the repository needs no surface", e, content.Sections.EditSurfaces))
+		}
+	}
+	return problems
 }
 
 // staleDocument reports whether the last source edit is newer than the task document. The last source

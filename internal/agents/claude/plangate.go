@@ -611,8 +611,9 @@ func planWaits(cwd, session, again, event string) (string, error) {
 	return "", nil
 }
 
-// PreToolUseEdit refuses an Edit, Write or NotebookEdit inside the repository while the current branch's
-// slice plan waits for the user's approval and strategy; the task documents under .bushi/ stay editable.
+// PreToolUseEdit refuses an Edit, Write or NotebookEdit of Bushi's state (stateAreas), one inside a
+// bushi-writer outside its edit surfaces (surfaceRefusal), and one inside the repository while the current branch's slice plan waits for the user's approval and strategy; the task
+// documents under .bushi/ stay editable.
 // An internal error lets the edit run and is logged.
 func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	var input hookInput
@@ -623,6 +624,12 @@ func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	if path == "" {
 		path = input.ToolInput.NotebookPath
 	}
+	if reason := editStateRefusal(input.Cwd, path); reason != "" {
+		return deny(out, input, "pre-tool-use-edit", []rule{ruleBushiState}, refusal(stamp("%s", reason)))
+	}
+	if reason := surfaceRefusal(input, path); reason != "" {
+		return deny(out, input, "pre-tool-use-edit", []rule{ruleWriterSurfaces}, refusal(stamp("%s", reason)))
+	}
 	reason, err := planRefusal(input.Cwd, input.SessionID, path)
 	if err != nil {
 		logGate("pre-tool-use-edit", err)
@@ -631,9 +638,7 @@ func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	if reason == "" {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
-		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: limit(stamp("%s", reason)),
-	}})
+	return deny(out, input, "pre-tool-use-edit", []rule{rulePlanGate}, refusal(stamp("%s", reason)))
 }
 
 // resolveMissing resolves symlinks through the nearest existing ancestor of path, for a file a Write is
