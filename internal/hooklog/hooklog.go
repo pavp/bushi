@@ -1,4 +1,5 @@
-// Package hooklog records hook failures, which fail open and would otherwise leave no trace.
+// Package hooklog records hook failures, which fail open and would otherwise leave no trace, and the
+// denial ledger, the rules hooks refused calls by.
 package hooklog
 
 import (
@@ -17,9 +18,14 @@ const maxSize = 64 << 10
 func Path(configDir string) string { return filepath.Join(configDir, "bushi", "hook.log") }
 
 // Append writes one line; past maxSize the log first moves to hook.log.1, so at most two files exist.
-// Each line is a single append write, so concurrent hooks do not interleave within a line.
 func Append(configDir string, now time.Time, event, msg string) error {
-	path := Path(configDir)
+	msg = strings.Join(strings.Fields(msg), " ")
+	return appendRotating(Path(configDir), fmt.Appendf(nil, "%s %s %s\n", now.UTC().Format(time.RFC3339), event, msg))
+}
+
+// appendRotating moves path to path.1 once it reaches maxSize, then appends data in a single write, so
+// concurrent hooks do not interleave within it.
+func appendRotating(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -32,35 +38,41 @@ func Append(configDir string, now time.Time, event, msg string) error {
 	if err != nil {
 		return err
 	}
-	msg = strings.Join(strings.Fields(msg), " ")
-	_, err = fmt.Fprintf(f, "%s %s %s\n", now.UTC().Format(time.RFC3339), event, msg)
+	_, err = f.Write(data)
 	return errors.Join(err, f.Close())
 }
 
 // Since returns the lines logged at or after t, oldest first; missing files mean no errors.
 func Since(configDir string, t time.Time) ([]string, error) {
 	var out []string
-	for _, path := range []string{Path(configDir) + ".1", Path(configDir)} {
-		f, err := os.Open(path)
+	err := scan(Path(configDir), func(line string) {
+		stamp, _, _ := strings.Cut(line, " ")
+		at, err := time.Parse(time.RFC3339, stamp)
+		if err == nil && !at.Before(t) {
+			out = append(out, line)
+		}
+	})
+	return out, err
+}
+
+// scan calls fn for each line of path.1, then of path; missing files are skipped.
+func scan(path string, fn func(string)) error {
+	for _, p := range []string{path + ".1", path} {
+		f, err := os.Open(p)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 0, 64<<10), maxSize)
 		for sc.Scan() {
-			stamp, _, _ := strings.Cut(sc.Text(), " ")
-			at, err := time.Parse(time.RFC3339, stamp)
-			if err == nil && !at.Before(t) {
-				out = append(out, sc.Text())
-			}
+			fn(sc.Text())
 		}
-		err = errors.Join(sc.Err(), f.Close())
-		if err != nil {
-			return nil, err
+		if err := errors.Join(sc.Err(), f.Close()); err != nil {
+			return err
 		}
 	}
-	return out, nil
+	return nil
 }

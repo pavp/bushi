@@ -47,8 +47,13 @@ func Stop(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var rules []rule
+	if block != "" {
+		rules = append(rules, ruleStopRisk)
+	}
 	if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
 		block = strings.TrimPrefix(block+"\n"+v, "\n")
+		rules = append(rules, ruleStopVerifier)
 	}
 	// A broken gate state must not cost the blocks already built above.
 	ask, err := substackAsk(root, input.SessionID)
@@ -57,13 +62,14 @@ func Stop(in io.Reader, out io.Writer) error {
 	}
 	if ask != "" {
 		block = strings.TrimPrefix(block+"\n"+stamp("%s", ask), "\n")
+		rules = append(rules, ruleStopSubstack)
 	}
 	waiting, err := planNotice(root, input.SessionID)
 	if err != nil {
 		logGate("stop", err)
 	}
 	if block != "" {
-		return json.NewEncoder(out).Encode(hookOutput{Decision: "block", Reason: limit(block), SystemMessage: waiting})
+		return deny(out, input.hookInput, "stop", rules, hookOutput{Decision: "block", Reason: limit(block), SystemMessage: waiting})
 	}
 	if msg := strings.Join(slices.DeleteFunc([]string{notice, waiting}, func(s string) bool { return s == "" }), "\n"); msg != "" {
 		return json.NewEncoder(out).Encode(hookOutput{SystemMessage: msg})

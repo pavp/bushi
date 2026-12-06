@@ -631,9 +631,7 @@ func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	if reason == "" {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
-		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: limit(stamp("%s", reason)),
-	}})
+	return deny(out, input, "pre-tool-use-edit", []rule{rulePlanGate}, refusal(stamp("%s", reason)))
 }
 
 // resolveMissing resolves symlinks through the nearest existing ancestor of path, for a file a Write is

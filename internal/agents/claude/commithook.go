@@ -51,14 +51,15 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
 	}
-	var problems, secrets []string
+	var problems []problem
+	var secrets []string
 	calls := commitCalls(input.ToolInput.Command, input.Cwd)
 	for _, c := range calls {
 		p, s := commitProblems(c, input.SessionID)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
 	for _, p := range publishProblems(input.ToolInput.Command, input.Cwd) {
-		if !slices.Contains(problems, p) {
+		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)
 		}
 	}
@@ -73,46 +74,45 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	switch {
 	case len(problems) > 0:
 		if len(secrets) > 0 {
-			problems = append(problems, "the commit may hold secrets: "+strings.Join(secrets, ", ")+"; take them out of the commit unless the user confirms they are not secrets")
+			problems = append(problems, problem{ruleCommitSecrets, "the commit may hold secrets: " + strings.Join(secrets, ", ") + "; take them out of the commit unless the user confirms they are not secrets"})
 		}
 		what, again := "this commit", "commit"
 		if len(calls) == 0 {
 			what, again = "this command", "run it"
 		}
-		decision, reason = "deny", stamp("%s was not run; fix each problem, then %s again:\n- %s", what, again, strings.Join(problems, "\n- "))
+		decision, reason = "deny", stamp("%s was not run; fix each problem, then %s again:\n- %s", what, again, joinProblems(problems, "\n- "))
 	case len(secrets) > 0:
 		decision, reason = "deny", stamp("this commit was not run: it may hold secrets (%s); take them out of the commit, or, when the user confirms they are not secrets, the user commits it from their own terminal", strings.Join(secrets, ", "))
+		problems = []problem{{ruleCommitSecrets, ""}}
 	default:
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
-		HookEventName: "PreToolUse", PermissionDecision: decision, PermissionDecisionReason: limit(reason),
-	}})
+	return deny(out, input, "pre-tool-use-bash", rulesOf(problems), refusal(reason))
 }
 
 // commitProblems returns the problems that deny the commit and its secret findings.
-func commitProblems(c commitCall, session string) ([]string, []string) {
+func commitProblems(c commitCall, session string) ([]problem, []string) {
 	root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, nil
 	}
-	var problems []string
+	var problems []problem
 	var secrets []string
 	blind := stagesFirst(root, c)
 	if blind {
-		problems = append(problems, commitmsg.StagedFirst+", so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run git commit alone")
+		problems = append(problems, problem{ruleCommitStagedFirst, commitmsg.StagedFirst + ", so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run git commit alone"})
 	} else {
 		added := addedLines(root, c)
 		if markers := conflictMarkers(added); len(markers) > 0 {
-			problems = append(problems, fmt.Sprintf("the commit adds conflict markers at %s: resolve the conflict, remove the markers and stage the files again", strings.Join(markers, ", ")))
+			problems = append(problems, problem{ruleCommitConflictMarkers, fmt.Sprintf("the commit adds conflict markers at %s: resolve the conflict, remove the markers and stage the files again", strings.Join(markers, ", "))})
 		}
 		if p := sizeProblem(root, c); p != "" {
-			problems = append(problems, p)
+			problems = append(problems, problem{ruleCommitSliceBudget, p})
 		}
 		secrets = secretFindings(root, c, added)
 	}
 	if c.known && !commitmsg.Conventional(c.subject) {
-		problems = append(problems, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject))
+		problems = append(problems, problem{ruleCommitSubject, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject)})
 	}
 	if c.known {
 		var files []string
@@ -120,19 +120,19 @@ func commitProblems(c commitCall, session string) ([]string, []string) {
 			files = committedPaths(root, c)
 		}
 		if p := trailerProblem(c.message, files); p != "" && !rootExempt(root, c, files) {
-			problems = append(problems, p)
+			problems = append(problems, problem{ruleCommitRiskTrailer, p})
 		}
 	}
 	if p := defaultBranchProblem(root); p != "" {
-		problems = append(problems, p)
+		problems = append(problems, problem{ruleCommitDefaultBranch, p})
 	}
 	if !blind {
 		if p := defaultBranchRiskProblem(root, c); p != "" {
-			problems = append(problems, p)
+			problems = append(problems, problem{ruleCommitDefaultBranchRisk, p})
 		}
 	}
 	if p := planProblem(root, c, blind, session); p != "" {
-		problems = append(problems, p)
+		problems = append(problems, problem{rulePlanGate, p})
 	}
 	return problems, secrets
 }
@@ -576,11 +576,11 @@ func shellScript(args []string) (string, bool) {
 
 // publishProblems returns the problems of each git push, git clean, gh pr create and gh pr merge in a Bash
 // command.
-func publishProblems(command, cwd string) []string {
-	var out []string
-	add := func(ps ...string) {
+func publishProblems(command, cwd string) []problem {
+	var out []problem
+	add := func(ps ...problem) {
 		for _, p := range ps {
-			if p != "" && !slices.Contains(out, p) {
+			if p.text != "" && !slices.ContainsFunc(out, func(q problem) bool { return q.text == p.text }) {
 				out = append(out, p)
 			}
 		}
@@ -592,15 +592,15 @@ func publishProblems(command, cwd string) []string {
 			case "push":
 				add(pushProblems(d, args)...)
 			case "clean":
-				add(cleanProblem(d, args))
+				add(problem{ruleGitClean, cleanProblem(d, args)})
 			}
 		case "gh":
 			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" {
 				switch rest[1] {
 				case "create":
-					add(unverifiedProblem(sc.dir, "HEAD"))
+					add(problem{rulePublishUnverified, unverifiedProblem(sc.dir, "HEAD")})
 				case "merge":
-					add(mergeProblem(sc.dir, rest[2:]))
+					add(problem{rulePublishUnverified, mergeProblem(sc.dir, rest[2:])})
 				}
 			}
 		}
@@ -610,7 +610,7 @@ func publishProblems(command, cwd string) []string {
 
 // pushProblems checks a git push: a branch it deletes must be merged into the default branch, it must
 // not force the default branch, and anything else it pushes waits for the verifier like gh pr create.
-func pushProblems(dir string, args []string) []string {
+func pushProblems(dir string, args []string) []problem {
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil
@@ -618,7 +618,8 @@ func pushProblems(dir string, args []string) []string {
 	def := taskdoc.DefaultBranch(root)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	del, force := false, false
-	var positional, problems []string
+	var positional []string
+	var problems []problem
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--":
@@ -629,7 +630,7 @@ func pushProblems(dir string, args []string) []string {
 		case a == "--force" || strings.HasPrefix(a, "--force-with-lease"):
 			force = true
 		case a == "--mirror" || a == "--prune":
-			problems = append(problems, fmt.Sprintf("git push %s can delete or overwrite any remote branch, the default branch included: push named branches instead, or leave it to the user", a))
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s can delete or overwrite any remote branch, the default branch included: push named branches instead, or leave it to the user", a)})
 		case a == "--repo" || a == "--push-option" || a == "--receive-pack" || a == "--exec":
 			i++
 		case strings.HasPrefix(a, "--"):
@@ -650,7 +651,7 @@ func pushProblems(dir string, args []string) []string {
 	var deleted []string
 	pushes := len(refspecs) == 0 && !del
 	if pushes && force && branch == def {
-		problems = append(problems, forcePushProblem(def))
+		problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
 	}
 	for _, r := range refspecs {
 		if del {
@@ -671,13 +672,13 @@ func pushProblems(dir string, args []string) []string {
 			dst = branch
 		}
 		if (force || plus) && strings.TrimPrefix(dst, "refs/heads/") == def {
-			problems = append(problems, forcePushProblem(def))
+			problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
 		}
 	}
 	for _, d := range deleted {
 		name := strings.TrimPrefix(d, "refs/heads/")
 		if name == def {
-			problems = append(problems, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", def))
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", def)})
 			continue
 		}
 		merged := false
@@ -688,11 +689,11 @@ func pushProblems(dir string, args []string) []string {
 			}
 		}
 		if !merged {
-			problems = append(problems, fmt.Sprintf("the push deletes branch %s, which is not merged into %s: merge it first, or leave the deletion to the user", name, def))
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes branch %s, which is not merged into %s: merge it first, or leave the deletion to the user", name, def)})
 		}
 	}
 	if pushes {
-		problems = append(problems, unverifiedProblem(dir, "HEAD"))
+		problems = append(problems, problem{rulePublishUnverified, unverifiedProblem(dir, "HEAD")})
 	}
 	return problems
 }

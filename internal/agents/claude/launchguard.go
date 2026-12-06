@@ -64,30 +64,28 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	if dirErr == nil {
 		zone, _ = zones.Current(dir, input.SessionID)
 	}
-	var problems []string
+	var problems []problem
 	if agent == "bushi-writer" {
 		doc := gateDocument(input.Cwd)
-		problems = promptProblems(input.ToolInput.Prompt, doc)
+		problems = problemsOf(ruleLaunchPrompt, promptProblems(input.ToolInput.Prompt, doc)...)
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
-			problems = append(problems, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc))
+			problems = append(problems, problem{ruleLaunchStaleDocument, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc)})
 		}
 		if reason, err := planWaits(input.Cwd, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
 			logGate("pre-tool-use-agent", err)
 		} else if reason != "" {
-			problems = append(problems, reason)
+			problems = append(problems, problem{rulePlanGate, reason})
 		}
 	}
-	problems = append(problems, contradictions(agent, input.ToolInput.Prompt)...)
+	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.ToolInput.Prompt)...)...)
 	if len(problems) == 0 {
 		return nil
 	}
-	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, strings.Join(problems, "\n- "))
+	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, joinProblems(problems, "\n- "))
 	if dirErr == nil {
 		_ = zones.LogDenial(dir, zones.Observation{Time: time.Now(), Session: input.SessionID, Zone: zone, Denied: reason})
 	}
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{
-		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: limit(reason),
-	}})
+	return deny(out, input, "pre-tool-use-agent", rulesOf(problems), refusal(reason))
 }
 
 // promptProblems names the fix for each element a writer prompt lacks; without a task document, or for
