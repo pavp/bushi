@@ -26,6 +26,7 @@ const (
 	rulePushScope               rule = "push-scope"
 	rulePublishUnverified       rule = "publish-unverified"
 	ruleGitClean                rule = "git-clean-bushi"
+	ruleBushiState              rule = "bushi-state"
 	ruleLaunchPrompt            rule = "launch-prompt"
 	ruleLaunchStaleDocument     rule = "launch-stale-document"
 	ruleLaunchContradiction     rule = "launch-contradiction"

@@ -201,7 +201,7 @@ func TestRenderNeverSetsThePermissionModeOrAPreToolUseHookBesidesTheCommitChecks
 		}
 	}
 	want := []string{
-		`settings.hooks.PreToolUse.Bash {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(git *)","timeout":5,"type":"command"},{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(gh pr create*)","timeout":5,"type":"command"},{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(gh pr merge*)","timeout":5,"type":"command"},{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(env *)","timeout":5,"type":"command"},{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(command *)","timeout":5,"type":"command"},{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(bash *)","timeout":5,"type":"command"},{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(sh *)","timeout":5,"type":"command"},{"command":"/opt/bin/bushi hook pre-tool-use-bash","if":"Bash(zsh *)","timeout":5,"type":"command"}],"matcher":"Bash"}`,
+		`settings.hooks.PreToolUse.Bash {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-bash","timeout":5,"type":"command"}],"matcher":"Bash"}`,
 		`settings.hooks.PreToolUse.Agent {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-agent","timeout":5,"type":"command"}],"matcher":"Agent"}`,
 		`settings.hooks.PreToolUse.Edit {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-edit","timeout":5,"type":"command"}],"matcher":"Edit|Write|NotebookEdit"}`,
 	}

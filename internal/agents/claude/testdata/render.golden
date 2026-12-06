@@ -237,13 +237,13 @@
     "Kind": "json-element",
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook pre-tool-use-bash",
-    "Hash": "5ca56a1e5dcc28023a21c01b2660f63e5caf285d722c6a132702238ca3d90b78",
+    "Hash": "ccdcf00cdd640d0e73c27e68ee4fc1796b81150cbf74b54251e488829f647fa5",
     "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PreToolUse"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(git *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(gh pr create*)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(gh pr merge*)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(env *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(command *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(bash *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(sh *)\",\"timeout\":5,\"type\":\"command\"},{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"if\":\"Bash(zsh *)\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-bash\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
   },
   {
     "ID": "settings.hooks.PreToolUse.Agent",

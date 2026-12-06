@@ -69,6 +69,28 @@ var denyCases = []denyCase{
 		},
 	},
 	{
+		event: "pre-tool-use-edit", hook: PreToolUseEdit,
+		rules: []rule{ruleBushiState},
+		setup: func(t *testing.T) (string, map[string]any, map[string]any) {
+			repo, _, config, common, _ := stateRepo(t)
+			in := func(path string) map[string]any {
+				return map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Edit", "tool_input": map[string]any{"file_path": path}}
+			}
+			return config, in(filepath.Join(common, "bushi", "plan-gate.json")), in(filepath.Join(common, "bushi", "evidence", "T1.md"))
+		},
+	},
+	{
+		event: "pre-tool-use-bash", hook: PreToolUseBash,
+		rules: []rule{ruleBushiState},
+		setup: func(t *testing.T) (string, map[string]any, map[string]any) {
+			repo, _, config, _, _ := stateRepo(t)
+			in := func(cmd string) map[string]any {
+				return map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+			}
+			return config, in("echo {} > .git/bushi/verifier.json && rm -f .git/bushi/plan-gate.json"), in("cat .git/bushi/verifier.json")
+		},
+	},
+	{
 		event: "pre-tool-use-agent", hook: PreToolUseAgent,
 		rules: []rule{ruleLaunchPrompt, ruleLaunchContradiction},
 		setup: func(t *testing.T) (string, map[string]any, map[string]any) {

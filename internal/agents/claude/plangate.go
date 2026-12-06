@@ -611,8 +611,9 @@ func planWaits(cwd, session, again, event string) (string, error) {
 	return "", nil
 }
 
-// PreToolUseEdit refuses an Edit, Write or NotebookEdit inside the repository while the current branch's
-// slice plan waits for the user's approval and strategy; the task documents under .bushi/ stay editable.
+// PreToolUseEdit refuses an Edit, Write or NotebookEdit of Bushi's state (stateAreas), and one inside the
+// repository while the current branch's slice plan waits for the user's approval and strategy; the task
+// documents under .bushi/ stay editable.
 // An internal error lets the edit run and is logged.
 func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	var input hookInput
@@ -622,6 +623,9 @@ func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	path := input.ToolInput.FilePath
 	if path == "" {
 		path = input.ToolInput.NotebookPath
+	}
+	if reason := editStateRefusal(input.Cwd, path); reason != "" {
+		return deny(out, input, "pre-tool-use-edit", []rule{ruleBushiState}, refusal(stamp("%s", reason)))
 	}
 	reason, err := planRefusal(input.Cwd, input.SessionID, path)
 	if err != nil {

@@ -44,8 +44,9 @@ type commitCall struct {
 // delete .bushi/, and a git commit that follows a staging command in the same Bash command, whose staged
 // diff adds conflict markers or secrets or takes the slice over budget, whose -m subject is not a
 // Conventional Commit, that lands on the default branch while a task document owns open work, or that
-// the plan gate holds while the branch's plan waits for the user. It runs
-// in every agent, subagents included, since a subagent's commit lands on the same branch. It never asks.
+// the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
+// (stateProblems). It runs in every agent, subagents included, since a subagent's commit lands on the same
+// branch. It never asks.
 func PreToolUseBash(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -58,7 +59,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		p, s := commitProblems(c, input.SessionID)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
-	for _, p := range publishProblems(input.ToolInput.Command, input.Cwd) {
+	for _, p := range append(publishProblems(input.ToolInput.Command, input.Cwd), stateProblems(input.ToolInput.Command, input.Cwd)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)
 		}
@@ -466,7 +467,7 @@ func commitCalls(command, cwd string) []commitCall {
 	var calls []commitCall
 	var staged []string
 	for _, sc := range shellCommands(command, cwd) {
-		if sc.words[0] != "git" {
+		if len(sc.words) == 0 || sc.words[0] != "git" {
 			continue
 		}
 		if c, ok := parseCommit(sc.words[1:], sc.dir); ok {
@@ -482,28 +483,35 @@ func commitCalls(command, cwd string) []commitCall {
 type shellCommand struct {
 	words []string
 	dir   string
+	// writes are the targets of the command's output redirections.
+	writes []string
 }
 
 // shellCommands reads each simple command of a Bash command, without its leading variable assignments
 // and env or command wrappers, with the directory earlier cd commands leave it in; cd itself is not
-// returned, and the script of sh -c, bash -c or zsh -c is read as its own commands.
+// returned, and the script of sh -c, bash -c or zsh -c is read as its own commands. A cd, a shell or a
+// bare redirection with output redirections is returned without words.
 func shellCommands(command, cwd string) []shellCommand {
 	var out []shellCommand
 	dir := cwd
-	for _, words := range shellSegments(command) {
-		words, at := unwrapCommand(words, dir)
+	for _, seg := range shellSegments(command) {
+		words, at := unwrapCommand(seg.words, dir)
+		sc := shellCommand{words, at, seg.writes}
 		switch {
 		case len(words) == 0:
 		case words[0] == "cd":
 			if len(words) > 1 {
 				dir = joinDir(dir, words[1])
 			}
+			sc.words = nil
 		case shells[filepath.Base(words[0])]:
 			if script, ok := shellScript(words[1:]); ok {
 				out = append(out, shellCommands(script, at)...)
 			}
-		default:
-			out = append(out, shellCommand{words, at})
+			sc.words = nil
+		}
+		if len(sc.words) > 0 || len(sc.writes) > 0 {
+			out = append(out, sc)
 		}
 	}
 	return out
@@ -586,6 +594,9 @@ func publishProblems(command, cwd string) []problem {
 		}
 	}
 	for _, sc := range shellCommands(command, cwd) {
+		if len(sc.words) == 0 {
+			continue
+		}
 		switch w := sc.words; w[0] {
 		case "git":
 			switch sub, args, d := gitSubcommand(w[1:], sc.dir); sub {
@@ -946,13 +957,20 @@ func subjectOf(message string, known bool) (string, bool) {
 	return strings.TrimSpace(subject), true
 }
 
+// shellSegment is the words of one simple command and the targets of its output redirections.
+type shellSegment struct {
+	words  []string
+	writes []string
+}
+
 // shellSegments splits a command into the words of each simple command, honouring quotes and
-// backslashes; ;, &, |, newlines and comments end a command, redirections and heredoc bodies are dropped.
-func shellSegments(command string) [][]string {
-	var segments [][]string
-	var words []string
+// backslashes; ;, &, |, newlines and comments end a command, heredoc bodies are dropped, and redirections
+// are left out of the words, keeping the targets of those that write a file.
+func shellSegments(command string) []shellSegment {
+	var segments []shellSegment
+	var words, writes []string
 	var word strings.Builder
-	inWord, dropNext := false, false
+	inWord, dropNext, writeNext := false, false, false
 	type heredoc struct {
 		delim string
 		strip bool
@@ -961,7 +979,10 @@ func shellSegments(command string) [][]string {
 	endWord := func() {
 		if inWord {
 			if dropNext {
-				dropNext = false
+				if writeNext {
+					writes = append(writes, word.String())
+				}
+				dropNext, writeNext = false, false
 			} else {
 				words = append(words, word.String())
 			}
@@ -971,9 +992,9 @@ func shellSegments(command string) [][]string {
 	}
 	endSegment := func() {
 		endWord()
-		if len(words) > 0 {
-			segments = append(segments, words)
-			words = nil
+		if len(words) > 0 || len(writes) > 0 {
+			segments = append(segments, shellSegment{words, writes})
+			words, writes = nil, nil
 		}
 	}
 	r := []rune(command)
@@ -1033,10 +1054,13 @@ func shellSegments(command string) [][]string {
 				inWord = false
 			}
 			endWord()
+			op := string(ch)
 			for strings.ContainsRune("<>&|", peek(i+1)) {
 				i++
+				op += string(r[i])
 			}
-			dropNext = true
+			// >&2 duplicates a descriptor; &> and >| write a file.
+			dropNext, writeNext = true, strings.Contains(op, ">") && !strings.HasSuffix(op, "&")
 		case ch == '\n':
 			endSegment()
 			for _, h := range heredocs {
