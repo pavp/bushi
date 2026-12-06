@@ -22,6 +22,9 @@ const (
 	recentCommit   = 2 * time.Minute
 )
 
+// unbornHead stands for HEAD in a pre-check record made before the first commit.
+const unbornHead = "unborn"
+
 type postCheckState struct {
 	// PreChecked is HEAD when the commit hook last let a commit run.
 	PreChecked string    `json:"pre_checked"`
@@ -59,7 +62,10 @@ func recordPreCheck(dir string, unread bool) {
 	if !ok {
 		return
 	}
-	head, _ := gitOutput(dir, "rev-parse", "HEAD")
+	head, err := gitOutput(dir, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err != nil {
+		head = unbornHead
+	}
 	st := loadPostCheck(file)
 	st.PreChecked, st.At, st.Unread = head, time.Now(), unread
 	savePostCheck(file, st)
@@ -94,6 +100,11 @@ func postCheck(cwd string) (report string, landed bool) {
 	}
 	st.Handled = head
 	parent, _ := gitOutput(cwd, "rev-parse", "HEAD@{1}")
+	// The reflog cannot name what came before a first commit (nothing, or on an orphan branch the commit
+	// itself), so a commit without a parent answers for it.
+	if st.PreChecked == unbornHead && rootCommit(cwd, commitCall{amend: true}) {
+		parent = unbornHead
+	}
 	checked := st.PreChecked != "" && st.PreChecked == parent && time.Since(st.At) < preCheckWindow
 	unread := st.Unread
 	st.PreChecked, st.Unread = "", false
