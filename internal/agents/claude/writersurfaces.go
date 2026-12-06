@@ -13,18 +13,36 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-var agentIDForm = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var (
+	agentIDForm  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	leadingCodes = regexp.MustCompile("^(?:`([^`]+)`[ \t,;]*)+")
+	codeSpan     = regexp.MustCompile("`([^`]+)`")
+)
 
-// surfaceEntries returns the paths an edit-surfaces section body lists: the first word of each line,
-// without its list marker, backticks or trailing punctuation, so "- \`a.go\` (new)" lists a.go.
+// surfaceEntries returns the paths an edit-surfaces section body lists: the backticked paths a line
+// starts with, or else its first word without bold markers, quotes or trailing punctuation, so
+// "- \`a.go\`, \`a_test.go\` (new)" lists a.go and a_test.go and "- **docs/***" lists docs/*.
 func surfaceEntries(body string) []string {
 	var out []string
 	for _, line := range strings.Split(body, "\n") {
-		fields := strings.Fields(listMarker.ReplaceAllString(strings.TrimSpace(line), ""))
+		line = listMarker.ReplaceAllString(strings.TrimSpace(line), "")
+		if lead := leadingCodes.FindString(line); lead != "" {
+			for _, m := range codeSpan.FindAllStringSubmatch(lead, -1) {
+				if e := strings.TrimSpace(m[1]); e != "" {
+					out = append(out, e)
+				}
+			}
+			continue
+		}
+		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
 		}
-		if e := strings.TrimRight(strings.Trim(fields[0], "`*\"'"), ",;:"); e != "" {
+		e := strings.TrimRight(fields[0], ",;:")
+		if len(e) > 4 && strings.HasPrefix(e, "**") && strings.HasSuffix(e, "**") {
+			e = e[2 : len(e)-2]
+		}
+		if e = strings.Trim(e, "\"'"); e != "" {
 			out = append(out, e)
 		}
 	}
@@ -33,9 +51,14 @@ func surfaceEntries(body string) []string {
 
 // surfaceCovers reports whether entry, a repository-relative path, directory or glob, covers rel, a
 // slash-separated path relative to the repository root: rel or one of its parent directories is the
-// entry or matches it as a glob.
+// entry or matches it as a glob, or, for a glob without a slash such as *_test.go, rel's file name matches it.
 func surfaceCovers(entry, rel string) bool {
 	entry = path.Clean(entry)
+	if !strings.Contains(entry, "/") && strings.ContainsAny(entry, "*?[") {
+		if ok, _ := path.Match(entry, path.Base(rel)); ok {
+			return true
+		}
+	}
 	for p := rel; p != "."; p = path.Dir(p) {
 		if p == entry {
 			return true

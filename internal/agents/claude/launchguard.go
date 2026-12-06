@@ -20,7 +20,7 @@ var (
 	taskID          = regexp.MustCompile(`(?i)\bT\d+\b`)
 	surfacesTitle   = `(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:?`
 	surfacesHeading = regexp.MustCompile(`(?im)^(?:#+[ \t]+(?:\*\*)?` + surfacesTitle + `(?:\*\*)?|\*\*` + surfacesTitle + `\*\*:?|(?:allowed[ \t]+)?` + regexp.QuoteMeta(content.Sections.EditSurfaces) + `:)[ \t]*$`)
-	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*)`)
+	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*).*$`)
 	gitStateUse     = regexp.MustCompile(`(?i)\bgit\s+(?:worktree|checkout|switch|stash)\b|\bworktree\s+(?:add|remove|prune)\b`)
 	scratchRemoval  = regexp.MustCompile(`(?i)\b(?:remove|delete|clean\s+up|rm\s+-\w*r\w*)\b[^.;\n]*?\b(?:scratch(?:\s+(?:dir\w*|paths?))?|temp(?:orary)?\s+dir\w*|worktrees?)\b`)
 	negation        = regexp.MustCompile(`(?i)\b(?:never|not|don't|no)\b`)
@@ -159,7 +159,7 @@ func contradictions(agent, prompt string) []string {
 }
 
 // surfacesSection returns the body of the prompt's last edit-surfaces section, up to the next heading or
-// bold line, and whether the prompt has one.
+// bold line other than a bold none, and whether the prompt has one.
 func surfacesSection(prompt string) (string, bool) {
 	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
 	headings := surfacesHeading.FindAllStringIndex(prompt, -1)
@@ -167,15 +167,17 @@ func surfacesSection(prompt string) (string, bool) {
 		return "", false
 	}
 	body := prompt[headings[len(headings)-1][1]:]
-	if next := sectionStart.FindStringIndex(body); next != nil {
-		body = body[:next[0]]
+	for _, next := range sectionStart.FindAllStringIndex(body, -1) {
+		if !editsNothing(body[next[0]:next[1]]) {
+			return body[:next[0]], true
+		}
 	}
 	return body, true
 }
 
-// editsNothing reports whether an edit-surfaces section body says none.
+// editsNothing reports whether an edit-surfaces section body says none, bare or as one list item.
 func editsNothing(body string) bool {
-	return strings.EqualFold(strings.Trim(body, " \t\n`*."), "none")
+	return strings.EqualFold(strings.Trim(listMarker.ReplaceAllString(strings.TrimSpace(body), ""), " \t\n`*."), "none")
 }
 
 // surfacesProblems names the fix for an edit-surfaces section body that lists no path without saying none,

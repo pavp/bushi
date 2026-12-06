@@ -95,7 +95,8 @@ func weakenedTestsProblem(root string, c commitCall, added []addedLine) string {
 			found = append(found, "adds a skip marker at "+a.path+":"+strconv.Itoa(a.line))
 		}
 	}
-	deleted := changedBy(root, c, "--diff-filter=D")
+	// -M: a moved test is not a deleted one, on the landed commit as before it.
+	deleted := changedBy(root, c, "-M", "--diff-filter=D")
 	for _, t := range deleted {
 		dir, stem, ext, ok := testParts(t)
 		src := dir + stem + ext

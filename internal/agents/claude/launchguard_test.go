@@ -305,3 +305,19 @@ func TestPreToolUseAgentAllowsAPromptThatRestatesTheDefinition(t *testing.T) {
 		}
 	}
 }
+
+func TestPreToolUseAgentLaunchesABoldOrListedNoneWriterAndEndsItsSurfacesAtABoldHeading(t *testing.T) {
+	repo, _, _ := launchRepo(t, "")
+	for _, prompt := range []string{
+		"Run the suites.\n\n## Edit surfaces\n**none**\n\n## Verification\ngo test ./...\n",
+		"Run the suites.\n\n## Edit surfaces\n- none\n",
+		"Run the suites.\n\n## Edit surfaces\n**none**\n\n**Verification**\n- go test ./...\n",
+	} {
+		if got := launchDecision(t, repo, "bushi-writer", prompt); got != "" {
+			t.Errorf("suite-only writer denied: %q\n%s", got, prompt)
+		}
+	}
+	if got := launchDecision(t, repo, "bushi-writer", completePrompt+"\n**Notes**\n- /etc/passwd\n"); got != "" {
+		t.Errorf("a bold heading after the surfaces was read as part of them: %q", got)
+	}
+}

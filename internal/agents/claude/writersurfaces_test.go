@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -115,5 +116,49 @@ func TestTheWriterSurfaceCheckFailsOpen(t *testing.T) {
 		"transcript_path": tr, "tool_name": "Edit", "tool_input": map[string]any{"file_path": path}})
 	if out != "" {
 		t.Errorf("an agent id with a path separator was read: %s", out)
+	}
+}
+
+func TestSurfaceEntriesKeepGlobsAndSplitBacktickedPaths(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want []string
+	}{
+		{"- *.go\n- `*_test.go`\n- internal/*\n", []string{"*.go", "*_test.go", "internal/*"}},
+		{"- *\n- docs/*\n", []string{"*", "docs/*"}},
+		{"- `a.go`, `a_test.go`\n", []string{"a.go", "a_test.go"}},
+		{"- **a.go**\n- \"b.go\",\n- 'c.go'\n- `d.go` (new, beside `e.go`)\n", []string{"a.go", "b.go", "c.go", "d.go"}},
+	} {
+		if got := surfaceEntries(tc.body); !slices.Equal(got, tc.want) {
+			t.Errorf("surfaceEntries(%q) = %q, want %q", tc.body, got, tc.want)
+		}
+	}
+}
+
+func TestWriterSurfaceGlobsAndPathListsCoverTheirFiles(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	globs := writerTranscript(t, "a491d275c31365759", "## Edit surfaces\n- *.go\n- `*_test.go`\n- internal/*\n\n## Verification\n- go test ./...\n")
+	for _, rel := range []string{"new.go", "pkg/a_test.go", "internal/x.md"} {
+		if out := writerEdit(t, repo, "bushi-writer", globs, filepath.Join(repo, rel)); out != "" {
+			t.Errorf("%s refused under the globs: %s", rel, out)
+		}
+	}
+	wantSurfaceRefusal(t, "a file no glob covers", writerEdit(t, repo, "bushi-writer", globs, filepath.Join(repo, "docs", "z.md")), "docs/z.md")
+	pair := writerTranscript(t, "a491d275c31365759", "## Edit surfaces\n- `a.go`, `a_test.go`\n")
+	for _, rel := range []string{"a.go", "a_test.go"} {
+		if out := writerEdit(t, repo, "bushi-writer", pair, filepath.Join(repo, rel)); out != "" {
+			t.Errorf("%s refused under a two-path line: %s", rel, out)
+		}
+	}
+	wantSurfaceRefusal(t, "a file the two-path line leaves out", writerEdit(t, repo, "bushi-writer", pair, filepath.Join(repo, "b.go")), "b.go")
+}
+
+func TestABoldNoneWriterHasNoEditSurfaceInTheRepository(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	for _, none := range []string{"**none**", "- none"} {
+		tr := writerTranscript(t, "a491d275c31365759", "Run the suites.\n\n## Edit surfaces\n"+none+"\n\n**Verification**\n- go test ./...\n")
+		wantSurfaceRefusal(t, none, writerEdit(t, repo, "bushi-writer", tr, filepath.Join(repo, "a.go")), "a.go")
 	}
 }

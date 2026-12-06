@@ -266,10 +266,10 @@ func committedPaths(root string, c commitCall) []string {
 }
 
 // changedBy lists the files the commit would change, against HEAD's parent for an amend; a zero call
-// (the post-check) reads the landed HEAD, detecting renames as git diff does before the commit.
-func changedBy(root string, c commitCall, filter string) []string {
+// (the post-check) reads the landed HEAD, where a rename lists both its paths unless opts holds -M.
+func changedBy(root string, c commitCall, opts ...string) []string {
 	if c.dir == "" {
-		out, err := gitOutput(root, "diff-tree", "-r", "-M", "--root", "--no-commit-id", "--name-only", filter, "HEAD")
+		out, err := gitOutput(root, append(append([]string{"diff-tree", "-r", "--root", "--no-commit-id", "--name-only"}, opts...), "HEAD")...)
 		if err != nil || out == "" {
 			return nil
 		}
@@ -279,9 +279,9 @@ func changedBy(root string, c commitCall, filter string) []string {
 	if c.amend {
 		base = parentOrEmpty(root)
 	}
-	args := []string{"diff", "--cached", base, "--name-only", filter}
+	args := append([]string{"diff", "--cached", base, "--name-only"}, opts...)
 	if c.all || len(c.paths) > 0 {
-		args = []string{"diff", base, "--name-only", filter}
+		args = append([]string{"diff", base, "--name-only"}, opts...)
 	}
 	out, err := gitOutput(root, append(append(args, "--"), c.paths...)...)
 	if err != nil || out == "" {

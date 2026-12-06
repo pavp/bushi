@@ -185,3 +185,30 @@ func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) 
 		})
 	}
 }
+
+func TestPostCheckRiskSeesAFileMovedOutOfARiskyDirectory(t *testing.T) {
+	for _, c := range []struct{ from, to, item string }{
+		{"internal/auth/token.go", "internal/tok/token.go", "item 2"},
+		{"db/migrations/1.sql", "notes/1.sql", "item 1"},
+	} {
+		for _, viaHook := range []bool{true, false} {
+			repo := repoOnBranch(t, "feat/demo")
+			gitIn(t, repo, "switch", "-q", "main")
+			commitFile(t, repo, c.from, "x\n", "feat: add")
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, c.to)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, repo, "mv", c.from, c.to)
+			var got string
+			if viaHook {
+				got = commitFromFile(t, repo, "refactor: move\n\nRisk: none\n")
+			} else {
+				gitIn(t, repo, "commit", "-q", "-m", "refactor: move", "-m", "Risk: none")
+				got = runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": "git ci -m x"}})
+			}
+			if !strings.Contains(got, c.item) || !strings.Contains(got, c.from) || !strings.Contains(got, "no bushi-verifier check counts it") {
+				t.Errorf("%s moved to %s (pre-checked %v): report = %q", c.from, c.to, viaHook, got)
+			}
+		}
+	}
+}
