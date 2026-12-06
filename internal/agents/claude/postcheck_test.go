@@ -2,6 +2,7 @@ package claude
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,6 +115,41 @@ func commitFromFile(t *testing.T, repo, message string) string {
 	}
 	gitIn(t, repo, "commit", "-q", "-F", msg)
 	return runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": cmd}})
+}
+
+func TestPostCheckStaysQuietOnAMovedTestUnderAMessageItCouldNotRead(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "plangate.go", "package p\n")
+	stage(t, repo, "plangate_test.go", "package p\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: p")
+	gitIn(t, repo, "mv", "plangate_test.go", "plangate_more_test.go")
+	if got := commitFromFile(t, repo, "test: move p\n\nRisk: none\n"); got != "" {
+		t.Errorf("a moved test was reported: %q", got)
+	}
+}
+
+func TestPostCheckReportsATestWeakenedUnderAnEditorMessage(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+	msg := filepath.Join(t.TempDir(), "msg.txt")
+	if err := os.WriteFile(msg, []byte("test: a\n\nRisk: none\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runPreToolUseBash(t, repo, "git commit", ""); got != "" {
+		t.Fatalf("pre-check denied: %q", got)
+	}
+	cmd := exec.Command("git", "commit", "-q")
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "GIT_EDITOR=cp "+msg)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+	got := runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": "git commit"}})
+	for _, want := range []string{"a_test.go:1", "Risk: item 6"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("report lacks %q: %q", want, got)
+		}
+	}
 }
 
 func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) {

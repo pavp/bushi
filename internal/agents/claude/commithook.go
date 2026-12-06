@@ -266,10 +266,10 @@ func committedPaths(root string, c commitCall) []string {
 }
 
 // changedBy lists the files the commit would change, against HEAD's parent for an amend; a zero call
-// (the post-check) reads the landed HEAD.
+// (the post-check) reads the landed HEAD, detecting renames as git diff does before the commit.
 func changedBy(root string, c commitCall, filter string) []string {
 	if c.dir == "" {
-		out, err := gitOutput(root, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", filter, "HEAD")
+		out, err := gitOutput(root, "diff-tree", "-r", "-M", "--root", "--no-commit-id", "--name-only", filter, "HEAD")
 		if err != nil || out == "" {
 			return nil
 		}
