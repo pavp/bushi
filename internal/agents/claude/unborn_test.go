@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func stageRiskyRoot(t *testing.T, repo string) {
@@ -161,5 +162,105 @@ func TestPostCheckKnowsACommitThePreCheckLetRunBeforeTheFirstCommit(t *testing.T
 	in := map[string]any{"cwd": repo, "tool_input": map[string]any{"command": "git commit -m x"}}
 	if got := runSizeHook(t, in); !strings.Contains(got, "landed without the commit checks") {
 		t.Errorf("post-check of a first commit no pre-check let run: %q", got)
+	}
+}
+
+func postCheckAfter(t *testing.T, repo, command string) string {
+	t.Helper()
+	return runSizeHook(t, map[string]any{"cwd": repo, "tool_input": map[string]any{"command": command}})
+}
+
+func TestPostCheckKnowsAPreCheckedFirstCommitOnAFeatureBranch(t *testing.T) {
+	repo := newRepo(t)
+	gitIn(t, repo, "checkout", "-q", "-b", "feat/x")
+	stage(t, repo, "README.md", "# demo\n")
+	command := `git commit -m "chore: initial commit"`
+	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
+		t.Fatalf("pre-check of a first commit on a feature branch denied: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "-m", "chore: initial commit")
+	if got := postCheckAfter(t, repo, command); got != "" {
+		t.Errorf("post-check of a pre-checked first commit on a feature branch: %q", got)
+	}
+}
+
+func TestPostCheckReportsAFirstCommitAfterThePreCheckWindow(t *testing.T) {
+	repo := newRepo(t)
+	stage(t, repo, "go.mod", "module x\n")
+	command := `git commit -m "chore: initial commit"`
+	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
+		t.Fatalf("pre-check of a first commit denied: %q", got)
+	}
+	file, ok := postCheckFile(repo)
+	if !ok {
+		t.Fatal("no post-check file for the repository")
+	}
+	st := loadPostCheck(file)
+	if st.PreChecked != unbornHead {
+		t.Fatalf("pre-check record before the first commit: %+v", st)
+	}
+	st.At = time.Now().Add(-11 * time.Minute)
+	savePostCheck(file, st)
+	gitIn(t, repo, "commit", "-q", "-m", "chore: initial commit")
+	if got := postCheckAfter(t, repo, command); !strings.Contains(got, "landed without the commit checks") {
+		t.Errorf("post-check of a first commit after a stale pre-check: %q", got)
+	}
+}
+
+func TestPostCheckIgnoresAnUnbornRecordForACommitWithAParent(t *testing.T) {
+	repo := newRepo(t)
+	stage(t, repo, "go.mod", "module x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: initial commit")
+	file, ok := postCheckFile(repo)
+	if !ok {
+		t.Fatal("no post-check file for the repository")
+	}
+	savePostCheck(file, postCheckState{PreChecked: unbornHead, At: time.Now()})
+	stage(t, repo, "README.md", "# demo\n")
+	gitIn(t, repo, "commit", "-q", "-m", "docs: readme")
+	if got := postCheckAfter(t, repo, "git commit -m x"); !strings.Contains(got, "landed without the commit checks") {
+		t.Errorf("post-check of a commit with a parent under an unborn record: %q", got)
+	}
+}
+
+func TestPostCheckAsksForAmendOnAnAmendOfARootWithAnUnreadMessage(t *testing.T) {
+	repo := newRepo(t)
+	stage(t, repo, "go.mod", "module x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: start")
+	stage(t, repo, "auth.go", "package x\n")
+	msg := filepath.Join(t.TempDir(), "msg")
+	if err := os.WriteFile(msg, []byte("feat: start\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command := "git commit --amend -F " + msg
+	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
+		t.Fatalf("pre-check of a root amend with an unreadable message denied: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "--amend", "-F", msg)
+	got := postCheckAfter(t, repo, command)
+	if !strings.Contains(got, "no Risk trailer") || !strings.Contains(got, "git commit --amend") {
+		t.Errorf("post-check of a pre-checked root amend with an unread message lacks the trailer fix: %q", got)
+	}
+	if strings.Contains(got, "landed without") {
+		t.Errorf("post-check of a pre-checked root amend calls it unchecked: %q", got)
+	}
+}
+
+func TestPostCheckReportsAnUncheckedOrphanAfterAPreCheckedFirstCommit(t *testing.T) {
+	repo := newRepo(t)
+	stage(t, repo, "go.mod", "module x\n")
+	command := `git commit -m "chore: initial commit"`
+	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
+		t.Fatalf("pre-check of a first commit denied: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "-m", "chore: initial commit")
+	if got := postCheckAfter(t, repo, command); got != "" {
+		t.Fatalf("post-check of a pre-checked first commit: %q", got)
+	}
+	// A message unlike the first keeps the orphan commit's sha apart from it.
+	gitIn(t, repo, "checkout", "-q", "--orphan", "fresh")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: fresh start")
+	if got := postCheckAfter(t, repo, "git commit -m x"); !strings.Contains(got, "landed without the commit checks") {
+		t.Errorf("post-check of an orphan first commit no pre-check let run: %q", got)
 	}
 }
