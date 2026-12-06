@@ -577,6 +577,28 @@ func TestRisk(t *testing.T) {
 	}
 }
 
+func TestRiskAnswersOnAnOrphanBranch(t *testing.T) {
+	dir := t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	gitIn("init", "-q", "-b", "main")
+	gitIn("commit", "-q", "--allow-empty", "-m", "base")
+	gitIn("checkout", "-q", "--orphan", "orph")
+	if err := os.WriteFile(filepath.Join(dir, "auth.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn("add", "auth.go")
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"risk"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Risk: item 2 (auth: auth.go)") {
+		t.Fatalf("orphan branch: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestRiskAnswersBeforeTheFirstCommit(t *testing.T) {
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput(); err != nil {

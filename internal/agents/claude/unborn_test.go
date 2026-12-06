@@ -70,3 +70,52 @@ func TestStopChecksTheRiskLineBeforeTheFirstCommit(t *testing.T) {
 		t.Errorf("Stop with a Risk line declaring the items blocked: %+v", got)
 	}
 }
+
+func TestCommitHookAsksAnAmendThatAddsAuthToAScaffoldRoot(t *testing.T) {
+	repo := newRepo(t)
+	stage(t, repo, "go.mod", "module x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: start")
+	if got := runPreToolUseBash(t, repo, `git commit --amend -m "chore: start"`, ""); got != "" {
+		t.Errorf("amend of a scaffold root without a trailer denied: %q", got)
+	}
+	stage(t, repo, "auth.go", "package x\n")
+	if got := runPreToolUseBash(t, repo, `git commit --amend -m "chore: start"`, ""); !strings.Contains(got, "no Risk trailer") {
+		t.Errorf("amend adding auth to a scaffold root without a trailer: %q", got)
+	}
+}
+
+func TestPostCheckReportsARiskyRootCreatedByTheSameCommand(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "auth.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command := `git init -q -b main && git add -A && git commit -q -m "feat: start"`
+	if got := runPreToolUseBash(t, dir, command, ""); got != "" {
+		t.Errorf("pre-check before the repository exists: %q", got)
+	}
+	gitIn(t, dir, "init", "-q", "-b", "main")
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "feat: start")
+	in := map[string]any{"cwd": dir, "tool_input": map[string]any{"command": command}}
+	if got := runSizeHook(t, in); !strings.Contains(got, "no Risk trailer") {
+		t.Errorf("post-check of a risky root made by the same command: %q", got)
+	}
+}
+
+func TestPostCheckReportsAnUnreadRootMessage(t *testing.T) {
+	repo := newRepo(t)
+	stage(t, repo, "auth.go", "package x\n")
+	msg := filepath.Join(t.TempDir(), "msg")
+	if err := os.WriteFile(msg, []byte("feat: start\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command := "git commit -F " + msg
+	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
+		t.Errorf("pre-check of an unreadable message: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "-F", msg)
+	in := map[string]any{"cwd": repo, "tool_input": map[string]any{"command": command}}
+	if got := runSizeHook(t, in); !strings.Contains(got, "no Risk trailer") {
+		t.Errorf("post-check of a risky root committed with -F: %q", got)
+	}
+}
