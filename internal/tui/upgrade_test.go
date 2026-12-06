@@ -20,7 +20,7 @@ func TestUpgradeRunsInTheMenuAndStreamsItsOutput(t *testing.T) {
 	if quits(cmd) || m.(Model).screen != runScreen {
 		t.Fatalf("Upgrade now left the menu or did not run:\n%s", plain(m))
 	}
-	assertLines(t, "run screen", plain(m), []string{"Upgrade  all installs", "Upgrading", "waits for the run to end"}, nil)
+	assertLines(t, "run screen", plain(m), []string{"Upgrade  this bushi", "Upgrading", "waits for the run to end"}, nil)
 	m, cmd = m.Update(key("ctrl+c"))
 	if quits(cmd) {
 		t.Fatal("ctrl+c stopped the upgrade")
@@ -83,6 +83,22 @@ func upgradeResult(t *testing.T, f *fakeOps, w, h int) tea.Model {
 	return m
 }
 
+func TestASkippedInstallReadsDimInTheUpgradeResult(t *testing.T) {
+	t.Setenv("HOME", "/h")
+	f := brewUpdate()
+	f.upgraded = ops.Upgraded{From: "0.16.0", To: "0.17.0", Converged: []string{"/h/.claude-bushi"}, Skipped: []selfupdate.Skipped{{Dir: "/h/.claude-bushi-dev", Binary: "/h/.bushi-dev/bin/bushi"}}}
+	m := upgradeResult(t, f, 100, 30).(Model)
+	for _, l := range m.upgradeLines() {
+		if strings.Contains(l.text, "skipped") {
+			if l.style.Render(l.text) != m.st.dim.Render(l.text) {
+				t.Errorf("the skipped line is not dim: %q", l.style.Render(l.text))
+			}
+			return
+		}
+	}
+	t.Errorf("no skipped line:\n%s", plain(m))
+}
+
 func TestTheUpgradeResultSaysWhatHappened(t *testing.T) {
 	t.Setenv("HOME", "/h")
 	restart := "Restart your Claude Code sessions: running ones keep the old hooks and engram."
@@ -97,6 +113,8 @@ func TestTheUpgradeResultSaysWhatHappened(t *testing.T) {
 			[]string{"✓ Upgraded bushi 0.10.0 → 0.11.0", "2 installs updated: ~/.claude, ~/.claude-bushi", "engram 1.4.0 → 1.5.0", restart}, []string{"✗"}, "✓ Upgraded bushi 0.10.0 → 0.11.0"},
 		{"one install failed", ops.Upgraded{From: "0.10.0", To: "0.11.0", Converged: []string{"/h/.claude"}, Failed: []ops.InstallFailure{{Dir: "/h/.claude-work", Err: errors.New("locked")}}}, nil,
 			[]string{"✗ Upgraded bushi 0.10.0 → 0.11.0; 1 of 2 installs failed", "✗ ~/.claude-work: locked", "1 install updated: ~/.claude", restart}, []string{"engram 1"}, "✗ Upgraded bushi 0.10.0 → 0.11.0; 1 of 2 installs failed"},
+		{"another bushi's install skipped", ops.Upgraded{From: "0.16.0", To: "0.17.0", Converged: []string{"/h/.claude-bushi"}, Skipped: []selfupdate.Skipped{{Dir: "/h/.claude-bushi-dev", Binary: "/h/.bushi-dev/bin/bushi"}}}, nil,
+			[]string{"✓ Upgraded bushi 0.16.0 → 0.17.0", "1 install updated: ~/.claude-bushi", "1 install skipped: ~/.claude-bushi-dev (hooks run ~/.bushi-dev/bin/bushi)", restart}, []string{"✗"}, "✓ Upgraded bushi 0.16.0 → 0.17.0"},
 		{"refresh installs", ops.Upgraded{Converged: []string{"/h/.claude", "/h/.claude-bushi"}, EngramFrom: "", EngramTo: ""}, nil,
 			[]string{"✓ Installs refreshed in 0 s", "2 installs updated: ~/.claude, ~/.claude-bushi"}, []string{"engram 1", "Restart", "Upgraded"}, "✓ Installs refreshed in 0 s"},
 		{"failed before replacing", ops.Upgraded{}, errors.New("bushi upgrade failed: brew upgrade: exit 1: Error: pinned"), []string{"✗ Upgrade failed: bushi upgrade failed: brew upgrade: exit 1: Error: pinned", "bushi stays at 0.10.0."},
@@ -109,7 +127,7 @@ func TestTheUpgradeResultSaysWhatHappened(t *testing.T) {
 			f.upgradeOut, f.upgraded, f.upgradeErr = []string{"converged /h/.claude"}, c.upgraded, c.err
 			m := upgradeResult(t, f, 100, 30)
 			v := plain(m)
-			assertLines(t, "summary", v, append(c.present, "Upgrade  all installs", "enter back to the menu • l log"), append(c.absent, "converged /h/.claude"))
+			assertLines(t, "summary", v, append(c.present, "Upgrade  this bushi", "enter back to the menu • l log"), append(c.absent, "converged /h/.claude"))
 			if !strings.Contains(strings.Split(v, "\n")[3], c.head) {
 				t.Errorf("the status line is not first:\n%s", v)
 			}
@@ -306,15 +324,20 @@ func TestTheUpgradeScreenFitsSixtyByTwentyInEachState(t *testing.T) {
 	}
 }
 
-func TestUpgradeSaysItUpdatesAllInstalls(t *testing.T) {
+func TestUpgradeNamesTheInstallsItRefreshesAndSkipsInEachState(t *testing.T) {
+	t.Setenv("HOME", "/h")
+	withInstalls := func(f *fakeOps) *fakeOps {
+		f.status.Candidates = []ops.Candidate{
+			{Dir: "/h/.claude", Installed: true, Current: true, Recorded: true},
+			{Dir: "/h/.claude-dev", Installed: true, Recorded: true, Foreign: "/h/.bushi-dev/bin/bushi"},
+			{Dir: "/h/.claude-gone", Recorded: true},
+		}
+		return f
+	}
 	current := brewUpdate()
 	current.update.Version = "0.11.0"
-	for f, want := range map[*fakeOps]string{
-		brewUpdate(): "Then        re-renders every recorded install (all installs)",
-		current:      "Then        updates engram and every recorded install (all installs)",
-	} {
-		if v := plain(openUpgrade(t, f, true, 0, 0)); !strings.Contains(v, want) {
-			t.Errorf("the upgrade screen lacks %q:\n%s", want, v)
-		}
+	for name, f := range map[string]*fakeOps{"available": withInstalls(brewUpdate()), "current": withInstalls(current)} {
+		assertLines(t, name, plain(openUpgrade(t, f, true, 0, 0)),
+			[]string{"Refreshes   ~/.claude", "Skips       ~/.claude-dev  hooks run ~/.bushi-dev/bin/bushi"}, []string{"Then", "all installs", ".claude-gone"})
 	}
 }

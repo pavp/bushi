@@ -52,12 +52,14 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 		"bushi 0.12.1",
 		"Choose an install",
 		"3 installs recorded in ~/.bushi/installs.json. This shell has CLAUDE_CONFIG_DIR unset (~/.claude).",
+		"this bushi 0.12.1",
 		"▸ ~/.claude-bushi ● installed, current",
-		"~/.claude2 ● installed by another bushi version",
-		"~/.claude3 ○ directory missing; doctor can prune it",
+		"~/.claude2 ● installed · written by an older bushi; upgrade or install refreshes it",
+		"without Bushi",
 		"~/.claude not installed · this shell · install here",
-		"The highlight starts on the first install whose directory exists. With one install recorded, this screen is skipped and Home says which install it opened.",
-		"↑/↓ move • enter open • q quit",
+		"~/.claude3 ○ directory missing; doctor can prune it",
+		"u upgrades this bushi and refreshes its installs. Installs of another bushi are never changed.",
+		"↑/↓ move • enter open • u refresh installs • q quit",
 	}
 	words, at := flat(view), 0
 	for _, w := range want {
@@ -71,19 +73,23 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 		t.Errorf("the status does not follow the directory column:\n%s", view)
 	}
 	for _, gone := range []string{"Install", "Suggested", "Quit"} {
-		if strings.Contains(view, gone) {
-			t.Errorf("the selector shows the menu's %q:\n%s", gone, view)
+		for _, l := range strings.Split(view, "\n") {
+			if strings.HasPrefix(strings.TrimLeft(l, " ▸"), gone) {
+				t.Errorf("the selector shows the menu's %q:\n%s", gone, view)
+			}
 		}
 	}
 }
 
 func TestTheSelectorColoursEachStateWithTheHomeStyles(t *testing.T) {
 	f, _ := severalRecorded(t)
-	m := New(f)
+	// Wide enough for the older-bushi state's full text.
+	sized, _ := New(f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m := sized.(Model)
 	s, view := m.st, m.View().Content
 	for _, want := range []string{
 		s.ok.Background(s.p.selected).Render("● installed, current"),
-		s.warn.Render("● installed by another bushi version"),
+		s.warn.Render("● installed · written by an older bushi; upgrade or install refreshes it"),
 		s.dim.Render("○ directory missing; doctor can prune it"),
 		s.dim.Render("not installed · this shell · install here"),
 		s.accent.Background(s.p.selected).Render("▸ ") + s.accent.Bold(true).Background(s.p.selected).Render("~/.claude-bushi"),
@@ -155,7 +161,7 @@ func TestEnterOpensTheHighlightedInstallInTheMenu(t *testing.T) {
 
 func TestEnterOnTheShellsTargetOffersToInstallThere(t *testing.T) {
 	f, h := severalRecorded(t)
-	m, _ := press(t, New(f), "down", "down", "down", "enter")
+	m, _ := press(t, New(f), "down", "down", "enter")
 	if !slices.Equal(f.selected, []string{h + "/.claude"}) {
 		t.Fatalf("selected %v, want %s/.claude", f.selected, h)
 	}
@@ -166,7 +172,7 @@ func TestEnterOnTheShellsTargetOffersToInstallThere(t *testing.T) {
 
 func TestEnterOnAMissingDirectoryStaysOnTheSelector(t *testing.T) {
 	f, _ := severalRecorded(t)
-	m, cmd := press(t, New(f), "down", "down", "enter")
+	m, cmd := press(t, New(f), "down", "down", "down", "enter")
 	if len(f.selected) != 0 || quits(cmd) || !strings.Contains(plain(m), "Choose an install") {
 		t.Errorf("enter on a missing directory: selected %v, quits %v:\n%s", f.selected, quits(cmd), plain(m))
 	}
@@ -201,7 +207,12 @@ func TestTheSelectorKeepsItsFooterOnShortTerminals(t *testing.T) {
 		w, h := size[0], size[1]
 		f, _ := severalRecorded(t)
 		m, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
-		fitsWithFooterLast(t, "startup", plain(m), w, h, "↑/↓ move • enter open • q quit")
+		// Below 60 columns the u key wraps the footer onto a second line.
+		last, lastSwitching := "↑/↓ move • enter open • u refresh installs • q quit", "↑/↓ move • enter open • u refresh installs • esc back"
+		if w < 60 {
+			last, lastSwitching = "u refresh installs • q quit", "u refresh installs • esc back"
+		}
+		fitsWithFooterLast(t, "startup", plain(m), w, h, last)
 		m, _ = press(t, m, "down")
 		if view := plain(m); !strings.Contains(view, "▸ ~/.claude2") {
 			t.Errorf("%dx%d: the highlighted install is off screen:\n%s", w, h, view)
@@ -209,7 +220,7 @@ func TestTheSelectorKeepsItsFooterOnShortTerminals(t *testing.T) {
 		_, _, m = openedFromSeveral(t)
 		m, _ = m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 		m, _ = chooseItem(t, m, "Switch install")
-		fitsWithFooterLast(t, "switching", plain(m), w, h, "↑/↓ move • enter open • esc back")
+		fitsWithFooterLast(t, "switching", plain(m), w, h, lastSwitching)
 	}
 }
 
@@ -246,7 +257,7 @@ func TestTheSelectorFitsNarrowTerminalsWithoutCJKOrEmoji(t *testing.T) {
 				t.Errorf("%d columns: the selector shows %q (U+%04X)", width, r, r)
 			}
 		}
-		if !strings.Contains(view, "Choose an install") || !strings.Contains(flat(view), "↑/↓ move • enter open • q quit") {
+		if !strings.Contains(view, "Choose an install") || !strings.Contains(flat(view), "↑/↓ move • enter open") || !strings.Contains(flat(view), "u refresh installs • q quit") {
 			t.Errorf("%d columns: the selector lost its title or keys:\n%s", width, view)
 		}
 	}

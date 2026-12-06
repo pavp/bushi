@@ -25,9 +25,9 @@ func (m Model) upgradeKey(k string) (tea.Model, tea.Cmd) {
 		if !m.upgradeCancel {
 			return m.runUpgrade()
 		}
-		m.screen = menuScreen
+		m.screen = m.upgradeFrom
 	case "esc", "q":
-		m.screen = menuScreen
+		m.screen = m.upgradeFrom
 	}
 	return m, nil
 }
@@ -57,15 +57,29 @@ func (m Model) viewUpgrade() string {
 	line := func(label, v string) string {
 		return s.dim.Width(field).Render(label) + ansi.Truncate(v, valueWidth, "…")
 	}
-	action, then := "Upgrade now", "re-renders every recorded install (all installs)"
-	note := "Bushi upgrades here and reopens this menu on the new version."
+	action, note := "Upgrade now", "Bushi upgrades here and reopens this menu on the new version."
 	if m.update == updateCurrent {
-		action, then = "Refresh installs", "updates engram and every recorded install (all installs)"
-		note = "Bushi is up to date. Refresh installs runs here and shows its result in this menu."
+		action, note = "Refresh installs", "Bushi is up to date. Refresh installs runs here and shows its result in this menu."
 	}
-	panel := s.panel.Width(w).Render(strings.Join([]string{
-		line("Installed", installed), line("Latest", latest), line("Then", then),
-	}, "\n"))
+	var refreshes, skips []string
+	for _, c := range m.status.Candidates {
+		switch {
+		case !c.Recorded || !c.Installed:
+		case c.Foreign == "":
+			refreshes = append(refreshes, home(c.Dir))
+		default:
+			skips = append(skips, s.ink.Render(home(c.Dir))+"  "+s.dim.Render("hooks run "+home(c.Foreign)))
+		}
+	}
+	refreshed := s.ink.Render(strings.Join(refreshes, ", "))
+	if len(refreshes) == 0 {
+		refreshed = s.dim.Render("none")
+	}
+	rows := []string{line("Installed", installed), line("Latest", latest), line("Refreshes", refreshed)}
+	if len(skips) > 0 {
+		rows = append(rows, line("Skips", strings.Join(skips, ", ")))
+	}
+	panel := s.panel.Width(w).Render(strings.Join(rows, "\n"))
 	now, cancel := s.primary.Render("▸ "+action), s.dim.Padding(0, 1).Render("Cancel")
 	if m.upgradeCancel {
 		now, cancel = s.dim.Padding(0, 1).Render(action), s.primary.Render("▸ Cancel")
@@ -139,6 +153,17 @@ func upgradeSummary(u ops.Upgraded, took time.Duration) string {
 		}
 		lines = append(lines, fmt.Sprintf("%d %s updated\t: %s", n, noun, strings.Join(dirs, ", ")))
 	}
+	if n := len(u.Skipped); n > 0 {
+		dirs := make([]string, n)
+		for i, s := range u.Skipped {
+			dirs[i] = fmt.Sprintf("%s (hooks run %s)", home(s.Dir), home(s.Binary))
+		}
+		noun := "installs"
+		if n == 1 {
+			noun = "install"
+		}
+		lines = append(lines, fmt.Sprintf("%d %s skipped\t: %s", n, noun, strings.Join(dirs, ", ")))
+	}
 	if u.EngramFrom != u.EngramTo {
 		lines = append(lines, fmt.Sprintf("engram %s → %s", u.EngramFrom, u.EngramTo))
 	}
@@ -172,6 +197,8 @@ func (m Model) upgradeLines() []styledLine {
 			out = append(out, styledLine{s.fail.Bold(true), text})
 		case strings.HasPrefix(text, "● "):
 			out = append(out, styledLine{s.warn, text})
+		case strings.Contains(text, " skipped"):
+			out = append(out, styledLine{s.dim, text})
 		default:
 			out = append(out, styledLine{s.ink, text})
 		}

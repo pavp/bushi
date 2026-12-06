@@ -102,12 +102,14 @@ func TestTheSelectorShowsTheArtboardsTextsForRealInstalls(t *testing.T) {
 	at := 0
 	for _, want := range []string{"Choose an install",
 		"3 installs recorded in ~/.bushi/installs.json. This shell has CLAUDE_CONFIG_DIR unset (~/.claude).",
+		"this bushi",
 		"▸ ~/.claude-bushi", "● installed, current",
-		"~/.claude-gone", "○ directory missing; doctor can prune it",
 		"~/.claude-work", "● installed, current",
+		"without Bushi",
 		"~/.claude ", "not installed · this shell · install here",
-		"The highlight starts on the first install whose directory exists.",
-		"↑/↓ move • enter open • q quit"} {
+		"~/.claude-gone", "○ directory missing; doctor can prune it",
+		"u upgrades this bushi and refreshes its installs. Installs of another bushi are never changed.",
+		"↑/↓ move • enter open • u refresh installs • q quit"} {
 		i := strings.Index(v[at:], want)
 		if i < 0 {
 			t.Fatalf("the selector lacks %q after the previous text:\n%s", want, v)
@@ -118,7 +120,7 @@ func TestTheSelectorShowsTheArtboardsTextsForRealInstalls(t *testing.T) {
 
 func TestEnterOnAMissingInstallStaysOnTheSelectorAndQOrEscQuits(t *testing.T) {
 	threeRecorded(t)
-	m, _ := pressKeys(tui.New(operations), "down", "enter")
+	m, _ := pressKeys(tui.New(operations), "down", "down", "down", "enter")
 	if _, set := os.LookupEnv("CLAUDE_CONFIG_DIR"); set || !strings.Contains(wideView(m), "Choose an install") {
 		t.Fatalf("enter on the missing install moved on: CLAUDE_CONFIG_DIR set %v\n%s", set, wideView(m))
 	}
@@ -135,7 +137,7 @@ func TestEnterOnAMissingInstallStaysOnTheSelectorAndQOrEscQuits(t *testing.T) {
 
 func TestSwitchInstallMovesEveryActionToTheChosenInstall(t *testing.T) {
 	_, _, other, _, work := threeRecorded(t)
-	m, _ := pressKeys(tui.New(operations), "down", "down", "enter")
+	m, _ := pressKeys(tui.New(operations), "down", "enter")
 	if got := os.Getenv("CLAUDE_CONFIG_DIR"); got != work {
 		t.Fatalf("CLAUDE_CONFIG_DIR=%q, want %s", got, work)
 	}
@@ -189,16 +191,16 @@ func TestSwitchInstallMovesEveryActionToTheChosenInstall(t *testing.T) {
 	}
 }
 
-func TestUpgradeFromTheMenuOfAChosenInstallNamesAllInstalls(t *testing.T) {
+func TestUpgradeFromTheSelectorNamesTheInstallsItRefreshes(t *testing.T) {
 	threeRecorded(t)
 	m, _ := pressKeys(tui.New(operations), "enter")
-	if v := wideView(m); !strings.Contains(v, "Upgrade         Update the binary, then every recorded install (all installs)") {
-		t.Fatalf("the menu does not label Upgrade for all installs:\n%s", v)
+	if v := wideView(m); strings.Contains(v, "Upgrade         ") {
+		t.Fatalf("the menu offers Upgrade while this bushi owns two installs:\n%s", v)
 	}
-	m = cursorTo(t, m, "Upgrade")
-	m, _ = pressKeys(m, "enter")
-	if v := wideView(m); !strings.Contains(v, "Upgrade bushi") || !strings.Contains(v, "Then        re-renders every recorded install (all installs)") {
-		t.Errorf("the Upgrade screen does not say it re-renders every install:\n%s", v)
+	m = cursorTo(t, m, "Switch install")
+	m, _ = pressKeys(m, "enter", "u")
+	if v := wideView(m); !strings.Contains(v, "Upgrade bushi") || !strings.Contains(v, "Refreshes   ~/.claude-bushi, ~/.claude-work") || strings.Contains(v, "Skips") {
+		t.Errorf("the Upgrade screen does not name the installs it refreshes:\n%s", v)
 	}
 }
 

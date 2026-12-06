@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/globalrecord"
+	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/selfupdate"
 )
 
@@ -137,7 +139,7 @@ func TestConvergeRecordedRepairsEveryInstallAndSkipsALockedOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	converged, failed, err := convergeRecorded(home, &out)
+	converged, _, failed, err := convergeRecorded(home, &out)
 	if err != nil || len(failed) != 1 || failed[0].Dir != b || !slices.Equal(converged, []string{a}) {
 		t.Fatalf("converged %v, failed %v, err = %v, output:\n%s", converged, failed, err, out.String())
 	}
@@ -146,6 +148,98 @@ func TestConvergeRecordedRepairsEveryInstallAndSkipsALockedOne(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "converged "+a) || !strings.Contains(out.String(), "failed "+b) {
 		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+// installWithBinary installs Bushi in dir with hooks that run bin, as another bushi's install records them.
+func installWithBinary(t *testing.T, recordDir, dir, bin string) {
+	t.Helper()
+	base, _, err := resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	a, err := adapterFor(base, dir, home)
+	if err == nil {
+		err = install.Install(install.Options{Adapter: a, BushiPath: bin, RecordDir: recordDir, Engram: engramDeps(home), Out: io.Discard})
+	}
+	if err != nil {
+		t.Fatalf("install in %s with %s: %v", dir, bin, err)
+	}
+}
+
+func TestUpgradeSkipsAnInstallWhoseHooksRunAnotherBushi(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, home)
+	a, _ := filepath.EvalSymlinks(t.TempDir())
+	b, _ := filepath.EvalSymlinks(t.TempDir())
+	other := filepath.Join(t.TempDir(), "bushi")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	installIn(t, a)
+	installWithBinary(t, home, b, other)
+	settings, _ := os.ReadFile(filepath.Join(b, "settings.json"))
+	agent := filepath.Join(b, "agents", "bushi-writer.md")
+	if err := os.Remove(agent); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	converged, skipped, failed, err := convergeRecorded(home, &out)
+	if err != nil || len(failed) != 0 || !slices.Equal(converged, []string{a}) || !slices.Equal(skipped, []selfupdate.Skipped{{Dir: b, Binary: other}}) {
+		t.Fatalf("converged %v, skipped %v, failed %v, err = %v, output:\n%s", converged, skipped, failed, err, out.String())
+	}
+	if _, err := os.Stat(agent); err == nil {
+		t.Errorf("the skipped install %s was converged", b)
+	}
+	if after, _ := os.ReadFile(filepath.Join(b, "settings.json")); !bytes.Equal(after, settings) {
+		t.Errorf("the skipped install's settings changed:\n%s", after)
+	}
+	if !strings.Contains(out.String(), "skipped "+b+": hooks run "+other+"\n") || strings.Contains(out.String(), "converged "+b) {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestDryRunClassifiesInstallsOnlyWhenThisBushiResolves(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, home)
+	a, _ := filepath.EvalSymlinks(t.TempDir())
+	b, _ := filepath.EvalSymlinks(t.TempDir())
+	other := filepath.Join(t.TempDir(), "bushi")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	installIn(t, a)
+	installWithBinary(t, home, b, other)
+	record, err := globalrecord.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installs, skipped := dryRunInstalls(record)
+	if !slices.Equal(installs, []string{a}) || !slices.Equal(skipped, []selfupdate.Skipped{{Dir: b, Binary: other}}) {
+		t.Errorf("resolved: installs %v, skipped %v", installs, skipped)
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	installs, skipped = dryRunInstalls(record)
+	if !slices.Equal(installs, []string{a, b}) || len(skipped) != 0 {
+		t.Errorf("unresolved: installs %v, skipped %v", installs, skipped)
+	}
+}
+
+func TestUpgradeAdoptsAnInstallWhoseBushiIsGone(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, home)
+	b, _ := filepath.EvalSymlinks(t.TempDir())
+	gone := filepath.Join(t.TempDir(), "bushi")
+	installWithBinary(t, home, b, gone)
+	var out bytes.Buffer
+	converged, skipped, failed, err := convergeRecorded(home, &out)
+	if err != nil || len(failed) != 0 || len(skipped) != 0 || !slices.Equal(converged, []string{b}) {
+		t.Fatalf("converged %v, skipped %v, failed %v, err = %v, output:\n%s", converged, skipped, failed, err, out.String())
+	}
+	if settings, _ := os.ReadFile(filepath.Join(b, "settings.json")); bytes.Contains(settings, []byte(gone)) {
+		t.Errorf("the adopted install still runs %s:\n%s", gone, settings)
 	}
 }
 

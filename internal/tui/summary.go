@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/pavp/bushi/internal/plan"
@@ -160,6 +161,9 @@ func (m Model) viewSummary() string {
 	if m.running == "models" {
 		return m.modelsSummary(p, warns, footer)
 	}
+	if m.switchesHooks() {
+		return m.switchSummary(p, warns, footer)
+	}
 	var head []styledLine
 	if done {
 		head = append(head, styledLine{s.ok, fmt.Sprintf("✓ %s finished in %d s", m.name(), int(m.elapsed.Seconds()))})
@@ -173,6 +177,10 @@ func (m Model) viewSummary() string {
 		head = append(head, styledLine{s.ink, fmt.Sprintf("%s in %s.", c, dir)})
 	default:
 		head = append(head, styledLine{s.ink, fmt.Sprintf("Dry run: %s in %s.", c, dir)})
+	}
+	if !done && m.running == "uninstall" && m.status.Foreign != "" {
+		head = append([]styledLine{{lipgloss.NewStyle(), m.hooksRun()}}, head...)
+		warns = append([]styledLine{{s.ink, "This install belongs to another bushi. Uninstalling here removes its Bushi files; that bushi's record still lists it."}}, warns...)
 	}
 	if !done {
 		warns = append(warns, styledLine{s.accent.Bold(true), m.question})

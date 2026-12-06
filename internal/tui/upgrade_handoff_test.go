@@ -45,13 +45,13 @@ func TestTheNewBinaryUpdatesTheInstallsOnTheRunScreen(t *testing.T) {
 	if m.(Model).screen != runScreen {
 		t.Fatalf("the new binary did not open on the run screen:\n%s", plain(m))
 	}
-	assertLines(t, "run screen", plain(m), []string{"Upgrade  all installs", "Updating installs", "waits for the run to end"}, []string{"Upgrading"})
+	assertLines(t, "run screen", plain(m), []string{"Upgrade  this bushi", "Updating installs", "waits for the run to end"}, []string{"Upgrading"})
 	m = settle(t, m, m.Init())
 	if f.statusReads != 0 || len(f.selected) != 0 {
 		t.Errorf("the menu read the install (%d) or selected %v before the result was left", f.statusReads, f.selected)
 	}
 	v := plain(m)
-	assertLines(t, "result", v, []string{"Upgrade  all installs", "✓ Upgraded bushi 0.12.1 → 0.13.0", "2 installs updated: ~/.claude, ~/.claude-bushi",
+	assertLines(t, "result", v, []string{"Upgrade  this bushi", "✓ Upgraded bushi 0.12.1 → 0.13.0", "2 installs updated: ~/.claude, ~/.claude-bushi",
 		"engram 1.4.0 → 1.5.0", "Restart your Claude Code sessions: running ones keep the old hooks and engram.", "enter back to the menu • l log"},
 		[]string{"converged /h/.claude", "✗"})
 	if !strings.Contains(strings.Split(v, "\n")[3], "✓ Upgraded bushi 0.12.1 → 0.13.0") {
@@ -92,7 +92,7 @@ func TestTheNewBinarysResultSaysWhatFailed(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := afterUpgrade(t, brewUpdate(), converge(c.upgraded, c.err, "upgraded bushi 0.12.1 -> 0.13.0"), 100, 30)
-			assertLines(t, "result", plain(m), append(c.present, "Upgrade  all installs", "enter back to the menu • l log"), c.absent)
+			assertLines(t, "result", plain(m), append(c.present, "Upgrade  this bushi", "enter back to the menu • l log"), c.absent)
 		})
 	}
 }

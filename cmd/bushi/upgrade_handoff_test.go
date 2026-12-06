@@ -88,7 +88,7 @@ func TestTheNewBinaryOpensTheMenuOnTheRunScreenToUpdateTheInstalls(t *testing.T)
 		opened = true
 		var tm tea.Model = m
 		v := ansi.Strip(tm.View().Content)
-		for _, w := range []string{"Upgrade  all installs", "Updating installs"} {
+		for _, w := range []string{"Upgrade  this bushi", "Updating installs"} {
 			if !strings.Contains(v, w) {
 				t.Errorf("the run screen lacks %q:\n%s", w, v)
 			}

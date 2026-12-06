@@ -174,7 +174,8 @@ Commands:
                                 usage or I/O errors
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
-                                lists; --check reports the running and latest bushi and how this
+                                lists whose hooks run this bushi, naming those of another bushi it
+                                skips; --check reports the running and latest bushi and how this
                                 one would be replaced; --dry-run also lists the installs it would
                                 converge; both change nothing; exit 3 when the latest release
                                 cannot be verified (offline or rate limited), 4 when bushi must
@@ -982,15 +983,14 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		return selfupdate.WriteCheck(stdout, report, err)
 	}
 	var installs []string
+	var skipped []selfupdate.Skipped
 	home, _ := os.UserHomeDir()
 	if dir, derr := globalrecord.Dir(os.Getenv, home); derr == nil {
 		if record, lerr := globalrecord.Load(dir); lerr == nil {
-			for _, i := range record.Installs {
-				installs = append(installs, i.ConfigDir)
-			}
+			installs, skipped = dryRunInstalls(record)
 		}
 	}
-	return selfupdate.WriteDryRun(stdout, report, err, installs)
+	return selfupdate.WriteDryRun(stdout, report, err, installs, skipped)
 }
 
 // adapterFor points the adapter at one recorded config directory, as if CLAUDE_CONFIG_DIR named it.
@@ -1007,20 +1007,47 @@ func adapterFor(base claude.Adapter, configDir, home string) (claude.Adapter, er
 	return a, err
 }
 
-// convergeRecorded converges every install the global record lists, under the global lock the caller holds.
-func convergeRecorded(recordDir string, stdout io.Writer) (converged []string, failed []ops.InstallFailure, err error) {
+// dryRunInstalls lists the recorded installs upgrade would converge and skip; when this bushi cannot
+// be resolved it lists every install as converged rather than calling them all foreign.
+func dryRunInstalls(record *globalrecord.Record) ([]string, []selfupdate.Skipped) {
+	_, self, err := resolve()
+	if err != nil {
+		var all []string
+		for _, i := range record.Installs {
+			all = append(all, i.ConfigDir)
+		}
+		return all, nil
+	}
+	return ownInstalls(record, self)
+}
+
+// ownInstalls splits the recorded installs into those whose hooks run self and those of another bushi.
+func ownInstalls(record *globalrecord.Record, self string) (own []string, skipped []selfupdate.Skipped) {
+	for _, i := range record.Installs {
+		if bin := install.ForeignHooks(i.ConfigDir, self); bin != "" {
+			skipped = append(skipped, selfupdate.Skipped{Dir: i.ConfigDir, Binary: bin})
+		} else {
+			own = append(own, i.ConfigDir)
+		}
+	}
+	return own, skipped
+}
+
+// convergeRecorded converges every install the global record lists whose hooks run this bushi, under
+// the global lock the caller holds; installs of another bushi are skipped and named.
+func convergeRecorded(recordDir string, stdout io.Writer) (converged []string, skipped []selfupdate.Skipped, failed []ops.InstallFailure, err error) {
 	record, err := globalrecord.Load(recordDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	base, self, err := resolve()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	home, _ := os.UserHomeDir()
-	var dirs []string
-	for _, i := range record.Installs {
-		dirs = append(dirs, i.ConfigDir)
+	dirs, skipped := ownInstalls(record, self)
+	for _, s := range skipped {
+		fmt.Fprintf(stdout, "skipped %s: hooks run %s\n", s.Dir, s.Binary)
 	}
 	selfupdate.ConvergeAll(stdout, dirs, func(dir string) error {
 		a, err := adapterFor(base, dir, home)
@@ -1034,7 +1061,7 @@ func convergeRecorded(recordDir string, stdout io.Writer) (converged []string, f
 		}
 		return err
 	})
-	return converged, failed, nil
+	return converged, skipped, failed, nil
 }
 
 func runUpgradeApply(stdout, stderr io.Writer) int {
@@ -1187,7 +1214,7 @@ func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
 	return selfupdate.ExitOK
 }
 
-// refreshInstalls upgrades engram, then converges every recorded install, under the global lock the
+// refreshInstalls upgrades engram, then converges every recorded install of this bushi, under the global lock the
 // caller holds, writing what it did to out.
 func refreshInstalls(recordDir string, out io.Writer) (ops.Upgraded, error) {
 	e := upgradeEngram(recordDir)
@@ -1202,7 +1229,7 @@ func refreshInstalls(recordDir string, out io.Writer) (ops.Upgraded, error) {
 		u.EngramFrom, u.EngramTo = e.From, e.To
 	}
 	var err error
-	u.Converged, u.Failed, err = convergeRecorded(recordDir, out)
+	u.Converged, u.Skipped, u.Failed, err = convergeRecorded(recordDir, out)
 	return u, err
 }
 

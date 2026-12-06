@@ -25,10 +25,11 @@ type cliOps struct{}
 
 func (cliOps) Status() (ops.Status, error) {
 	s := ops.Status{Version: version}
-	adapter, _, err := resolve()
+	adapter, self, err := resolve()
 	if err != nil {
 		return s, err
 	}
+	s.Binary = self
 	s.ConfigDir = adapter.ConfigDir()
 	var recorded []string
 	s.RecordPath, recorded = recordedInstalls()
@@ -50,29 +51,33 @@ func (cliOps) Status() (ops.Status, error) {
 	digest, digestErr := content.Digest(adapter.RenderVersion())
 	s.Installed = len(m.Artifacts) > 0
 	s.Current = digestErr == nil && digest == m.Digest
-	s.Candidates = candidates(recorded, s.ShellDir, func(dir string) (installed, current bool) {
+	s.Foreign = install.ForeignHooks(s.ConfigDir, self)
+	s.Candidates = candidates(recorded, s.ShellDir, func(dir string) (c ops.Candidate) {
 		m, err := manifest.Load(dir)
 		if err != nil {
-			return false, false
+			return c
 		}
-		return len(m.Artifacts) > 0, digestErr == nil && digest == m.Digest
+		c.Installed, c.Current = len(m.Artifacts) > 0, digestErr == nil && digest == m.Digest
+		c.Foreign = install.ForeignHooks(dir, self)
+		return c
 	})
 	return s, nil
 }
 
-// candidates lists every recorded install, then the shell's target unless the record holds it.
-func candidates(recorded []string, shellDir string, state func(dir string) (installed, current bool)) []ops.Candidate {
+// candidates lists every recorded install, then the shell's target unless the record holds it; state
+// fills each one's install state.
+func candidates(recorded []string, shellDir string, state func(dir string) ops.Candidate) []ops.Candidate {
 	var list []ops.Candidate
 	shellListed := false
 	for _, d := range recorded {
-		c := ops.Candidate{Dir: d, Recorded: true, Shell: globalrecord.SameDir(d, shellDir)}
-		c.Installed, c.Current = state(d)
+		c := state(d)
+		c.Dir, c.Recorded, c.Shell = d, true, globalrecord.SameDir(d, shellDir)
 		shellListed = shellListed || c.Shell
 		list = append(list, c)
 	}
 	if !shellListed {
-		c := ops.Candidate{Dir: shellDir, Shell: true}
-		c.Installed, c.Current = state(shellDir)
+		c := state(shellDir)
+		c.Dir, c.Shell = shellDir, true
 		list = append(list, c)
 	}
 	return list
