@@ -126,15 +126,19 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 	if err != nil || !changed {
 		return "", "", err
 	}
-	uncommitted, err := risk.ChangedPaths(root, "HEAD")
+	head := headOrEmpty(root)
+	uncommitted, err := risk.ChangedPaths(root, head)
 	if err != nil {
 		return "", "", err
 	}
-	out, err := gitOutput(root, "diff", "--name-only", base, "HEAD")
-	if err != nil {
-		return "", "", err
+	var committed []string
+	if head == "HEAD" {
+		out, err := gitOutput(root, "diff", "--name-only", base, "HEAD")
+		if err != nil {
+			return "", "", err
+		}
+		committed = strings.Fields(out)
 	}
-	committed := strings.Fields(out)
 	if len(uncommitted) == 0 && len(committed) == 0 {
 		return "", "", nil
 	}

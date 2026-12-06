@@ -68,11 +68,16 @@ func Missing(raised []Finding, declared []int) []int {
 func Fingerprint(repo, base string) (string, error) {
 	h := sha256.New()
 	for _, args := range [][]string{
-		{"rev-parse", "HEAD"},
+		{"rev-parse", "--verify", "--quiet", "HEAD"},
 		{"diff", "--raw", "--no-renames", "-z", base},
 		{"ls-files", "--others", "--exclude-standard", "-z"},
 	} {
 		out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
+		if err != nil && args[0] == "rev-parse" {
+			// An unborn HEAD is a state of the work, not a failure.
+			h.Write([]byte("unborn\x00"))
+			continue
+		}
 		if err != nil {
 			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 		}

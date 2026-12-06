@@ -114,12 +114,12 @@ func commitProblems(c commitCall, session string) ([]string, []string) {
 	if c.known && !commitmsg.Conventional(c.subject) {
 		problems = append(problems, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject))
 	}
-	if c.known && !rootCommit(root, c) {
+	if c.known {
 		var files []string
 		if !blind {
 			files = committedPaths(root, c)
 		}
-		if p := trailerProblem(c.message, files); p != "" {
+		if p := trailerProblem(c.message, files); p != "" && !rootExempt(root, c, files) {
 			problems = append(problems, p)
 		}
 	}
@@ -336,9 +336,18 @@ func parseAdded(diff string) []addedLine {
 	return added
 }
 
+// rootExempt reports whether a commit without a parent may go without a Risk trailer: only when its paths
+// raise neither item 1 nor item 2. Once a repository has a commit, no range the Stop check or the verifier
+// bound reads (see taskBase and ownCommits) holds its root, so the trailer is the only declaration data or
+// security work committed at the root gets; a scaffold of manifests or CI files stays exempt.
+func rootExempt(root string, c commitCall, files []string) bool {
+	return rootCommit(root, c) && !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool {
+		return f.Item == content.RiskData || f.Item == content.RiskSecurity
+	})
+}
+
 // rootCommit reports whether the commit has no parent: a repository's first commit, an orphan branch's
-// first commit, or an amend of one. No Risk trailer is asked of it: no range the Stop check or the verifier
-// bound reads (see taskBase and ownCommits) can hold it, and the verifier has no parent to use as baseline.
+// first commit, or an amend of one.
 func rootCommit(root string, c commitCall) bool {
 	ref := "HEAD"
 	if c.amend {
@@ -351,17 +360,15 @@ func rootCommit(root string, c commitCall) bool {
 // parentOrEmpty is HEAD's first parent, or git's empty tree for a root commit.
 func parentOrEmpty(root string) string {
 	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD^"); err != nil {
-		return emptyTree
+		return risk.EmptyTree
 	}
 	return "HEAD^"
 }
 
-const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
 // headOrEmpty is HEAD, or git's empty tree before the first commit.
 func headOrEmpty(root string) string {
 	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
-		return emptyTree
+		return risk.EmptyTree
 	}
 	return "HEAD"
 }

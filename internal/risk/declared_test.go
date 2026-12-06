@@ -1,6 +1,8 @@
 package risk
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,4 +130,24 @@ func fingerprintRepo(t *testing.T) string {
 	git(t, dir, "init", "-q", "-b", "main")
 	git(t, dir, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
 	return dir
+}
+
+// A repository with a commit reads HEAD as `git rev-parse HEAD` prints it, so the fingerprints Stop stored
+// before the unborn case was handled still match.
+func TestFingerprintUnchangedOnABornHEAD(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "a")
+	head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(head)
+	got, err := Fingerprint(dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := hex.EncodeToString(sum[:]); got != want {
+		t.Errorf("Fingerprint of a clean born repository = %s, want the hash of rev-parse HEAD alone (%s)", got, want)
+	}
 }

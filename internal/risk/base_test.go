@@ -8,6 +8,25 @@ import (
 	"testing"
 )
 
+func TestBaseIsTheEmptyTreeOnlyWhileHEADIsUnborn(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	if got := Base(dir); got != EmptyTree {
+		t.Errorf("Base on an unborn HEAD = %q, want the empty tree", got)
+	}
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "a")
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Base(dir); got != strings.TrimSpace(string(out)) {
+		t.Errorf("Base after the root commit = %q, want the root commit", got)
+	}
+}
+
 func TestBaseReadsTheBranchDocumentUnlessDocumentsAreGiven(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
