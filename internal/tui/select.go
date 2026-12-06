@@ -11,7 +11,7 @@ import (
 	"github.com/pavp/bushi/internal/ops"
 )
 
-const selectNote = "The highlight starts on the first install whose directory exists. With one install recorded, this screen is skipped and Home says which install it opened."
+const selectNote = "u upgrades this bushi and refreshes its installs. Installs of another bushi are never changed."
 
 // openSelector starts on the install selector when the shell names no config directory, its default
 // has no Bushi and the record lists several other installs, the count openOnlyRecorded opens at one.
@@ -114,6 +114,8 @@ func (m Model) selectKey(k string) (tea.Model, tea.Cmd) {
 			at = min(at+1, len(order)-1)
 		}
 		m.pick = order[max(at, 0)]
+	case "u":
+		m.screen, m.upgradeCancel, m.upgradeFrom = upgradeScreen, m.update == updateCurrent, selectScreen
 	case "enter":
 		if m.pick >= len(cands) || !opens(cands[m.pick]) {
 			return m, nil
@@ -125,6 +127,14 @@ func (m Model) selectKey(k string) (tea.Model, tea.Cmd) {
 		m.screen, m.cursor, m.switching = menuScreen, m.suggestedIndex(), false
 	}
 	return m, nil
+}
+
+// upgradeKeyLabel is what the selector's u does: upgrade to a release that is out, else refresh the installs.
+func (m Model) upgradeKeyLabel() string {
+	if m.update == updateAvailable {
+		return "upgrade to " + m.report.Latest.String()
+	}
+	return "refresh installs"
 }
 
 func (m Model) viewSelect() string {
@@ -164,7 +174,7 @@ func (m Model) viewSelect() string {
 		}
 		return lines, pick
 	}
-	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "open"}, leave)
+	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "open"}, [2]string{"u", m.upgradeKeyLabel()}, leave)
 	// A terminal too short for the full layout loses, in turn, the blank lines, the note and the
 	// intro's wrapped lines, then the lines furthest from the highlight, so the keys stay on screen.
 	var view string

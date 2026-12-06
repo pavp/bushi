@@ -108,8 +108,8 @@ func TestTheSelectorShowsTheArtboardsTextsForRealInstalls(t *testing.T) {
 		"without Bushi",
 		"~/.claude ", "not installed · this shell · install here",
 		"~/.claude-gone", "○ directory missing; doctor can prune it",
-		"The highlight starts on the first install whose directory exists.",
-		"↑/↓ move • enter open • q quit"} {
+		"u upgrades this bushi and refreshes its installs. Installs of another bushi are never changed.",
+		"↑/↓ move • enter open • u refresh installs • q quit"} {
 		i := strings.Index(v[at:], want)
 		if i < 0 {
 			t.Fatalf("the selector lacks %q after the previous text:\n%s", want, v)
@@ -191,16 +191,16 @@ func TestSwitchInstallMovesEveryActionToTheChosenInstall(t *testing.T) {
 	}
 }
 
-func TestUpgradeFromTheMenuOfAChosenInstallNamesAllInstalls(t *testing.T) {
+func TestUpgradeFromTheSelectorNamesTheInstallsItRefreshes(t *testing.T) {
 	threeRecorded(t)
 	m, _ := pressKeys(tui.New(operations), "enter")
-	if v := wideView(m); !strings.Contains(v, "Upgrade         Update the binary, then every recorded install (all installs)") {
-		t.Fatalf("the menu does not label Upgrade for all installs:\n%s", v)
+	if v := wideView(m); strings.Contains(v, "Upgrade         ") {
+		t.Fatalf("the menu offers Upgrade while this bushi owns two installs:\n%s", v)
 	}
-	m = cursorTo(t, m, "Upgrade")
-	m, _ = pressKeys(m, "enter")
-	if v := wideView(m); !strings.Contains(v, "Upgrade bushi") || !strings.Contains(v, "Then        re-renders every recorded install (all installs)") {
-		t.Errorf("the Upgrade screen does not say it re-renders every install:\n%s", v)
+	m = cursorTo(t, m, "Switch install")
+	m, _ = pressKeys(m, "enter", "u")
+	if v := wideView(m); !strings.Contains(v, "Upgrade bushi") || !strings.Contains(v, "Refreshes   ~/.claude-bushi, ~/.claude-work") || strings.Contains(v, "Skips") {
+		t.Errorf("the Upgrade screen does not name the installs it refreshes:\n%s", v)
 	}
 }
 

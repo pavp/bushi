@@ -98,8 +98,10 @@ type Model struct {
 	// afterUpgrade marks the replaced binary's run: the menu opens under the start-up rules once its
 	// result is left.
 	afterUpgrade bool
-	// upgradeCancel moves the Upgrade screen's choice to Cancel.
+	// upgradeCancel moves the Upgrade screen's choice to Cancel; upgradeFrom is the screen that opened
+	// it, where leaving it or its result returns.
 	upgradeCancel bool
+	upgradeFrom   screen
 	models        ops.Models
 	modelsErr     error
 	agent         int
@@ -288,6 +290,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.refresh()
+			if m.running == "upgrade" && m.upgradeFrom == selectScreen {
+				m.screen = selectScreen
+			}
 			if m.running == "models" && k == "enter" && !m.leaveAfter {
 				m = m.backToModels()
 			}
@@ -341,7 +346,7 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 		m.models, m.modelsErr = m.ops.Models()
 		return m, nil
 	case "Upgrade":
-		m.screen, m.upgradeCancel = upgradeScreen, m.update == updateCurrent
+		m.screen, m.upgradeCancel, m.upgradeFrom = upgradeScreen, m.update == updateCurrent, menuScreen
 		return m, nil
 	case "Uninstall":
 		m.screen, m.removeEngram = uninstallScreen, false
@@ -361,12 +366,18 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// items are the menu's entries: Switch install only when the record lists another install to offer.
+// items are the menu's entries: Switch install only when the record lists another install to offer,
+// and Upgrade only while this bushi owns at most one install, since it refreshes them all; with more,
+// the selector's u upgrades.
 func (m Model) items() []string {
-	if m.recorded() < 2 {
-		return menu
+	items := menu
+	if m.ownInstalls() > 1 {
+		items = slices.DeleteFunc(slices.Clone(menu), func(item string) bool { return item == "Upgrade" })
 	}
-	return append(slices.Clone(menu[:len(menu)-1]), "Switch install", "Quit")
+	if m.recorded() < 2 {
+		return items
+	}
+	return append(slices.Clone(items[:len(items)-1]), "Switch install", "Quit")
 }
 
 // uninstall shows the plan with a dry run and then runs for real, so no lock is held while the user reads it.
@@ -549,7 +560,7 @@ func (m Model) suggestion() (label, item string, ok bool) {
 		return "Install Bushi in " + home(m.status.ConfigDir), "Install", true
 	case !m.status.Current:
 		return "Re-install: written by another bushi version", "Install", true
-	case m.update == updateAvailable:
+	case m.update == updateAvailable && slices.Contains(m.items(), "Upgrade"):
 		return fmt.Sprintf("Upgrade to %s", m.report.Latest), "Upgrade", true
 	}
 	return "", "", false
@@ -571,7 +582,7 @@ func (m Model) describe(item string) string {
 		return "Install Bushi in " + dir
 	case "Upgrade":
 		if m.update != updateAvailable {
-			return "Update the binary, then every recorded install (all installs)"
+			return "Update the binary, then this bushi's install (this bushi)"
 		}
 		via := ""
 		switch m.report.Installed.Method {
@@ -598,6 +609,17 @@ func (m Model) recorded() int {
 	n := 0
 	for _, c := range m.status.Candidates {
 		if c.Recorded {
+			n++
+		}
+	}
+	return n
+}
+
+// ownInstalls counts the recorded installs whose hooks run this bushi: those Upgrade refreshes.
+func (m Model) ownInstalls() int {
+	n := 0
+	for _, c := range m.status.Candidates {
+		if c.Recorded && c.Installed && c.Foreign == "" {
 			n++
 		}
 	}
@@ -677,11 +699,12 @@ func (m Model) title(name, right string) string {
 	return spread(m.contentWidth(), m.heading(name), m.st.dim.Render(right))
 }
 
-// heading is a screen's name and the config dir, or all installs for Upgrade, which converges each.
+// heading is a screen's name and the config dir, or this bushi for Upgrade, which converges each of
+// its installs.
 func (m Model) heading(name string) string {
 	where := home(m.status.ConfigDir)
 	if name == "upgrade" {
-		where = "all installs"
+		where = "this bushi"
 	}
 	return m.st.bold.Render(strings.ToUpper(name[:1])+name[1:]) + "  " + m.st.dim.Render(where)
 }

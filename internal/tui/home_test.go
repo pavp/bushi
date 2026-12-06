@@ -24,7 +24,7 @@ func TestHomeDescribesEveryItemAndItsKeys(t *testing.T) {
 	view := plain(New(&f))
 	for _, want := range []string{
 		"Install       Repair or re-render Bushi in /c",
-		"Upgrade       Update the binary, then every recorded install (all installs)",
+		"Upgrade       Update the binary, then this bushi's install (this bushi)",
 		"Models        Model and effort for writer, explorer and verifier",
 		"Doctor        Check this install; a toggle checks all installs",
 		"Uninstall     Remove Bushi from /c (shows the plan first)",

@@ -20,7 +20,7 @@ func TestUpgradeRunsInTheMenuAndStreamsItsOutput(t *testing.T) {
 	if quits(cmd) || m.(Model).screen != runScreen {
 		t.Fatalf("Upgrade now left the menu or did not run:\n%s", plain(m))
 	}
-	assertLines(t, "run screen", plain(m), []string{"Upgrade  all installs", "Upgrading", "waits for the run to end"}, nil)
+	assertLines(t, "run screen", plain(m), []string{"Upgrade  this bushi", "Upgrading", "waits for the run to end"}, nil)
 	m, cmd = m.Update(key("ctrl+c"))
 	if quits(cmd) {
 		t.Fatal("ctrl+c stopped the upgrade")
@@ -127,7 +127,7 @@ func TestTheUpgradeResultSaysWhatHappened(t *testing.T) {
 			f.upgradeOut, f.upgraded, f.upgradeErr = []string{"converged /h/.claude"}, c.upgraded, c.err
 			m := upgradeResult(t, f, 100, 30)
 			v := plain(m)
-			assertLines(t, "summary", v, append(c.present, "Upgrade  all installs", "enter back to the menu • l log"), append(c.absent, "converged /h/.claude"))
+			assertLines(t, "summary", v, append(c.present, "Upgrade  this bushi", "enter back to the menu • l log"), append(c.absent, "converged /h/.claude"))
 			if !strings.Contains(strings.Split(v, "\n")[3], c.head) {
 				t.Errorf("the status line is not first:\n%s", v)
 			}
@@ -324,15 +324,20 @@ func TestTheUpgradeScreenFitsSixtyByTwentyInEachState(t *testing.T) {
 	}
 }
 
-func TestUpgradeSaysItUpdatesAllInstalls(t *testing.T) {
+func TestUpgradeNamesTheInstallsItRefreshesAndSkipsInEachState(t *testing.T) {
+	t.Setenv("HOME", "/h")
+	withInstalls := func(f *fakeOps) *fakeOps {
+		f.status.Candidates = []ops.Candidate{
+			{Dir: "/h/.claude", Installed: true, Current: true, Recorded: true},
+			{Dir: "/h/.claude-dev", Installed: true, Recorded: true, Foreign: "/h/.bushi-dev/bin/bushi"},
+			{Dir: "/h/.claude-gone", Recorded: true},
+		}
+		return f
+	}
 	current := brewUpdate()
 	current.update.Version = "0.11.0"
-	for f, want := range map[*fakeOps]string{
-		brewUpdate(): "Then        re-renders every recorded install (all installs)",
-		current:      "Then        updates engram and every recorded install (all installs)",
-	} {
-		if v := plain(openUpgrade(t, f, true, 0, 0)); !strings.Contains(v, want) {
-			t.Errorf("the upgrade screen lacks %q:\n%s", want, v)
-		}
+	for name, f := range map[string]*fakeOps{"available": withInstalls(brewUpdate()), "current": withInstalls(current)} {
+		assertLines(t, name, plain(openUpgrade(t, f, true, 0, 0)),
+			[]string{"Refreshes   ~/.claude", "Skips       ~/.claude-dev  hooks run ~/.bushi-dev/bin/bushi"}, []string{"Then", "all installs", ".claude-gone"})
 	}
 }

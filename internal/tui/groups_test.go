@@ -68,8 +68,8 @@ func TestTheSelectorGroupsInstallsByTheBushiTheirHooksRun(t *testing.T) {
 		"without Bushi",
 		"~/.claude not installed · this shell · install here",
 		"~/.claude-old ○ directory missing; doctor can prune it",
-		"The highlight starts on the first install whose directory exists.",
-		"↑/↓ move • enter open • q quit",
+		"u upgrades this bushi and refreshes its installs. Installs of another bushi are never changed.",
+		"↑/↓ move • enter open • u upgrade to 0.17.0 • q quit",
 	}
 	words, at := flat(view), 0
 	for _, w := range want {
@@ -149,5 +149,86 @@ func TestTheHighlightStartsOnThisBushisFirstInstall(t *testing.T) {
 	f.status.Candidates = []ops.Candidate{c[3], c[2], c[1], c[0], c[4]}
 	if view := plain(New(f)); !strings.Contains(view, "▸ ~/.claude-bushi-1") {
 		t.Errorf("the highlight is not on this bushi's first listed install:\n%s", view)
+	}
+}
+
+func TestTheSelectorsFooterOffersARefreshWithoutAnUpdate(t *testing.T) {
+	f, _ := byBinary(t)
+	f.update.Version, f.update.Latest = "0.17.0", selfupdate.Version{Minor: 17}
+	if v := flat(plain(checkedSelector(t, f))); !strings.Contains(v, "↑/↓ move • enter open • u refresh installs • q quit") {
+		t.Errorf("the footer does not offer u refresh installs:\n%s", v)
+	}
+	f, _ = byBinary(t)
+	m, _ := press(t, checkedSelector(t, f), "enter")
+	m, _ = chooseItem(t, m, "Switch install")
+	if v := flat(plain(m)); !strings.Contains(v, "↑/↓ move • enter open • u upgrade to 0.17.0 • esc back") {
+		t.Errorf("the selector from the menu lacks u before esc back:\n%s", v)
+	}
+}
+
+func TestUOnTheSelectorOpensTheUpgradeConfirmWithWhatItRefreshesAndSkips(t *testing.T) {
+	f, _ := byBinary(t)
+	m, cmd := press(t, checkedSelector(t, f), "u")
+	if quits(cmd) || m.(Model).screen != upgradeScreen {
+		t.Fatalf("u did not open the Upgrade confirm:\n%s", plain(m))
+	}
+	v := plain(m)
+	assertLines(t, "confirm", v, []string{"Upgrade bushi",
+		"Installed   0.16.0  via Homebrew · /opt/homebrew/bin/bushi",
+		"Latest      0.17.0",
+		"Refreshes   ~/.claude-bushi, ~/.claude-bushi-1",
+		"Skips       ~/.claude-bushi-dev  hooks run ~/.bushi-dev/bin/bushi",
+		"Bushi upgrades here and reopens this menu on the new version.",
+		"▸ Upgrade now", "Cancel", "←/→ choose • enter confirm • esc back"}, []string{"Then", "all installs"})
+	s := m.(Model).st
+	if !strings.Contains(m.View().Content, s.dim.Render("hooks run ~/.bushi-dev/bin/bushi")) {
+		t.Errorf("the skipped install's binary is not dim")
+	}
+	for _, keys := range [][]string{{"esc"}, {"right", "enter"}} {
+		back, _ := press(t, m, keys...)
+		if back.(Model).screen != selectScreen || slices.Contains(f.calls, "upgrade") {
+			t.Errorf("%v: screen %v, calls %v; want the selector back and no upgrade", keys, back.(Model).screen, f.calls)
+		}
+	}
+	m, cmd = press(t, m, "enter")
+	if m.(Model).screen != runScreen || m.(Model).running != "upgrade" {
+		t.Fatalf("Upgrade now from the selector did not run the upgrade:\n%s", plain(m))
+	}
+	assertLines(t, "run screen", plain(m), []string{"Upgrade  this bushi", "Upgrading"}, []string{"all installs"})
+	m = settle(t, m, cmd)
+	if m.(Model).screen != resultScreen {
+		t.Fatalf("the upgrade did not end on its result:\n%s", plain(m))
+	}
+	if m, _ = press(t, m, "enter"); m.(Model).screen != selectScreen || len(f.selected) != 0 {
+		t.Errorf("leaving the result: screen %v, selected %v; want the selector it started from", m.(Model).screen, f.selected)
+	}
+}
+
+func TestTheUpgradeConfirmOmitsSkipsWithoutAnotherBushisInstall(t *testing.T) {
+	f, _ := byBinary(t)
+	f.status.Candidates[2].Foreign = ""
+	m, _ := press(t, checkedSelector(t, f), "u")
+	assertLines(t, "confirm", plain(m), []string{"Refreshes   ~/.claude-bushi, ~/.claude-bushi-1, ~/.claude-bushi-dev"}, []string{"Skips"})
+}
+
+func TestHomeKeepsUpgradeOnlyWhenThisBushiOwnsOneInstall(t *testing.T) {
+	f, _ := byBinary(t)
+	m, _ := press(t, checkedSelector(t, f), "enter")
+	items := m.(Model).items()
+	if slices.Contains(items, "Upgrade") || !slices.Contains(items, "Switch install") {
+		t.Errorf("two installs of this bushi: items %v, want no Upgrade and Switch install", items)
+	}
+	if v := plain(m); strings.Contains(v, "Upgrade to 0.17.0") {
+		t.Errorf("home suggests an Upgrade it does not list:\n%s", v)
+	}
+	f, _ = byBinary(t)
+	f.status.Candidates[1].Foreign = "/elsewhere/bushi"
+	m, _ = press(t, checkedSelector(t, f), "enter")
+	want := []string{"Install", "Upgrade", "Models", "Doctor", "Uninstall", "Switch install", "Quit"}
+	if items := m.(Model).items(); !slices.Equal(items, want) {
+		t.Errorf("one install of this bushi: items %v, want %v", items, want)
+	}
+	if v := plain(m); !strings.Contains(v, "▸ Upgrade to 0.17.0") {
+		t.Errorf("home lacks the Upgrade suggestion:\n%s", v)
 	}
 }

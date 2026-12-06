@@ -58,8 +58,8 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 		"without Bushi",
 		"~/.claude not installed · this shell · install here",
 		"~/.claude3 ○ directory missing; doctor can prune it",
-		"The highlight starts on the first install whose directory exists. With one install recorded, this screen is skipped and Home says which install it opened.",
-		"↑/↓ move • enter open • q quit",
+		"u upgrades this bushi and refreshes its installs. Installs of another bushi are never changed.",
+		"↑/↓ move • enter open • u refresh installs • q quit",
 	}
 	words, at := flat(view), 0
 	for _, w := range want {
@@ -73,8 +73,10 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 		t.Errorf("the status does not follow the directory column:\n%s", view)
 	}
 	for _, gone := range []string{"Install", "Suggested", "Quit"} {
-		if strings.Contains(view, gone) {
-			t.Errorf("the selector shows the menu's %q:\n%s", gone, view)
+		for _, l := range strings.Split(view, "\n") {
+			if strings.HasPrefix(strings.TrimLeft(l, " ▸"), gone) {
+				t.Errorf("the selector shows the menu's %q:\n%s", gone, view)
+			}
 		}
 	}
 }
@@ -205,7 +207,12 @@ func TestTheSelectorKeepsItsFooterOnShortTerminals(t *testing.T) {
 		w, h := size[0], size[1]
 		f, _ := severalRecorded(t)
 		m, _ := New(f).Update(tea.WindowSizeMsg{Width: w, Height: h})
-		fitsWithFooterLast(t, "startup", plain(m), w, h, "↑/↓ move • enter open • q quit")
+		// Below 60 columns the u key wraps the footer onto a second line.
+		last, lastSwitching := "↑/↓ move • enter open • u refresh installs • q quit", "↑/↓ move • enter open • u refresh installs • esc back"
+		if w < 60 {
+			last, lastSwitching = "u refresh installs • q quit", "u refresh installs • esc back"
+		}
+		fitsWithFooterLast(t, "startup", plain(m), w, h, last)
 		m, _ = press(t, m, "down")
 		if view := plain(m); !strings.Contains(view, "▸ ~/.claude2") {
 			t.Errorf("%dx%d: the highlighted install is off screen:\n%s", w, h, view)
@@ -213,7 +220,7 @@ func TestTheSelectorKeepsItsFooterOnShortTerminals(t *testing.T) {
 		_, _, m = openedFromSeveral(t)
 		m, _ = m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 		m, _ = chooseItem(t, m, "Switch install")
-		fitsWithFooterLast(t, "switching", plain(m), w, h, "↑/↓ move • enter open • esc back")
+		fitsWithFooterLast(t, "switching", plain(m), w, h, lastSwitching)
 	}
 }
 
@@ -250,7 +257,7 @@ func TestTheSelectorFitsNarrowTerminalsWithoutCJKOrEmoji(t *testing.T) {
 				t.Errorf("%d columns: the selector shows %q (U+%04X)", width, r, r)
 			}
 		}
-		if !strings.Contains(view, "Choose an install") || !strings.Contains(flat(view), "↑/↓ move • enter open • q quit") {
+		if !strings.Contains(view, "Choose an install") || !strings.Contains(flat(view), "↑/↓ move • enter open") || !strings.Contains(flat(view), "u refresh installs • q quit") {
 			t.Errorf("%d columns: the selector lost its title or keys:\n%s", width, view)
 		}
 	}
