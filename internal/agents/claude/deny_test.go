@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -212,5 +213,23 @@ func TestAnUnwritableLedgerKeepsTheRefusal(t *testing.T) {
 	}
 	if got := hookText(t, PreToolUseBash, in); got != want || !strings.Contains(got, "Conventional Commit") {
 		t.Errorf("refusal with an unwritable ledger = %q; want %q", got, want)
+	}
+}
+
+func TestTheSuiteLeavesTheRealLedgerAlone(t *testing.T) {
+	config := os.Getenv("CLAUDE_CONFIG_DIR")
+	if config == "" || config == startConfigDir || !strings.HasPrefix(config, os.TempDir()) {
+		t.Fatalf("CLAUDE_CONFIG_DIR = %q; want a temporary directory, not %q", config, startConfigDir)
+	}
+	repo, _, _, _, _ := stateRepo(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	session := "suite-ledger-probe-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	out := hookText(t, PreToolUseBash, map[string]any{"cwd": repo, "session_id": session, "tool_name": "Bash", "tool_input": map[string]any{"command": "rm -f .git/bushi/plan-gate.json"}})
+	wantStateRefusal(t, "a bare state write", out)
+	if ds := ledger(t, config); len(ds) == 0 || ds[len(ds)-1].Session != session {
+		t.Errorf("the refusal did not reach the temporary ledger: %+v", ds)
+	}
+	if data, err := os.ReadFile(hooklog.DenialsPath(startConfigDir)); err == nil && strings.Contains(string(data), session) {
+		t.Errorf("the refusal reached the ledger in %s", startConfigDir)
 	}
 }

@@ -105,6 +105,12 @@ func TestABashWriteToBushisStateIsRefused(t *testing.T) {
 		{repo, "rm " + filepath.Join(config, "bushi", "denials.log")},
 		{wt, "rm " + filepath.Join(common, "bushi", "plan-gate.json")},
 		{wt, "echo {} > " + filepath.Join(wtGit, "bushi", "commit-check.json")},
+		{repo, "echo x 1>>.git/bushi/v"},
+		{repo, "echo x>.git/bushi/v"},
+		{repo, "echo x > .git/bushi/evidence/../v"},
+		{repo, "mv .git/bushi/verifier.json /tmp/v"},
+		{repo, "cp -t .git/bushi a.go"},
+		{repo, "/bin/rm .git/bushi/verifier.json"},
 	} {
 		wantStateRefusal(t, tc.command, bashDecision(t, tc.cwd, tc.command))
 	}
@@ -113,7 +119,12 @@ func TestABashWriteToBushisStateIsRefused(t *testing.T) {
 func TestBashCommandsThatDoNotWriteBushisStatePass(t *testing.T) {
 	repo, _, config, common, _ := stateRepo(t)
 	stage(t, repo, "a.txt", "a\n")
+	scratch := filepath.Join(t.TempDir(), "x")
 	for _, command := range []string{
+		`echo "a > .git/bushi/x"`,
+		"echo x > .git/bushi-other",
+		"sed -n p .git/bushi/verifier.json > " + scratch,
+		"echo x >&2",
 		"cat .git/bushi/plan-gate.json",
 		"rg passed .git/bushi",
 		"jq . .git/bushi/verifier.json > verifier-copy.json",

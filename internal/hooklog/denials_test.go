@@ -1,8 +1,10 @@
 package hooklog
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -65,5 +67,39 @@ func TestTheLedgerKeepsOneRotatedCopyUnderTheCap(t *testing.T) {
 	ds, err := DenialsSince(dir, time.Time{})
 	if err != nil || len(ds) < maxSize/1024 {
 		t.Errorf("DenialsSince read %d denials across both files, err %v", len(ds), err)
+	}
+}
+
+func TestConcurrentAppendsKeepEveryLineWhole(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	var wg sync.WaitGroup
+	for i := 0; i < 60; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			two := []Denial{
+				{Time: now, Session: "s1", Event: "pre-tool-use-bash", Rule: "commit-subject"},
+				{Time: now, Session: "s1", Event: "pre-tool-use-bash", Rule: "commit-risk-trailer"},
+			}
+			if err := AppendDenials(dir, two); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	data, err := os.ReadFile(DenialsPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 120 {
+		t.Fatalf("ledger has %d lines; want 120", len(lines))
+	}
+	for i, line := range lines {
+		var d Denial
+		if err := json.Unmarshal([]byte(line), &d); err != nil {
+			t.Errorf("line %d is not valid JSON: %q: %v", i+1, line, err)
+		}
 	}
 }

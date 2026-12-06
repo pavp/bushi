@@ -3,6 +3,7 @@ package doctor
 import (
 	"bytes"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -95,6 +96,30 @@ func TestDenialFindingListsRulesRefusedThreeTimesInAWeek(t *testing.T) {
 	}
 	if !slices.Contains(f.Consumers, check.Doctor) {
 		t.Errorf("finding is not shown by doctor: %+v", f)
+	}
+}
+
+func TestDenialFindingSkipsOldEntriesAndGarbage(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	for _, d := range []struct {
+		age  time.Duration
+		rule string
+	}{{time.Hour, "a"}, {2 * time.Hour, "a"}, {8 * 24 * time.Hour, "a"}, {time.Hour, "b"}, {3 * time.Hour, "b"}, {5 * 24 * time.Hour, "b"}} {
+		if err := hooklog.AppendDenials(dir, []hooklog.Denial{{Time: now.Add(-d.age), Session: "s1", Event: "stop", Rule: d.rule}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.OpenFile(hooklog.DenialsPath(dir), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("not json at all\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if got := denialFinding(dir, now); got.Level != check.Warn || got.Message != "hook rules that refused a call 3 or more times in the last 7 days: b 3" {
+		t.Errorf("finding = %+v; want exactly b 3", got)
 	}
 }
 
