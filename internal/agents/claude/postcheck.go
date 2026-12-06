@@ -11,6 +11,8 @@ import (
 
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/commitmsg"
+	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 // preCheckWindow bounds how long a pre-check record stands for the commit after it; an ask can wait on
@@ -133,9 +135,32 @@ func postCheck(cwd string) (report string, landed bool) {
 	if p := defaultBranchProblem(root); p != "" {
 		found = append(found, p)
 	}
+	if p := landedDefaultBranchRisk(root, message); p != "" {
+		found = append(found, p)
+	}
 	result := "the checks run on it now found nothing"
 	if len(found) > 0 {
 		result = "the checks run on it now found: " + strings.Join(found, "; ")
 	}
 	return stamp("commit %s landed without the commit checks (no pre-check let it run: an alias, a wrapper, or a commit hook that failed); %s.", short, result), true
+}
+
+// landedDefaultBranchRisk states that a commit landed on the default branch holds item 1 or 2 work no
+// verifier bound counts, and how to check it anyway. A commit without a parent and a merge are left out,
+// as the commit hook leaves them.
+func landedDefaultBranchRisk(root, message string) string {
+	if branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); err != nil || branch != taskdoc.DefaultBranch(root) {
+		return ""
+	}
+	parents, _ := gitOutput(root, "rev-list", "--parents", "-n", "1", "HEAD")
+	if len(strings.Fields(parents)) != 2 {
+		return ""
+	}
+	declared, _ := risk.Trailer(message)
+	items := verifierItems(committedPaths(root, commitCall{}), declared)
+	if len(items) == 0 {
+		return ""
+	}
+	parent, _ := gitOutput(root, "rev-parse", "--short", "HEAD^")
+	return fmt.Sprintf("it puts %s work on the default branch %s, where no bushi-verifier check counts it: launch a bushi-verifier on it with %s as baseline", strings.Join(items, " and "), taskdoc.DefaultBranch(root), parent)
 }
