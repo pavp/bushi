@@ -119,3 +119,47 @@ func TestPostCheckReportsAnUnreadRootMessage(t *testing.T) {
 		t.Errorf("post-check of a risky root committed with -F: %q", got)
 	}
 }
+
+func TestPostCheckKnowsACommitThePreCheckLetRunBeforeTheFirstCommit(t *testing.T) {
+	commit := func(repo, command string, args ...string) string {
+		t.Helper()
+		if got := runPreToolUseBash(t, repo, command, ""); got != "" {
+			t.Fatalf("pre-check of %q denied: %q", command, got)
+		}
+		gitIn(t, repo, append([]string{"commit", "-q"}, args...)...)
+		return runSizeHook(t, map[string]any{"cwd": repo, "tool_input": map[string]any{"command": command}})
+	}
+
+	repo := newRepo(t)
+	stage(t, repo, "go.mod", "module x\n")
+	if got := commit(repo, `git commit -m "chore: initial commit"`, "-m", "chore: initial commit"); got != "" {
+		t.Errorf("post-check of a pre-checked first commit: %q", got)
+	}
+	// A message unlike the first keeps the orphan commit's sha apart from it.
+	gitIn(t, repo, "checkout", "-q", "--orphan", "fresh")
+	if got := commit(repo, `git commit -m "chore: fresh start"`, "-m", "chore: fresh start"); got != "" {
+		t.Errorf("post-check of a pre-checked first commit of an orphan branch: %q", got)
+	}
+
+	repo = newRepo(t)
+	stage(t, repo, "auth.go", "package x\n")
+	msg := filepath.Join(t.TempDir(), "msg")
+	if err := os.WriteFile(msg, []byte("feat: start\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := commit(repo, "git commit -F "+msg, "-F", msg)
+	if !strings.Contains(got, "no Risk trailer") || !strings.Contains(got, "git commit --amend") {
+		t.Errorf("post-check of a pre-checked first commit with an unread message lacks the trailer fix: %q", got)
+	}
+	if strings.Contains(got, "landed without the commit checks") {
+		t.Errorf("post-check of a pre-checked first commit with an unread message calls it unchecked: %q", got)
+	}
+
+	repo = newRepo(t)
+	stage(t, repo, "go.mod", "module x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: initial commit")
+	in := map[string]any{"cwd": repo, "tool_input": map[string]any{"command": "git commit -m x"}}
+	if got := runSizeHook(t, in); !strings.Contains(got, "landed without the commit checks") {
+		t.Errorf("post-check of a first commit no pre-check let run: %q", got)
+	}
+}
