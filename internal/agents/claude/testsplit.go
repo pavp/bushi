@@ -83,7 +83,8 @@ func unstagedTestsProblem(root string, c commitCall) string {
 }
 
 // weakenedTestsProblem refuses a commit that adds a skip marker to a test file or deletes a test file
-// whose source stays, unless its Risk trailer names item 6.
+// whose own source (the file with exactly its stem) stays, unless its Risk trailer names item 6; a zero
+// call with only a message checks the landed HEAD.
 func weakenedTestsProblem(root string, c commitCall, added []addedLine) string {
 	if items, _ := risk.Trailer(c.message); slices.Contains(items, content.RiskUntested) {
 		return ""
@@ -96,15 +97,13 @@ func weakenedTestsProblem(root string, c commitCall, added []addedLine) string {
 	}
 	deleted := changedBy(root, c, "--diff-filter=D")
 	for _, t := range deleted {
-		if !isTestFile(t) {
+		dir, stem, ext, ok := testParts(t)
+		src := dir + stem + ext
+		if !ok || slices.Contains(deleted, src) {
 			continue
 		}
-		entries, _ := os.ReadDir(filepath.Join(root, path.Dir(t)))
-		for _, e := range entries {
-			if src := path.Join(path.Dir(t), e.Name()); !e.IsDir() && covers(src, t) && !slices.Contains(deleted, src) {
-				found = append(found, fmt.Sprintf("deletes %s while its source %s stays", t, src))
-				break
-			}
+		if info, err := os.Stat(filepath.Join(root, src)); err == nil && !info.IsDir() {
+			found = append(found, fmt.Sprintf("deletes %s while its source %s stays", t, src))
 		}
 	}
 	if len(found) == 0 {

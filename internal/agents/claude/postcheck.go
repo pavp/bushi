@@ -125,10 +125,15 @@ func postCheck(cwd string) (report string, landed bool) {
 		trailer = trailerProblem(message, files)
 	}
 	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
+	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")
+	added := parseAdded(diff)
 	if checked {
 		var found []string
 		if trailer != "" {
 			found = append(found, trailer+"; fix it with git commit --amend")
+		}
+		if p := weakenedTestsProblem(root, commitCall{message: message}, added); p != "" {
+			found = append(found, p+"; fix it with git commit --amend")
 		}
 		if p := landedDefaultBranchRisk(root, message); p != "" {
 			found = append(found, p)
@@ -142,8 +147,6 @@ func postCheck(cwd string) (report string, landed bool) {
 	if trailer != "" {
 		found = append(found, trailer)
 	}
-	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")
-	added := parseAdded(diff)
 	if markers := conflictMarkers(added); len(markers) > 0 {
 		found = append(found, "conflict markers at "+strings.Join(markers, ", "))
 	}

@@ -118,3 +118,47 @@ func TestDeletedTestWhoseSourceStaysIsDenied(t *testing.T) {
 		t.Errorf("a deleted test with its source deleted: %q", got)
 	}
 }
+
+func TestDeletedTestWithItsOwnSourceDeletedPassesBesideAShorterStem(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	for _, name := range []string{"plangate.go", "plangatebash.go", "plangatebash_test.go"} {
+		stage(t, repo, name, "package p\n")
+	}
+	gitIn(t, repo, "commit", "-q", "-m", "feat: p")
+	gitIn(t, repo, "rm", "-q", "plangatebash_test.go")
+	got := runPreToolUseBash(t, repo, `git commit -m "test: drop pb" -m "Risk: none"`, "")
+	if !strings.Contains(got, "deletes plangatebash_test.go while its source plangatebash.go stays") {
+		t.Errorf("deleting only the test: %q", got)
+	}
+	gitIn(t, repo, "rm", "-q", "plangatebash.go")
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: drop pb" -m "Risk: none"`, ""); got != "" {
+		t.Errorf("a test deleted with its own source beside a shorter stem: %q", got)
+	}
+}
+
+func TestOrdinaryCommitsStayAllowed(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	allowed := func(what, cmd string) {
+		t.Helper()
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Fatalf("%s: %q", what, got)
+		}
+	}
+	stage(t, repo, "plangate.go", "package p\n")
+	stage(t, repo, "plangate_test.go", "package p\n")
+	allowed("code and test staged together", riskNone)
+	gitIn(t, repo, "commit", "-q", "-m", "feat: p")
+	writeFile(t, repo, "plangate.go", "package p\n\nvar x = 1\n")
+	writeFile(t, repo, "plangate_test.go", "package p\n\nvar y = 1\n")
+	allowed("commit -a with both modified", `git commit -a -m "feat: p" -m "Risk: none"`)
+	allowed("a pathspec naming both", `git commit plangate.go plangate_test.go -m "feat: p" -m "Risk: none"`)
+	gitIn(t, repo, "commit", "-q", "-a", "-m", "feat: p")
+	writeFile(t, repo, "plangate_test.go", "package p\n\nvar z = 1\n")
+	writeFile(t, repo, "notes.txt", "n\n")
+	stage(t, repo, "README.md", "r\n")
+	allowed("a docs-only commit beside a dirty test and an untracked file", `git commit -m "docs: r" -m "Risk: none"`)
+	gitIn(t, repo, "commit", "-q", "-m", "docs: r")
+	gitIn(t, repo, "checkout", "--", "plangate_test.go")
+	gitIn(t, repo, "mv", "plangate_test.go", "plangate_more_test.go")
+	allowed("a moved test", `git commit -m "test: move p" -m "Risk: none"`)
+}

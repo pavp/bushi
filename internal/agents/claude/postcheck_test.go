@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -95,5 +97,55 @@ func TestPostCheckStaysQuietWhenTheSplitIsNotOnOneStem(t *testing.T) {
 	stage(t, repo, "launchguard_test.go", "package p\n\nvar x = 1\n")
 	if got := commitChecked(t, repo, "test: l"); got != "" {
 		t.Errorf("after a commit holding code and tests: %q", got)
+	}
+}
+
+// commitFromFile commits what is staged with git commit -F as the commit hook lets it run, then returns
+// the post-check.
+func commitFromFile(t *testing.T, repo, message string) string {
+	t.Helper()
+	msg := filepath.Join(t.TempDir(), "msg.txt")
+	if err := os.WriteFile(msg, []byte(message), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := "git commit -F " + msg
+	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+		t.Fatalf("pre-check denied: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "-F", msg)
+	return runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": cmd}})
+}
+
+func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) {
+	weaken := map[string]struct {
+		setup func(t *testing.T, repo string)
+		want  string
+	}{
+		"skip": {func(t *testing.T, repo string) {
+			stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+		}, "a_test.go:1"},
+		"delete": {func(t *testing.T, repo string) {
+			stage(t, repo, "plangate.go", "package p\n")
+			stage(t, repo, "plangate_test.go", "package p\n")
+			gitIn(t, repo, "commit", "-q", "-m", "feat: p")
+			gitIn(t, repo, "rm", "-q", "plangate_test.go")
+		}, "deletes plangate_test.go while its source plangate.go stays"},
+	}
+	for name, w := range weaken {
+		t.Run(name, func(t *testing.T) {
+			repo := repoOnBranch(t, "feat/demo")
+			w.setup(t, repo)
+			got := commitFromFile(t, repo, "test: a\n\nRisk: none\n")
+			for _, want := range []string{w.want, "Risk: item 6"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("report lacks %q: %q", want, got)
+				}
+			}
+			repo = repoOnBranch(t, "feat/demo")
+			w.setup(t, repo)
+			if got := commitFromFile(t, repo, "test: a\n\nRisk: item 6 (x)\n"); got != "" {
+				t.Errorf("under item 6: %q", got)
+			}
+		})
 	}
 }

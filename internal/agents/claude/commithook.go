@@ -114,7 +114,7 @@ func commitProblems(c commitCall, session string) ([]problem, []string) {
 		if p := unstagedTestsProblem(root, c); p != "" {
 			problems = append(problems, problem{ruleCommitTestsUnstaged, p})
 		}
-		// Only an -m message is checked: one the hook cannot read may name item 6.
+		// A message the hook cannot read may name item 6, so the post-check checks it once it lands.
 		if c.known {
 			if p := weakenedTestsProblem(root, c, added); p != "" {
 				problems = append(problems, problem{ruleCommitTestWeakened, p})
