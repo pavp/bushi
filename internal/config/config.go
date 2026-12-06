@@ -56,7 +56,8 @@ type Thresholds struct {
 	AutoCompactWindowTokensK *int `json:"autoCompactWindowTokensK,omitempty"`
 }
 
-// DefaultAutoCompactWindowK is where Claude Code compacts a native 1M window by default (model-config docs).
+// DefaultAutoCompactWindowK is the window assumed when neither the settings nor Claude Code's cache name one:
+// where Claude Code compacted a native 1M window before 2.1.334 (model-config docs).
 const DefaultAutoCompactWindowK = 967
 
 // AgentOverride pins an agent's model, effort or both; an empty field inherits.

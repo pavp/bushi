@@ -143,7 +143,7 @@ func TestPostToolBatchReadsTheWindowWithoutWritingIt(t *testing.T) {
 		t.Errorf("env: %+v", o)
 	}
 	t.Setenv(zones.EnvWindow, "")
-	if o := batch(project, "claude-opus-5-5"); o.Window.Tokens != 400_000 || o.Zone != zones.Elevated || !strings.Contains(o.Window.Source, local) {
+	if o := batch(project, "claude-opus-5-5"); o.Window.Tokens != 400_000 || o.Zone != zones.Normal || !strings.Contains(o.Window.Source, local) {
 		t.Errorf("project local top-level key over a user modelSettings entry: %+v", o)
 	}
 	elsewhere := t.TempDir()

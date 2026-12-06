@@ -71,6 +71,17 @@ func Classify(used int, l Limits) Zone {
 type Window struct {
 	Tokens int    `json:"tokens"`
 	Source string `json:"source"`
+	// Assumed marks Bushi's fallback: no setting and no cached window named the real one.
+	Assumed bool `json:"assumed,omitempty"`
+}
+
+// DefaultBackstop is the backstop an unset contextBackstopTokensK stands for: zone high's share of a known
+// window, never below floor, and floor itself when the window is only assumed.
+func DefaultBackstop(w Window, floor int) int {
+	if w.Assumed {
+		return floor
+	}
+	return max(floor, w.Tokens*percentFloors[High]/100)
 }
 
 // Sources are where the effective auto-compact window can come from; Bushi only reads them.
@@ -87,14 +98,15 @@ type Sources struct {
 // ResolveWindow follows Claude Code's scope-first order: the variable, then the settings files highest
 // precedence first, each giving the model's modelSettings entry, else its top-level autoCompactWindow;
 // the first file that sets either wins, and "auto" there stops the search at the model's window cached
-// in the global config, else at Bushi's fallback.
+// in the global config, else at Bushi's fallback. When nothing sets a window, Claude Code applies "auto"
+// (2.1.334 and later), so the search ends the same way.
 func ResolveWindow(s Sources) Window {
 	if s.Getenv != nil {
 		if n, ok := parseTokens(s.Getenv(EnvWindow)); ok {
 			return Window{Tokens: n, Source: "env " + EnvWindow}
 		}
 	}
-	fallback := Window{Tokens: s.FallbackTokens, Source: "bushi thresholds.autoCompactWindowTokensK"}
+	fallback := Window{Tokens: s.FallbackTokens, Source: "bushi thresholds.autoCompactWindowTokensK", Assumed: true}
 	auto := func() Window {
 		if w, ok := cachedAutoWindow(s.GlobalConfig, s.Model); ok {
 			return w
@@ -113,7 +125,7 @@ func ResolveWindow(s Sources) Window {
 			return w
 		}
 	}
-	return fallback
+	return auto()
 }
 
 type settingsDoc struct {
