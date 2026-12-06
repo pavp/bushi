@@ -49,12 +49,13 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	}
 	cfg := hookConfig(dir)
 	now := time.Now()
+	window := resolveWindow(dir, cfg, input, usage.model)
+	threshold := backstopK(cfg, window)
 	// A zone failure goes to the hook log itself: returning it would drop the backstop warning.
-	zone, err := recordZone(dir, cfg, input, usage, now)
+	zone, err := recordZone(dir, input, usage, window, threshold, now)
 	if err != nil {
 		_ = hooklog.Append(dir, now, "post-tool-batch", "zones: "+err.Error())
 	}
-	threshold := cfg.Resolve(nil).ContextBackstopTokensK
 	warn, err := backstop.Observe(dir, input.SessionID, tokens, threshold, now)
 	if err != nil {
 		return err
@@ -76,14 +77,26 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	return json.NewEncoder(out).Encode(o)
 }
 
-func recordZone(dir string, cfg *config.Config, input hookInput, u usage, now time.Time) (zones.Zone, error) {
+// backstopK is the configured backstop, else one derived from the window, so the warning and zone high
+// move together on a large window.
+func backstopK(cfg *config.Config, window zones.Window) int {
+	if k := cfg.Thresholds.ContextBackstopTokensK; k != nil {
+		return *k
+	}
+	return zones.DefaultBackstop(window, cfg.Resolve(nil).ContextBackstopTokensK*1000) / 1000
+}
+
+func resolveWindow(dir string, cfg *config.Config, input hookInput, model string) zones.Window {
 	files := []string{filepath.Join(dir, "settings.json")}
 	project := cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), input.Cwd)
 	if project != "" {
 		files = append([]string{filepath.Join(project, ".claude", "settings.local.json"), filepath.Join(project, ".claude", "settings.json")}, files...)
 	}
-	window := zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: u.model, FallbackTokens: cfg.AutoCompactWindowTokens(), GlobalConfig: globalConfigPath(dir)})
-	zone := zones.Classify(u.tokens, zones.Limits{Window: window.Tokens, Backstop: cfg.Resolve(nil).ContextBackstopTokensK * 1000})
+	return zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: model, FallbackTokens: cfg.AutoCompactWindowTokens(), GlobalConfig: globalConfigPath(dir)})
+}
+
+func recordZone(dir string, input hookInput, u usage, window zones.Window, backstopK int, now time.Time) (zones.Zone, error) {
+	zone := zones.Classify(u.tokens, zones.Limits{Window: window.Tokens, Backstop: backstopK * 1000})
 	_, err := zones.Record(dir, zones.Observation{Time: now, Session: input.SessionID, Used: u.tokens, Window: window, Zone: zone})
 	return zone, err
 }

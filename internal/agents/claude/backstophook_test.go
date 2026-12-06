@@ -184,3 +184,49 @@ func TestZonesFollowARaisedBackstop(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnsetBackstopFollowsTheCachedAutoWindow(t *testing.T) {
+	cached := `{"cachedGrowthBookFeatures": {"tengu_glimmering_blanket": {"windows": {"claude-opus-5-5": 400000}}}}`
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	t.Setenv(zones.EnvWindow, "")
+	for _, tt := range []struct {
+		name, config string
+		reads        []int
+		zones        []zones.Zone
+		warning      string
+	}{
+		{"unset backstop moves to zone high's share", "", []int{200_000, 221_000}, []zones.Zone{zones.Elevated, zones.High},
+			"bushi dev: Context usage reached about 221K tokens, past the context backstop of 220K."},
+		{"an explicit backstop wins", `{"schema":3,"thresholds":{"contextBackstopTokensK":400}}`, []int{200_000, 221_000}, []zones.Zone{zones.Elevated, zones.High}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(cached), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tt.config != "" {
+				if err := os.MkdirAll(filepath.Join(dir, "bushi"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "bushi", "config.json"), []byte(tt.config), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var last string
+			for i, read := range tt.reads {
+				got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": transcript(t, assistantOn("claude-opus-5-5", read))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if z, _ := zones.Current(dir, "s1"); z != tt.zones[i] {
+					t.Errorf("%dK used: zone %s, want %s", read/1000, z, tt.zones[i])
+				}
+				last = got
+			}
+			if last != tt.warning {
+				t.Errorf("warning = %q, want %q", last, tt.warning)
+			}
+		})
+	}
+}

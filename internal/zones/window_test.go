@@ -88,13 +88,56 @@ func TestResolveWindowAutoUsesTheCachedTunedWindow(t *testing.T) {
 		{"unreadable global config falls back", []string{auto}, broken, "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
 		{"missing global config falls back", []string{auto}, filepath.Join(t.TempDir(), "none.json"), "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
 		{"a set number ignores the cache", []string{fixed}, growthBook, "claude-opus-5-5", 300_000, "modelSettings.claude-opus-5-5.autoCompactWindow in " + fixed},
-		{"nothing set ignores the cache", []string{settingsFile(t, `{}`)}, growthBook, "claude-opus-5-5", 967_000, "bushi thresholds.autoCompactWindowTokensK"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ResolveWindow(Sources{Getenv: env(nil), SettingsFiles: tt.files, Model: tt.model, FallbackTokens: 967_000, GlobalConfig: tt.global})
 			if got.Tokens != tt.tokens || got.Source != tt.source {
 				t.Errorf("ResolveWindow = %+v, want %d from %q", got, tt.tokens, tt.source)
+			}
+		})
+	}
+}
+
+func TestResolveWindowWithNothingSetTakesTheCachedAutoWindow(t *testing.T) {
+	growthBook := settingsFile(t, `{"cachedGrowthBookFeatures": {"tengu_glimmering_blanket": {"windows": {"claude-opus-5-5": 400000}}}}`)
+	auto := settingsFile(t, `{"autoCompactWindow": "auto"}`)
+	fixed := settingsFile(t, `{"autoCompactWindow": 300000}`)
+	cases := []struct {
+		name   string
+		files  []string
+		global string
+		model  string
+		want   Window
+	}{
+		{"nothing set takes the cached window", []string{settingsFile(t, `{}`)}, growthBook, "claude-opus-5-5", Window{Tokens: 400_000, Source: "cached auto window for claude-opus-5-5 in " + growthBook}},
+		{"nothing set and no cached window is assumed", nil, growthBook, "claude-fable-5-2", Window{Tokens: 967_000, Source: "bushi thresholds.autoCompactWindowTokensK", Assumed: true}},
+		{"auto with no cached window is assumed", []string{auto}, growthBook, "claude-fable-5-2", Window{Tokens: 967_000, Source: "bushi thresholds.autoCompactWindowTokensK", Assumed: true}},
+		{"a set number is known", []string{fixed}, growthBook, "claude-opus-5-5", Window{Tokens: 300_000, Source: "autoCompactWindow in " + fixed}},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ResolveWindow(Sources{Getenv: env(nil), SettingsFiles: tt.files, Model: tt.model, FallbackTokens: 967_000, GlobalConfig: tt.global}); got != tt.want {
+				t.Errorf("ResolveWindow = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDefaultBackstopFollowsAKnownWindow(t *testing.T) {
+	cases := []struct {
+		name   string
+		window Window
+		want   int
+	}{
+		{"zone high's share of a 400K window", Window{Tokens: 400_000}, 220_000},
+		{"never below the floor on a small window", Window{Tokens: 200_000}, 150_000},
+		{"the floor on an assumed window", Window{Tokens: 967_000, Assumed: true}, 150_000},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := DefaultBackstop(tt.window, 150_000); got != tt.want {
+				t.Errorf("DefaultBackstop(%+v) = %d, want %d", tt.window, got, tt.want)
 			}
 		})
 	}

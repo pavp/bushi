@@ -124,7 +124,7 @@ Found while verifying M14 (2026-11-29).
 
 Found while building and reviewing M12 (2026-11-29), including a trial of Bushi in a separate config directory.
 
-- Context backstop: calibrate `contextBackstopTokensK` against the model's window (the hook does not receive the window size; a 1M window makes the 150K default fire at 15%), and decide whether the backstop instruction hands off to `bushi-writer` (taskdoc template) or asks for a new session. Addressed: M13 (context zones read the effective auto-compact window and grade usage against it).
+- Context backstop: calibrate `contextBackstopTokensK` against the model's window (the hook does not receive the window size; a 1M window makes the 150K default fire at 15%), and decide whether the backstop instruction hands off to `bushi-writer` (taskdoc template) or asks for a new session. Addressed: M13 (context zones read the effective auto-compact window and grade usage against it); the absolute floor kept the 150K default until 2026-12-06, when an unset backstop started following the known window.
 - `bushi task status` "next:" follows the order of `## Tasks`, not the `slices` rows; derive it from the slice order. Fixed: M13.
 - The Context7 local-scope check assumes Claude Code keys a submodule by `git rev-parse --show-toplevel`; probe it (worst case: doctor misses the warning there).
 - Proactive Engram saving: the trial saved technical discoveries with a type and topic key, but never user decisions or preferences, nor root causes found in passing, although the memory rules name them; topic keys mixed prefixes. Decide whether the rule needs wording or whether the task document Log is enough for task-scoped decisions.
