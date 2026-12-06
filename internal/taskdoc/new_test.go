@@ -55,6 +55,24 @@ func TestNewWritesAValidScaffoldOnTheFeatureBranch(t *testing.T) {
 	}
 }
 
+func TestNewRefusesAnUnbornRepository(t *testing.T) {
+	dir := t.TempDir()
+	for _, branch := range []string{"main", "feat/demo"} {
+		if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", branch).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		if _, err := New(NewOptions{Repo: dir, Name: "demo", Budget: 400, BudgetSource: "default", Today: "2026-11-28"}); !errors.Is(err, ErrUnborn) {
+			t.Errorf("on unborn %s: err = %v, want ErrUnborn", branch, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, Dir, "demo.md")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("on unborn %s: the document was written (%v)", branch, err)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestNewRefusals(t *testing.T) {
 	dir := committedRepo(t)
 	if _, err := New(NewOptions{Repo: dir, Name: "demo", Budget: 400, BudgetSource: "default", Today: "2026-11-28"}); !errors.Is(err, ErrOnBase) {

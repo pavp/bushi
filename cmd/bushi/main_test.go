@@ -577,6 +577,24 @@ func TestRisk(t *testing.T) {
 	}
 }
 
+func TestRiskAnswersBeforeTheFirstCommit(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", dir, "add", "auth.go").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"risk"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Risk: item 2 (auth: auth.go)") {
+		t.Fatalf("unborn HEAD: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestNoArgumentsOpenTheTUIOnlyOnATerminal(t *testing.T) {
 	for _, tt := range []struct {
 		name             string

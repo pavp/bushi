@@ -15,6 +15,7 @@ var (
 	ErrOnBase = errors.New("the current branch is the base branch; create the feature branch first (git switch -c <branch>), then run bushi task new")
 	ErrExists = errors.New("a task document with this name already exists; reuse it for the same feature, or pick another name")
 	ErrName   = errors.New("a task name is lowercase letters, digits and hyphens, as in export-csv")
+	ErrUnborn = errors.New("the repository has no commit yet: make the first commit on the base branch (for example git commit --allow-empty -m \"chore: initial commit\"), create the feature branch (git switch -c <branch>), then run bushi task new")
 )
 
 var taskName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -28,6 +29,9 @@ type NewOptions struct {
 func New(o NewOptions) (string, error) {
 	if !taskName.MatchString(o.Name) {
 		return "", ErrName
+	}
+	if _, err := git(o.Repo, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return "", ErrUnborn
 	}
 	branch, err := git(o.Repo, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {

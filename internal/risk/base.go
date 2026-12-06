@@ -11,8 +11,12 @@ import (
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
-// Base is the base-commit of the first of docs that names one, else the merge-base with the default branch.
-// Without docs, it reads the documents in root's .bushi/tasks that own the current branch.
+// EmptyTree is git's empty tree, the base of everything in a repository with no commit yet.
+const EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// Base is the base-commit of the first of docs that names one, else the merge-base with the default branch,
+// else the empty tree while HEAD is unborn. Without docs, it reads the documents in root's .bushi/tasks that
+// own the current branch.
 func Base(root string, docs ...string) string {
 	if len(docs) == 0 {
 		docs = ownDocuments(root)
@@ -26,6 +30,9 @@ func Base(root string, docs ...string) string {
 	}
 	if out, err := exec.Command("git", "-C", root, "merge-base", "HEAD", taskdoc.DefaultBranch(root)).Output(); err == nil {
 		return strings.TrimSpace(string(out))
+	}
+	if exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD").Run() != nil {
+		return EmptyTree
 	}
 	return "HEAD"
 }

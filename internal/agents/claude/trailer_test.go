@@ -97,7 +97,7 @@ func newRepo(t *testing.T) string {
 func TestCommitHookLetsACommitWithoutAParentGoWithoutARiskTrailer(t *testing.T) {
 	repo := newRepo(t)
 	stage(t, repo, "README.md", "# demo\n")
-	// go.mod raises item 5 on purpose: a commit without a parent is exempt whatever it holds.
+	// go.mod raises item 5 on purpose: a commit without a parent is exempt unless it raises item 1 or 2.
 	stage(t, repo, "go.mod", "module x\n")
 	if got := runPreToolUseBash(t, repo, `git commit -m "chore: initial commit"`, ""); got != "" {
 		t.Fatalf("root commit without a trailer denied: %q", got)
@@ -140,8 +140,8 @@ func TestCommitHookKeepsItsOtherChecksOnARootCommit(t *testing.T) {
 	}
 }
 
-// The exemption holds because no range Stop or the verifier bound reads can hold a commit without a
-// parent; if the base ever became the empty tree, this fails and the exemption must be revisited.
+// Once a repository has a commit, its base is never the empty tree, so the root commit answers only to its
+// own trailer, which the commit hook asks of it when it raises item 1 or 2.
 func TestStopNeverReadsARootCommit(t *testing.T) {
 	withBushiConfig(t)
 	repo := newRepo(t)
