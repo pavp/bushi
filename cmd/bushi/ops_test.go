@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -179,6 +180,36 @@ func TestStatusListsTheRecordedInstallsOtherThanTheTarget(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(globalrecord.Path(recordDir)); !bytes.Equal(before, after) {
 		t.Errorf("Status rewrote the record:\n%s\nwas\n%s", after, before)
+	}
+}
+
+func TestStatusNamesThisBushiAndTheBushiEachInstallsHooksRun(t *testing.T) {
+	home, _, own := installHome(t)
+	recordDir := filepath.Join(home, ".bushi")
+	foreign, adopted := filepath.Join(home, ".claude-dev"), filepath.Join(home, ".claude-old")
+	dev, gone := filepath.Join(home, "dev", "bushi"), filepath.Join(home, "gone", "bushi")
+	if err := os.MkdirAll(filepath.Dir(dev), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dev, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	installInto(t, own)
+	installWithBinary(t, recordDir, foreign, dev)
+	installWithBinary(t, recordDir, adopted, gone)
+	s, err := operations.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, self, _ := resolve(); s.Binary != self || self == "" {
+		t.Errorf("Binary = %q, want this bushi's %q", s.Binary, self)
+	}
+	foreignOf := map[string]string{}
+	for _, c := range s.Candidates {
+		foreignOf[c.Dir] = c.Foreign
+	}
+	if want := map[string]string{own: "", foreign: dev, adopted: "", filepath.Join(home, ".claude"): ""}; !maps.Equal(foreignOf, want) {
+		t.Errorf("Foreign by install %v, want %v", foreignOf, want)
 	}
 }
 

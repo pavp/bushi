@@ -28,14 +28,18 @@ type Status struct {
 	// install the record lists, then the shell's target when the record lacks it.
 	RecordPath string
 	Candidates []Candidate
+	// Binary is this bushi's executable, the path the hooks it writes run.
+	Binary string
 }
 
 // Candidate is one install the selector offers. A Recorded candidate that is not Installed has lost its
-// manifest; Shell marks the shell's own target.
+// manifest; Shell marks the shell's own target. Foreign is the other bushi binary its hooks run, empty
+// when they run this bushi or a bushi that is gone.
 type Candidate struct {
 	Dir                string
 	Installed, Current bool
 	Recorded, Shell    bool
+	Foreign            string
 }
 
 type DoctorAll struct {

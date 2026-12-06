@@ -12,6 +12,8 @@ import (
 // stays readable when the terminal reports a light background.
 type palette struct {
 	ink, dim, rule, accent, onAccent, ok, warn, fail, pinned, selected color.Color
+	// other marks an install whose hooks run another bushi.
+	other color.Color
 }
 
 func newPalette(dark bool) palette {
@@ -28,13 +30,14 @@ func newPalette(dark bool) palette {
 		fail:     ld(c("#b3261e"), c("#ff8a96")),
 		pinned:   ld(c("#2c5aa0"), c("#9fbdf0")),
 		selected: ld(c("#ece9e1"), c("#23252d")),
+		other:    ld(c("#3b6a99"), c("#8fb4d8")),
 	}
 }
 
 type styles struct {
 	p                                              palette
 	ink, bold, dim, accent, ok, warn, fail, pinned lipgloss.Style
-	primary, panel                                 lipgloss.Style
+	other, primary, panel                          lipgloss.Style
 }
 
 func newStyles(dark bool) styles {
@@ -50,6 +53,7 @@ func newStyles(dark bool) styles {
 		warn:    fg(p.warn),
 		fail:    fg(p.fail),
 		pinned:  fg(p.pinned),
+		other:   fg(p.other),
 		primary: lipgloss.NewStyle().Foreground(p.onAccent).Background(p.accent).Bold(true).Padding(0, 1),
 		panel:   lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(p.rule).Padding(0, 1),
 	}

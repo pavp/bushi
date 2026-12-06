@@ -52,8 +52,10 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 		"bushi 0.12.1",
 		"Choose an install",
 		"3 installs recorded in ~/.bushi/installs.json. This shell has CLAUDE_CONFIG_DIR unset (~/.claude).",
+		"this bushi 0.12.1",
 		"▸ ~/.claude-bushi ● installed, current",
-		"~/.claude2 ● installed by another bushi version",
+		"~/.claude2 ● installed · written by an older bushi; upgrade or install refreshes it",
+		"without Bushi",
 		"~/.claude3 ○ directory missing; doctor can prune it",
 		"~/.claude not installed · this shell · install here",
 		"The highlight starts on the first install whose directory exists. With one install recorded, this screen is skipped and Home says which install it opened.",
@@ -79,11 +81,13 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 
 func TestTheSelectorColoursEachStateWithTheHomeStyles(t *testing.T) {
 	f, _ := severalRecorded(t)
-	m := New(f)
+	// Wide enough for the older-bushi state's full text.
+	sized, _ := New(f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m := sized.(Model)
 	s, view := m.st, m.View().Content
 	for _, want := range []string{
 		s.ok.Background(s.p.selected).Render("● installed, current"),
-		s.warn.Render("● installed by another bushi version"),
+		s.warn.Render("● installed · written by an older bushi; upgrade or install refreshes it"),
 		s.dim.Render("○ directory missing; doctor can prune it"),
 		s.dim.Render("not installed · this shell · install here"),
 		s.accent.Background(s.p.selected).Render("▸ ") + s.accent.Bold(true).Background(s.p.selected).Render("~/.claude-bushi"),
