@@ -54,6 +54,36 @@ var denyCases = []denyCase{
 		},
 	},
 	{
+		event: "pre-tool-use-bash", hook: PreToolUseBash,
+		rules: []rule{ruleCommitTestsUnstaged},
+		setup: func(t *testing.T) (string, map[string]any, map[string]any) {
+			config := withBushiConfig(t)
+			repo := repoOnBranch(t, "feat/demo")
+			stage(t, repo, "a.go", "package a\n")
+			stage(t, repo, "a_test.go", "package a\n")
+			gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+			stage(t, repo, "a.go", "package a\n\nvar x = 1\n")
+			writeFile(t, repo, "a_test.go", "package a\n\nvar y = 1\n")
+			in := func(cmd string) map[string]any {
+				return map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+			}
+			return config, in(`git commit -m "feat: a" -m "Risk: none"`), in(`git commit -a -m "feat: a" -m "Risk: none"`)
+		},
+	},
+	{
+		event: "pre-tool-use-bash", hook: PreToolUseBash,
+		rules: []rule{ruleCommitTestWeakened},
+		setup: func(t *testing.T) (string, map[string]any, map[string]any) {
+			config := withBushiConfig(t)
+			repo := repoOnBranch(t, "feat/demo")
+			stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+			in := func(cmd string) map[string]any {
+				return map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+			}
+			return config, in(`git commit -m "test: a" -m "Risk: none"`), in(`git commit -m "test: a" -m "Risk: item 6 (needs a network)"`)
+		},
+	},
+	{
 		event: "pre-tool-use-edit", hook: PreToolUseEdit,
 		rules: []rule{rulePlanGate},
 		setup: func(t *testing.T) (string, map[string]any, map[string]any) {

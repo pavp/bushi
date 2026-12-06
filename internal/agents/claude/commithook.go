@@ -42,7 +42,8 @@ type commitCall struct {
 // PreToolUseBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
 // a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
 // delete .bushi/, and a git commit that follows a staging command in the same Bash command, whose staged
-// diff adds conflict markers or secrets or takes the slice over budget, whose -m subject is not a
+// diff adds conflict markers or secrets or takes the slice over budget, that leaves the changed tests of
+// its code unstaged or skips or deletes tests without a Risk item 6 trailer, whose -m subject is not a
 // Conventional Commit, that lands on the default branch while a task document owns open work, or that
 // the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
 // (stateProblems). It runs in every agent, subagents included, since a subagent's commit lands on the same
@@ -109,6 +110,15 @@ func commitProblems(c commitCall, session string) ([]problem, []string) {
 		}
 		if p := sizeProblem(root, c); p != "" {
 			problems = append(problems, problem{ruleCommitSliceBudget, p})
+		}
+		if p := unstagedTestsProblem(root, c); p != "" {
+			problems = append(problems, problem{ruleCommitTestsUnstaged, p})
+		}
+		// Only an -m message is checked: one the hook cannot read may name item 6.
+		if c.known {
+			if p := weakenedTestsProblem(root, c, added); p != "" {
+				problems = append(problems, problem{ruleCommitTestWeakened, p})
+			}
 		}
 		secrets = secretFindings(root, c, added)
 	}

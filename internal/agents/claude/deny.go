@@ -22,6 +22,8 @@ const (
 	ruleCommitDefaultBranch     rule = "commit-default-branch"
 	ruleCommitDefaultBranchRisk rule = "commit-default-branch-risk"
 	ruleCommitSecrets           rule = "commit-secrets"
+	ruleCommitTestsUnstaged     rule = "commit-tests-unstaged"
+	ruleCommitTestWeakened      rule = "commit-test-weakened"
 	rulePlanGate                rule = "plan-gate"
 	rulePushScope               rule = "push-scope"
 	rulePublishUnverified       rule = "publish-unverified"
