@@ -63,7 +63,7 @@
 - The verifier prompt names the task document, the baseline commit, the command forms it may run, the change kind, the high-risk item it was launched for, and the user's failing command verbatim when the change fixes a reported failure. Hand its returned probes to the writer as regression tests.
 - Only findings the change caused block; pre-existing ones are follow-ups. Settle unknown causality with the check the verifier names, and run yourself the commands it reports unverified; only what stays open goes to the user.
 - For every failure you report, say where it originated: the change, the base, or the environment.
-- Verifier blockers get one correction batch that fixes all of them, then one recheck of those blockers only. A second correction runs only when the same blocker still fails; a new finding never earns one. Blockers still open after that go to the user as one decision.
+- Verifier blockers get one correction batch fixing them all, then a recheck of those blockers only; only the same blocker failing again earns a second batch.
 - A trivial edit to passive documentation or an image needs a structural readback only.
 - A quick check runs once. Before long or costly work, say its expected cost and side effects once, then proceed. Unavailable, partial or declined proof is reported as such, never as success, and never retried in a loop.
 - Run every formatter and generator before the final verification; after it, run only check-only commands, so you deliver what you verified.

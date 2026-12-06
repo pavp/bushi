@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "55386707fc816103bf1166b15d2e0ebab0a18363ac7653164de1c5d963255ec0",
+    "Hash": "0ac296206604aa99eeda2602bb45d49f89730bfe8062ae01dca01b70f2cc4c3b",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -34,7 +34,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-verifier.md",
     "Match": "",
-    "Hash": "397f8ad81fa073e69e813833ff86a565e181f8235a60caffb8b53419ea7c4c69",
+    "Hash": "817c0d5a30c693eb8bb04bcb6ebfe4659d8cd3ef2b1d7c099d8d4a0b10497558",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

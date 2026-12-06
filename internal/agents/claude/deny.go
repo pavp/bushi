@@ -30,6 +30,7 @@ const (
 	ruleLaunchPrompt            rule = "launch-prompt"
 	ruleLaunchStaleDocument     rule = "launch-stale-document"
 	ruleLaunchContradiction     rule = "launch-contradiction"
+	ruleVerifierRecheckLimit    rule = "verifier-recheck-limit"
 	ruleStopRisk                rule = "stop-risk-line"
 	ruleStopVerifier            rule = "stop-verifier-bound"
 	ruleStopSubstack            rule = "stop-substack"

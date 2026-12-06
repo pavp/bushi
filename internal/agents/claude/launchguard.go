@@ -48,7 +48,8 @@ var definitionRules = map[string][2]definitionRule{
 // PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
 // definition; for bushi-writer also one whose prompt does not name the branch's task document, a task ID
 // or its edit surfaces, and, from zone high on, one whose task document is older than the last source
-// edit, and while the branch's plan waits for the user, as the edit gate refuses edits. Other agents pass.
+// edit, and while the branch's plan waits for the user, as the edit gate refuses edits; for bushi-verifier
+// also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers. Other agents pass.
 // Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	var input hookInput
@@ -77,6 +78,11 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 			problems = append(problems, problem{rulePlanGate, reason})
 		}
 	}
+	if agent == "bushi-verifier" && dirErr == nil {
+		if p := recheckProblem(input.Cwd, input.SessionID, dir); p != "" {
+			problems = append(problems, problem{ruleVerifierRecheckLimit, p})
+		}
+	}
 	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.ToolInput.Prompt)...)...)
 	if len(problems) == 0 {
 		return nil
@@ -86,6 +92,25 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 		_ = zones.LogDenial(dir, zones.Observation{Time: time.Now(), Session: input.SessionID, Zone: zone, Denied: reason})
 	}
 	return deny(out, input, "pre-tool-use-agent", rulesOf(problems), refusal(reason))
+}
+
+// recheckProblem refuses a bushi-verifier launch while cwd's branch has verifierRechecks or more blocked verdicts
+// since its last pass and the session's last user prompt is not newer than the last of them; the prompt counter
+// keeps whole seconds, so a prompt in the verdict's own second waits for the next one.
+func recheckProblem(cwd, session, dir string) string {
+	file, ok := verifierFile(cwd)
+	if !ok {
+		return ""
+	}
+	branch, _ := gitOutput(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+	run := blockedRun(loadVerifier(file), branch)
+	if len(run) < verifierRechecks {
+		return ""
+	}
+	if _, prompt, _ := Prompts(dir, session); prompt.After(run[len(run)-1].At) {
+		return ""
+	}
+	return fmt.Sprintf("the bushi-verifier blocked %d times in a row on %s since its last pass, so the open blockers go to the user: ask the user in one line how to go on, then launch again after they answer", len(run), branch)
 }
 
 // promptProblems names the fix for each element a writer prompt lacks; without a task document, or for
