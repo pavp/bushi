@@ -180,9 +180,11 @@ func TestATaskNotificationTurnDoesNotLiftTheRecheckLimit(t *testing.T) {
 		verifierReported(t, repo, id, blockedReport("S1: unmet"))
 	}
 	ageVerdicts(t, repo)
-	runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1", "cwd": repo, "prompt": "<task-notification>agent finished</task-notification>"})
-	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 3 times in a row") {
-		t.Fatalf("a turn Claude Code started lifted the refusal: %q", got)
+	for _, prompt := range []string{"<task-notification>agent finished</task-notification>", "  \n<system-reminder>x</system-reminder>"} {
+		runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1", "cwd": repo, "prompt": prompt})
+		if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 3 times in a row") {
+			t.Fatalf("a turn Claude Code started (%q) lifted the refusal: %q", prompt, got)
+		}
 	}
 	userPrompt(t, repo)
 	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); got != "" {
