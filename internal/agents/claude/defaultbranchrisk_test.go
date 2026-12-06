@@ -172,3 +172,79 @@ func TestPostCheckReportsItem1Or2WorkLandedOnTheDefaultBranch(t *testing.T) {
 		t.Errorf("post-check on a feature branch names the default branch: %q", got)
 	}
 }
+
+func TestPostCheckReportsAnUnreadDeclaredItem2OnTheDefaultBranch(t *testing.T) {
+	repo := repoOnMain(t)
+	stage(t, repo, "README.md", "# x\n")
+	msg := filepath.Join(t.TempDir(), "msg")
+	if err := os.WriteFile(msg, []byte("docs: x\n\nRisk: item 2 (auth)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command := "git commit -F " + msg
+	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
+		t.Fatalf("pre-check of an unreadable message: %q", got)
+	}
+	gitIn(t, repo, "commit", "-q", "-F", msg)
+	parent, _ := gitOutput(repo, "rev-parse", "--short", "HEAD^")
+	got := runSizeHook(t, map[string]any{"cwd": repo, "tool_input": map[string]any{"command": command}})
+	for _, want := range []string{"item 2 (declared in the Risk trailer) work " + onDefaultBranch + " main", parent + " as baseline"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("post-check of an unread item 2 commit on main lacks %q: %q", want, got)
+		}
+	}
+}
+
+func TestCommitHookRefusesWrappedAndIndirectCommitsOnTheDefaultBranch(t *testing.T) {
+	repo := repoOnMain(t)
+	stage(t, repo, "migrations/0.sql", "create table t;\n")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/m")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: m", "-m", "Risk: item 1 (migration)")
+	gitIn(t, repo, "switch", "-q", "main")
+	gitIn(t, repo, "merge", "-q", "--ff-only", "feat/m")
+	if err := os.WriteFile(filepath.Join(repo, "migrations", "0.sql"), []byte("create table u;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trailer := ` -m "fix: m" -m "Risk: item 1 (migration)"`
+	for _, command := range []string{
+		"git commit -a" + trailer,
+		"git commit migrations/0.sql" + trailer,
+		"git -C " + repo + " commit -a" + trailer,
+		`bash -c 'git commit -a -m "fix: m" -m "Risk: item 1 (migration)"'`,
+	} {
+		cwd := repo
+		if strings.Contains(command, "-C ") {
+			cwd = t.TempDir()
+		}
+		if got := runPreToolUseBash(t, cwd, command, ""); !strings.Contains(got, "or leave the commit to the user") {
+			t.Errorf("%s on main: %q", command, got)
+		}
+	}
+}
+
+func TestCommitHookLetsAMessageOnlyAmendAndAnAmendDeclaringItem2Go(t *testing.T) {
+	repo := repoOnMain(t)
+	stage(t, repo, "README.md", "a\n")
+	gitIn(t, repo, "commit", "-q", "-m", "docs: a", "-m", "Risk: none")
+	if got := runPreToolUseBash(t, repo, `git commit --amend -m "docs: a" -m "Risk: item 2 (auth)"`, ""); got != "" {
+		t.Errorf("amend of a plain commit declaring item 2 denied: %q", got)
+	}
+	stage(t, repo, "auth.go", "package x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: login", "-m", "Risk: item 2 (auth)")
+	if got := runPreToolUseBash(t, repo, "git commit --amend --no-edit", ""); got != "" {
+		t.Errorf("--no-edit amend of an item 2 commit denied: %q", got)
+	}
+}
+
+func TestCommitHookLetsANoCommitMergeConcludeOnTheDefaultBranch(t *testing.T) {
+	repo := repoOnMain(t)
+	gitIn(t, repo, "switch", "-q", "-c", "feat/login")
+	stage(t, repo, "auth.go", "package x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: login", "-m", "Risk: item 2 (auth)")
+	gitIn(t, repo, "switch", "-q", "main")
+	stage(t, repo, "README.md", "a\n")
+	gitIn(t, repo, "commit", "-q", "-m", "docs: a", "-m", "Risk: none")
+	gitIn(t, repo, "merge", "-q", "--no-commit", "--no-ff", "feat/login")
+	if got := runPreToolUseBash(t, repo, `git commit -m "merge: login" -m "Risk: item 2 (auth)"`, ""); got != "" {
+		t.Errorf("concluding a --no-commit merge on main denied: %q", got)
+	}
+}

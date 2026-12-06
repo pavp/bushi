@@ -112,10 +112,17 @@ func postCheck(cwd string) (report string, landed bool) {
 	}
 	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
 	if checked {
-		if trailer == "" {
+		var found []string
+		if trailer != "" {
+			found = append(found, trailer+"; fix it with git commit --amend")
+		}
+		if p := landedDefaultBranchRisk(root, message); p != "" {
+			found = append(found, p)
+		}
+		if len(found) == 0 {
 			return "", true
 		}
-		return stamp("commit %s: %s; fix it with git commit --amend.", short, trailer), true
+		return stamp("commit %s: %s.", short, strings.Join(found, "; ")), true
 	}
 	var found []string
 	if trailer != "" {
