@@ -2,6 +2,7 @@ package claude
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,8 +124,12 @@ func TestCommitHookOnTheDefaultBranchLetsAMergeConcludeAndRefusesASquash(t *test
 	gitIn(t, repo, "switch", "-q", "main")
 	stage(t, repo, "README.md", "c\n")
 	gitIn(t, repo, "commit", "-q", "-m", "docs: c", "-m", "Risk: none")
-	if out, err := gitOutput(repo, "merge", "-q", "feat/login"); err == nil {
+	out, err := exec.Command("git", "-C", repo, "-c", "user.email=t@e", "-c", "user.name=t", "merge", "-q", "feat/login").CombinedOutput()
+	if err == nil {
 		t.Fatalf("merge did not conflict: %s", out)
+	}
+	if _, verr := gitOutput(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD"); verr != nil {
+		t.Fatalf("merge left no MERGE_HEAD: %v %s", err, out)
 	}
 	stage(t, repo, "README.md", "bc\n")
 	if got := runPreToolUseBash(t, repo, `git commit -m "chore: merge login" -m "Risk: item 2 (auth)"`, ""); got != "" {
