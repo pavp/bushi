@@ -138,7 +138,7 @@ func TestPostCheckReportsATestWeakenedUnderAnEditorMessage(t *testing.T) {
 	if got := runPreToolUseBash(t, repo, "git commit", ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
-	cmd := exec.Command("git", "commit", "-q")
+	cmd := exec.Command("git", "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q")
 	cmd.Dir = repo
 	cmd.Env = append(os.Environ(), "GIT_EDITOR=cp "+msg)
 	if out, err := cmd.CombinedOutput(); err != nil {
