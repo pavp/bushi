@@ -66,8 +66,8 @@ func TestTheSelectorGroupsInstallsByTheBushiTheirHooksRun(t *testing.T) {
 		"other bushi ~/.bushi-dev/bin/bushi",
 		"~/.claude-bushi-dev ● installed · hooks run another bushi",
 		"without Bushi",
-		"~/.claude-old ○ directory missing; doctor can prune it",
 		"~/.claude not installed · this shell · install here",
+		"~/.claude-old ○ directory missing; doctor can prune it",
 		"The highlight starts on the first install whose directory exists.",
 		"↑/↓ move • enter open • q quit",
 	}
@@ -126,15 +126,15 @@ func TestTheSelectorsCursorSkipsTheGroupHeaders(t *testing.T) {
 	if !strings.Contains(plain(m), "▸ ~/.claude-bushi ") {
 		t.Fatalf("up from the first install left it:\n%s", plain(m))
 	}
-	for _, step := range []string{"~/.claude-bushi-1", "~/.claude-bushi-dev", "~/.claude-old", "~/.claude "} {
+	for _, step := range []string{"~/.claude-bushi-1", "~/.claude-bushi-dev", "~/.claude ", "~/.claude-old"} {
 		m, _ = press(t, m, "down")
 		if !strings.Contains(plain(m), "▸ "+step) {
 			t.Fatalf("down does not reach %s:\n%s", step, plain(m))
 		}
 	}
-	m, _ = press(t, m, "down", "enter")
+	m, _ = press(t, m, "down", "up", "enter")
 	if !slices.Equal(f.selected, []string{h + "/.claude"}) {
-		t.Errorf("selected %v, want the shell's %s/.claude at the end of the list", f.selected, h)
+		t.Errorf("selected %v, want the shell's %s/.claude above the missing directory", f.selected, h)
 	}
 	f, _ = byBinary(t)
 	press(t, checkedSelector(t, devFirst(f)), "down", "down", "enter")

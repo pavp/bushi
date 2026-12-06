@@ -106,8 +106,8 @@ func TestTheSelectorShowsTheArtboardsTextsForRealInstalls(t *testing.T) {
 		"▸ ~/.claude-bushi", "● installed, current",
 		"~/.claude-work", "● installed, current",
 		"without Bushi",
-		"~/.claude-gone", "○ directory missing; doctor can prune it",
 		"~/.claude ", "not installed · this shell · install here",
+		"~/.claude-gone", "○ directory missing; doctor can prune it",
 		"The highlight starts on the first install whose directory exists.",
 		"↑/↓ move • enter open • q quit"} {
 		i := strings.Index(v[at:], want)
@@ -120,7 +120,7 @@ func TestTheSelectorShowsTheArtboardsTextsForRealInstalls(t *testing.T) {
 
 func TestEnterOnAMissingInstallStaysOnTheSelectorAndQOrEscQuits(t *testing.T) {
 	threeRecorded(t)
-	m, _ := pressKeys(tui.New(operations), "down", "down", "enter")
+	m, _ := pressKeys(tui.New(operations), "down", "down", "down", "enter")
 	if _, set := os.LookupEnv("CLAUDE_CONFIG_DIR"); set || !strings.Contains(wideView(m), "Choose an install") {
 		t.Fatalf("enter on the missing install moved on: CLAUDE_CONFIG_DIR set %v\n%s", set, wideView(m))
 	}
@@ -156,7 +156,7 @@ func TestSwitchInstallMovesEveryActionToTheChosenInstall(t *testing.T) {
 	if v = wideView(m); !strings.Contains(v, "▸ ~/.claude-work") || !strings.Contains(v, "esc back") {
 		t.Fatalf("the selector from the menu does not start on the current install:\n%s", v)
 	}
-	m, _ = pressKeys(m, "down", "down", "enter")
+	m, _ = pressKeys(m, "down", "enter")
 	if e, set := os.LookupEnv("CLAUDE_CONFIG_DIR"); set {
 		t.Fatalf("CLAUDE_CONFIG_DIR=%q after choosing the shell's default dir; want it unset", e)
 	}

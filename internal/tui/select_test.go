@@ -56,8 +56,8 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 		"▸ ~/.claude-bushi ● installed, current",
 		"~/.claude2 ● installed · written by an older bushi; upgrade or install refreshes it",
 		"without Bushi",
-		"~/.claude3 ○ directory missing; doctor can prune it",
 		"~/.claude not installed · this shell · install here",
+		"~/.claude3 ○ directory missing; doctor can prune it",
 		"The highlight starts on the first install whose directory exists. With one install recorded, this screen is skipped and Home says which install it opened.",
 		"↑/↓ move • enter open • q quit",
 	}
@@ -159,7 +159,7 @@ func TestEnterOpensTheHighlightedInstallInTheMenu(t *testing.T) {
 
 func TestEnterOnTheShellsTargetOffersToInstallThere(t *testing.T) {
 	f, h := severalRecorded(t)
-	m, _ := press(t, New(f), "down", "down", "down", "enter")
+	m, _ := press(t, New(f), "down", "down", "enter")
 	if !slices.Equal(f.selected, []string{h + "/.claude"}) {
 		t.Fatalf("selected %v, want %s/.claude", f.selected, h)
 	}
@@ -170,7 +170,7 @@ func TestEnterOnTheShellsTargetOffersToInstallThere(t *testing.T) {
 
 func TestEnterOnAMissingDirectoryStaysOnTheSelector(t *testing.T) {
 	f, _ := severalRecorded(t)
-	m, cmd := press(t, New(f), "down", "down", "enter")
+	m, cmd := press(t, New(f), "down", "down", "down", "enter")
 	if len(f.selected) != 0 || quits(cmd) || !strings.Contains(plain(m), "Choose an install") {
 		t.Errorf("enter on a missing directory: selected %v, quits %v:\n%s", f.selected, quits(cmd), plain(m))
 	}

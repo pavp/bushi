@@ -42,14 +42,17 @@ type selectGroup struct {
 }
 
 // selectGroups sorts the candidates by the bushi their hooks run: this bushi's installs, then each other
-// bushi's, then the directories without Bushi, each in the record's order. Empty groups are left out.
+// bushi's, then the directories without Bushi, the shell's target first; each in the record's order.
+// Empty groups are left out.
 func (m Model) selectGroups() []selectGroup {
 	s, st := m.st, m.status
-	var own, without []int
+	var own, shell, without []int
 	var binaries []string
 	var others [][]int
 	for i, c := range st.Candidates {
 		switch {
+		case !c.Installed && c.Shell:
+			shell = append(shell, i)
 		case !c.Installed:
 			without = append(without, i)
 		case c.Foreign == "":
@@ -73,6 +76,7 @@ func (m Model) selectGroups() []selectGroup {
 	for k, b := range binaries {
 		groups = append(groups, selectGroup{s.dim.Bold(true).Render("other bushi") + s.dim.Render("  "+home(b)), others[k]})
 	}
+	without = append(shell, without...)
 	if len(without) > 0 {
 		groups = append(groups, selectGroup{s.dim.Bold(true).Render("without Bushi"), without})
 	}
