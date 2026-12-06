@@ -205,3 +205,60 @@ func TestWriterEditsInAnotherRepositoryOrCloneStillPass(t *testing.T) {
 		}
 	}
 }
+
+func TestWriterSurfacesHoldInsideANestedRepositoryOfTheWorktree(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "seed.txt", "s\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: seed", "-m", "Risk: none")
+	linked := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/other", linked)
+	gitIn(t, repo, "init", "-q", filepath.Join(repo, "vendor", "lib"))
+	inner := filepath.Join(repo, "vendor", "lib", "x.go")
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	for _, cwd := range []string{repo, linked} {
+		wantSurfaceRefusal(t, "a nested repository from "+cwd, writerEdit(t, cwd, "bushi-writer", tr, inner), "vendor/lib/x.go")
+	}
+	covered := writerTranscript(t, "a491d275c31365759", "## Edit surfaces\n- vendor/lib/\n")
+	if out := writerEdit(t, repo, "bushi-writer", covered, inner); out != "" {
+		t.Errorf("a nested repository under a vendor/lib/ entry refused: %s", out)
+	}
+}
+
+func TestWriterSurfacesHoldAcrossNestedLinkedAndSymlinkedWorktrees(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "seed.txt", "s\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: seed", "-m", "Risk: none")
+	linked := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/other", linked)
+	nested := filepath.Join(repo, ".worktrees", "x")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/nested", nested)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(linked, link); err != nil {
+		t.Fatal(err)
+	}
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	for _, tc := range []struct{ name, cwd, path, rel string }{
+		{"a nested worktree from a linked one", linked, filepath.Join(nested, "internal", "c.go"), "internal/c.go"},
+		{"a linked worktree from a nested one", nested, filepath.Join(linked, "internal", "c.go"), "internal/c.go"},
+		{"a linked worktree through a symlink", repo, filepath.Join(link, "internal", "c.go"), "internal/c.go"},
+		{"a git hook from the main checkout", repo, filepath.Join(repo, ".git", "hooks", "x"), ".git/hooks/x"},
+	} {
+		wantSurfaceRefusal(t, tc.name, writerEdit(t, tc.cwd, "bushi-writer", tr, tc.path), tc.rel)
+	}
+}
+
+func TestWriterWritesAndNotebookEditsOutsideItsSurfacesAreDenied(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	for _, tc := range []struct{ tool, key, rel string }{
+		{"Write", "file_path", "internal/c.go"},
+		{"NotebookEdit", "notebook_path", "notes/a.ipynb"},
+	} {
+		out := hookText(t, PreToolUseEdit, map[string]any{"cwd": repo, "session_id": "s1", "agent_id": "a491d275c31365759", "agent_type": "bushi-writer",
+			"transcript_path": tr, "tool_name": tc.tool, "tool_input": map[string]any{tc.key: filepath.Join(repo, tc.rel)}})
+		wantSurfaceRefusal(t, tc.tool, out, tc.rel)
+	}
+}

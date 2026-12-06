@@ -114,8 +114,9 @@ func surfaceRefusal(input hookInput, file string) string {
 
 // fileWorktree returns the root of the worktree holding abs when it belongs to the same repository as
 // cwd (the same git common dir), so a writer's surfaces hold in the main checkout and every linked
-// worktree; a path git places in no worktree (inside .git) falls back to cwd's root. ok is false for
-// another repository or clone, and for cwd outside git.
+// worktree; a file in a submodule or nested repository is held through the nearest enclosing worktree that
+// shares cwd's common dir; a path git places in no worktree (inside .git) falls back to cwd's root. ok is
+// false for another repository or clone, and for cwd outside git.
 func fileWorktree(cwd, abs string) (string, bool) {
 	common, err := commonDir(cwd)
 	if err != nil {
@@ -131,15 +132,21 @@ func fileWorktree(cwd, abs string) (string, bool) {
 		}
 		dir = filepath.Dir(dir)
 	}
-	if out, err := gitOutput(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"); err == nil {
+	out, err := gitOutput(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	for err == nil {
 		top, fileCommon, _ := strings.Cut(out, "\n")
 		if resolved, err := filepath.EvalSymlinks(fileCommon); err == nil {
 			fileCommon = resolved
 		}
-		if fileCommon != common {
+		if fileCommon == common {
+			return resolveMissing(top), true
+		}
+		if filepath.Dir(top) == top {
 			return "", false
 		}
-		return resolveMissing(top), true
+		if out, err = gitOutput(filepath.Dir(top), "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"); err != nil {
+			return "", false
+		}
 	}
 	top, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
