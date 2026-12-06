@@ -987,8 +987,7 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	home, _ := os.UserHomeDir()
 	if dir, derr := globalrecord.Dir(os.Getenv, home); derr == nil {
 		if record, lerr := globalrecord.Load(dir); lerr == nil {
-			_, self, _ := resolve()
-			installs, skipped = ownInstalls(record, self)
+			installs, skipped = dryRunInstalls(record)
 		}
 	}
 	return selfupdate.WriteDryRun(stdout, report, err, installs, skipped)
@@ -1006,6 +1005,20 @@ func adapterFor(base claude.Adapter, configDir, home string) (claude.Adapter, er
 	root, err := claude.ResolveRoot(getenv, home)
 	a.Root, a.Getenv = root, getenv
 	return a, err
+}
+
+// dryRunInstalls lists the recorded installs upgrade would converge and skip; when this bushi cannot
+// be resolved it lists every install as converged rather than calling them all foreign.
+func dryRunInstalls(record *globalrecord.Record) ([]string, []selfupdate.Skipped) {
+	_, self, err := resolve()
+	if err != nil {
+		var all []string
+		for _, i := range record.Installs {
+			all = append(all, i.ConfigDir)
+		}
+		return all, nil
+	}
+	return ownInstalls(record, self)
 }
 
 // ownInstalls splits the recorded installs into those whose hooks run self and those of another bushi.

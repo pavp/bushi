@@ -200,6 +200,33 @@ func TestUpgradeSkipsAnInstallWhoseHooksRunAnotherBushi(t *testing.T) {
 	}
 }
 
+func TestDryRunClassifiesInstallsOnlyWhenThisBushiResolves(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, home)
+	a, _ := filepath.EvalSymlinks(t.TempDir())
+	b, _ := filepath.EvalSymlinks(t.TempDir())
+	other := filepath.Join(t.TempDir(), "bushi")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	installIn(t, a)
+	installWithBinary(t, home, b, other)
+	record, err := globalrecord.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installs, skipped := dryRunInstalls(record)
+	if !slices.Equal(installs, []string{a}) || !slices.Equal(skipped, []selfupdate.Skipped{{Dir: b, Binary: other}}) {
+		t.Errorf("resolved: installs %v, skipped %v", installs, skipped)
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	installs, skipped = dryRunInstalls(record)
+	if !slices.Equal(installs, []string{a, b}) || len(skipped) != 0 {
+		t.Errorf("unresolved: installs %v, skipped %v", installs, skipped)
+	}
+}
+
 func TestUpgradeAdoptsAnInstallWhoseBushiIsGone(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(globalrecord.HomeEnv, home)

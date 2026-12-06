@@ -2,6 +2,8 @@ package install
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
@@ -16,10 +18,11 @@ func ForeignHooks(configDir, self string) string {
 		return ""
 	}
 	for _, e := range m.Artifacts {
-		if e.Kind != manifest.KindJSONElement || !content.IsBushiHookCommand(e.Match) {
+		bin := content.HookBinary(e.Match)
+		// The binary path may contain spaces, so it is matched as a whole rather than as the first field.
+		if e.Kind != manifest.KindJSONElement || bin == e.Match || !strings.HasPrefix(filepath.Base(bin), "bushi") {
 			continue
 		}
-		bin := content.HookBinary(e.Match)
 		theirs, err := os.Stat(bin)
 		if err != nil {
 			return ""
