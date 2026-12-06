@@ -51,6 +51,7 @@ func (cliOps) Status() (ops.Status, error) {
 	digest, digestErr := content.Digest(adapter.RenderVersion())
 	s.Installed = len(m.Artifacts) > 0
 	s.Current = digestErr == nil && digest == m.Digest
+	s.Foreign = install.ForeignHooks(s.ConfigDir, self)
 	s.Candidates = candidates(recorded, s.ShellDir, func(dir string) (c ops.Candidate) {
 		m, err := manifest.Load(dir)
 		if err != nil {

@@ -211,6 +211,12 @@ func TestStatusNamesThisBushiAndTheBushiEachInstallsHooksRun(t *testing.T) {
 	if want := map[string]string{own: "", foreign: dev, adopted: "", filepath.Join(home, ".claude"): ""}; !maps.Equal(foreignOf, want) {
 		t.Errorf("Foreign by install %v, want %v", foreignOf, want)
 	}
+	for dir, want := range map[string]string{own: "", foreign: dev} {
+		t.Setenv("CLAUDE_CONFIG_DIR", dir)
+		if s, err := operations.Status(); err != nil || s.Foreign != want {
+			t.Errorf("target %s: Foreign = %q (%v), want %q", dir, s.Foreign, err, want)
+		}
+	}
 }
 
 // upgradeInTUI chooses Upgrade now in a menu on f and runs the upgrade to its end, or until the menu quits.

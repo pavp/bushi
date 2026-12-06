@@ -30,6 +30,8 @@ type Status struct {
 	Candidates []Candidate
 	// Binary is this bushi's executable, the path the hooks it writes run.
 	Binary string
+	// Foreign is the other bushi binary ConfigDir's hooks run, empty as in Candidate.
+	Foreign string
 }
 
 // Candidate is one install the selector offers. A Recorded candidate that is not Installed has lost its

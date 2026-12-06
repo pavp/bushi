@@ -806,6 +806,9 @@ func (m Model) runKeys(overflow bool) [][2]string {
 	switch m.screen {
 	case confirmScreen:
 		keys = [][2]string{{"y", "proceed"}, {"l", map[bool]string{true: "summary", false: "plan"}[m.showLog]}, {"any other key", "cancels"}}
+		if m.switchesHooks() {
+			keys[0], keys[2] = [2]string{"y", "switch"}, [2]string{"n/esc", "back"}
+		}
 	case resultScreen:
 		keys = [][2]string{{"enter", "back to the menu"}}
 	}
