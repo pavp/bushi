@@ -225,6 +225,36 @@ func TestWriterSurfacesHoldInsideANestedRepositoryOfTheWorktree(t *testing.T) {
 	}
 }
 
+func TestWriterSurfacesHoldInsideASubmoduleOfTheWorktree(t *testing.T) {
+	withBushiConfig(t)
+	src := repoOnBranch(t, "feat/lib")
+	stage(t, src, "seed.txt", "s\n")
+	gitIn(t, src, "commit", "-q", "-m", "chore: seed")
+	repo := repoOnBranch(t, "feat/demo")
+	gitIn(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", src, "vendor/lib")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: add vendor/lib", "-m", "Risk: none")
+	linked := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/other", linked)
+	gitIn(t, linked, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	dirSlash := writerTranscript(t, "a491d275c31365759", "## Edit surfaces\n- vendor/lib/\n")
+	dir := writerTranscript(t, "a491d275c31365759", "## Edit surfaces\n- vendor/lib\n")
+	for _, cwd := range []string{repo, linked} {
+		for _, checkout := range []string{repo, linked} {
+			path := filepath.Join(checkout, "vendor", "lib", "seed.txt")
+			if _, err := os.Stat(path); err != nil {
+				t.Fatal(err)
+			}
+			wantSurfaceRefusal(t, "the submodule of "+checkout+" from "+cwd, writerEdit(t, cwd, "bushi-writer", tr, path), "vendor/lib/seed.txt")
+			for _, covered := range []string{dirSlash, dir} {
+				if out := writerEdit(t, cwd, "bushi-writer", covered, path); out != "" {
+					t.Errorf("the submodule of %s from %s refused under a vendor/lib entry: %s", checkout, cwd, out)
+				}
+			}
+		}
+	}
+}
+
 func TestWriterSurfacesHoldAcrossNestedLinkedAndSymlinkedWorktrees(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")
