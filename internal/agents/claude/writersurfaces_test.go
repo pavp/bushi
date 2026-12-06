@@ -162,3 +162,46 @@ func TestABoldNoneWriterHasNoEditSurfaceInTheRepository(t *testing.T) {
 		wantSurfaceRefusal(t, none, writerEdit(t, repo, "bushi-writer", tr, filepath.Join(repo, "a.go")), "a.go")
 	}
 }
+
+func TestWriterSurfacesHoldInEveryWorktreeOfTheRepository(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "seed.txt", "s\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: seed", "-m", "Risk: none")
+	linked := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/other", linked)
+	nested := filepath.Join(repo, ".worktrees", "x")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/nested", nested)
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	for _, tc := range []struct{ name, cwd, path, rel string }{
+		{"the main checkout from a linked worktree", linked, filepath.Join(repo, "internal", "c.go"), "internal/c.go"},
+		{"a linked worktree from the main checkout", repo, filepath.Join(linked, "internal", "c.go"), "internal/c.go"},
+		{"a new directory in another worktree", repo, filepath.Join(linked, "newdir", "sub", "c.go"), "newdir/sub/c.go"},
+	} {
+		wantSurfaceRefusal(t, tc.name, writerEdit(t, tc.cwd, "bushi-writer", tr, tc.path), tc.rel)
+	}
+	for _, tc := range []struct{ name, cwd, path string }{
+		{"a covered file in a linked worktree", repo, filepath.Join(linked, "internal", "a.go")},
+		{"a covered file in a nested worktree", repo, filepath.Join(nested, "internal", "a.go")},
+	} {
+		if out := writerEdit(t, tc.cwd, "bushi-writer", tr, tc.path); out != "" {
+			t.Errorf("%s refused: %s", tc.name, out)
+		}
+	}
+}
+
+func TestWriterEditsInAnotherRepositoryOrCloneStillPass(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "seed.txt", "s\n")
+	gitIn(t, repo, "commit", "-q", "-m", "chore: seed", "-m", "Risk: none")
+	other := repoOnBranch(t, "feat/x")
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitIn(t, repo, "clone", "-q", repo, clone)
+	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
+	for _, path := range []string{filepath.Join(other, "internal", "c.go"), filepath.Join(clone, "internal", "c.go")} {
+		if out := writerEdit(t, repo, "bushi-writer", tr, path); out != "" {
+			t.Errorf("%s refused: %s", path, out)
+		}
+	}
+}

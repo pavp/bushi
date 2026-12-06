@@ -86,12 +86,12 @@ func surfaceRefusal(input hookInput, file string) string {
 	if !ok {
 		return ""
 	}
-	top, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
+	abs := resolveMissing(joinDir(input.Cwd, file))
+	root, ok := fileWorktree(input.Cwd, abs)
+	if !ok {
 		return ""
 	}
-	root := resolveMissing(top)
-	rel, err := filepath.Rel(root, resolveMissing(joinDir(input.Cwd, file)))
+	rel, err := filepath.Rel(root, abs)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return ""
 	}
@@ -110,6 +110,42 @@ func surfaceRefusal(input hookInput, file string) string {
 		listed = strings.Join(entries, ", ")
 	}
 	return fmt.Sprintf("this edit was not run: %s is outside this writer's ## %s (%s); stop and return this exact path to the parent with the reason it is needed", rel, content.Sections.EditSurfaces, listed)
+}
+
+// fileWorktree returns the root of the worktree holding abs when it belongs to the same repository as
+// cwd (the same git common dir), so a writer's surfaces hold in the main checkout and every linked
+// worktree; a path git places in no worktree (inside .git) falls back to cwd's root. ok is false for
+// another repository or clone, and for cwd outside git.
+func fileWorktree(cwd, abs string) (string, bool) {
+	common, err := commonDir(cwd)
+	if err != nil {
+		return "", false
+	}
+	dir := filepath.Dir(abs)
+	for {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			break
+		}
+		if filepath.Dir(dir) == dir {
+			return "", false
+		}
+		dir = filepath.Dir(dir)
+	}
+	if out, err := gitOutput(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"); err == nil {
+		top, fileCommon, _ := strings.Cut(out, "\n")
+		if resolved, err := filepath.EvalSymlinks(fileCommon); err == nil {
+			fileCommon = resolved
+		}
+		if fileCommon != common {
+			return "", false
+		}
+		return resolveMissing(top), true
+	}
+	top, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", false
+	}
+	return resolveMissing(top), true
 }
 
 // firstUserText returns the text of the transcript's first user entry.
