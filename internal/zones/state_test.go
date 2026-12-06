@@ -125,3 +125,20 @@ func TestRecordRestartsOnUnreadableState(t *testing.T) {
 		t.Error("a session id with a path accepted")
 	}
 }
+
+func TestTheLogMarksOnlyAnAssumedWindow(t *testing.T) {
+	dir := t.TempDir()
+	for _, w := range []Window{{Tokens: 400_000, Source: "env"}, {Tokens: 967_000, Source: "bushi thresholds.autoCompactWindowTokensK", Assumed: true}} {
+		if _, err := Record(dir, Observation{Time: time.Now(), Session: "s1", Used: 10, Window: w, Zone: Normal}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(LogPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 || strings.Contains(lines[0], "assumed") || !strings.Contains(lines[1], `"assumed":true`) {
+		t.Errorf("zone log:\n%s", data)
+	}
+}
