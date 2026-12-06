@@ -200,6 +200,10 @@ func TestPreToolUseAgentDeniesWriterSurfacesThatCoverTooMuch(t *testing.T) {
 		{"a home path", head + "**Edit surfaces**\n- ~/notes.md\n", "replace \"~/notes.md\""},
 		{"an empty section", head + "## Edit surfaces\n\n## Verification\ngo test ./...\n", "lists no path"},
 		{"a last section that covers too much", completePrompt + "\n## Edit surfaces\n.\n", "drop \".\" from"},
+		{"every file as *", head + "## Edit surfaces\n- *\n- internal/a.go\n", "drop \"*\" from"},
+		{"every file as **", head + "## Edit surfaces\n- **\n", "drop \"**\" from"},
+		{"every file as */*", head + "## Edit surfaces\n- `*/*`\n", "drop \"*/*\" from"},
+		{"every file as **/*", head + "## Edit surfaces\n- **/*\n", "drop \"**/*\" from"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := launchDecision(t, repo, "bushi-writer", tt.prompt); !strings.Contains(got, tt.want) || strings.Count(got, "\n- ") != 1 {
@@ -207,11 +211,11 @@ func TestPreToolUseAgentDeniesWriterSurfacesThatCoverTooMuch(t *testing.T) {
 			}
 		})
 	}
-	if got := launchDecision(t, repo, "bushi-writer", head+"## Edit surfaces\n.\n\nCorrected:\n\n## Edit surfaces\n- internal/a.go\n- docs/*.md\n"); got != "" {
+	if got := launchDecision(t, repo, "bushi-writer", head+"## Edit surfaces\n.\n\nCorrected:\n\n## Edit surfaces\n- internal/a.go\n- docs/*.md\n- docs/*\n- *.go\n"); got != "" {
 		t.Errorf("a prompt whose last section is narrow was denied: %q", got)
 	}
-	if n := len(deniedLaunches(t, config)); n != 6 {
-		t.Errorf("zone log holds %d denied launches, want 6", n)
+	if n := len(deniedLaunches(t, config)); n != 10 {
+		t.Errorf("zone log holds %d denied launches, want 10", n)
 	}
 }
 

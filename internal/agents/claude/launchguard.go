@@ -49,7 +49,7 @@ var definitionRules = map[string][2]definitionRule{
 // PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
 // definition; for bushi-writer also one whose prompt does not name the branch's task document, a task ID
 // or its edit surfaces, one whose last edit-surfaces section lists no path without saying none, or holds
-// "." or an absolute path, and, from zone high on, one whose task document is older than the last source
+// an entry covering every file ("." or "*") or an absolute path, and, from zone high on, one whose task document is older than the last source
 // edit, and while the branch's plan waits for the user, as the edit gate refuses edits; for bushi-verifier
 // also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers. Other agents pass.
 // Each deny is also written to the zone log.
@@ -181,7 +181,7 @@ func editsNothing(body string) bool {
 }
 
 // surfacesProblems names the fix for an edit-surfaces section body that lists no path without saying none,
-// and for each entry that covers the whole repository or is absolute.
+// and for each entry that covers every file in the repository (".", "*", "**/*") or is absolute.
 func surfacesProblems(body string) []string {
 	if editsNothing(body) {
 		return nil
@@ -193,7 +193,7 @@ func surfacesProblems(body string) []string {
 	var problems []string
 	for _, e := range entries {
 		switch {
-		case path.Clean(e) == ".":
+		case path.Clean(e) == "." || strings.Trim(path.Clean(e), "*/") == "":
 			problems = append(problems, fmt.Sprintf("drop %q from ## %s: it covers the whole repository; list exact repository-relative paths or narrow globs", e, content.Sections.EditSurfaces))
 		case filepath.IsAbs(e) || strings.HasPrefix(e, "~"):
 			problems = append(problems, fmt.Sprintf("replace %q in ## %s with its repository-relative path; a path outside the repository needs no surface", e, content.Sections.EditSurfaces))
