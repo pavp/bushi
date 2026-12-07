@@ -86,3 +86,42 @@ func TestTaskNewKeepsItsDocumentAndFailuresAsTheyWere(t *testing.T) {
 		t.Errorf("task new of an existing name: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }
+
+func TestTaskNewCountsTheMergesThatLandWorkOnMain(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write := func(name string, lines int) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Repeat("x\n", lines)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	for i := range 5 {
+		git("switch", "-q", "-c", fmt.Sprintf("side%d", i))
+		write(fmt.Sprintf("a%d.go", i), 10)
+		write(fmt.Sprintf("a%d_test.go", i), 20)
+		git("add", "-A")
+		git("commit", "-q", "-m", "work")
+		git("switch", "-q", "main")
+		git("merge", "-q", "--no-ff", "-m", "merge", fmt.Sprintf("side%d", i))
+		write(fmt.Sprintf("notes%d.md", i), 3)
+		git("add", "-A")
+		git("commit", "-q", "-m", "docs")
+	}
+	git("switch", "-q", "-c", "feat/x")
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Forecast tests at 0.0-2.0 times the source lines (test:source ratio over the last 20 commits of main, median 1.0)") {
+		t.Errorf("stdout = %q, want the ratio read from the 5 merges and the 5 docs commits", stdout.String())
+	}
+}

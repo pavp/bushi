@@ -92,7 +92,7 @@ Commands:
                                 current feature branch and keep .bushi/ out of git; refuses a name
                                 archived under .bushi/tasks/archive/<name>/ (pick another; the branch
                                 stays free); then prints one line with the test:source ratio of the
-                                default branch's last 20 commits, to forecast tests at, or that it
+                                default branch's last 20 first-parent commits (a merge counts as one), to forecast tests at, or that it
                                 is not measured (fewer than 5 commits with source changes)
   analysis new <name>           Write the unfilled analysis document .bushi/analysis/<name>.md for a
                                 long investigation, on any branch, and keep .bushi/ out of git;

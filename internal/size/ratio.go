@@ -22,17 +22,22 @@ type Ratio struct {
 // Measured reports whether enough commits changed source lines for the quartiles to mean something.
 func (r Ratio) Measured() bool { return r.Usable >= ratioMinUsable }
 
-// TestRatio reads the last 20 first-parent commits of ref that are neither merges nor the root, counts
-// each one's lines as MeasureLines does, and returns the quartiles, with linear interpolation, of tests
-// over source across the commits that changed source lines.
+// TestRatio reads the last 20 first-parent commits of ref except the root, counts each one's lines
+// against its first parent as MeasureLines does (a merge commit is the whole merged branch as one
+// unit), and returns the quartiles, with linear interpolation, of tests over source across the
+// commits that changed source lines.
 func TestRatio(repo, ref string) (Ratio, error) {
-	commits, err := git(repo, "rev-list", "--first-parent", "--min-parents=1", "--max-parents=1", fmt.Sprintf("--max-count=%d", ratioWindow), ref, "--")
+	commits, err := git(repo, "rev-list", "--first-parent", "--parents", fmt.Sprintf("--max-count=%d", ratioWindow), ref, "--")
 	if err != nil {
 		return Ratio{}, err
 	}
 	var ratios []float64
-	for _, c := range strings.Fields(commits) {
-		n, err := measure(repo, c+"^!")
+	for _, row := range strings.Split(commits, "\n") {
+		hashes := strings.Fields(row)
+		if len(hashes) < 2 {
+			continue // the root commit has no parent to measure against
+		}
+		n, err := measure(repo, hashes[1]+".."+hashes[0])
 		if err != nil {
 			return Ratio{}, err
 		}

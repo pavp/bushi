@@ -126,21 +126,56 @@ func TestTestRatioReadsOnlyTheLast20Commits(t *testing.T) {
 	}
 }
 
-func TestTestRatioFollowsFirstParentsAndSkipsMerges(t *testing.T) {
-	dir, git := repo(t)
-	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 10}, [2]int{10, 10})
-	git("switch", "-q", "-c", "side")
-	ratioCommits(t, dir, git, [2]int{10, 500}, [2]int{10, 500})
+// mergeSide commits the (source, tests) pairs on a side branch and merges it into main with a merge commit.
+func mergeSide(t *testing.T, dir string, git func(args ...string) string, name string, pairs ...[2]int) {
+	t.Helper()
+	git("switch", "-q", "-c", name)
+	ratioCommits(t, dir, git, pairs...)
 	git("switch", "-q", "main")
-	ratioCommits(t, dir, git, [2]int{10, 10})
-	git("merge", "-q", "--no-ff", "-m", "merge side", "side")
-	ratioCommits(t, dir, git, [2]int{10, 10})
+	git("merge", "-q", "--no-ff", "-m", "merge "+name, name)
+}
+
+func TestTestRatioCountsMergeCommitsAgainstTheirFirstParent(t *testing.T) {
+	dir, git := repo(t)
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 20})
+	mergeSide(t, dir, git, "side", [2]int{10, 20}, [2]int{10, 40})
+	ratioCommits(t, dir, git, [2]int{10, 40}, [2]int{10, 50})
 	got, err := TestRatio(dir, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Usable != 5 || !near(got.Q3, 1.0) {
-		t.Errorf("TestRatio = %+v, want the 5 first-parent commits that are not merges", got)
+	if got.Usable != 5 || !near(got.Q1, 2.0) || !near(got.Median, 3.0) || !near(got.Q3, 4.0) {
+		t.Errorf("TestRatio = %+v, want 5 usable commits, the merge counted once as 20 source and 60 test lines (3.0): quartiles 2, 3, 4", got)
+	}
+}
+
+func TestTestRatioCountsMergesWhenDirectCommitsOnlyCarryDocs(t *testing.T) {
+	dir, git := repo(t)
+	for k := range 5 {
+		mergeSide(t, dir, git, fmt.Sprintf("side%d", k), [2]int{10, 10}, [2]int{10, 10})
+		writeFile(t, dir, fmt.Sprintf("docs/d%d.md", k), lines(8))
+		git("add", "-A")
+		git("commit", "-q", "-m", fmt.Sprintf("docs %d", k))
+	}
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 10 || !near(got.Q3, 1.0) || got.Q1 != 0 {
+		t.Errorf("TestRatio = %+v, want the 5 merges (1.0) and the 5 docs commits (0.0) counted", got)
+	}
+}
+
+func TestTestRatioSkipsTheRootCommit(t *testing.T) {
+	dir, git := repo(t)
+	git("switch", "-q", "--orphan", "fresh")
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 10}, [2]int{10, 10}, [2]int{10, 10}, [2]int{10, 10})
+	got, err := TestRatio(dir, "fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 4 || got.Measured() {
+		t.Errorf("TestRatio = %+v, want the 4 commits after the root, not measured", got)
 	}
 }
 
