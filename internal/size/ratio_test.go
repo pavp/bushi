@@ -235,3 +235,18 @@ func TestRatioLineIsOneInstructionWithTheQuartiles(t *testing.T) {
 		t.Errorf("Line = %q, want %q", line, want)
 	}
 }
+
+func TestTestRatioNeverReadsOptionLikeRefs(t *testing.T) {
+	dir, git := repo(t)
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 12}, [2]int{10, 14}, [2]int{10, 16}, [2]int{10, 18})
+	out := filepath.Join(t.TempDir(), "x")
+	for _, ref := range []string{"--all", "--branches", "--output=" + out + " main", "-n1"} {
+		got, _ := TestRatio(dir, ref)
+		if got.Measured() || got.Usable != 0 {
+			t.Errorf("TestRatio(%q) = %+v, want not measured with 0 usable commits", ref, got)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("TestRatio(%q) created %s: the ref was read as a git option", ref, out)
+		}
+	}
+}

@@ -159,3 +159,25 @@ func TestTaskStatusReadsTheRatioFromTheDocumentBase(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskNewIgnoresAnOptionLikeDefaultBranch(t *testing.T) {
+	dir := ratioRepo(t, 10, 12, 14, 16, 18)
+	for _, args := range [][]string{
+		{"update-ref", "refs/remotes/origin/--output=relnew", "main"},
+		{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/--output=relnew"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	if want := "Test:source ratio not measured (fewer than 5 commits of --output=relnew"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("stdout = %q, want it to contain %q", stdout.String(), want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "relnew")); err == nil {
+		t.Error("task new created relnew: the default branch was read as a git option")
+	}
+}
