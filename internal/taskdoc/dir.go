@@ -91,26 +91,52 @@ type SliceRow struct {
 	Name   string
 	// Start is the commit the slice starts at, empty until the slice starts.
 	Start string
+	// Forecast is the row's own <low>-<high> forecast, empty when the row has none.
+	Forecast string
 	// Budget is the row's own budget=<n> or budget=exception value, empty when the row has none.
 	Budget string
 }
 
-// SliceRows returns the frontmatter's slices rows that parse as "<number> <name> <tasks> [<start sha>] [budget=<n>]".
+// SliceRows returns the frontmatter's slices rows that parse as
+// "<number> <name> <tasks> [<start sha>] [<low>-<high>] [budget=<n>]", the sha and the forecast in either order.
 func SliceRows(src []byte) []SliceRow {
 	var out []SliceRow
 	for _, f := range sliceFields(src) {
-		row := SliceRow{Number: f.n, Name: f.fields[1]}
-		rest := f.fields[3:]
-		if k := len(rest) - 1; k >= 0 && strings.HasPrefix(rest[k], budgetToken) {
-			row.Budget = strings.TrimPrefix(rest[k], budgetToken)
-			rest = rest[:k]
-		}
-		if len(rest) == 1 && sha.MatchString(rest[0]) {
-			row.Start = rest[0]
-		}
+		row, _, _ := rowTail(f.fields[3:])
+		row.Number, row.Name = f.n, f.fields[1]
 		out = append(out, row)
 	}
 	return out
+}
+
+// rowTail places the fields after a slice row's tasks: a start sha and a forecast range in either order,
+// then budget=. ok is false when they fit no such shape; a lone field that is neither a sha nor a range is
+// a placeholder the row keeps without a start, which the validator reports.
+func rowTail(rest []string) (row SliceRow, hasBudget, ok bool) {
+	if k := len(rest) - 1; k >= 0 && strings.HasPrefix(rest[k], budgetToken) {
+		row.Budget, rest, hasBudget = strings.TrimPrefix(rest[k], budgetToken), rest[:k], true
+	}
+	switch len(rest) {
+	case 0:
+	case 1:
+		if rangeVal.MatchString(rest[0]) {
+			row.Forecast = rest[0]
+		} else if sha.MatchString(rest[0]) {
+			row.Start = rest[0]
+		}
+	case 2:
+		start, forecast := rest[0], rest[1]
+		if rangeVal.MatchString(start) {
+			start, forecast = forecast, start
+		}
+		if !sha.MatchString(start) || !rangeVal.MatchString(forecast) {
+			return row, hasBudget, false
+		}
+		row.Start, row.Forecast = start, forecast
+	default:
+		return row, hasBudget, false
+	}
+	return row, hasBudget, true
 }
 
 const budgetToken = "budget="
@@ -172,8 +198,10 @@ func sliceFields(src []byte) []sliceRow {
 		if m := sliceLine.FindStringSubmatch(l); m != nil && inSlices {
 			f := strings.Fields(m[1])
 			n, err := strconv.Atoi(f[0])
-			if err == nil && len(f) >= 3 && (len(f) <= 4 || len(f) == 5 && strings.HasPrefix(f[4], budgetToken)) {
-				out = append(out, sliceRow{n, f})
+			if err == nil && len(f) >= 3 {
+				if _, _, ok := rowTail(f[3:]); ok {
+					out = append(out, sliceRow{n, f})
+				}
 			}
 			continue
 		}

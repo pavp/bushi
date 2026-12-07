@@ -189,24 +189,24 @@ func checkValues(r *Result, name string, v map[string]string, line map[string]in
 	check("created", date.MatchString, "write the creation date as YYYY-MM-DD")
 	check("budget", ValidBudget, "write the changed lines per slice as a positive number, or exception with the reason in ## Log")
 	check("budget-source", func(s string) bool { return s == "default" || s == "user" }, "write default or user")
-	check("forecast", func(s string) bool {
-		if s == "" {
-			return true
-		}
-		m := rangeVal.FindStringSubmatch(s)
-		if m == nil {
-			return false
-		}
-		lo, _ := strconv.Atoi(m[1])
-		hi, _ := strconv.Atoi(m[2])
-		return lo <= hi
-	}, "write the forecast as low-high changed lines, for example 300-500, or leave it empty until you show it")
+	check("forecast", func(s string) bool { return s == "" || validRange(s) }, "write the forecast as low-high changed lines, for example 300-500, or leave it empty until you show it")
 	check("delivery", func(s string) bool { return s == "" || s == "stacked" || s == "chain" }, "write stacked or chain, or leave it empty until the user approves the slice plan and picks its strategy")
 	check("publish", func(s string) bool { return s == "" || s == "end" || s == "slice" || s == "substack" }, "write end, slice or substack, or leave it empty, which means substack when substacks lists cuts and end otherwise; write slice only when the user asked for each PR to open as its slice passes, with their words in ## Log")
 	check("slices", func(s string) bool { return s == "" }, "leave the slices value empty and write one row per slice below it")
 	if val, ok := v["test"]; ok && val == "" {
 		r.warnf(line["test"], "test is empty; write the command that runs the test suite")
 	}
+}
+
+// validRange reports whether s is a low-high range with low at most high.
+func validRange(s string) bool {
+	m := rangeVal.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	lo, _ := strconv.Atoi(m[1])
+	hi, _ := strconv.Atoi(m[2])
+	return lo <= hi
 }
 
 // ValidBudget reports whether s is a budget a task document may give: a positive number or exception.
@@ -216,22 +216,31 @@ func ValidBudget(s string) bool {
 }
 
 func checkSlices(r *Result, lines []string, first int, rows []int) {
-	const form = "write each row as \"  - <number> <name> <tasks as T1,T2> <start sha> [budget=<n>]\""
+	const form = "write each row as \"  - <number> <name> <tasks as T1,T2> <start sha> [<low>-<high>] [budget=<n>]\""
 	for i, n := range rows {
 		f := strings.Fields(sliceLine.FindStringSubmatch(lines[n-first])[1])
-		if len(f) < 3 || len(f) > 5 {
+		if len(f) < 3 || len(f) > 6 {
 			r.errorf(n, "slice row %q has %d fields; %s, and omit the start sha until the slice starts", lines[n-first], len(f), form)
 			continue
 		}
-		if k := len(f) - 1; k >= 3 && strings.HasPrefix(f[k], budgetToken) {
-			if !ValidBudget(strings.TrimPrefix(f[k], budgetToken)) {
-				r.errorf(n, "slice budget %q is invalid; write budget=<n> with a positive number of changed lines, or budget=exception, with the user's words in ## Log", f[k])
+		row, hasBudget, ok := rowTail(f[3:])
+		tail := f[3:]
+		if hasBudget {
+			if !ValidBudget(row.Budget) {
+				r.errorf(n, "slice budget %q is invalid; write budget=<n> with a positive number of changed lines, or budget=exception, with the user's words in ## Log", budgetToken+row.Budget)
 			}
-			f = f[:k]
+			tail = tail[:len(tail)-1]
 		}
-		if len(f) == 5 {
-			r.errorf(n, "slice row %q ends with %q; only budget=<n> or budget=exception may follow the start sha", lines[n-first], f[4])
+		if !ok && len(tail) > 2 {
+			r.errorf(n, "slice row %q has %d fields; %s, and omit the start sha until the slice starts", lines[n-first], len(f), form)
 			continue
+		}
+		if !ok {
+			r.errorf(n, "slice row %q ends with %q; only a forecast <low>-<high> may sit beside the start sha, and only budget=<n> or budget=exception may follow them", lines[n-first], tail[len(tail)-1])
+			continue
+		}
+		if row.Forecast != "" && !validRange(row.Forecast) {
+			r.errorf(n, "slice forecast %q is inverted; write it as <low>-<high> changed lines with low at most high", row.Forecast)
 		}
 		if f[0] != strconv.Itoa(i+1) {
 			r.errorf(n, "slice row number %q is out of sequence; slices are numbered 1, 2, 3, ... in order", f[0])
@@ -239,8 +248,8 @@ func checkSlices(r *Result, lines []string, first int, rows []int) {
 		if !taskList.MatchString(f[2]) {
 			r.errorf(n, "slice tasks %q are invalid; list them as T1,T2 with no spaces", f[2])
 		}
-		if len(f) == 4 && !sha.MatchString(f[3]) {
-			r.errorf(n, "slice start sha %q is not a commit sha; write the sha once the slice starts, and until then omit the start sha (never a placeholder)", f[3])
+		if len(tail) == 1 && row.Start == "" && row.Forecast == "" {
+			r.errorf(n, "slice start sha %q is not a commit sha; write the sha once the slice starts, and until then omit the start sha (never a placeholder); a forecast goes as <low>-<high>", tail[0])
 		}
 	}
 }

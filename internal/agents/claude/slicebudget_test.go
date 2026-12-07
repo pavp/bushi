@@ -130,6 +130,24 @@ func TestTheCommitHookMeasuresADocumentWithoutABudgetAgainstTheConfigBudget(t *t
 	}
 }
 
+func TestASliceForecastKeepsThePlanFingerprint(t *testing.T) {
+	plan := func(row2 string) []byte {
+		return []byte("---\ntask: x\nbudget: 400\nslices:\n  - 1 a T1 aaaaaaa\n" + row2 + "---\n\n## Tasks\n\n- [ ] T1 S1 a: a. Route: inline.\n- [ ] T2 S1 b: b. Route: inline.\n")
+	}
+	without := planFingerprint(plan("  - 2 b T2 bbbbbbb\n"))
+	for _, row := range []string{"  - 2 b T2 bbbbbbb 100-200\n", "  - 2 b T2 300-450 bbbbbbb\n", "  - 2 b T2 bbbbbbb 100-200 budget=600\n"} {
+		if got := planFingerprint(plan(row)); got != without {
+			t.Errorf("%q changed the plan fingerprint", row)
+		}
+	}
+	if planFingerprint(plan("  - 2 b T2 100-200\n")) != planFingerprint(plan("  - 2 b T2\n")) {
+		t.Error("a forecast on an unstarted row changed the plan fingerprint")
+	}
+	if planFingerprint(plan("  - 2 b T2 bbbbbbb 100-200\n")) == planFingerprint(plan("")) {
+		t.Error("the row with a forecast dropped out of the plan fingerprint")
+	}
+}
+
 func TestASliceBudgetKeepsTheSliceInTheFingerprintAndSubstacks(t *testing.T) {
 	plan := func(row2 string) []byte {
 		return []byte("---\ntask: x\nbudget: 400\nsubstacks: 1\nslices:\n  - 1 a T1 aaaaaaa\n" + row2 + "---\n\n## Tasks\n\n- [ ] T1 S1 a: a. Route: inline.\n- [ ] T2 S1 b: b. Route: inline.\n")
