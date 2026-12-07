@@ -34,6 +34,7 @@ import (
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/selfpath"
 	"github.com/pavp/bushi/internal/selfupdate"
+	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"github.com/pavp/bushi/internal/trial"
@@ -90,7 +91,9 @@ Commands:
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git; refuses a name
                                 archived under .bushi/tasks/archive/<name>/ (pick another; the branch
-                                stays free)
+                                stays free); then prints one line with the test:source ratio of the
+                                default branch's last 20 commits, to forecast tests at, or that it
+                                is not measured (fewer than 5 commits with source changes)
   analysis new <name>           Write the unfilled analysis document .bushi/analysis/<name>.md for a
                                 long investigation, on any branch, and keep .bushi/ out of git;
                                 the name is 2-3 lowercase words joined by hyphens
@@ -621,6 +624,10 @@ func runTaskNew(args []string, stdout, stderr io.Writer) int {
 	path, err := taskdoc.New(opts)
 	if path != "" {
 		fmt.Fprintf(stdout, "wrote %s\n", path)
+		base := taskdoc.DefaultBranch(opts.Repo)
+		// A base that cannot be read has no measured ratio.
+		ratio, _ := size.TestRatio(opts.Repo, base)
+		fmt.Fprintln(stdout, ratio.Line(base))
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task new: %v\n", err)

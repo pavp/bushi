@@ -1,0 +1,153 @@
+package size
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+)
+
+var ratioSeq int
+
+// ratioCommits commits one change per pair of (source lines, test lines) on the current branch.
+func ratioCommits(t *testing.T, dir string, git func(args ...string) string, pairs ...[2]int) {
+	t.Helper()
+	for _, p := range pairs {
+		ratioSeq++
+		n := ratioSeq
+		if p[0] > 0 {
+			writeFile(t, dir, fmt.Sprintf("src/f%d.go", n), lines(p[0]))
+		}
+		if p[1] > 0 {
+			writeFile(t, dir, fmt.Sprintf("src/f%d_test.go", n), lines(p[1]))
+		}
+		git("add", "-A")
+		git("commit", "-q", "-m", fmt.Sprintf("c%d", n))
+	}
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+func TestTestRatioIsTheQuartilesOfEachCommitsTestsOverSource(t *testing.T) {
+	dir, git := repo(t)
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 12}, [2]int{10, 14}, [2]int{10, 16}, [2]int{10, 18})
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 5 || !near(got.Q1, 1.2) || !near(got.Median, 1.4) || !near(got.Q3, 1.6) {
+		t.Errorf("TestRatio = %+v, want 5 usable commits and quartiles 1.2, 1.4, 1.6", got)
+	}
+	if !got.Measured() {
+		t.Error("5 usable commits are measured")
+	}
+}
+
+func TestTestRatioInterpolatesBetweenCommits(t *testing.T) {
+	dir, git := repo(t)
+	for k := 1; k <= 8; k++ {
+		ratioCommits(t, dir, git, [2]int{10, 5 * k})
+	}
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !near(got.Q1, 1.375) || !near(got.Median, 2.25) || !near(got.Q3, 3.125) {
+		t.Errorf("TestRatio = %+v, want 1.375, 2.25, 3.125 over 0.5 to 4.0", got)
+	}
+}
+
+func TestTestRatioSkipsCommitsWithoutSourceLines(t *testing.T) {
+	dir, git := repo(t)
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{0, 30}, [2]int{10, 12})
+	writeFile(t, dir, "go.sum", lines(40))
+	writeFile(t, dir, ".bushi/tasks/x.md", lines(40))
+	writeFile(t, dir, "ui/__snapshots__/a.snap", lines(40))
+	writeFile(t, dir, "testdata/in.txt", lines(40))
+	git("add", "-A", "-f")
+	git("commit", "-q", "-m", "only excluded and test paths")
+	ratioCommits(t, dir, git, [2]int{10, 14}, [2]int{10, 16}, [2]int{10, 18})
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 5 || !near(got.Median, 1.4) {
+		t.Errorf("TestRatio = %+v, want the 5 commits with source lines, median 1.4", got)
+	}
+}
+
+func TestTestRatioExcludedPathsDoNotCountAsSource(t *testing.T) {
+	dir, git := repo(t)
+	writeFile(t, dir, "src/a.go", lines(10))
+	writeFile(t, dir, "src/a_test.go", lines(10))
+	writeFile(t, dir, "go.sum", lines(500))
+	writeFile(t, dir, "gen/api.go", lines(500))
+	writeFile(t, dir, ".gitattributes", "gen/** linguist-generated\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "one")
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 1 || !near(got.Median, 10.0/11.0) {
+		t.Errorf("TestRatio = %+v, want 10 test lines over 10 source lines and the 1-line .gitattributes", got)
+	}
+}
+
+func TestTestRatioNeedsFiveUsableCommits(t *testing.T) {
+	dir, git := repo(t)
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 12}, [2]int{0, 9}, [2]int{10, 14}, [2]int{10, 16})
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 4 || got.Measured() {
+		t.Errorf("TestRatio = %+v, want 4 usable commits, not measured", got)
+	}
+	if line := got.Line("main"); !strings.Contains(line, "not measured") || !strings.Contains(line, "fewer than 5 commits of main with source changes") || strings.Contains(line, "\n") {
+		t.Errorf("Line = %q, want one line saying the ratio is not measured", line)
+	}
+}
+
+func TestTestRatioReadsOnlyTheLast20Commits(t *testing.T) {
+	dir, git := repo(t)
+	for range 5 {
+		ratioCommits(t, dir, git, [2]int{10, 100})
+	}
+	for range 20 {
+		ratioCommits(t, dir, git, [2]int{10, 10})
+	}
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 20 || !near(got.Q3, 1.0) {
+		t.Errorf("TestRatio = %+v, want the last 20 commits only", got)
+	}
+}
+
+func TestTestRatioFollowsFirstParentsAndSkipsMerges(t *testing.T) {
+	dir, git := repo(t)
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 10}, [2]int{10, 10})
+	git("switch", "-q", "-c", "side")
+	ratioCommits(t, dir, git, [2]int{10, 500}, [2]int{10, 500})
+	git("switch", "-q", "main")
+	ratioCommits(t, dir, git, [2]int{10, 10})
+	git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+	ratioCommits(t, dir, git, [2]int{10, 10})
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 5 || !near(got.Q3, 1.0) {
+		t.Errorf("TestRatio = %+v, want the 5 first-parent commits that are not merges", got)
+	}
+}
+
+func TestRatioLineIsOneInstructionWithTheQuartiles(t *testing.T) {
+	line := Ratio{Q1: 1.14, Median: 1.5, Q3: 2.06, Usable: 12}.Line("main")
+	want := "Forecast tests at 1.1-2.1 times the source lines (test:source ratio over the last 20 commits of main, median 1.5); give each item a source range and a test range."
+	if line != want {
+		t.Errorf("Line = %q, want %q", line, want)
+	}
+}

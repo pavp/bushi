@@ -1,0 +1,88 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// ratioRepo is a repository on feat/x whose main has one commit per test line count, each with 10 source lines.
+func ratioRepo(t *testing.T, tests ...int) string {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	for i, n := range tests {
+		for name, lines := range map[string]int{fmt.Sprintf("a%d.go", i): 10, fmt.Sprintf("a%d_test.go", i): n} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Repeat("x\n", lines)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("add", "-A")
+		git("commit", "-q", "-m", fmt.Sprintf("c%d", i))
+	}
+	git("switch", "-q", "-c", "feat/x")
+	t.Chdir(dir)
+	return dir
+}
+
+func TestTaskNewPrintsTheTestToSourceRatio(t *testing.T) {
+	ratioRepo(t, 10, 12, 14, 16, 18)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	out := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	want := "Forecast tests at 1.2-1.6 times the source lines (test:source ratio over the last 20 commits of main, median 1.4); give each item a source range and a test range."
+	if len(out) != 2 || !strings.HasPrefix(out[0], "wrote ") || !strings.HasSuffix(out[0], filepath.Join(".bushi", "tasks", "x.md")) || out[1] != want {
+		t.Errorf("stdout = %q, want the written path and %q", stdout.String(), want)
+	}
+}
+
+func TestTaskNewSaysTheRatioIsNotMeasuredUnderFiveCommits(t *testing.T) {
+	ratioRepo(t, 10, 12, 14, 16)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	out := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	if len(out) != 2 || !strings.HasPrefix(out[0], "wrote ") || !strings.HasPrefix(out[1], "Test:source ratio not measured (fewer than 5 commits of main with source changes)") {
+		t.Errorf("stdout = %q, want the written path and the not-measured line", stdout.String())
+	}
+}
+
+func TestTaskNewKeepsItsDocumentAndFailuresAsTheyWere(t *testing.T) {
+	dir := ratioRepo(t, 10, 12, 14, 16, 18)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	src, err := os.ReadFile(filepath.Join(dir, ".bushi", "tasks", "x.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"task: x", "branch: feat/x", "base: main", "## Specs", "## Tasks", "## Log"} {
+		if !strings.Contains(string(src), line) {
+			t.Errorf("document lacks %q", line)
+		}
+	}
+	if strings.Contains(string(src), "test:source") || strings.Contains(string(src), "Forecast tests") {
+		t.Errorf("the ratio line is in the document:\n%s", src)
+	}
+	// An existing document is an error: nothing is written and no ratio line is printed.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || stderr.Len() == 0 {
+		t.Errorf("task new of an existing name: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
