@@ -241,6 +241,18 @@ func TestOutputStyleTeachesTheTaskDocument(t *testing.T) {
 	}
 }
 
+func TestTaskDocumentArchivesAtTheMergeReportWithoutAsking(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"run `bushi task archive <name> --yes` without asking and say so in one line", "if it refuses, leave the document and ask nothing", "`--dropped` only when the user says it is abandoned"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output style lacks %q", want)
+		}
+	}
+}
+
 func section(t *testing.T, text, heading string) string {
 	t.Helper()
 	start := strings.Index(text, "\n"+heading+"\n")

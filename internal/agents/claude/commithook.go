@@ -421,7 +421,7 @@ func defaultBranchProblem(root string) string {
 		owner := taskdoc.FrontmatterValue(src, "branch")
 		open := slices.ContainsFunc(taskdoc.Tasks(src), func(t taskdoc.Task) bool { return !t.Done })
 		if open && owner != "" && owner != def {
-			return fmt.Sprintf("the commit lands on the default branch %s while task document %s owns open work for branch %s: run git switch %s (or create that branch from here) and commit there", def, path, owner, owner)
+			return fmt.Sprintf("the commit lands on the default branch %s while task document %s owns open work for branch %s: run git switch %s (or create that branch from here) and commit there; if that work already merged, run bushi task archive %s --yes instead (it refuses, naming why, when it cannot)", def, path, owner, owner, strings.TrimSuffix(filepath.Base(path), ".md"))
 		}
 	}
 	return ""
