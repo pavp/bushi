@@ -186,6 +186,81 @@ func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) 
 	}
 }
 
+func TestPreCheckRiskSeesAFileMovedOutOfARiskyDirectoryUnderAMessage(t *testing.T) {
+	for _, c := range []struct{ from, to, item string }{
+		{"internal/auth/token.go", "internal/tok/token.go", "item 2"},
+		{"db/migrations/1.sql", "notes/1.sql", "item 1"},
+	} {
+		repo := repoOnBranch(t, "feat/demo")
+		gitIn(t, repo, "switch", "-q", "main")
+		commitFile(t, repo, c.from, "x\n", "feat: add")
+		gitIn(t, repo, "switch", "-q", "feat/demo")
+		gitIn(t, repo, "merge", "-q", "--ff-only", "main")
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, c.to)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, repo, "mv", c.from, c.to)
+		got := runPreToolUseBash(t, repo, `git commit -m "refactor: move" -m "Risk: none"`, "")
+		if !strings.Contains(got, c.item) || !strings.Contains(got, c.from) {
+			t.Errorf("%s moved to %s: pre-check = %q", c.from, c.to, got)
+		}
+		gitIn(t, repo, "switch", "-q", "main")
+		got = runPreToolUseBash(t, repo, `git commit -m "refactor: move" -m "Risk: `+c.item+` (x)"`, "")
+		if !strings.Contains(got, c.item) || !strings.Contains(got, c.from) || !strings.Contains(got, "default branch main") {
+			t.Errorf("%s moved to %s on main: pre-check = %q", c.from, c.to, got)
+		}
+	}
+}
+
+func TestPreCheckRiskSeesAMoveUnderAPathspecOrWithAnEditedDestination(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		repo := repoOnBranch(t, "feat/demo")
+		commitFile(t, repo, "internal/auth/token.go", "x\n", "feat: add")
+		if err := os.MkdirAll(filepath.Join(repo, "internal/tok"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, repo, "mv", "internal/auth/token.go", "internal/tok/token.go")
+		cmd := `git commit -m "refactor: move" -m "Risk: none" internal/auth/token.go internal/tok/token.go`
+		if edited {
+			stage(t, repo, "internal/tok/token.go", "y\n")
+			cmd = `git commit -m "refactor: move" -m "Risk: none"`
+		}
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "item 2") || !strings.Contains(got, "internal/auth/token.go") {
+			t.Errorf("edited %v: pre-check = %q", edited, got)
+		}
+	}
+}
+
+func TestPreCheckStillReadsAMovedTestAsMovedNotDeleted(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	commitFile(t, repo, "pkg/a.go", "package p\n", "feat: p")
+	commitFile(t, repo, "pkg/a_test.go", "package p\n", "test: p")
+	gitIn(t, repo, "mv", "pkg/a_test.go", "pkg/ab_test.go")
+	if got := runPreToolUseBash(t, repo, `git commit -m "refactor: move test" -m "Risk: none"`, ""); got != "" {
+		t.Errorf("a moved test was refused: %q", got)
+	}
+}
+
+func TestCommittedPathsListBothSidesOfAMove(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		want     []string
+	}{
+		{".bushi/a.md", ".bushi/b.md", []string{".bushi/a.md", ".bushi/b.md"}},
+		{"notes/plan.md", ".bushi/plan.md", []string{".bushi/plan.md", "notes/plan.md"}},
+	} {
+		repo := repoOnBranch(t, "feat/demo")
+		commitFile(t, repo, c.from, "x\n", "docs: add")
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, c.to)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, repo, "mv", c.from, c.to)
+		if got := committedPaths(repo, commitCall{dir: repo}); strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("%s to %s: committedPaths = %q, want %q", c.from, c.to, got, c.want)
+		}
+	}
+}
+
 func TestPostCheckRiskSeesAFileMovedOutOfARiskyDirectory(t *testing.T) {
 	for _, c := range []struct{ from, to, item string }{
 		{"internal/auth/token.go", "internal/tok/token.go", "item 2"},
@@ -201,7 +276,12 @@ func TestPostCheckRiskSeesAFileMovedOutOfARiskyDirectory(t *testing.T) {
 			gitIn(t, repo, "mv", c.from, c.to)
 			var got string
 			if viaHook {
-				got = commitFromFile(t, repo, "refactor: move\n\nRisk: none\n")
+				// The pre-check now sees the moved source and refuses before the commit lands.
+				msg := filepath.Join(t.TempDir(), "msg.txt")
+				if err := os.WriteFile(msg, []byte("refactor: move\n\nRisk: none\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				got = runPreToolUseBash(t, repo, "git commit -F "+msg, "")
 			} else {
 				gitIn(t, repo, "commit", "-q", "-m", "refactor: move", "-m", "Risk: none")
 				got = runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": "git ci -m x"}})
