@@ -23,10 +23,26 @@ import (
 var lockfiles = []string{"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock", "go.sum"}
 
 type Report struct {
-	Start  string
-	Lines  int
-	Tests  int // of Lines, the changed test lines
-	Budget int
+	Slice     int // the row's number, 0 when the document has no started slice row
+	Name      string
+	Start     string
+	Lines     int
+	Tests     int // of Lines, the changed test lines
+	Budget    int // 0 under budget=exception
+	Exception bool
+	Forecast  string // the row's own <low>-<high>, empty when it has none
+	Landed    bool   // a commit landed on the branch since the last observation
+	New       bool   // over the budget, and not reported yet for this slice start and budget
+}
+
+// OverForecast returns the measured lines over the high end of the row's forecast, when they pass it.
+func (r Report) OverForecast() (factor float64, over bool) {
+	_, high, ok := strings.Cut(r.Forecast, "-")
+	h, err := strconv.Atoi(high)
+	if !ok || err != nil || h < 1 || r.Lines <= h {
+		return 0, false
+	}
+	return float64(r.Lines) / float64(h), true
 }
 
 // Lines is the changed lines of a measurement: the total, and how many of them are tests.
@@ -253,11 +269,13 @@ type warned struct {
 
 type state struct {
 	Head   string   `json:"head"`
+	Branch string   `json:"branch,omitempty"`
 	Warned []warned `json:"warned"`
 }
 
-// Observe measures the slice when HEAD moved since the last call, and returns a report only when the
-// slice is over a numeric budget not yet reported for the same slice start.
+// Observe measures the slice when HEAD moved since the last call, and returns a report when a commit
+// landed on the branch since then, or the slice is over a numeric budget not yet reported for the same
+// slice start (the first call, which has no previous HEAD, and a checkout report only the latter).
 func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 	head, err := git(repo, "rev-parse", "HEAD")
 	if err != nil {
@@ -279,28 +297,50 @@ func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 	if st.Head == head {
 		return Report{}, false, nil
 	}
-	st.Head = head
-	r, ok, err := over(repo, doc, branch, st.Warned)
+	landed := st.Head != "" && st.Branch == branch && advanced(repo, st.Head, head)
+	st.Head, st.Branch = head, branch
+	r, ok, err := measureReport(repo, doc, branch, st.Warned)
 	if err != nil {
 		return Report{}, false, err
 	}
-	if ok {
+	r.Landed = landed
+	report := ok && (landed || r.New)
+	if r.New {
 		st.Warned = append(st.Warned, warned{r.Start, r.Budget})
 	}
-	return r, ok, save(file, st)
+	if !report {
+		r = Report{}
+	}
+	return r, report, save(file, st)
 }
 
-func over(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
+// advanced reports whether HEAD moved from prev to a descendant through commits that are not merges on
+// its first-parent line: an amend, rebase, reset or checkout leaves prev out of HEAD's history, and a
+// merge only brings in work that was measured where it landed.
+func advanced(repo, prev, head string) bool {
+	if _, err := git(repo, "merge-base", "--is-ancestor", prev, head); err != nil {
+		return false
+	}
+	out, err := git(repo, "rev-list", "--first-parent", "--no-merges", "-1", prev+".."+head)
+	return err == nil && out != ""
+}
+
+// measureReport measures the current slice; it is not ok when the budget is neither a positive number
+// nor exception, or no slice has a start.
+func measureReport(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
 	row, lines, err := SliceLines(repo, doc, branch, nil)
-	budget, nan := strconv.Atoi(taskdoc.SliceBudget(doc, row))
-	if nan != nil || budget < 1 {
+	b := taskdoc.SliceBudget(doc, row)
+	budget, nan := strconv.Atoi(b)
+	exception := b == "exception"
+	if !exception && (nan != nil || budget < 1) {
 		return Report{}, false, nil
 	}
 	if err != nil || row.Start == "" {
 		return Report{}, false, err
 	}
-	r := Report{Start: row.Start, Lines: lines.Total, Tests: lines.Tests, Budget: budget}
-	return r, lines.Total > budget && !slices.Contains(done, warned{row.Start, budget}), nil
+	r := Report{Slice: row.Number, Name: row.Name, Start: row.Start, Lines: lines.Total, Tests: lines.Tests, Budget: budget, Exception: exception, Forecast: row.Forecast}
+	r.New = !exception && lines.Total > budget && !slices.Contains(done, warned{row.Start, budget})
+	return r, true, nil
 }
 
 // forkPoint returns where HEAD left branch, abbreviated, when branch exists locally.

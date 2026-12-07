@@ -288,7 +288,8 @@ func announce(input hookInput, reserve int) (string, error) {
 
 // PostToolUseBash settles the current branch's task document, which the command may have written, reports a
 // commit that skipped the commit checks, in every agent, and, in the main
-// thread, once per slice start and budget, a slice over its budget after a git command moved HEAD, and
+// thread, the slice's measured lines after a commit landed (and, once per slice start and budget, an overrun
+// after any git command moved HEAD), and
 // a pending zone change and, for a commit naming item 1 or 2, the verifier it makes due, on the call where
 // a commit landed.
 func PostToolUseBash(in io.Reader, out io.Writer) error {
@@ -343,13 +344,44 @@ func sizeReport(input hookInput) (string, error) {
 		if err != nil {
 			continue
 		}
-		r, over, err := size.Observe(root, src, branch)
-		if err != nil || !over {
+		r, report, err := size.Observe(root, src, branch)
+		if err != nil || !report {
 			return "", err
 		}
-		return stamp("The current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split.", path, r.Lines, r.Start, r.Budget), nil
+		return stamp("%s", sizeLine(path, r)), nil
 	}
 	return "", nil
+}
+
+// sizeLine words one measurement: the first overrun of a slice start and budget carries the split hint,
+// every other landed commit the lines left.
+func sizeLine(path string, r size.Report) string {
+	var b strings.Builder
+	if r.New {
+		fmt.Fprintf(&b, "The current slice of task document %s measures %d changed lines (%d of them tests) since %s", path, r.Lines, r.Tests, r.Start)
+	} else if r.Slice == 0 {
+		fmt.Fprintf(&b, "The task of task document %s measures %d changed lines (%d of them tests) since %s", path, r.Lines, r.Tests, r.Start)
+	} else {
+		fmt.Fprintf(&b, "Slice %d (%s) of task document %s measures %d changed lines (%d of them tests) since %s", r.Slice, r.Name, path, r.Lines, r.Tests, r.Start)
+	}
+	if r.Forecast != "" {
+		fmt.Fprintf(&b, ", forecast %s", r.Forecast)
+	}
+	switch {
+	case r.New:
+		fmt.Fprintf(&b, ", over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); bushi-slice-diff plans the split", r.Budget)
+	case r.Exception:
+		b.WriteString(", budget exception")
+	case r.Lines > r.Budget:
+		fmt.Fprintf(&b, ", budget %d, over it by %d", r.Budget, r.Lines-r.Budget)
+	default:
+		fmt.Fprintf(&b, ", budget %d, %d lines left", r.Budget, r.Budget-r.Lines)
+	}
+	if factor, over := r.OverForecast(); over {
+		fmt.Fprintf(&b, "; over its forecast (x%.1f): before the next slice starts, re-forecast the unstarted slices by that factor", factor)
+	}
+	b.WriteString(".")
+	return b.String()
 }
 
 // Version is the running bushi's version, set by main; hook messages that report a measurement

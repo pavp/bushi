@@ -26,8 +26,8 @@ func TestObserveMeasuresTheSliceAgainstItsRowBudget(t *testing.T) {
 		t.Errorf("110 lines against the row's budget of 100: %+v, %v, %v", r, ok, err)
 	}
 	commit("c.go", 5)
-	if r, ok, err := Observe(dir, d("50", "1 a T1 BASE budget=exception"), "feat/x"); err != nil || ok {
-		t.Errorf("reported under the row's budget=exception: %+v, %v, %v", r, ok, err)
+	if r, ok, err := Observe(dir, d("50", "1 a T1 BASE budget=exception"), "feat/x"); err != nil || !ok || !r.Exception || r.New {
+		t.Errorf("the row's budget=exception is a landed line, never an overrun: %+v, %v, %v", r, ok, err)
 	}
 	commit("d.go", 5)
 	if r, ok, err := Observe(dir, d("50", "1 a T1 BASE"), "feat/x"); err != nil || !ok || r.Budget != 50 {
@@ -69,13 +69,13 @@ func TestARowBudgetReachesOnlyTheCurrentSliceAndNeverTheTracker(t *testing.T) {
 		{"no slices", "2", "", nil, 9, 2},
 	} {
 		src := strings.NewReplacer("BASE", base, "C1", c1, "delivery:\n", "delivery: "+tt.delivery+"\n").Replace(string(doc(tt.budget, tt.rows...)))
-		r, warn, err := over(dir, []byte(src), "feat/x", nil)
-		if err != nil || !warn || r.Lines != tt.lines || r.Budget != tt.want {
-			t.Errorf("%s: %+v, %v, %v; want %d lines over %d", tt.name, r, warn, err, tt.lines, tt.want)
+		r, ok, err := measureReport(dir, []byte(src), "feat/x", nil)
+		if err != nil || !ok || !r.New || r.Lines != tt.lines || r.Budget != tt.want {
+			t.Errorf("%s: %+v, %v, %v; want %d lines over %d", tt.name, r, ok, err, tt.lines, tt.want)
 		}
 	}
-	r, warn, err := over(dir, []byte(strings.ReplaceAll(string(doc("exception", "1 a T1 BASE")), "BASE", base)), "feat/x", nil)
-	if err != nil || warn {
-		t.Errorf("reported under the document's exception: %+v, %v, %v", r, warn, err)
+	r, ok, err := measureReport(dir, []byte(strings.ReplaceAll(string(doc("exception", "1 a T1 BASE")), "BASE", base)), "feat/x", nil)
+	if err != nil || !ok || r.New || !r.Exception {
+		t.Errorf("the document's exception is an overrun: %+v, %v, %v", r, ok, err)
 	}
 }

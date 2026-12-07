@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,5 +79,181 @@ func TestSizeHookWithoutATaskDocumentIsSilent(t *testing.T) {
 	}
 	if got := runSizeHook(t, map[string]any{"cwd": t.TempDir(), "tool_input": map[string]any{"command": "git commit"}}); got != "" {
 		t.Errorf("reported outside a repository: %q", got)
+	}
+}
+
+// sizeFixture is a repository on feat/x with a task document and a helper that commits sources and tests.
+type sizeFixture struct {
+	t          *testing.T
+	n          int
+	repo, base string
+	git        func(args ...string) string
+}
+
+func newSizeFixture(t *testing.T, frontmatter func(base string) string) *sizeFixture {
+	t.Helper()
+	repo := repoOnBranch(t, "feat/x")
+	f := &sizeFixture{t: t, repo: repo}
+	f.git = func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	f.base = f.git("rev-parse", "--short", "HEAD")
+	putDoc(t, repo, "x", "---\ntask: x\nbranch: feat/x\nbase: main\nbase-commit: "+f.base+"\n"+frontmatter(f.base)+"---\n")
+	// The first observation records HEAD, so the commit that follows is seen landing.
+	f.hook("git status", "")
+	return f
+}
+
+func (f *sizeFixture) commit(src, tests int) {
+	f.t.Helper()
+	f.n++
+	for name, n := range map[string]int{fmt.Sprintf("a%d.go", f.n): src, fmt.Sprintf("a%d_test.go", f.n): tests} {
+		if n > 0 {
+			if err := os.WriteFile(filepath.Join(f.repo, name), []byte(strings.Repeat("x\n", n)), 0o644); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	f.git("add", "-A")
+	recordPreCheck(f.repo, false)
+	f.git("commit", "-q", "-m", "feat: a")
+}
+
+func (f *sizeFixture) hook(command, agent string) string {
+	f.t.Helper()
+	return runSizeHook(f.t, map[string]any{"cwd": f.repo, "agent_type": agent, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+}
+
+func TestSizeHookReportsEachLandedCommitAgainstTheBudget(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + "\n" })
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	for _, want := range []string{"bushi dev: Slice 1 (first)", "30 changed lines (10 of them tests)", "since " + f.base, "budget 400, 370 lines left"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("line lacks %q: %q", want, got)
+		}
+	}
+	for _, not := range []string{"forecast", "bushi-slice-diff"} {
+		if strings.Contains(got, not) {
+			t.Errorf("line without a forecast under budget holds %q: %q", not, got)
+		}
+	}
+	f.commit(25, 10)
+	if got := f.hook("git commit -m b", ""); !strings.Contains(got, "65 changed lines (20 of them tests)") || !strings.Contains(got, "335 lines left") {
+		t.Errorf("a second commit under budget was not reported: %q", got)
+	}
+}
+
+func TestSizeHookLineCarriesTheRowForecast(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + " 20-100\n" })
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	if !strings.Contains(got, "30 changed lines (10 of them tests) since "+f.base+", forecast 20-100, budget 400, 370 lines left") {
+		t.Errorf("line = %q", got)
+	}
+	if strings.Contains(got, "re-forecast") {
+		t.Errorf("a slice inside its forecast asks to re-forecast: %q", got)
+	}
+}
+
+func TestSizeHookAsksToReforecastWhenTheSlicePassesItsForecast(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + " 10-20\n" })
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	want := "over its forecast (x1.5): before the next slice starts, re-forecast the unstarted slices by that factor."
+	if !strings.HasSuffix(got, want) || !strings.Contains(got, "forecast 10-20, budget 400, 370 lines left;") {
+		t.Errorf("line = %q, want it to end with %q", got, want)
+	}
+}
+
+func TestSizeHookOverBudgetIsOneMessageWithTheForecast(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 25\nslices:\n  - 1 first T1 " + base + " 10-20\n" })
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	if n := strings.Count(got, "changed lines"); n != 1 {
+		t.Errorf("%d measurements in one report, want 1: %q", n, got)
+	}
+	for _, want := range []string{"30 changed lines (10 of them tests)", "forecast 10-20", "over its budget of 25", "bushi-slice-diff plans the split", "(x1.5)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("report lacks %q: %q", want, got)
+		}
+	}
+	f.commit(21, 10)
+	got = f.hook("git commit -m b", "")
+	if !strings.Contains(got, "61 changed lines") || !strings.Contains(got, "budget 25, over it by 36") || strings.Contains(got, "bushi-slice-diff") {
+		t.Errorf("the next commit over the same budget repeats the split hint or hides the overrun: %q", got)
+	}
+}
+
+func TestSizeHookUnderBudgetExceptionShowsNoLinesLeft(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 5\nslices:\n  - 1 first T1 " + base + " budget=exception\n" })
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	if !strings.Contains(got, "30 changed lines") || !strings.Contains(got, "budget exception") || strings.Contains(got, "lines left") || strings.Contains(got, "bushi-slice-diff") {
+		t.Errorf("line = %q", got)
+	}
+}
+
+func TestSizeHookWithoutSliceRowsReportsTheTaskLines(t *testing.T) {
+	f := newSizeFixture(t, func(string) string { return "budget: 400\nslices:\n" })
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	if !strings.Contains(got, "The task of task document") || strings.Contains(got, "Slice ") || !strings.Contains(got, "30 changed lines (10 of them tests) since "+f.base) || !strings.Contains(got, "370 lines left") {
+		t.Errorf("line = %q", got)
+	}
+}
+
+func TestSizeHookOnAChainTrackerMeasuresAsSliceDoes(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string {
+		return "budget: 400\ndelivery: chain\nslices:\n  - 1 first T1 " + base + "\n"
+	})
+	f.git("switch", "-q", "-c", "feat/x-1-first")
+	f.commit(300, 0)
+	f.git("switch", "-q", "feat/x")
+	f.git("merge", "-q", "--no-ff", "-m", "merge slice 1", "feat/x-1-first")
+	if got := f.hook("git merge feat/x-1-first", ""); got != "" {
+		t.Errorf("the tracker reported its merged chain: %q", got)
+	}
+	f.commit(7, 3)
+	if got := f.hook("git commit -m direct", ""); !strings.Contains(got, "10 changed lines (3 of them tests)") {
+		t.Errorf("the tracker did not report its own commit: %q", got)
+	}
+}
+
+func TestSizeHookStaysSilentWhenHeadMovedWithoutACommit(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + "\n" })
+	f.commit(20, 10)
+	if got := f.hook("git commit -m a", ""); got == "" {
+		t.Fatal("the commit was not reported")
+	}
+	recordPreCheck(f.repo, false)
+	f.git("commit", "-q", "--amend", "-m", "feat: a again")
+	if got := f.hook("git commit --amend", ""); got != "" {
+		t.Errorf("an amend reported: %q", got)
+	}
+	f.commit(5, 0)
+	if got := f.hook("git commit -m b", ""); got == "" {
+		t.Fatal("the commit after the amend was not reported")
+	}
+	f.git("reset", "-q", "--hard", "HEAD~1")
+	if got := f.hook("git reset --hard HEAD~1", ""); got != "" {
+		t.Errorf("a reset reported: %q", got)
+	}
+	f.git("switch", "-q", "main")
+	f.git("switch", "-q", "feat/x")
+	if got := f.hook("git switch feat/x", ""); got != "" {
+		t.Errorf("a checkout reported: %q", got)
+	}
+}
+
+func TestSizeHookSubagentCommitsAreNotReportedUnderBudget(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + "\n" })
+	f.commit(20, 10)
+	if got := f.hook("git commit -m a", "bushi-writer"); got != "" {
+		t.Errorf("a subagent's git command reported: %q", got)
 	}
 }
