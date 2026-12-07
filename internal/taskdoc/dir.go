@@ -44,11 +44,19 @@ func CheckDirWith(dir string, lim Limits) (map[string]Result, error) {
 		sort.Strings(ps)
 		for _, p := range ps {
 			r := results[p]
-			r.errorf(1, "branch %s also belongs to %s; keep one task document per feature branch", branch, strings.Join(others(ps, p), ", "))
+			r.errorf(1, "branch %s also belongs to %s; keep one task document per feature branch, or archive the finished one with bushi task archive <name> (%s)", branch, strings.Join(others(ps, p), ", "), strings.Join(names(ps), ", "))
 			results[p] = r
 		}
 	}
 	return results, nil
+}
+
+func names(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		out = append(out, strings.TrimSuffix(filepath.Base(p), ".md"))
+	}
+	return out
 }
 
 func others(all []string, self string) []string {

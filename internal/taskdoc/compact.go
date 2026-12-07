@@ -22,8 +22,8 @@ const keepEntries = 10
 // also when nothing is left to compact, and the document's archive line follows it.
 func Compact(repo, path string) (int, string, error) {
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
-	archive := filepath.Join(filepath.Dir(path), "archive", name, "log.md")
-	flat := filepath.Join(filepath.Dir(path), "archive", name+".md")
+	flat, _ := FlatArchive(path)
+	archive := archivePath(path)
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return 0, archive, err
@@ -155,6 +155,27 @@ func Compact(repo, path string) (int, string, error) {
 	}
 	_ = Backup(repo, path, doc)
 	return len(moved), archive, nil
+}
+
+// FlatArchive is the archive/<name>.md an earlier version wrote beside doc, and whether it exists.
+func FlatArchive(doc string) (string, bool) {
+	flat := filepath.Join(filepath.Dir(doc), "archive", strings.TrimSuffix(filepath.Base(doc), ".md")+".md")
+	_, err := os.Stat(flat)
+	return flat, err == nil
+}
+
+func archivePath(doc string) string {
+	return filepath.Join(filepath.Dir(doc), "archive", strings.TrimSuffix(filepath.Base(doc), ".md"), "log.md")
+}
+
+// MoveFlatArchive moves doc's flat archive into its folder and returns where it went, empty when there was none.
+func MoveFlatArchive(doc string) (string, error) {
+	flat, ok := FlatArchive(doc)
+	if !ok {
+		return "", nil
+	}
+	archive := archivePath(doc)
+	return archive, moveFlatArchive(flat, archive)
 }
 
 // moveFlatArchive moves a flat archive/<name>.md to archive/<name>/log.md, keeping its content; two

@@ -113,6 +113,18 @@ Commands:
                                 version moves into that folder first, also when nothing is left to
                                 compact; exits 1 when the document has errors; the archive is written
                                 beside the document, in whichever worktree holds it
+  task archive [<name>] [--yes] [--dropped]
+                                List what would move, and why, for the task documents that can be
+                                archived (or the named one), changing nothing; with --yes move each
+                                .bushi/tasks/<name>.md to .bushi/tasks/archive/<name>/task.md beside
+                                its Log archive (a flat archive/<name>.md moves into that folder),
+                                drop its plan-gate key and move its backup copy. A document can be
+                                archived when it has no [ ] or [?] task, cites a commit, and every
+                                cited commit is in its base branch or gh reports its pull request
+                                merged; a refusal names the open tasks or unmerged commits and the
+                                next step (exit 1 when a named document is refused). --dropped (a name
+                                is required) archives an abandoned task without a merge and appends
+                                one decision line to its Log
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin a Bushi agent's model, effort or both (agent: writer, explorer
                                 or verifier), replacing its previous override, and apply it like
@@ -545,8 +557,11 @@ func runTask(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "compact" && len(args) <= 2 {
 		return runTaskCompact(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "archive" {
+		return runTaskArchive(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "check" || len(args) > 2 {
-		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>], task status [<path>] or task compact [<name> | <path>]\n")
+		fmt.Fprintf(stderr, "bushi task: unknown subcommand; use task new <name> [--test <command>], task check [<path>], task status [<path>], task compact [<name> | <path>] or task archive [<name>] [--yes] [--dropped]\n")
 		return 2
 	}
 	var results map[string]taskdoc.Result
@@ -657,10 +672,15 @@ func runTaskCompact(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bushi task compact: %s has errors; run bushi task check %s and fix them first\n", path, path)
 		return 1
 	}
+	_, hadFlat := taskdoc.FlatArchive(path)
 	moved, archive, err := taskdoc.Compact(root, path)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task compact: %v\n", err)
 		return 1
+	}
+	if moved == 0 && hadFlat {
+		fmt.Fprintf(stdout, "%s: moved the flat Log archive to %s; no Log entries to move\n", path, archive)
+		return 0
 	}
 	if moved == 0 {
 		fmt.Fprintf(stdout, "%s: nothing to compact; L1, the last 10 Log entries and the latest evidence of each spec always stay\n", path)
