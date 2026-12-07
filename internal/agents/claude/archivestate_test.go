@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -71,7 +72,9 @@ func TestDropGateKeysDropsKeysOfDocumentsThatAreGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{archived, dead}; !reflect.DeepEqual(removed, want) {
+	want := []string{archived, dead}
+	sort.Strings(want)
+	if !reflect.DeepEqual(removed, want) {
 		t.Errorf("removed = %v, want %v", removed, want)
 	}
 	if st, _ := loadPlanGate(file); len(st) != 1 || !st[live].Approved {
