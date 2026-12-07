@@ -125,3 +125,37 @@ func TestTaskNewCountsTheMergesThatLandWorkOnMain(t *testing.T) {
 		t.Errorf("stdout = %q, want the ratio read from the 5 merges and the 5 docs commits", stdout.String())
 	}
 }
+
+func TestTaskStatusReadsTheRatioFromTheDocumentBase(t *testing.T) {
+	dir := ratioRepo(t, 10, 12, 14, 16, 18)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
+	}
+	path := filepath.Join(dir, ".bushi", "tasks", "x.md")
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An empty base is a check error, so status exits 1, but it still prints the default branch's ratio.
+	for _, tt := range []struct {
+		base, want string
+		code       int
+	}{
+		{"nosuch", "Test:source ratio not measured (fewer than 5 commits of nosuch with source changes)", 0},
+		{"", "Forecast tests at 1.2-1.6 times the source lines (test:source ratio over the last 20 commits of main, median 1.4)", 1},
+	} {
+		doc := strings.Replace(string(src), "base: main\n", strings.TrimSpace("base: "+tt.base)+"\n", 1)
+		if doc == string(src) {
+			t.Fatal("the document has no base: main line")
+		}
+		if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"task", "status"}, &stdout, &stderr); code != tt.code || !strings.Contains(stdout.String(), tt.want) {
+			t.Errorf("base %q: exit %d, stdout %q, stderr %q, want a line with %q", tt.base, code, stdout.String(), stderr.String(), tt.want)
+		}
+	}
+}

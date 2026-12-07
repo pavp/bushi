@@ -77,3 +77,21 @@ func TestForecastWarningNeverFailsTheCheck(t *testing.T) {
 		t.Errorf("errors %v, warnings %v, want the warning and no error", r.Errors, r.Warnings)
 	}
 }
+
+func TestForecastWarningCountsAParkedTaskAsOpen(t *testing.T) {
+	r := Check("demo", forecastDoc("  - 1 parse T1 1a2b3c4\n  - 2 rules T2\n", "- [?] T1 S1 parse: parse the document. Route: inline.\n"))
+	got := forecastWarnings(r)
+	if len(r.Errors) != 0 || len(got) != 1 {
+		t.Fatalf("errors %v, forecast warnings %v, want one", r.Errors, got)
+	}
+	if got[0].Line != 12 {
+		t.Errorf("warning on line %d, want 12, the slices line", got[0].Line)
+	}
+}
+
+func TestForecastWarningAcceptsAForecastBeforeABudgetToken(t *testing.T) {
+	r := Check("demo", forecastDoc("  - 1 parse T1 1a2b3c4\n  - 2 x T2 40-90 budget=500\n", openT1))
+	if got := forecastWarnings(r); len(r.Errors) != 0 || len(got) != 0 {
+		t.Errorf("errors %v, forecast warnings %v, want none", r.Errors, got)
+	}
+}

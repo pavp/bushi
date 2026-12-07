@@ -181,6 +181,40 @@ func TestTestRatioNeverReadsARefAsAnOption(t *testing.T) {
 	}
 }
 
+func TestTestRatioReadsTheWindowNotOlderCommits(t *testing.T) {
+	dir, git := repo(t)
+	for range 5 {
+		ratioCommits(t, dir, git, [2]int{10, 90})
+	}
+	for range 20 {
+		ratioCommits(t, dir, git, [2]int{10, 10})
+	}
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 20 || !near(got.Q1, 1.0) || !near(got.Median, 1.0) || !near(got.Q3, 1.0) {
+		t.Errorf("TestRatio = %+v, want 20 usable commits and quartiles 1.0 from the last 20 only", got)
+	}
+}
+
+func TestTestRatioTreatsDocsOnlyCommitsAsSource(t *testing.T) {
+	dir, git := repo(t)
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 20}, [2]int{10, 30}, [2]int{10, 40})
+	for k := range 2 {
+		writeFile(t, dir, fmt.Sprintf("docs/d%d.md", k), lines(3))
+		git("add", "-A")
+		git("commit", "-q", "-m", fmt.Sprintf("docs %d", k))
+	}
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 6 || !near(got.Q1, 0.25) || !near(got.Q3, 2.75) {
+		t.Errorf("TestRatio = %+v, want 6 usable commits (two docs-only at 0.0), Q1 0.25, Q3 2.75", got)
+	}
+}
+
 func TestTestRatioSkipsTheRootCommit(t *testing.T) {
 	dir, git := repo(t)
 	git("switch", "-q", "--orphan", "fresh")
