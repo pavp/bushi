@@ -81,3 +81,29 @@ func TestCompactKeepsTheEntryThatDropsATask(t *testing.T) {
 		t.Errorf("the compacted document is invalid: %v", r.Errors)
 	}
 }
+
+func TestOnlyAUserOrDecisionEntryTaggedWithTheTaskRecordsTheDrop(t *testing.T) {
+	src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", droppedTask, 1)
+	for _, c := range []struct {
+		entry string
+		ok    bool
+	}{
+		{"- L2 2026-12-07 decision [S1,T1]: dropped\n", true},
+		{"- L2 2026-12-07 decision [T1,S1]: dropped\n", true},
+		{"- L2 2026-12-07 evidence [T1]: x\n", false},
+		{"- L2 2026-12-07 decision [T10]: dropped\n", false},
+		{"- L2 2026-12-07 decision: dropped T1\n", false},
+	} {
+		r := Check("demo", []byte(src+c.entry))
+		if got := !strings.Contains(texts(r.Errors), "T1 is [-] without a Log entry"); got != c.ok {
+			t.Errorf("%q: accepted = %v, want %v (errors %q)", c.entry, got, c.ok, texts(r.Errors))
+		}
+	}
+}
+
+func TestTheClosingProofWarningNamesDroppedTasks(t *testing.T) {
+	src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [x] T1 S1 parse: parse the document. Route: inline. Commit abc1234.\n- [-] T2 S1 rules: r. Route: inline.", 1) + "- L2 2026-12-07 decision [T2]: dropped\n"
+	if r := Check("demo", []byte(src)); !strings.Contains(texts(r.Warnings), "every task is [x] or [-] but the closing proof is missing") {
+		t.Errorf("errors %q, warnings %q", texts(r.Errors), texts(r.Warnings))
+	}
+}

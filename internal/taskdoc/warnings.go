@@ -81,7 +81,7 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			}
 		}
 		if lastKind != "evidence" && lastKind != "user" {
-			r.warnf(lastLine, "every task is [x] but the closing proof is missing; append an evidence entry with the observed result (command, exit code, counts)")
+			r.warnf(lastLine, "every task is [x] or [-] but the closing proof is missing; append an evidence entry with the observed result (command, exit code, counts)")
 		}
 	}
 }
