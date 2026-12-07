@@ -175,6 +175,35 @@ func TestSlicePlanStopsForTheSubstackAnswer(t *testing.T) {
 	}
 }
 
+// TestSlicePlanForecastsTestsApartFromSource pins the two-range forecast, the quartile arithmetic
+// on the ratio line that bushi task new and bushi task status print, and the re-forecast on the
+// commit size line's over-forecast ending.
+func TestSlicePlanForecastsTestsApartFromSource(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-slice-plan"))
+	for name, w := range map[string]string{
+		"two ranges":        "In a Bushi task, forecast each item that changes behaviour as two ranges, source and tests",
+		"ratio line":        "the ratio line `bushi task new` and `bushi task status` print (`Forecast tests at <q1>-<q3> times the source lines`)",
+		"quartile rule":     "the test range runs from the source low times the first quartile to the source high times the third quartile",
+		"own ratio":         "A refactor or deletion item states its own test ratio and the basis for it",
+		"unmeasured":        "When the line says the ratio is not measured, state your own ratio and mark the item `unmeasured`",
+		"forecast on a row": "Write each slice's forecast on its row as `<low>-<high>`, the sum of its items' source and test ranges",
+		"over forecast":     "When the commit size line says a slice is `over its forecast (x<factor>)`, multiply every unstarted slice's range on its row by that factor before the next slice starts",
+		"re-forecast log":   "and record a `decision` entry in the Log with the measured lines, the forecast and the factor",
+		"table pointers":    "a source range and a test range for an item that changes behaviour",
+	} {
+		if !strings.Contains(text, w) {
+			t.Errorf("bushi-slice-plan lacks the %s rule %q", name, w)
+		}
+	}
+	if strings.Contains(text, "bushi forecast") {
+		t.Error("bushi-slice-plan names a command to run for the forecast; it must name the printed line")
+	}
+}
+
 func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
 	if err != nil {
