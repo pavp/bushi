@@ -16,6 +16,8 @@ type Input struct {
 	Repo, Path, Branch string
 	Src                []byte
 	Result             taskdoc.Result
+	// Base is the ref whose test:source ratio the status prints; empty prints no ratio line.
+	Base string
 }
 
 func Write(w io.Writer, in Input) {
@@ -39,6 +41,11 @@ func Write(w io.Writer, in Input) {
 	}
 	fmt.Fprintln(w)
 	writeSlice(w, in)
+	if in.Base != "" {
+		// A base that cannot be read has no measured ratio.
+		ratio, _ := size.TestRatio(in.Repo, in.Base)
+		fmt.Fprintln(w, ratio.Line(in.Base))
+	}
 	writeSubstacks(w, in.Src)
 	fmt.Fprintf(w, "backup: %s\n", taskdoc.BackupState(in.Repo, in.Path, in.Src))
 	writeCheck(w, in.Result)

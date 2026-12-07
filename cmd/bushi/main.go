@@ -103,7 +103,8 @@ Commands:
                                 UI files same or above)
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task, the current slice's committed size
-                                against its budget, the slices that land together (substacks) with
+                                against its budget, the test:source ratio line task new prints
+                                (read from the document's base), the slices that land together (substacks) with
                                 the last one ready to deliver when PRs open by substack, and the
                                 check result; exits 1 when it has errors; the current branch's
                                 document is also found in another worktree, as the hooks find it
@@ -708,6 +709,9 @@ func runTaskStatus(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	in.Result = results[in.Path]
+	if in.Base = taskdoc.FrontmatterValue(in.Src, "base"); in.Base == "" {
+		in.Base = taskdoc.DefaultBranch(root)
+	}
 	status.Write(stdout, in)
 	if len(in.Result.Errors) > 0 {
 		return 1
