@@ -10,7 +10,7 @@ func TestSpecAndTaskLines(t *testing.T) {
 		name, old, new string
 		want           string
 	}{
-		{"spec line malformed", "- S1 [test]: \"the user's words\"", "- Spec 1: words", "- S<n>: <text>"},
+		{"spec line malformed", "- S1 [test]: \"the user's words\"", "- Spec 1: words", "- S<n> [test]: <criterion>"},
 		{"duplicate spec", "- S1 [test]: \"the user's words\"", "- S1: a\n- S1: b", "S1 is defined more than once"},
 		{"task line malformed", "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [ ] parse the document", "- [ ] T1 S1,S2 <name>: <what>. Route: inline."},
 		{"unknown status", "- [ ] T1", "- [~] T1", "[ ] or [x]"},

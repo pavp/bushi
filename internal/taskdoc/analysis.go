@@ -35,7 +35,7 @@ created: <created>
 
 ## Decisions
 
-<!-- - D1 <YYYY-MM-DD> <decision>. User: "<their words, verbatim>"; record a short reply ("yes") with the proposal it answers. Save each decision to memory too, citing its D#. -->
+<!-- - D1 <YYYY-MM-DD> <decision>. User: "<their words, verbatim>"; record a short reply ("yes") with the proposal it answers. A decision names the task that builds it once one exists. Save each decision to memory too, citing its D#. -->
 
 ## Discarded
 
@@ -43,11 +43,11 @@ created: <created>
 
 ## Open
 
-<!-- - O1 <question>. Recommended: <option and reason> -->
+<!-- - O1 <question>. Recommended: <option and reason>. Once a decision answers it, delete it and write answers O1 in the decision that answers it. -->
 
 ## Log
 
-<!-- - L1 <YYYY-MM-DD> user: <the request that started it, verbatim>. Append-only. -->
+<!-- - L1 <YYYY-MM-DD> user: <what the user said after the question, verbatim>; the Log never repeats ## Question. Append-only. -->
 `
 
 // NewAnalysis writes the unfilled analysis document .bushi/analysis/<name>.md and excludes .bushi/ from git.

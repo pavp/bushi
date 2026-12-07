@@ -13,15 +13,17 @@ import (
 const keepEntries = 10
 
 // Compact moves Log entries L2 through the tenth-last, with their continuation lines, to
-// .bushi/tasks/archive/<name>.md, keeping L1 and the last ten, and never an open checkpoint or what
+// .bushi/tasks/archive/<name>/log.md, keeping L1 and the last ten, and never an open checkpoint or what
 // follows it: SessionStart reads checkpoints from the document only. The entries task check reads as
 // proof (see provingEntries) also stay, with their numbers, below the archive line, so compacting
 // never changes its warnings. The archive is written before the document, so an interrupted run never
 // loses an entry; a rerun skips the entries the archive already holds, by number, instead of
-// appending them twice.
+// appending them twice. A flat archive/<name>.md from an earlier version moves into the folder first,
+// also when nothing is left to compact, and the document's archive line follows it.
 func Compact(repo, path string) (int, string, error) {
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
-	archive := filepath.Join(filepath.Dir(path), "archive", name+".md")
+	archive := filepath.Join(filepath.Dir(path), "archive", name, "log.md")
+	flat := filepath.Join(filepath.Dir(path), "archive", name+".md")
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return 0, archive, err
@@ -60,6 +62,32 @@ func Compact(repo, path string) (int, string, error) {
 			entries[len(entries)-1].end = i + 1
 		}
 	}
+	marker := -1
+	if len(entries) > 0 {
+		for i := entries[0].start + 1; i < entries[0].end; i++ {
+			if archiveMarker.MatchString(strings.TrimRight(lines[i], "\n")) {
+				marker = i
+			}
+		}
+	}
+	if err := moveFlatArchive(flat, archive); err != nil {
+		return 0, archive, err
+	}
+	// Without compacting, only a marker line naming the flat file changes.
+	fixMarker := func() (int, string, error) {
+		old := ".bushi/tasks/archive/" + name + ".md"
+		if marker < 0 || !strings.Contains(lines[marker], old) {
+			return 0, archive, nil
+		}
+		fixed := append([]string{}, lines...)
+		fixed[marker] = strings.Replace(lines[marker], old, ".bushi/tasks/archive/"+name+"/log.md", 1)
+		doc := []byte(strings.Join(fixed, ""))
+		if _, err := atomicfile.Write(path, doc, 0o644); err != nil {
+			return 0, archive, err
+		}
+		_ = Backup(repo, path, doc)
+		return 0, archive, nil
+	}
 	keepFrom := len(entries) - keepEntries
 	if open := openCheckpoints(src); len(open) > 0 {
 		if i := slices.Index(ids, open[0].id); i >= 0 {
@@ -67,7 +95,7 @@ func Compact(repo, path string) (int, string, error) {
 		}
 	}
 	if keepFrom <= 1 {
-		return 0, archive, nil
+		return fixMarker()
 	}
 	proving := provingEntries(docBody(src))
 	var moved, kept []span
@@ -79,19 +107,13 @@ func Compact(repo, path string) (int, string, error) {
 		}
 	}
 	if len(moved) == 0 {
-		return 0, archive, nil
+		return fixMarker()
 	}
 	from, to := entries[1].start, entries[keepFrom-1].end
 	l1 := entries[0]
-	marker := -1
-	for i := l1.start + 1; i < l1.end; i++ {
-		if archiveMarker.MatchString(strings.TrimRight(lines[i], "\n")) {
-			marker = i
-		}
-	}
 	var archivedTo int
 	fmt.Sscanf(ids[keepFrom-1], "L%d", &archivedTo)
-	markLine := fmt.Sprintf("  L2-L%d are archived in .bushi/tasks/archive/%s.md\n", archivedTo, name)
+	markLine := fmt.Sprintf("  L2-L%d are archived in .bushi/tasks/archive/%s/log.md\n", archivedTo, name)
 	if len(kept) > 0 {
 		markLine = strings.TrimSuffix(markLine, "\n") + keptBelow + "\n"
 	}
@@ -133,6 +155,21 @@ func Compact(repo, path string) (int, string, error) {
 	}
 	_ = Backup(repo, path, doc)
 	return len(moved), archive, nil
+}
+
+// moveFlatArchive moves a flat archive/<name>.md to archive/<name>/log.md, keeping its content; two
+// archives for one document are never merged silently.
+func moveFlatArchive(flat, archive string) error {
+	if _, err := os.Stat(flat); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(archive); err == nil {
+		return fmt.Errorf("both %s and %s exist; append the entries of the first to the second by hand, then delete the first and run bushi task compact again", flat, archive)
+	}
+	if err := os.MkdirAll(filepath.Dir(archive), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(flat, archive)
 }
 
 // archivedEntries returns the Log entry numbers an archive holds, ignoring fenced lines; a kept entry

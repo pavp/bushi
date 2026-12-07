@@ -21,13 +21,19 @@ type Input struct {
 func Write(w io.Writer, in Input) {
 	fmt.Fprintf(w, "%s (branch %s)\n", in.Path, in.Branch)
 	tasks := taskdoc.Tasks(in.Src)
-	done := 0
+	done, dropped := 0, 0
 	for _, t := range tasks {
-		if t.Done {
+		switch {
+		case t.Dropped:
+			dropped++
+		case t.Done:
 			done++
 		}
 	}
 	fmt.Fprintf(w, "tasks: %d of %d done", done, len(tasks))
+	if dropped > 0 {
+		fmt.Fprintf(w, ", %d dropped", dropped)
+	}
 	if next, ok := taskdoc.NextTask(in.Src); ok {
 		fmt.Fprintf(w, "; next: %s %s", next.ID, next.Name)
 	}

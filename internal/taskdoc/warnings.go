@@ -23,14 +23,16 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 	for _, l := range body["Tasks"] {
 		if m := taskLine.FindStringSubmatch(l.text); m != nil {
 			tasks++
-			if m[1] == "x" {
+			if m[1] == "x" || m[1] == "-" {
 				done++
 			}
 			for _, s := range specRefs(m[3]) {
 				referenced[s] = true
-				if m[1] == "x" {
+				switch m[1] {
+				case "x":
 					lastDone[s] = m[2]
-				} else {
+				case "-":
+				default:
 					open[s] = true
 				}
 			}
@@ -79,7 +81,7 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 			}
 		}
 		if lastKind != "evidence" && lastKind != "user" {
-			r.warnf(lastLine, "every task is [x] but the closing proof is missing; append an evidence entry with the observed result (command, exit code, counts)")
+			r.warnf(lastLine, "every task is [x] or [-] but the closing proof is missing; append an evidence entry with the observed result (command, exit code, counts)")
 		}
 	}
 }
@@ -107,7 +109,7 @@ func everyTaskDone(lines []bodyLine) bool {
 	for _, l := range lines {
 		if m := taskLine.FindStringSubmatch(l.text); m != nil {
 			tasks++
-			if m[1] == "x" {
+			if m[1] == "x" || m[1] == "-" {
 				done++
 			}
 		}
@@ -117,14 +119,16 @@ func everyTaskDone(lines []bodyLine) bool {
 
 // provingEntries returns the IDs of the Log entries task check reads as proof: the latest evidence
 // entry tagged with each spec, the latest decision entry tagged with a spec no task cites (why it was
-// dropped) and, once every task is done, the closing proof, the last evidence entry.
+// dropped), the latest user or decision entry tagged with each [-] task and, once every task is done,
+// the closing proof, the last evidence entry.
 func provingEntries(body map[string][]bodyLine) map[string]bool {
-	cited := map[string]bool{}
+	cited, droppedTasks := map[string]bool{}, map[string]bool{}
 	for _, l := range body["Tasks"] {
 		if m := taskLine.FindStringSubmatch(l.text); m != nil {
 			for _, s := range specRefs(m[3]) {
 				cited[s] = true
 			}
+			droppedTasks[m[2]] = m[1] == "-"
 		}
 	}
 	latest, dropped := map[string]string{}, map[string]string{}
@@ -135,6 +139,13 @@ func provingEntries(body map[string][]bodyLine) map[string]bool {
 				for _, ref := range decisionRefs(l.text) {
 					if strings.HasPrefix(ref, "S") && !cited[ref] {
 						dropped[ref] = m[1]
+					}
+				}
+				if m[4] != "" && (m[3] == "user" || m[3] == "decision") {
+					for _, ref := range strings.Split(m[4], ",") {
+						if droppedTasks[ref] {
+							dropped[ref] = m[1]
+						}
 					}
 				}
 			}
@@ -200,11 +211,18 @@ substacks:
 slices:
 ---
 
-<!-- Goal: two or three lines here, before ## Specs. -->
+<!-- Slices rows, under slices: in the frontmatter: "  - <number> <name> <tasks as T1,T2> <start sha> [budget=<n>|budget=exception]"; omit the start sha until the slice starts; a slice's own budget overrides budget for that slice only. -->
+<!-- substacks: empty until answered; load bushi-slice-plan and answer by its substack rule; once slices has more than %[9]d rows, write none or the slices each substack ends after, ascending (2,4), with the reason as a decision line in ## Log. -->
+
+<!-- Goal: three lines before ## Specs, in plain words; no milestone codes and no process (who reviewed, strategy, branch names and PR numbers go in ## Log). -->
+<!-- <Title: one sentence of at most 8 words saying what the user gains.> -->
+<!-- Why: <the problem today, with one observed fact or the user's words>. -->
+<!-- Done when: <what the user can do or see once it lands>. -->
 
 ## Specs
 
-<!-- - S1 [test]: <the user's exact words, verbatim, never summarized>; indent continuation lines. The check kind in brackets is none, test, same, demo or walk (bushi-slice-plan). -->
+<!-- - S1 [test]: <the criterion: one observable result, in your words>. The check kind in brackets is none, test, same, demo or walk (bushi-slice-plan). -->
+<!--   User: "<their exact words, verbatim, never summarized>" (or Assumption: <where it comes from>, when the user never said it; cite an analysis decision as (analysis D1)). -->
 
 ## Scope
 
@@ -212,14 +230,12 @@ slices:
 
 ## Tasks
 
-<!-- - [ ] T1 S1 <name>: <what>. Route: inline. (or Route: delegated.) Mark [x] only after its checks were observed, appending Commit <sha>. (or No commit: evidence L<n>. for a run-only task) -->
+<!-- - [ ] T1 S1 <name>: <what>. Route: inline. (or Route: delegated.) Mark [x] only after its checks were observed, appending Commit <sha>. (or No commit: evidence L<n>. for a run-only task). A dropped task is [-] with a decision [T1] or user [T1] Log entry saying why. -->
 
 ## Notes
 
 ## Log
 
-<!-- - L1 <YYYY-MM-DD> user: <the original request, verbatim>. Kinds: user, decision, evidence, change, blocker, checkpoint (a stop the user asked for, open until a later entry says "closes L<n>"), note, approval (the user's reply approving the slice plan, quoted word for word); optional [T#,S#] before the colon. Append-only. -->
-<!-- Slices rows, under slices: in the frontmatter: "  - <number> <name> <tasks as T1,T2> <start sha> [budget=<n>|budget=exception]"; omit the start sha until the slice starts; a slice's own budget overrides budget for that slice only. -->
-<!-- substacks: empty until answered; load bushi-slice-plan and answer by its substack rule; once slices has more than %[9]d rows, write none or the slices each substack ends after, ascending (2,4), with the reason as a decision line in ## Log. -->
+<!-- - L1 <YYYY-MM-DD> user: <the request that started the task, verbatim>; later user entries hold only words no spec quotes. Kinds: user, decision, evidence, change, blocker, checkpoint (a stop the user asked for, open until a later entry says "closes L<n>"), note, approval (the user's reply approving the slice plan, quoted word for word); optional [T#,S#] before the colon. Append-only. -->
 `, s.Name, s.Branch, s.Base, s.BaseCommit, s.Test, s.Created, s.Budget, s.BudgetSource, content.SubstackSlices)
 }

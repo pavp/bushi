@@ -29,7 +29,7 @@ func checkSpecs(r *Result, lines []bodyLine) map[string]bool {
 		}
 		m := specLine.FindStringSubmatch(l.text)
 		if m == nil {
-			r.errorf(l.n, "%q is not a spec line; write each spec as \"- S<n>: <text>\", quoting the user verbatim, with indented continuation lines or a fenced block for longer quotes", l.text)
+			r.errorf(l.n, "%q is not a spec line; write each spec as \"- S<n> [test]: <criterion>\", then on an indented line the user's words verbatim (User: \"...\") or Assumption: <where it comes from>; a fenced block holds a longer quote", l.text)
 			continue
 		}
 		if specs[m[1]] {
@@ -48,6 +48,7 @@ type citation struct {
 	line    int
 	task    string
 	entries []string
+	dropped bool
 }
 
 func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) (map[string]bool, []citation) {
@@ -64,8 +65,11 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) (map[string]
 			continue
 		}
 		status, id, refs, rest := m[1], m[2], m[3], m[5]
-		if status != " " && status != "x" && status != "?" {
-			r.errorf(l.n, "%s has status [%s]; a task is [ ] or [x], or [?] while it waits on the user's answer (a dropped task stays [ ] with a Log entry saying so)", id, status)
+		if status != " " && status != "x" && status != "?" && status != "-" {
+			r.errorf(l.n, "%s has status [%s]; a task is [ ] or [x], [?] while it waits on the user's answer, or [-] when dropped, with a user or decision Log entry tagged with it", id, status)
+		}
+		if status == "-" {
+			cited = append(cited, citation{line: l.n, task: id, dropped: true})
 		}
 		if seen[id] {
 			r.errorf(l.n, "%s is defined more than once; give each task its own number", id)
@@ -86,7 +90,7 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) (map[string]
 		case status == "x" && !commit && ran == nil:
 			r.errorf(l.n, "%s is [x] without a commit; append Commit <sha>. for the commit that holds its changes (never another task's), or No commit: evidence L<n>. when it only ran something and changed no file, once its outcome and checks were observed, or set it back to [ ]", id)
 		case ran != nil:
-			cited = append(cited, citation{l.n, id, entryID.FindAllString(ran[1], -1)})
+			cited = append(cited, citation{line: l.n, task: id, entries: entryID.FindAllString(ran[1], -1)})
 		}
 	}
 	return seen, cited
@@ -96,6 +100,12 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) (map[string]
 // task; an entry bushi task compact archived is accepted unread.
 func checkCitations(r *Result, cited []citation, log logIndex) {
 	for _, c := range cited {
+		if c.dropped {
+			if !dropRecorded(log, c.task) {
+				r.errorf(c.line, "%s is [-] without a Log entry saying why; append \"- L<n> <date> decision [%s]: dropped, <why, with the user's words>\" or a user entry tagged [%s]", c.task, c.task, c.task)
+			}
+			continue
+		}
 		for _, id := range c.entries {
 			var num int
 			fmt.Sscanf(id, "L%d", &num)
@@ -107,6 +117,16 @@ func checkCitations(r *Result, cited []citation, log logIndex) {
 			}
 		}
 	}
+}
+
+// dropRecorded reports whether a user or decision entry of the Log is tagged with task.
+func dropRecorded(log logIndex, task string) bool {
+	for _, e := range log.entries {
+		if (e.kind == "user" || e.kind == "decision") && slices.Contains(strings.Split(e.refs, ","), task) {
+			return true
+		}
+	}
+	return false
 }
 
 // SpecKinds returns each spec's check kind, "" when it has none.
@@ -122,8 +142,9 @@ func SpecKinds(src []byte) map[string]string {
 
 // specRefs expands "S1,S3-S5" into S1, S3, S4, S5.
 type Task struct {
-	ID, Name     string
-	Done, Parked bool
+	ID, Name string
+	// Done holds for a dropped task too, so readers of open work skip it; Dropped tells it apart.
+	Done, Parked, Dropped bool
 }
 
 // Tasks returns the task lines in document order.
@@ -131,7 +152,7 @@ func Tasks(src []byte) []Task {
 	var out []Task
 	for _, l := range strings.Split(string(src), "\n") {
 		if m := taskLine.FindStringSubmatch(l); m != nil {
-			out = append(out, Task{ID: m[2], Name: m[4], Done: m[1] == "x", Parked: m[1] == "?"})
+			out = append(out, Task{ID: m[2], Name: m[4], Done: m[1] == "x" || m[1] == "-", Parked: m[1] == "?", Dropped: m[1] == "-"})
 		}
 	}
 	return out

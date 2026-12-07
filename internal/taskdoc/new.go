@@ -18,6 +18,9 @@ var (
 	ErrUnborn = errors.New("the current branch has no commit yet (a new repository or an orphan branch): make the first commit on the base branch (for example git commit --allow-empty -m \"chore: initial commit\"), create the feature branch (git switch -c <branch>), then run bushi task new")
 )
 
+// ErrArchived is returned wrapped, with the archive folder it found.
+var ErrArchived = errors.New("a task with this name was archived, and an archived name is not reused; pick another name for the new task (its branch is free)")
+
 var taskName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 type NewOptions struct {
@@ -46,6 +49,9 @@ func New(o NewOptions) (string, error) {
 		if baseCommit, err = git(o.Repo, "rev-parse", "HEAD"); err != nil {
 			return "", err
 		}
+	}
+	if fi, err := os.Stat(filepath.Join(o.Repo, Dir, "archive", o.Name)); err == nil && fi.IsDir() {
+		return "", fmt.Errorf("%w: .bushi/tasks/archive/%s/ exists", ErrArchived, o.Name)
 	}
 	path := filepath.Join(o.Repo, Dir, o.Name+".md")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

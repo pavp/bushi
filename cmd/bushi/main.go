@@ -88,7 +88,9 @@ Commands:
                                 every install the global record lists
   task new <name> [--test <command>]
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
-                                current feature branch and keep .bushi/ out of git
+                                current feature branch and keep .bushi/ out of git; refuses a name
+                                archived under .bushi/tasks/archive/<name>/ (pick another; the branch
+                                stays free)
   analysis new <name>           Write the unfilled analysis document .bushi/analysis/<name>.md for a
                                 long investigation, on any branch, and keep .bushi/ out of git;
                                 the name is 2-3 lowercase words joined by hyphens
@@ -105,10 +107,12 @@ Commands:
   task compact [<name> | <path>]
                                 Move the Log entries L2 to the tenth-last of the current branch's
                                 task document, .bushi/tasks/<name>.md or the given file into
-                                .bushi/tasks/archive/<name>.md, keeping L1, the last ten, an open
+                                .bushi/tasks/archive/<name>/log.md, keeping L1, the last ten, an open
                                 checkpoint with what follows it, and the latest evidence entry of each
-                                spec with the closing proof; exits 1 when the document has errors;
-                                the archive is written beside the document, in whichever worktree holds it
+                                spec with the closing proof; a flat archive/<name>.md from an earlier
+                                version moves into that folder first, also when nothing is left to
+                                compact; exits 1 when the document has errors; the archive is written
+                                beside the document, in whichever worktree holds it
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin a Bushi agent's model, effort or both (agent: writer, explorer
                                 or verifier), replacing its previous override, and apply it like
