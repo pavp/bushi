@@ -71,6 +71,7 @@ func CheckWith(name string, src []byte, lim Limits) Result {
 	checkCitations(&r, cited, index)
 	checkMisplaced(&r, body)
 	checkWarnings(&r, body)
+	checkForecasts(&r, src, lines[1:end], body["Tasks"])
 	checkSize(&r, name, src, withoutKept(body, index), lim)
 	return r
 }
@@ -157,6 +158,37 @@ func checkSubstacks(r *Result, v map[string]string, line map[string]int, slices 
 	}
 	if _, ok := SubstackCuts(val, slices); !ok {
 		r.errorf(line["substacks"], "substacks: %q is invalid; write none, or the slices each substack ends after as ascending numbers below the last slice (%d), for example 2,4", val, slices)
+	}
+}
+
+// checkForecasts warns once, on the slices line, about the rows that have neither a start sha nor a
+// forecast, while a task is open.
+func checkForecasts(r *Result, src []byte, frontmatter []string, tasks []bodyLine) {
+	open := slices.ContainsFunc(tasks, func(l bodyLine) bool {
+		m := taskLine.FindStringSubmatch(l.text)
+		return m != nil && m[1] != "x" && m[1] != "-"
+	})
+	if !open {
+		return
+	}
+	var missing []string
+	for _, row := range SliceRows(src) {
+		if row.Start == "" && row.Forecast == "" {
+			missing = append(missing, strconv.Itoa(row.Number))
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	subject := "slices " + strings.Join(missing, ", ") + " have"
+	if len(missing) == 1 {
+		subject = "slice " + missing[0] + " has"
+	}
+	for i, l := range frontmatter {
+		if m := keyLine.FindStringSubmatch(l); m != nil && m[1] == "slices" {
+			r.warnf(i+2, "%s no forecast; write each unstarted slice's forecast as <low>-<high> on its row (bushi-slice-plan)", subject)
+			return
+		}
 	}
 }
 

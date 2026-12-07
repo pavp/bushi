@@ -17,7 +17,7 @@ budget-source: default
 forecast: 300-500
 delivery: chain
 slices:
-  - 1 parse T1
+  - 1 parse T1 100-200
   - 2 rules T2,T3 1a2b3c4
 ---
 `
@@ -58,7 +58,7 @@ func TestValidDocumentHasNoFindings(t *testing.T) {
 }
 
 func TestUnfilledFrontmatterPasses(t *testing.T) {
-	fm := strings.NewReplacer("forecast: 300-500", "forecast:", "delivery: chain", "delivery:", "  - 1 parse T1\n  - 2 rules T2,T3 1a2b3c4\n", "").Replace(validFrontmatter)
+	fm := strings.NewReplacer("forecast: 300-500", "forecast:", "delivery: chain", "delivery:", "  - 1 parse T1 100-200\n  - 2 rules T2,T3 1a2b3c4\n", "").Replace(validFrontmatter)
 	if r := Check("demo", with(fm, validBody)); len(r.Errors) != 0 {
 		t.Fatalf("errors %v", r.Errors)
 	}
@@ -127,7 +127,7 @@ func TestEveryFindingNamesALine(t *testing.T) {
 }
 
 func TestUnfilledScaffoldOnlyWarns(t *testing.T) {
-	fm := strings.NewReplacer("forecast: 300-500", "forecast:", "delivery: chain", "delivery:", "  - 1 parse T1\n  - 2 rules T2,T3 1a2b3c4\n", "").Replace(validFrontmatter)
+	fm := strings.NewReplacer("forecast: 300-500", "forecast:", "delivery: chain", "delivery:", "  - 1 parse T1 100-200\n  - 2 rules T2,T3 1a2b3c4\n", "").Replace(validFrontmatter)
 	body := "\n## Specs\n\n## Scope\n\n## Tasks\n\n## Notes\n\n## Log\n"
 	r := Check("demo", with(fm, body))
 	if len(r.Errors) != 0 {
