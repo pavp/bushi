@@ -18,7 +18,7 @@ func LimitsFrom(t content.Thresholds) Limits {
 func DefaultLimits() Limits { return LimitsFrom(content.DefaultThresholds) }
 
 func compactHint(name string) string {
-	return fmt.Sprintf("run bushi task compact %[1]s, which moves L2 to the tenth-last entry to .bushi/tasks/archive/%[1]s.md and notes the move under L1; if that command is denied, move them there yourself and add the line '  L2-L<n> are archived in .bushi/tasks/archive/%[1]s.md' under L1", name)
+	return fmt.Sprintf("run bushi task compact %[1]s, which moves L2 to the tenth-last entry to .bushi/tasks/archive/%[1]s/log.md and notes the move under L1; if that command is denied, move them there yourself and add the line '  L2-L<n> are archived in .bushi/tasks/archive/%[1]s/log.md' under L1", name)
 }
 
 func checkSize(r *Result, name string, src []byte, body map[string][]bodyLine, lim Limits) {

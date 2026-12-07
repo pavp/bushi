@@ -24,14 +24,14 @@ func TestCompactMovesOldLogEntriesToTheArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if moved != 4 || archive != filepath.Join(repo, Dir, "archive", "x.md") {
+	if moved != 4 || archive != filepath.Join(repo, Dir, "archive", "x", "log.md") {
 		t.Errorf("Compact = %d, %s", moved, archive)
 	}
 	got, _ := os.ReadFile(path)
 	if r := Check("x", got); len(r.Errors) > 0 {
 		t.Errorf("the compacted document is invalid: %v", r.Errors)
 	}
-	for _, want := range []string{"- L1 ", "  L2-L5 are archived in .bushi/tasks/archive/x.md\n", "- L6 ", "- L15 "} {
+	for _, want := range []string{"- L1 ", "  L2-L5 are archived in .bushi/tasks/archive/x/log.md\n", "- L6 ", "- L15 "} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("document lacks %q", want)
 		}
@@ -203,7 +203,7 @@ func TestCompactRerunAfterAFailedDocumentWriteArchivesEachEntryOnce(t *testing.T
 		}
 	}
 	got, _ := os.ReadFile(path)
-	if !strings.Contains(string(got), "  L2-L5 are archived in .bushi/tasks/archive/x.md\n") || strings.Contains(string(got), "- L5 ") {
+	if !strings.Contains(string(got), "  L2-L5 are archived in .bushi/tasks/archive/x/log.md\n") || strings.Contains(string(got), "- L5 ") {
 		t.Errorf("document after the rerun:\n%s", got)
 	}
 	if r := Check("x", got); len(r.Errors) > 0 {
@@ -314,7 +314,7 @@ func TestCompactKeepsTheLatestEvidenceOfEachSpecAndTheClosingProof(t *testing.T)
 	if want := "L1 L3 L5 L6 L8 L31 L32 L33 L34 L35 L36 L37 L38 L39 L40"; strings.Join(ids, " ") != want {
 		t.Errorf("live entries %v, want %s", ids, want)
 	}
-	if !strings.Contains(string(got), "\n  L2-L30 are archived in .bushi/tasks/archive/x.md, except entries kept below\n- L3 ") {
+	if !strings.Contains(string(got), "\n  L2-L30 are archived in .bushi/tasks/archive/x/log.md, except entries kept below\n- L3 ") {
 		t.Errorf("the archive line is not under L1 with the kept-entries wording:\n%s", got)
 	}
 	if !strings.Contains(string(got), "- L6 2026-11-28 evidence [S1]: entry 6\n  continued\n") {
@@ -328,7 +328,7 @@ func TestCompactTwiceChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc, _ := os.ReadFile(path)
-	archive := filepath.Join(repo, Dir, "archive", "x.md")
+	archive := filepath.Join(repo, Dir, "archive", "x", "log.md")
 	arch, _ := os.ReadFile(archive)
 	moved, _, err := Compact(repo, path)
 	if moved != 0 || err != nil {
@@ -347,7 +347,7 @@ func TestCompactTwiceChangesNothing(t *testing.T) {
 func TestCompactNeitherLosesNorDuplicatesAnEntry(t *testing.T) {
 	src := evidenceDoc(true)
 	repo, path := writeTaskDoc(t, src)
-	archive := filepath.Join(repo, Dir, "archive", "x.md")
+	archive := filepath.Join(repo, Dir, "archive", "x", "log.md")
 	if _, _, err := Compact(repo, path); err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestCompactNeitherLosesNorDuplicatesAnEntry(t *testing.T) {
 	if got, want := logEntries(t, doc, arch2), logEntries(t, src, []byte(more.String())); !maps.Equal(got, want) {
 		t.Errorf("live plus archive differs from the original after a second compact")
 	}
-	if strings.Contains(string(doc), "- L6 ") || strings.Contains(string(doc), "- L8 ") || !strings.Contains(string(doc), "  L2-L41 are archived in .bushi/tasks/archive/x.md, except entries kept below\n") {
+	if strings.Contains(string(doc), "- L6 ") || strings.Contains(string(doc), "- L8 ") || !strings.Contains(string(doc), "  L2-L41 are archived in .bushi/tasks/archive/x/log.md, except entries kept below\n") {
 		t.Errorf("document after the later compact:\n%s", doc)
 	}
 	if r := Check("x", doc); len(r.Errors) > 0 {
@@ -433,7 +433,7 @@ func TestCompactWithoutEvidenceEntriesIsUnchanged(t *testing.T) {
 		t.Fatalf("Compact moved %d, %v; want 3", moved, err)
 	}
 	got, _ := os.ReadFile(path)
-	want := strings.Replace(src, "- L2 2026-11-28 note: entry 2\n- L3 2026-11-28 note: entry 3\n- L4 2026-11-28 note: entry 4\n", "  L2-L4 are archived in .bushi/tasks/archive/x.md\n", 1)
+	want := strings.Replace(src, "- L2 2026-11-28 note: entry 2\n- L3 2026-11-28 note: entry 3\n- L4 2026-11-28 note: entry 4\n", "  L2-L4 are archived in .bushi/tasks/archive/x/log.md\n", 1)
 	if string(got) != want {
 		t.Errorf("document:\n%s\nwant\n%s", got, want)
 	}
@@ -471,7 +471,7 @@ func roundsDoc() (src, more []byte) {
 func TestCompactKeepsEveryEntryAcrossRounds(t *testing.T) {
 	src, more := roundsDoc()
 	repo, path := writeTaskDoc(t, src)
-	archive := filepath.Join(repo, Dir, "archive", "x.md")
+	archive := filepath.Join(repo, Dir, "archive", "x", "log.md")
 	compactTwice := func(round int) (doc, arch []byte) {
 		t.Helper()
 		if _, _, err := Compact(repo, path); err != nil {
@@ -523,7 +523,7 @@ func TestCompactKeepsEveryEntryAcrossRounds(t *testing.T) {
 func TestCompactRerunAfterArchiveWriteInSecondRound(t *testing.T) {
 	src, more := roundsDoc()
 	repo, path := writeTaskDoc(t, src)
-	archive := filepath.Join(repo, Dir, "archive", "x.md")
+	archive := filepath.Join(repo, Dir, "archive", "x", "log.md")
 	if _, _, err := Compact(repo, path); err != nil {
 		t.Fatal(err)
 	}

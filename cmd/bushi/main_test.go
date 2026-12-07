@@ -45,6 +45,8 @@ func TestRun(t *testing.T) {
 		{"hook without an event exits quietly", []string{"hook"}, 0, "", ""},
 		{"usage documents task check", []string{"help"}, 0, "task check [<path>]", ""},
 		{"usage documents task new", []string{"help"}, 0, "task new <name> [--test <command>]", ""},
+		{"usage documents the archive folder of compact", []string{"help"}, 0, ".bushi/tasks/archive/<name>/log.md", ""},
+		{"usage documents the archived name refusal of task new", []string{"help"}, 0, "archived under .bushi/tasks/archive/<name>/ (pick another", ""},
 		{"usage documents the menu", []string{"help"}, 0, "Run bushi with no command in a terminal to open the menu.", ""},
 		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
 		{"usage documents task status", []string{"help"}, 0, "task status [<path>]", ""},
@@ -423,6 +425,27 @@ func TestHookFailsOpen(t *testing.T) {
 	}
 	if len(lines) != 2 || !strings.Contains(lines[0], "post-tool-use panic: boom") || !strings.Contains(lines[1], "post-tool-use failed") {
 		t.Errorf("hook log = %q, want the panic and the error, not the retired event", lines)
+	}
+}
+
+func TestTaskNewRefusesAnArchivedName(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"}, {"switch", "-q", "-c", "feat/x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".bushi", "tasks", "archive", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "pick another name") || !strings.Contains(stderr.String(), ".bushi/tasks/archive/x/") {
+		t.Errorf("task new of an archived name: exit %d, stderr %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"task", "new", "y"}, &stdout, &stderr); code != 0 {
+		t.Errorf("task new of a free name: exit %d, stderr %q", code, stderr.String())
 	}
 }
 
