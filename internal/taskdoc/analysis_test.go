@@ -24,7 +24,7 @@ func TestNewAnalysisWritesTheScaffoldOnTheBaseBranch(t *testing.T) {
 	if !strings.HasPrefix(string(src), "---\nanalysis: export-csv\ncreated: 2026-12-02\n---\n") {
 		t.Errorf("frontmatter is not analysis and created only:\n%s", src)
 	}
-	for _, want := range []string{"## Question", "## Findings", "## Decisions", "## Discarded", "## Open", "## Log", "no tasks and no status", "verbatim", "(analysis D1)", ".bushi/analysis/export-csv/"} {
+	for _, want := range []string{"## Question", "## Findings", "## Decisions", "## Discarded", "## Open", "## Log", "no tasks and no status", "verbatim", "(analysis D1)", ".bushi/analysis/export-csv/", "delete it and write answers O1 in the decision that answers it", "names the task that builds it", "never repeats ## Question"} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("scaffold lacks %q", want)
 		}

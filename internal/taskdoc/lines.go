@@ -29,7 +29,7 @@ func checkSpecs(r *Result, lines []bodyLine) map[string]bool {
 		}
 		m := specLine.FindStringSubmatch(l.text)
 		if m == nil {
-			r.errorf(l.n, "%q is not a spec line; write each spec as \"- S<n>: <text>\", quoting the user verbatim, with indented continuation lines or a fenced block for longer quotes", l.text)
+			r.errorf(l.n, "%q is not a spec line; write each spec as \"- S<n> [test]: <criterion>\", then on an indented line the user's words verbatim (User: \"...\") or Assumption: <where it comes from>; a fenced block holds a longer quote", l.text)
 			continue
 		}
 		if specs[m[1]] {

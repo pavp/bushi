@@ -322,7 +322,7 @@ func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
 		}
 	}
 	if nonBlank[""] == 0 {
-		r.warnf(first, "the goal is missing; write a two- or three-line goal before ## Specs")
+		r.warnf(first, "the goal is missing; write three lines before ## Specs: a title saying what the user gains, Why: the problem today, Done when: what the user can do once it lands")
 	}
 	for _, s := range []string{"Specs", "Scope", "Tasks", "Log"} {
 		if seen[s] && nonBlank[s] == 0 {

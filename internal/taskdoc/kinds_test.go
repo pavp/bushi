@@ -83,7 +83,7 @@ func TestASpecWithAnOpenTaskNeedsNoEvidenceYet(t *testing.T) {
 }
 
 func TestScaffoldShowsTheCheckKinds(t *testing.T) {
-	if src := (Scaffold{Name: "demo"}).Render(); !strings.Contains(src, "- S1 [test]: <the user's exact words") || !strings.Contains(src, "none, test, same, demo or walk") {
+	if src := (Scaffold{Name: "demo"}).Render(); !strings.Contains(src, "- S1 [test]: <the criterion") || !strings.Contains(src, "none, test, same, demo or walk") {
 		t.Errorf("scaffold lacks the check kinds:\n%s", src)
 	}
 }
