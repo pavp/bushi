@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,13 +182,18 @@ func TestTaskArchiveDroppedLogsTheDecisionBeforeMoving(t *testing.T) {
 	if code, stdout, _ := runArchive("x", "--dropped"); code != 0 || !strings.Contains(stdout, "would archive x") || strings.Contains(r.read(t, r.path("x.md")), "L2") {
 		t.Errorf("dry run: exit %d, stdout %q", code, stdout)
 	}
+	_, backup := r.seedState(t, "x")
 	code, stdout, stderr := runArchive("x", "--dropped", "--yes")
 	if code != 0 || !strings.Contains(stdout, "archived x") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 	want := "\n- L2 " + time.Now().Format(time.DateOnly) + " decision: archived unmerged with bushi task archive --dropped\n"
-	if got := r.read(t, r.path("archive", "x", "task.md")); !strings.HasSuffix(got, want) {
+	got := r.read(t, r.path("archive", "x", "task.md"))
+	if !strings.HasSuffix(got, want) {
 		t.Errorf("the archived document lacks the decision line at its end: %q", got)
+	}
+	if b := r.read(t, filepath.Join(filepath.Dir(backup), "archive", "x", "task.md")); b != got {
+		t.Errorf("the backup copy differs from the archived document: %q", b)
 	}
 }
 
@@ -305,5 +311,97 @@ func TestTheDefaultBranchCommitRefusalOffersTheArchive(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("refusal lacks %q: %s", want, out.String())
 		}
+	}
+}
+
+func TestTaskArchiveRewritesTheFlatArchiveMarker(t *testing.T) {
+	r := newArchiveRepo(t)
+	doc := strings.Replace(r.read(t, r.path("x.md")), "\"go\"\n", "\"go\"\n  L2-L5 are archived in .bushi/tasks/archive/x.md\n", 1)
+	r.write(t, r.path("x.md"), doc)
+	r.write(t, r.path("archive", "x.md"), "old log\n")
+	if code, _, stderr := runArchive("x", "--yes"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if got, want := r.read(t, r.path("archive", "x", "task.md")), strings.Replace(doc, "archive/x.md", "archive/x/log.md", 1); got != want {
+		t.Errorf("the archived document is %q, want %q", got, want)
+	}
+}
+
+func TestTaskArchiveKeepsLiveKeysOfOtherDocumentsAndWorktrees(t *testing.T) {
+	r := newArchiveRepo(t)
+	gate, _ := r.seedState(t, "x")
+	r.writeDoc(t, "y", "feat/y", "- [ ] T1 S1 work: later. Route: inline.")
+	wt, _ := filepath.EvalSymlinks(t.TempDir())
+	r.git("worktree", "add", "-q", "-b", "feat/w", wt)
+	other := filepath.Join(wt, ".bushi", "tasks", "w.md")
+	r.write(t, other, "w\n")
+	keys := []string{r.path("x.md"), r.path("y.md"), other, r.path("gone.md")}
+	var entries []string
+	for i, k := range keys {
+		entries = append(entries, fmt.Sprintf("%q:{\"fingerprint\":\"f%d\",\"approved\":true}", k, i))
+	}
+	r.write(t, gate, "{"+strings.Join(entries, ",")+"}")
+	if code, _, stderr := runArchive("x", "--yes"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	for i, k := range keys {
+		if kept := strings.Contains(r.read(t, gate), entries[i]); kept != (i == 1 || i == 2) {
+			t.Errorf("key %s kept: %v", k, kept)
+		}
+	}
+}
+
+func tree(t *testing.T, dirs ...string) string {
+	out, err := exec.Command("sh", append([]string{"-c", `find "$@" -type f -exec cksum {} + | sort`, "sh"}, dirs...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func TestTaskArchiveDryRunLeavesGateStateAndBackupsByteIdentical(t *testing.T) {
+	r := newArchiveRepo(t)
+	r.seedState(t, "x")
+	r.write(t, r.path("archive", "x.md"), "old log\n")
+	before := tree(t, r.path(), filepath.Join(r.dir, ".git", "bushi"))
+	for _, args := range [][]string{{}, {"x", "--dropped"}} {
+		if code, _, stderr := runArchive(args...); code != 0 {
+			t.Fatalf("%v: exit %d, stderr %q", args, code, stderr)
+		}
+		if before != tree(t, r.path(), filepath.Join(r.dir, ".git", "bushi")) {
+			t.Fatalf("%v changed the files under .bushi or the git common dir", args)
+		}
+	}
+}
+
+func TestTaskArchiveDroppedStillRefusesABranchInAnotherWorktree(t *testing.T) {
+	r := newArchiveRepo(t)
+	r.writeDoc(t, "x", "feat/x", "- [ ] T1 S1 work: later. Route: inline.")
+	wt, _ := filepath.EvalSymlinks(t.TempDir())
+	r.git("switch", "-q", "main")
+	r.git("worktree", "add", "-q", wt, "feat/x")
+	code, stdout, stderr := runArchive("x", "--dropped", "--yes")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "git worktree remove "+wt) || !r.exists(r.path("x.md")) || r.exists(r.path("archive", "x")) {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestTaskArchiveFallsBackToOriginBaseAndDefaultBranch(t *testing.T) {
+	r := newArchiveRepo(t)
+	doc := r.read(t, r.path("x.md"))
+	r.git("update-ref", "refs/remotes/origin/dev", "HEAD")
+	for base, want := range map[string]string{"dev": "every cited commit is in origin/dev", "gone": "every cited commit is in main"} {
+		r.write(t, r.path("x.md"), strings.Replace(doc, "base: main", "base: "+base, 1))
+		if code, stdout, stderr := runArchive("x"); code != 0 || !strings.Contains(stdout, want) {
+			t.Errorf("base %s: exit %d, stdout %q, stderr %q, want %q", base, code, stdout, stderr, want)
+		}
+	}
+}
+
+func TestTaskArchiveOfTheOnlyDocumentRefusedWithoutANameListsItAndExitsZero(t *testing.T) {
+	r := newArchiveRepo(t)
+	r.writeDoc(t, "x", "feat/x", "- [ ] T1 S1 work: later. Route: inline.")
+	if code, stdout, stderr := runArchive("--yes"); code != 0 || stderr != "" || !strings.Contains(stdout, "keeps x") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }

@@ -1,6 +1,7 @@
 package taskdoc
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,53 +36,16 @@ func Compact(repo, path string) (int, string, error) {
 		return 0, archive, fmt.Errorf("%s has CRLF line endings; convert it to LF first", path)
 	}
 	lines := strings.SplitAfter(string(src), "\n")
-	type span struct{ start, end int }
-	var entries []span
-	var ids []string
-	inLog, fenced := false, false
-	for i, l := range lines {
-		text := strings.TrimRight(l, "\n")
-		if strings.HasPrefix(strings.TrimSpace(text), "```") {
-			fenced = !fenced
-			if inLog && len(entries) > 0 {
-				entries[len(entries)-1].end = i + 1
-			}
-			continue
-		}
-		switch {
-		case fenced:
-			if inLog && len(entries) > 0 {
-				entries[len(entries)-1].end = i + 1
-			}
-		case strings.HasPrefix(text, "## "):
-			inLog = text == "## Log"
-		case inLog && logLine.MatchString(text):
-			ids = append(ids, logLine.FindStringSubmatch(text)[1])
-			entries = append(entries, span{i, i + 1})
-		case inLog && len(entries) > 0 && entries[len(entries)-1].end == i && (strings.HasPrefix(text, " ") || strings.HasPrefix(text, "\t")):
-			entries[len(entries)-1].end = i + 1
-		}
-	}
-	marker := -1
-	if len(entries) > 0 {
-		for i := entries[0].start + 1; i < entries[0].end; i++ {
-			if archiveMarker.MatchString(strings.TrimRight(lines[i], "\n")) {
-				marker = i
-			}
-		}
-	}
+	entries, ids, marker := scanLog(lines)
 	if err := moveFlatArchive(flat, archive); err != nil {
 		return 0, archive, err
 	}
 	// Without compacting, only a marker line naming the flat file changes.
 	fixMarker := func() (int, string, error) {
-		old := ".bushi/tasks/archive/" + name + ".md"
-		if marker < 0 || !strings.Contains(lines[marker], old) {
+		doc := repointMarker(lines, marker, name)
+		if bytes.Equal(doc, src) {
 			return 0, archive, nil
 		}
-		fixed := append([]string{}, lines...)
-		fixed[marker] = strings.Replace(lines[marker], old, ".bushi/tasks/archive/"+name+"/log.md", 1)
-		doc := []byte(strings.Join(fixed, ""))
 		if _, err := atomicfile.Write(path, doc, 0o644); err != nil {
 			return 0, archive, err
 		}
@@ -155,6 +119,60 @@ func Compact(repo, path string) (int, string, error) {
 	}
 	_ = Backup(repo, path, doc)
 	return len(moved), archive, nil
+}
+
+type span struct{ start, end int }
+
+// scanLog returns the Log entries as line spans, their ids, and the index of the archive line under L1, or -1.
+func scanLog(lines []string) (entries []span, ids []string, marker int) {
+	inLog, fenced := false, false
+	for i, l := range lines {
+		text := strings.TrimRight(l, "\n")
+		if strings.HasPrefix(strings.TrimSpace(text), "```") {
+			fenced = !fenced
+			if inLog && len(entries) > 0 {
+				entries[len(entries)-1].end = i + 1
+			}
+			continue
+		}
+		switch {
+		case fenced:
+			if inLog && len(entries) > 0 {
+				entries[len(entries)-1].end = i + 1
+			}
+		case strings.HasPrefix(text, "## "):
+			inLog = text == "## Log"
+		case inLog && logLine.MatchString(text):
+			ids = append(ids, logLine.FindStringSubmatch(text)[1])
+			entries = append(entries, span{i, i + 1})
+		case inLog && len(entries) > 0 && entries[len(entries)-1].end == i && (strings.HasPrefix(text, " ") || strings.HasPrefix(text, "\t")):
+			entries[len(entries)-1].end = i + 1
+		}
+	}
+	marker = -1
+	if len(entries) > 0 {
+		for i := entries[0].start + 1; i < entries[0].end; i++ {
+			if archiveMarker.MatchString(strings.TrimRight(lines[i], "\n")) {
+				marker = i
+			}
+		}
+	}
+	return entries, ids, marker
+}
+
+func repointMarker(lines []string, marker int, name string) []byte {
+	if marker >= 0 {
+		lines = slices.Clone(lines)
+		lines[marker] = strings.Replace(lines[marker], ".bushi/tasks/archive/"+name+".md", ".bushi/tasks/archive/"+name+"/log.md", 1)
+	}
+	return []byte(strings.Join(lines, ""))
+}
+
+// RepointArchiveMarker points the archive line of the document named name at its folder's log.md, valid or not.
+func RepointArchiveMarker(src []byte, name string) []byte {
+	lines := strings.SplitAfter(string(src), "\n")
+	_, _, marker := scanLog(lines)
+	return repointMarker(lines, marker, name)
 }
 
 // FlatArchive is the archive/<name>.md an earlier version wrote beside doc, and whether it exists.

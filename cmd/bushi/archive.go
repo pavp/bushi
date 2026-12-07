@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -51,7 +52,7 @@ func runTaskArchive(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	code, archivable := 0, 0
+	code, archivable, named := 0, 0, name != ""
 	for _, path := range paths {
 		name := strings.TrimSuffix(filepath.Base(path), ".md")
 		rel := filepath.ToSlash(filepath.Join(taskdoc.Dir, "archive", name))
@@ -63,7 +64,7 @@ func runTaskArchive(args []string, stdout, stderr io.Writer) int {
 			continue
 		case !d.Archivable:
 			out := stdout
-			if len(paths) == 1 {
+			if named {
 				out, code = stderr, 1
 			}
 			fmt.Fprintf(out, "keeps %s: %s; next: %s\n", name, d.Reason, d.Next)
@@ -88,7 +89,7 @@ func runTaskArchive(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	switch {
-	case archivable == 0 && len(paths) != 1:
+	case archivable == 0 && !named:
 		fmt.Fprintln(stdout, "Nothing to archive.")
 	case archivable > 0 && !yes:
 		fmt.Fprintln(stdout, "Nothing changed; run with --yes to archive.")
@@ -114,8 +115,16 @@ func archiveDocument(root, path, rel string, dropped bool) (moved string, proble
 	if err != nil {
 		return "", []string{err.Error()}
 	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return "", []string{err.Error()}
+	}
+	doc := taskdoc.RepointArchiveMarker(src, strings.TrimSuffix(filepath.Base(path), ".md"))
 	if dropped {
-		if err := appendDroppedLine(path); err != nil {
+		doc = appendDroppedLine(doc)
+	}
+	if !bytes.Equal(doc, src) {
+		if _, err := atomicfile.Write(path, doc, 0o644); err != nil {
 			return "", []string{err.Error()}
 		}
 	}
@@ -133,19 +142,18 @@ func archiveDocument(root, path, rel string, dropped bool) (moved string, proble
 	if _, err := claude.DropGateKeys(root, path, false); err != nil {
 		problems = append(problems, fmt.Sprintf("moved to %s, but its plan-gate key was not dropped: %v", moved, err))
 	}
+	if !bytes.Equal(doc, src) {
+		_ = taskdoc.Backup(root, path, doc)
+	}
 	if _, err := taskdoc.ArchiveBackup(root, path); err != nil {
 		problems = append(problems, fmt.Sprintf("moved to %s, but its backup copy was not moved: %v", moved, err))
 	}
 	return moved, problems
 }
 
-// appendDroppedLine ends the Log with the decision that archived the document, or leaves the document
-// alone when the Log has no entry to number from.
-func appendDroppedLine(path string) error {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
+// appendDroppedLine ends the Log with the decision that archived the document, or returns the document
+// as it is when the Log has no entry to number from.
+func appendDroppedLine(src []byte) []byte {
 	lines := strings.SplitAfter(string(src), "\n")
 	inLog, fenced, last, n := false, false, -1, 0
 	for i, l := range lines {
@@ -167,15 +175,13 @@ func appendDroppedLine(path string) error {
 		}
 	}
 	if n == 0 {
-		return nil
+		return src
 	}
 	if !strings.HasSuffix(lines[last], "\n") {
 		lines[last] += "\n"
 	}
 	entry := fmt.Sprintf("- L%d %s decision: archived unmerged with bushi task archive --dropped\n", n+1, time.Now().Format(time.DateOnly))
-	out := strings.Join(lines[:last+1], "") + entry + strings.Join(lines[last+1:], "")
-	_, err = atomicfile.Write(path, []byte(out), 0o644)
-	return err
+	return []byte(strings.Join(lines[:last+1], "") + entry + strings.Join(lines[last+1:], ""))
 }
 
 func fileExists(path string) bool {
