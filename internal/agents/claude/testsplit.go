@@ -12,43 +12,19 @@ import (
 
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/size"
 )
 
 // skipMarker matches an added line that turns a test off: Go, JavaScript, Python, Java and Rust forms.
 var skipMarker = regexp.MustCompile(`\bt\.Skip|\.skip\(|\bxit\(|@pytest\.mark\.skip|@Ignore\b|#\[ignore\]`)
 
-// camelCaseTests are the extensions whose tests end in Test or Tests, so abTest.ts stays code.
-var camelCaseTests = []string{".java", ".kt", ".cs", ".scala"}
-
-// testParts splits a test file's path into its directory, the stem its sources start with and its
-// extension: plangatebash_test.go is plangatebash, a.test.ts and a.spec.ts are a, test_a.py is a, ATest.java is A.
-func testParts(p string) (dir, stem, ext string, ok bool) {
-	dir, base := path.Split(p)
-	ext = path.Ext(base)
-	name := strings.TrimSuffix(base, ext)
-	for _, suffix := range []string{"_test", ".test", ".spec", "Tests", "Test"} {
-		if s, found := strings.CutSuffix(name, suffix); found && (suffix[0] != 'T' || slices.Contains(camelCaseTests, ext)) {
-			return dir, s, ext, s != ""
-		}
-	}
-	if s, found := strings.CutPrefix(name, "test_"); found {
-		return dir, s, ext, s != ""
-	}
-	return "", "", "", false
-}
-
-func isTestFile(p string) bool {
-	_, _, _, ok := testParts(p)
-	return ok
-}
-
 // covers reports whether test is one of code's tests: same directory and extension, and a stem that
 // starts with code's, so plangate.go covers plangate_test.go and plangatebash_test.go.
 func covers(code, test string) bool {
-	dir, stem, ext, ok := testParts(test)
+	dir, stem, ext, ok := size.TestParts(test)
 	cdir, cbase := path.Split(code)
 	cstem := strings.TrimSuffix(cbase, ext)
-	return ok && !isTestFile(code) && cdir == dir && path.Ext(cbase) == ext && cstem != "" && strings.HasPrefix(stem, cstem)
+	return ok && !size.IsTestFile(code) && cdir == dir && path.Ext(cbase) == ext && cstem != "" && strings.HasPrefix(stem, cstem)
 }
 
 // unstagedTestsProblem refuses a commit of code whose tests have changes the commit leaves behind:
@@ -91,14 +67,14 @@ func weakenedTestsProblem(root string, c commitCall, added []addedLine) string {
 	}
 	var found []string
 	for _, a := range added {
-		if isTestFile(a.path) && skipMarker.MatchString(a.text) {
+		if size.IsTestFile(a.path) && skipMarker.MatchString(a.text) {
 			found = append(found, "adds a skip marker at "+a.path+":"+strconv.Itoa(a.line))
 		}
 	}
 	// -M: a moved test is not a deleted one, on the landed commit as before it.
 	deleted := changedBy(root, c, "-M", "--diff-filter=D")
 	for _, t := range deleted {
-		dir, stem, ext, ok := testParts(t)
+		dir, stem, ext, ok := size.TestParts(t)
 		src := dir + stem + ext
 		if !ok || slices.Contains(deleted, src) {
 			continue
@@ -116,7 +92,7 @@ func weakenedTestsProblem(root string, c commitCall, added []addedLine) string {
 // testSplitWarning warns when HEAD changes only tests whose code its parent changed alone.
 func testSplitWarning(root string) string {
 	tests, codes := commitFiles(root, "HEAD"), commitFiles(root, "HEAD^")
-	if len(tests) == 0 || slices.ContainsFunc(tests, func(p string) bool { return !isTestFile(p) }) || slices.ContainsFunc(codes, isTestFile) {
+	if len(tests) == 0 || slices.ContainsFunc(tests, func(p string) bool { return !size.IsTestFile(p) }) || slices.ContainsFunc(codes, size.IsTestFile) {
 		return ""
 	}
 	var split, by []string
