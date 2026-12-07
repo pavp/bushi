@@ -405,3 +405,34 @@ func TestTaskArchiveOfTheOnlyDocumentRefusedWithoutANameListsItAndExitsZero(t *t
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
+
+func TestTaskArchiveRepointLeavesOtherFlatPathMentions(t *testing.T) {
+	r := newArchiveRepo(t)
+	r.writeDoc(t, "x", "feat/x", "- [x] T1 S1 work: see .bushi/tasks/archive/x.md. Route: inline. Commit "+r.sha+".")
+	doc := strings.Replace(r.read(t, r.path("x.md")), "\"go\"\n", "\"go\"\n  L2-L5 are archived in .bushi/tasks/archive/x.md\n", 1)
+	r.write(t, r.path("x.md"), doc)
+	r.write(t, r.path("archive", "x.md"), "old log\n")
+	if code, _, stderr := runArchive("x", "--yes"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	want := strings.Replace(doc, "L2-L5 are archived in .bushi/tasks/archive/x.md", "L2-L5 are archived in .bushi/tasks/archive/x/log.md", 1)
+	if got := r.read(t, r.path("archive", "x", "task.md")); got != want {
+		t.Errorf("the archived document is %q, want %q", got, want)
+	}
+}
+
+func TestTaskArchiveCorruptGateWithYesMovesAndKeepsTheFile(t *testing.T) {
+	r := newArchiveRepo(t)
+	gate, _ := r.seedState(t, "x")
+	r.write(t, gate, "{not json")
+	code, _, stderr := runArchive("x", "--yes")
+	if code != 1 || !strings.Contains(stderr, "plan-gate key was not dropped") {
+		t.Errorf("exit %d, stderr %q", code, stderr)
+	}
+	if r.read(t, gate) != "{not json" {
+		t.Error("plan-gate.json changed")
+	}
+	if !r.exists(r.path("archive", "x", "task.md")) {
+		t.Error("the document was not moved")
+	}
+}
