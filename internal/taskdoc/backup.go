@@ -34,6 +34,24 @@ func Backup(repo, doc string, src []byte) error {
 	return err
 }
 
+// ArchiveBackup moves doc's copy to tasks/archive/<name>/task.md beside the live copies, where
+// MissingWithCopy does not look, so an archived document survives git clean -fdx without being offered for
+// restore. It returns where the copy went, empty when there was none.
+func ArchiveBackup(repo, doc string) (string, error) {
+	src, err := BackupPath(repo, doc)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(src); os.IsNotExist(err) {
+		return "", nil
+	}
+	dest := filepath.Join(filepath.Dir(src), "archive", strings.TrimSuffix(filepath.Base(doc), ".md"), "task.md")
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return "", err
+	}
+	return dest, os.Rename(src, dest)
+}
+
 type Missing struct{ Doc, Copy string }
 
 // MissingWithCopy lists the documents owning branch that are gone from .bushi/tasks but have a copy.
