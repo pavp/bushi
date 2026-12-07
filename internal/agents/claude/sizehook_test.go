@@ -250,6 +250,22 @@ func TestSizeHookStaysSilentWhenHeadMovedWithoutACommit(t *testing.T) {
 	}
 }
 
+func TestSizeHookReportsTheFirstCommitOnANewSliceBranch(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + "\n" })
+	f.commit(20, 10)
+	if got := f.hook("git commit -m a", ""); got == "" {
+		t.Fatal("the commit on the first branch was not reported")
+	}
+	f.git("switch", "-q", "-c", "feat/x-2")
+	if got := f.hook("git switch -c feat/x-2", ""); got != "" {
+		t.Errorf("creating a branch at the same tip reported: %q", got)
+	}
+	f.commit(5, 0)
+	if got := f.hook("git commit -m b", ""); !strings.Contains(got, "35 changed lines (10 of them tests)") {
+		t.Errorf("the first commit on the new branch was not reported: %q", got)
+	}
+}
+
 func TestSizeHookSubagentCommitsAreNotReportedUnderBudget(t *testing.T) {
 	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + "\n" })
 	f.commit(20, 10)

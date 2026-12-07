@@ -295,7 +295,12 @@ func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 		return Report{}, false, err
 	}
 	if st.Head == head {
-		return Report{}, false, nil
+		if st.Branch == branch {
+			return Report{}, false, nil
+		}
+		// A branch created at the tip leaves HEAD unchanged; its first commit must still count as landed.
+		st.Branch = branch
+		return Report{}, false, save(file, st)
 	}
 	landed := st.Head != "" && st.Branch == branch && advanced(repo, st.Head, head)
 	st.Head, st.Branch = head, branch

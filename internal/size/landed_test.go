@@ -52,6 +52,31 @@ func TestObserveSaysWhenACommitLandedAndWhenHeadMovedOtherwise(t *testing.T) {
 	}
 }
 
+func TestObserveReportsTheFirstCommitOnABranchCreatedAtTheSameTip(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "--short", "HEAD")
+	d := []byte(strings.ReplaceAll(string(doc("400", "1 a T1 BASE")), "BASE", base))
+	observe := func(branch string) bool {
+		t.Helper()
+		_, ok, err := Observe(dir, d, branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	observe("feat/x")
+	git("switch", "-q", "-c", "feat/y")
+	if observe("feat/y") {
+		t.Error("creating a branch at the same tip reported")
+	}
+	writeFile(t, dir, "a.go", lines(5))
+	git("add", "-A")
+	git("commit", "-q", "-m", "a")
+	if !observe("feat/y") {
+		t.Error("the first commit on the new branch was not reported")
+	}
+}
+
 func TestOverForecastNeedsAForecastAndMeasuresPastItsHighEnd(t *testing.T) {
 	for _, tt := range []struct {
 		forecast string
