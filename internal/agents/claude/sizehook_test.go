@@ -305,3 +305,46 @@ func TestSizeHookAmendAndMergeCommitPrintNoLine(t *testing.T) {
 		t.Errorf("landed commit after merge: %q", got)
 	}
 }
+
+func TestSizeHookPlainMergeThatFastForwardsPrintsNoLine(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + " 1-2\n" })
+	f.git("switch", "-q", "-c", "side")
+	f.commit(5, 0)
+	f.git("switch", "-q", "feat/x")
+	f.hook("git switch feat/x", "")
+	f.git("merge", "-q", "side")
+	if got := f.hook("git merge side", ""); got != "" {
+		t.Errorf("a plain merge that fast-forwards reported: %q", got)
+	}
+}
+
+func TestSizeHookReportsARevertOfHEADOnce(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + " 1-2\n" })
+	// The first commit also adds the task document, so the reverted one must be a later commit.
+	f.commit(3, 0)
+	f.hook("git commit -m a", "")
+	f.commit(4, 2)
+	f.hook("git commit -m b", "")
+	recordPreCheck(f.repo, false)
+	f.git("revert", "--no-edit", "HEAD")
+	got := f.hook("git revert HEAD", "")
+	if n := strings.Count(got, "changed lines"); n != 1 {
+		t.Errorf("%d measurements after a revert, want 1: %q", n, got)
+	}
+}
+
+func TestSizeHookWithReflogsOffStaysSilentUnderBudgetAndReportsOverBudget(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + " 1-2\n" })
+	f.git("config", "core.logAllRefUpdates", "false")
+	if err := os.RemoveAll(filepath.Join(f.repo, ".git", "logs")); err != nil {
+		t.Fatal(err)
+	}
+	f.commit(4, 2)
+	if got := f.hook("git commit -m a", ""); got != "" {
+		t.Errorf("a commit under budget reported with reflogs off: %q", got)
+	}
+	f.commit(400, 0)
+	if got := f.hook("git commit -m b", ""); !strings.Contains(got, "over its budget of 400") || !strings.Contains(got, "bushi-slice-diff") {
+		t.Errorf("a commit over budget lacks the over-budget report: %q", got)
+	}
+}
