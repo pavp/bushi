@@ -3,6 +3,8 @@ package size
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -163,6 +165,19 @@ func TestTestRatioCountsMergesWhenDirectCommitsOnlyCarryDocs(t *testing.T) {
 	}
 	if got.Usable != 10 || !near(got.Q3, 1.0) || got.Q1 != 0 {
 		t.Errorf("TestRatio = %+v, want the 5 merges (1.0) and the 5 docs commits (0.0) counted", got)
+	}
+}
+
+func TestTestRatioNeverReadsARefAsAnOption(t *testing.T) {
+	dir, git := repo(t)
+	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 12}, [2]int{10, 14}, [2]int{10, 16}, [2]int{10, 18})
+	out := filepath.Join(t.TempDir(), "smuggled")
+	got, _ := TestRatio(dir, "--output="+out)
+	if _, err := os.Stat(out); err == nil {
+		t.Errorf("TestRatio created %s: the ref was read as a git option", out)
+	}
+	if got.Measured() || got.Usable != 0 {
+		t.Errorf("TestRatio = %+v, want not measured", got)
 	}
 }
 

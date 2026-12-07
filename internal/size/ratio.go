@@ -27,7 +27,7 @@ func (r Ratio) Measured() bool { return r.Usable >= ratioMinUsable }
 // unit), and returns the quartiles, with linear interpolation, of tests over source across the
 // commits that changed source lines.
 func TestRatio(repo, ref string) (Ratio, error) {
-	commits, err := git(repo, "rev-list", "--first-parent", "--parents", fmt.Sprintf("--max-count=%d", ratioWindow), ref, "--")
+	commits, err := git(repo, "rev-list", "--first-parent", "--parents", fmt.Sprintf("--max-count=%d", ratioWindow), "--end-of-options", ref, "--")
 	if err != nil {
 		return Ratio{}, err
 	}
