@@ -23,14 +23,16 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 	for _, l := range body["Tasks"] {
 		if m := taskLine.FindStringSubmatch(l.text); m != nil {
 			tasks++
-			if m[1] == "x" {
+			if m[1] == "x" || m[1] == "-" {
 				done++
 			}
 			for _, s := range specRefs(m[3]) {
 				referenced[s] = true
-				if m[1] == "x" {
+				switch m[1] {
+				case "x":
 					lastDone[s] = m[2]
-				} else {
+				case "-":
+				default:
 					open[s] = true
 				}
 			}
@@ -107,7 +109,7 @@ func everyTaskDone(lines []bodyLine) bool {
 	for _, l := range lines {
 		if m := taskLine.FindStringSubmatch(l.text); m != nil {
 			tasks++
-			if m[1] == "x" {
+			if m[1] == "x" || m[1] == "-" {
 				done++
 			}
 		}
@@ -117,14 +119,16 @@ func everyTaskDone(lines []bodyLine) bool {
 
 // provingEntries returns the IDs of the Log entries task check reads as proof: the latest evidence
 // entry tagged with each spec, the latest decision entry tagged with a spec no task cites (why it was
-// dropped) and, once every task is done, the closing proof, the last evidence entry.
+// dropped), the latest user or decision entry tagged with each [-] task and, once every task is done,
+// the closing proof, the last evidence entry.
 func provingEntries(body map[string][]bodyLine) map[string]bool {
-	cited := map[string]bool{}
+	cited, droppedTasks := map[string]bool{}, map[string]bool{}
 	for _, l := range body["Tasks"] {
 		if m := taskLine.FindStringSubmatch(l.text); m != nil {
 			for _, s := range specRefs(m[3]) {
 				cited[s] = true
 			}
+			droppedTasks[m[2]] = m[1] == "-"
 		}
 	}
 	latest, dropped := map[string]string{}, map[string]string{}
@@ -135,6 +139,13 @@ func provingEntries(body map[string][]bodyLine) map[string]bool {
 				for _, ref := range decisionRefs(l.text) {
 					if strings.HasPrefix(ref, "S") && !cited[ref] {
 						dropped[ref] = m[1]
+					}
+				}
+				if m[4] != "" && (m[3] == "user" || m[3] == "decision") {
+					for _, ref := range strings.Split(m[4], ",") {
+						if droppedTasks[ref] {
+							dropped[ref] = m[1]
+						}
 					}
 				}
 			}
@@ -219,7 +230,7 @@ slices:
 
 ## Tasks
 
-<!-- - [ ] T1 S1 <name>: <what>. Route: inline. (or Route: delegated.) Mark [x] only after its checks were observed, appending Commit <sha>. (or No commit: evidence L<n>. for a run-only task) -->
+<!-- - [ ] T1 S1 <name>: <what>. Route: inline. (or Route: delegated.) Mark [x] only after its checks were observed, appending Commit <sha>. (or No commit: evidence L<n>. for a run-only task). A dropped task is [-] with a decision [T1] or user [T1] Log entry saying why. -->
 
 ## Notes
 
