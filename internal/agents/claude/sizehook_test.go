@@ -257,3 +257,51 @@ func TestSizeHookSubagentCommitsAreNotReportedUnderBudget(t *testing.T) {
 		t.Errorf("a subagent's git command reported: %q", got)
 	}
 }
+
+func TestSizeHookIsSilentWhenHEADMovesForwardWithoutACommit(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + "\n" })
+	f.commit(5, 0)
+	f.hook("git commit -m a", "")
+	f.commit(5, 0)
+	if got := f.hook("git commit -m b", ""); got == "" {
+		t.Fatal("the second commit was not reported")
+	}
+	f.git("reset", "-q", "--hard", "HEAD~1")
+	f.hook("git reset --hard HEAD~1", "")
+	f.git("reset", "-q", "--hard", "ORIG_HEAD")
+	if got := f.hook("git reset --hard ORIG_HEAD", ""); got != "" {
+		t.Errorf("a forward reset reported: %q", got)
+	}
+	f.git("switch", "-q", "-c", "side")
+	f.commit(5, 0)
+	f.git("switch", "-q", "feat/x")
+	f.hook("git switch feat/x", "")
+	f.git("merge", "-q", "--ff-only", "side")
+	if got := f.hook("git merge --ff-only side", ""); got != "" {
+		t.Errorf("a fast-forward merge reported: %q", got)
+	}
+}
+
+func TestSizeHookAmendAndMergeCommitPrintNoLine(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string { return "budget: 400\nslices:\n  - 1 first T1 " + base + " 1-2\n" })
+	f.commit(5, 0)
+	f.hook("git commit", "")
+	recordPreCheck(f.repo, false)
+	f.git("commit", "-q", "--amend", "-m", "feat: b", "-m", "Risk: none")
+	if got := f.hook("git commit --amend", ""); strings.Contains(got, "changed lines") {
+		t.Errorf("amend printed: %q", got)
+	}
+	f.git("checkout", "-q", "-b", "side")
+	f.commit(3, 0)
+	f.git("checkout", "-q", "feat/x")
+	f.hook("git checkout feat/x", "")
+	recordPreCheck(f.repo, false)
+	f.git("merge", "-q", "--no-ff", "-m", "feat: m", "-m", "Risk: none", "side")
+	if got := f.hook("git merge --no-ff side", ""); strings.Contains(got, "changed lines") {
+		t.Errorf("merge commit printed: %q", got)
+	}
+	f.commit(1, 1)
+	if got := f.hook("git commit -m c", ""); !strings.Contains(got, "(x") || strings.Count(got, "changed lines") != 1 {
+		t.Errorf("landed commit after merge: %q", got)
+	}
+}

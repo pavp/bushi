@@ -315,10 +315,16 @@ func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 }
 
 // advanced reports whether HEAD moved from prev to a descendant through commits that are not merges on
-// its first-parent line: an amend, rebase, reset or checkout leaves prev out of HEAD's history, and a
-// merge only brings in work that was measured where it landed.
+// its first-parent line, the last move being a commit: an amend, rebase, reset or checkout leaves prev
+// out of HEAD's history, a merge only brings in work that was measured where it landed, and a forward
+// reset or fast-forward merge reaches a descendant without committing. The reflog is the only record of
+// that last move that also covers a commit a subagent made; with reflogs off nothing is reported.
 func advanced(repo, prev, head string) bool {
 	if _, err := git(repo, "merge-base", "--is-ancestor", prev, head); err != nil {
+		return false
+	}
+	move, err := git(repo, "reflog", "-1", "--format=%gs", "HEAD")
+	if err != nil || !(strings.HasPrefix(move, "commit") || strings.HasPrefix(move, "cherry-pick") || strings.HasPrefix(move, "revert")) {
 		return false
 	}
 	out, err := git(repo, "rev-list", "--first-parent", "--no-merges", "-1", prev+".."+head)

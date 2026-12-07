@@ -1,6 +1,8 @@
 package size
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -59,5 +61,39 @@ func TestOverForecastNeedsAForecastAndMeasuresPastItsHighEnd(t *testing.T) {
 		if _, got := (Report{Forecast: tt.forecast, Lines: tt.lines}).OverForecast(); got != tt.want {
 			t.Errorf("OverForecast(%q, %d) = %v, want %v", tt.forecast, tt.lines, got, tt.want)
 		}
+	}
+}
+
+func TestObserveReportsACherryPickAndNothingWithoutAReflog(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "--short", "HEAD")
+	d := []byte(strings.ReplaceAll(string(doc("400", "1 a T1 BASE")), "BASE", base))
+	observe := func() bool {
+		t.Helper()
+		_, ok, err := Observe(dir, d, "feat/x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	git("switch", "-q", "-c", "side")
+	writeFile(t, dir, "s.go", lines(4))
+	git("add", "-A")
+	git("commit", "-q", "-m", "s")
+	git("switch", "-q", "main")
+	observe()
+	git("cherry-pick", "side")
+	if !observe() {
+		t.Error("a cherry-pick was not reported")
+	}
+	git("reset", "-q", "--hard", "HEAD~1")
+	observe()
+	git("config", "core.logAllRefUpdates", "false")
+	if err := os.RemoveAll(filepath.Join(dir, ".git", "logs")); err != nil {
+		t.Fatal(err)
+	}
+	git("reset", "-q", "--hard", "ORIG_HEAD")
+	if observe() {
+		t.Error("a move with no reflog was reported")
 	}
 }
