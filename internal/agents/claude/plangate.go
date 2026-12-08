@@ -248,7 +248,7 @@ func fingerprint(src []byte, publishing, named bool) string {
 }
 
 // recordPlan settles the plan's state after a write of its task document.
-func recordPlan(cwd, doc string) error {
+func recordPlan(cwd, doc, event string) error {
 	doc = realPath(doc)
 	src, err := os.ReadFile(doc)
 	if err != nil {
@@ -259,7 +259,7 @@ func recordPlan(cwd, doc string) error {
 		return nil
 	}
 	defer lockState(file)()
-	st := loadForWrite(file, "post-tool-use")
+	st := loadForWrite(file, event)
 	prev, known, seeded := planState(st, doc, src)
 	a, keep := settle(prev, known, src)
 	if keep {
@@ -275,7 +275,7 @@ func recordPlan(cwd, doc string) error {
 	default:
 		st[doc] = a
 	}
-	return savePlanGate(file, "post-tool-use", st)
+	return savePlanGate(file, event, st)
 }
 
 // settleShellWrite records the current branch's task document after a Bash call, which may have written it
@@ -292,7 +292,7 @@ func settleShellWrite(cwd string) {
 		return
 	}
 	if doc, _, _ := resolvePlan(cwd, st); doc != "" {
-		if err := recordPlan(cwd, doc); err != nil {
+		if err := recordPlan(cwd, doc, "post-tool-use-bash"); err != nil {
 			logGate("post-tool-use-bash", err)
 		}
 	}

@@ -17,7 +17,7 @@ func TestStateWriterProcess(t *testing.T) {
 	cwd := os.Getenv("BUSHI_TEST_WRITER_CWD")
 	switch os.Getenv("BUSHI_TEST_WRITER") {
 	case "plan":
-		if err := recordPlan(cwd, os.Getenv("BUSHI_TEST_WRITER_DOC")); err != nil {
+		if err := recordPlan(cwd, os.Getenv("BUSHI_TEST_WRITER_DOC"), "test"); err != nil {
 			t.Fatal(err)
 		}
 	case "verifier":
@@ -147,7 +147,7 @@ func TestConcurrentPromptsAreAllKept(t *testing.T) {
 	if err := os.WriteFile(doc, []byte(strings.Replace(gateDoc, "DELIVERY", "Stacked", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := recordPlan(repo, doc); err != nil {
+	if err := recordPlan(repo, doc, "test"); err != nil {
 		t.Fatal(err)
 	}
 	const n = 15
@@ -177,7 +177,7 @@ func TestALockThatCannotBeTakenStillWrites(t *testing.T) {
 		}
 	}
 	doc := planDoc(t, repo, "x")
-	if err := recordPlan(repo, doc); err != nil {
+	if err := recordPlan(repo, doc, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if err := answerPlan(repo, "hello there"); err != nil {
@@ -205,7 +205,7 @@ func TestEveryWriterInTwoWorktreesAtOnceKeepsEveryEntry(t *testing.T) {
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt)
 	main := planDoc(t, repo, "main")
-	if err := recordPlan(repo, main); err != nil {
+	if err := recordPlan(repo, main, "test"); err != nil {
 		t.Fatal(err)
 	}
 	heads := map[string]string{repo: passOn(t, repo, "a"), wt: passOn(t, wt, "b")}

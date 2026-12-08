@@ -81,7 +81,7 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
-	if err := recordPlan(input.Cwd, path); err != nil {
+	if err := recordPlan(input.Cwd, path, "post-tool-use"); err != nil {
 		logGate("post-tool-use", err)
 	}
 	results, err := risk.CheckDir(dir, docLimits())
