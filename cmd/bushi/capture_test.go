@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/content"
 )
 
 type captureFile struct {
@@ -136,6 +138,26 @@ func TestUsageListsCapture(t *testing.T) {
 	for _, want := range []string{"capture term --out <file.png> -- <command>", "capture diff --out <prefix> --command <text> <before> <after>"} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("usage lacks %q", want)
+		}
+	}
+}
+
+func TestEvidenceSkillNamesTheLayoutsCaptureDiffReports(t *testing.T) {
+	skills, err := content.Skills(content.DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text strings.Builder
+	for _, s := range skills {
+		if s.Name == "bushi-evidence" {
+			for _, f := range s.Files {
+				text.WriteString(f.Content)
+			}
+		}
+	}
+	for _, layout := range []string{layoutSideBySide, layoutStacked} {
+		if !strings.Contains(text.String(), "`"+layout+"`") {
+			t.Errorf("bushi-evidence never names the layout %q that bushi capture diff reports", layout)
 		}
 	}
 }

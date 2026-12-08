@@ -97,6 +97,18 @@ type templateData struct {
 	Memory     bool
 	// SubstackSlices is the slice count that makes a plan answer substacks.
 	SubstackSlices int
+	ImageWidths    imageWidths
+}
+
+// imageWidths are the display widths of a published evidence image by its place, kept apart from
+// Thresholds so they never become user-configurable.
+type imageWidths struct{ Pair, Triple, Single int }
+
+var ImageWidths = imageWidths{Pair: 400, Triple: 260, Single: 760}
+
+// newTemplateData holds the fields every renderer fills, so none can omit one a template reads.
+func newTemplateData(th Thresholds) templateData {
+	return templateData{Thresholds: th, Sections: Sections, SubstackSlices: SubstackSlices, ImageWidths: ImageWidths}
 }
 
 func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error) {
@@ -105,7 +117,9 @@ func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.ExecuteTemplate(&b, name, templateData{Thresholds: th, Sections: Sections, HighRisk: HighRiskItems, DocsLookup: !f.NoDocsLookup, Memory: !f.NoMemory, SubstackSlices: SubstackSlices}); err != nil {
+	data := newTemplateData(th)
+	data.HighRisk, data.DocsLookup, data.Memory = HighRiskItems, !f.NoDocsLookup, !f.NoMemory
+	if err := t.ExecuteTemplate(&b, name, data); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n", nil

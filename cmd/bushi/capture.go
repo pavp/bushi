@@ -15,6 +15,12 @@ import (
 const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<arg>...]\n" +
 	"       bushi capture diff --out <prefix> --command <text> <before> <after>"
 
+// The layout words bushi capture diff reports; the bushi-evidence skill names them.
+const (
+	layoutSideBySide = "side-by-side"
+	layoutStacked    = "stacked"
+)
+
 type capturedFile struct {
 	File   string `json:"file"`
 	Width  int    `json:"width"`
@@ -114,7 +120,7 @@ func writePair(prefix string, p capture.Pair, stdout, stderr io.Writer) int {
 			After  int `json:"after"`
 		} `json:"changed"`
 	}
-	report.Layout = map[bool]string{true: "side-by-side", false: "stacked"}[p.SideBySide]
+	report.Layout = map[bool]string{true: layoutSideBySide, false: layoutStacked}[p.SideBySide]
 	report.Changed.Before, report.Changed.After = len(p.Before.Bands), len(p.After.Bands)
 	for _, side := range []struct {
 		name string
