@@ -50,6 +50,16 @@
     "Content": ""
   },
   {
+    "ID": "skill.bushi-evidence/references/media-by-type.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/references/media-by-type.md",
+    "Match": "",
+    "Hash": "a78bbe3fec6476073ea7ccb7b27006dd1f11fc23623978eb0cff8c06ba1a48aa",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "skill.bushi-evidence/references/same.md",
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/same.md",
@@ -104,7 +114,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/SKILL.md",
     "Match": "",
-    "Hash": "38137e775d393b762f5bad1b6bec6ea48ffe874f457cd90095c83f9d1ac018dc",
+    "Hash": "43c772c8f88e14dc40f8313396ce044d0d0a0d717b4e0e14556fb01778e9ae9d",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

@@ -110,7 +110,7 @@ Not checked: <what this change can affect that nobody looked at> (<how to check 
 ```
 
 - **A card** is the criterion's title stated as a fact, its media, and at most one caption line starting with `Input:`, `Conditions:`, `Count:` or `Identical output:`. A text input shows as a code block above the media. No summary line above the cards and no verdict word.
-- **Media.** Terminal output is drawn with `bushi capture term --out <name>.png -- <command>` for one side, or `bushi capture diff --out <name> --command <command> <before-file> <after-file>` for a pair, from the saved output of the same command on both sides; use the alt text each prints. Screens per `references/capture-web.md`. A change that is not UI shows the product's own command output, never a test runner's.
+- **Media.** Terminal output is drawn with `bushi capture term --out <name>.png -- <command>` for one side, or `bushi capture diff --out <name> --command <command> <before-file> <after-file>` for a pair, from the saved output of the same command on both sides; use the alt text each prints. Screens per `references/capture-web.md`. What each type of change shows, and when media is withheld: `references/media-by-type.md`.
 - **Before and after.** A change to existing behavior shows both; something new shows after alone. They sit side by side in a `| Before | After |` table when `bushi capture diff` reports `side-by-side`, and stack under `**Before**` and `**After**` when it reports `stacked` or for a session capture. Labels live in the Markdown, never inside an image. A table of before and after values becomes a pair of images.
 - **By kind.** `demo`: the pair of the same input on both sides. `same`: always a pair, one representative pair with `Identical output: <n> of <n> <commands or screens> compared`; when one differs, that pair, its difference marked. `walk`: the capture of what a session showed, with `Count: <the behavior> in <n> of <n> fresh sessions that saw only the request.`, or `tried once`. `test`, and any result that is only numbers: one line under `Also checked`, `<the rule, stated as a fact>: <n> tests fail without the change.`
 - **A video** stays alone on its line, `./<name>.mp4`, with a caption line giving its length and what to watch; at most one per card.
@@ -141,5 +141,6 @@ Reply opening with one plain line for the overall result, then each criterion's 
 ## References
 
 - `references/capture-web.md`: capturing web screens with the project's Playwright, and the pixel comparison.
+- `references/media-by-type.md`: what a card shows for each type of change (CLI, API, hooks, logs, infra, release, refactor, dependency upgrade, web) and when media is withheld.
 - `references/same.md`: capturing both sides of a `same` criterion, masks, markers against a vacuous pass, calibration, and the comparator's exit codes.
 - `references/walking.md`: the walk prompt and its rules, edge-case probes, what a probe may touch, and the rationalizations that signal a broken rule.
