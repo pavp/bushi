@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,4 +83,39 @@ func TestThePlanFingerprintFormulaIsPinned(t *testing.T) {
 var pinnedFingerprints = map[string]string{
 	"plan": "7875e4c35f89ac9aa421580ac7e54390a00fe339f9c62ad4af9c4d7c5e458ea1",
 	"core": "7875e4c35f89ac9aa421580ac7e54390a00fe339f9c62ad4af9c4d7c5e458ea1",
+}
+
+func TestThePublishingFingerprintIsPinned(t *testing.T) {
+	src := []byte(strings.NewReplacer("DELIVERY", "stacked", "BASE", "abc1234", "slices:\n", "substacks: 1\nslices:\n").Replace(gateDoc))
+	if got, want := planFingerprint(src), "eb3593cc609af30fe7705af7b6c747a73a9336cf1aa5d1d15852e1b5ab86a77e"; got != want {
+		t.Errorf("the publishing fingerprint changed (%s, was %s): raise the generation (gateGeneration in plangate.go) and pin the new value", got, want)
+	}
+}
+
+func TestANewPlanUnderALaterGenerationIsRefused(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	want := stampGeneration(t, repo, gateGeneration+1)
+	if out, err := exec.Command("git", "-C", repo, "switch", "-qc", "feat/y", "main").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	y := filepath.Join(repo, ".bushi", "tasks", "y.md")
+	writeGateDoc(t, repo, y, strings.NewReplacer("task: x", "task: y", "branch: feat/x", "branch: feat/y", "DELIVERY", "").Replace(gateDoc))
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "upgrade bushi") {
+		t.Errorf("an unapproved plan the newer state does not hold: %q", got)
+	}
+	file, _ := planGateFile(repo)
+	if got, _ := os.ReadFile(file); !bytes.Equal(got, want) {
+		t.Errorf("the newer state was rewritten:\n%s", got)
+	}
+}
+
+func TestADeliveryChangeUnderALaterGenerationAsksForAnUpgrade(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	stampGeneration(t, repo, gateGeneration+1)
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked")))
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "upgrade bushi") {
+		t.Errorf("a delivery this bushi cannot record: %q", got)
+	}
 }

@@ -212,6 +212,23 @@ func gateChanges(was, now planApproval) []string {
 	return c
 }
 
+// newerStateRefusal decides a plan under a state a newer bushi wrote, which this one reads but never settles
+// or saves: a document without a slice plan passes, and so does a plan that state already lets through as it
+// stands (skipped, or approved with the same delivery and no substack waiting); anything this bushi would have
+// to record first, a plan the state does not hold included, waits for an upgrade.
+func newerStateRefusal(a planApproval, known bool, src []byte, name string, g int, again string) string {
+	if _, keep := settle(a, known, src); !keep {
+		return ""
+	}
+	fp := planFingerprint(src)
+	if known && a.Fingerprint == fp && (a.Skip == fp || a.Approved && taskdoc.FrontmatterValue(src, "delivery") == a.Delivery) {
+		if _, waits := substackWaits(a); !waits || finished(src) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("the plan gate state for %s was written by a newer bushi (generation %d), so this one cannot record what changed in the plan: upgrade bushi, then %s again.", name, g, again)
+}
+
 // laterGeneration returns the highest generation in st above this bushi's, or 0 when there is none.
 func laterGeneration(st map[string]planApproval) int {
 	g := 0
@@ -661,29 +678,24 @@ func planWaits(cwd, session, again, event string) (string, error) {
 		return "", err
 	}
 	prev, known, seeded := planState(st, doc, src)
+	name := relTo(root, doc)
+	if g := laterGeneration(st); g > 0 {
+		return newerStateRefusal(prev, known, src, name, g, again), nil
+	}
 	if !known {
 		return "", nil
 	}
-	name := relTo(root, doc)
-	a, keep := prev, true
-	if g := laterGeneration(st); g > 0 {
-		// A newer bushi's state is read, never settled or saved: only its record of this very plan passes.
-		if fp := planFingerprint(src); a.Fingerprint != fp || !a.Approved && a.Skip != fp {
-			return fmt.Sprintf("the plan gate state for %s was written by a newer bushi (generation %d), so this one cannot record what changed in the plan: upgrade bushi, then %s again.", name, g, again), nil
+	// A document written by other means than an Edit or Write is settled here.
+	a, keep := settle(prev, known, src)
+	if inherited || seeded || !equalApproval(prev, a) {
+		if keep {
+			st[doc] = a
+		} else {
+			delete(st, doc)
 		}
-	} else {
-		// A document written by other means than an Edit or Write is settled here.
-		a, keep = settle(prev, known, src)
-		if inherited || seeded || !equalApproval(prev, a) {
-			if keep {
-				st[doc] = a
-			} else {
-				delete(st, doc)
-			}
-			// A failed save never opens the gate: the refusal below still holds.
-			if err := savePlanGate(file, event, st); err != nil {
-				logGate(event, err)
-			}
+		// A failed save never opens the gate: the refusal below still holds.
+		if err := savePlanGate(file, event, st); err != nil {
+			logGate(event, err)
 		}
 	}
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
