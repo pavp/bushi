@@ -148,6 +148,8 @@ func TestCaptureUsageErrors(t *testing.T) {
 		{"capture", "diff", "--out", "x", "--command", "c", "a", "b", "--"},
 		{"capture", "diff", "--out", "x", "--title", "t", "a", "b", "--"},
 		{"capture", "term", "--out", "x.png", "--file", "a", "--title", "t", "--"},
+		{"capture", "term", "--out", "x.png", "--file", "a", "--title", "t", "--", "echo", "hi"},
+		{"capture", "diff", "--out", "x", "--command", "c", "a", "b", "--", "echo"},
 		{"capture", "term", "--out", "x.png", "--file", "a", "--title", ""},
 		{"capture", "term", "--out", "x.png", "--file", "a", "--title", "t", "extra"},
 		{"capture", "diff", "--out", "x", "a", "b"},
