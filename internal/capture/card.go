@@ -36,6 +36,8 @@ type Card struct {
 	Grid    Grid
 	// Bands marks output lines by their index in Grid.Lines.
 	Bands map[int]Band
+	// Cols is the card's least width in columns, so the cards of a pair share one width.
+	Cols int
 }
 
 // Sizes at 1x; a card is drawn at scale so it stays sharp on high-density screens.
@@ -117,7 +119,7 @@ func newLayout(c Card) layout {
 	adv, _ := face.GlyphAdvance('0')
 	m := face.Metrics()
 	l := layout{
-		cols:   max(c.Grid.Width(), promptLine(c.Command).Width(), 1),
+		cols:   columns(c),
 		rows:   1 + len(c.Grid.Lines),
 		cellW:  adv.Round(),
 		lineH:  int(math.Ceil(fontSize * scale * lineGap)),
@@ -131,6 +133,11 @@ func newLayout(c Card) layout {
 	l.card = image.Rect(margin, margin, margin+2*l.pad+l.cols*l.cellW, margin+2*l.pad+l.rows*l.lineH)
 	l.size = l.card.Max.Add(image.Pt(margin, margin))
 	return l
+}
+
+// columns is the card's width: its widest line, the command line included.
+func columns(c Card) int {
+	return max(c.Grid.Width(), promptLine(c.Command).Width(), c.Cols, 1)
 }
 
 // row is the full inner width of a row; row 0 is the command line.
