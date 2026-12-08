@@ -176,6 +176,21 @@ Commands:
                                 that is not the repository, a worktree or a clone of it, and changes
                                 directory nowhere else, is listed as outside repository and not
                                 counted; exits 1, listing each read, when it did, 0 when it did not
+  capture term --out <file.png> -- <command> [<arg>...]
+                                Run the command and draw its output, colors kept, as a 2x PNG
+                                terminal card with the command on its first line; stdout and
+                                stderr are interleaved, CLICOLOR_FORCE and FORCE_COLOR are set to 1
+                                unless already set, and the fonts are built in, so the card looks
+                                the same on macOS and Linux; prints one JSON line with file, width,
+                                height, alt and the command's exit; exits 0 whatever the command
+                                exited, 1 when it cannot start or the file cannot be written
+  capture diff --out <prefix> --command <text> <before> <after>
+                                Draw two saved outputs of the command as <prefix>-before.png and
+                                <prefix>-after.png, the same size, with the lines only one side has
+                                marked in amber, or red when the command printed the whole line in
+                                red; prints one JSON line with both files, their changed line
+                                counts and the layout: side-by-side when both fit in 48 columns,
+                                else stacked
   evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]
                                 List the evidence folders under <git common dir>/bushi/evidence
                                 that may be pruned, each with its reason and what would go, and
@@ -249,6 +264,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runTrial(args[1:], stdout, stderr)
 	case "evidence":
 		return runEvidence(args[1:], stdout, stderr)
+	case "capture":
+		return runCapture(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdout)
 	default:

@@ -1,0 +1,141 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type captureFile struct {
+	File   string `json:"file"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Alt    string `json:"alt"`
+}
+
+func decodePNG(t *testing.T, path string) (w, h int) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		t.Fatalf("%s is not a PNG: %v", path, err)
+	}
+	return img.Bounds().Dx(), img.Bounds().Dy()
+}
+
+func TestCaptureTermWritesCardAndJSON(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "status.png")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"capture", "term", "--out", out, "--", "sh", "-c", "printf '\\033[32mok\\033[0m one\\ntwo\\n'; exit 3"}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stderr %q, want 0 and nothing: a failing command still gives a card", code, stderr.String())
+	}
+	var got struct {
+		captureFile
+		Exit int `json:"exit"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || strings.Count(stdout.String(), "\n") != 1 {
+		t.Fatalf("stdout %q is not one JSON line: %v", stdout.String(), err)
+	}
+	w, h := decodePNG(t, out)
+	if got.File != out || got.Width != w || got.Height != h || got.Exit != 3 {
+		t.Errorf("JSON = %+v, want file %s, size %dx%d, exit 3", got, out, w, h)
+	}
+	if want := "Terminal output of sh -c"; !strings.HasPrefix(got.Alt, want) || !strings.Contains(got.Alt, "2 lines") {
+		t.Errorf("alt = %q, want it to name the command and 2 lines", got.Alt)
+	}
+}
+
+func TestCaptureTermUnknownCommand(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "x.png")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "term", "--out", out, "--", "bushi-no-such-command"}, &stdout, &stderr); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "bushi capture term:") {
+		t.Errorf("stdout %q stderr %q, want only an error", stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("%s written for a command that did not start", out)
+	}
+}
+
+func TestCaptureUsageErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"capture"},
+		{"capture", "term", "--", "true"},
+		{"capture", "term", "--out", "x.png"},
+		{"capture", "diff", "--out", "x", "a", "b"},
+		{"capture", "diff", "--command", "c", "a", "b"},
+		{"capture", "diff", "--out", "x", "--command", "c", "a"},
+		{"capture", "film"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bushi capture term --out <file.png> -- <command>") {
+			t.Errorf("%v: exit %d, stderr %q, want 2 and the usage", args, code, stderr.String())
+		}
+	}
+}
+
+func TestCaptureDiffWritesPairAndLayout(t *testing.T) {
+	dir := t.TempDir()
+	before, after := filepath.Join(dir, "before.txt"), filepath.Join(dir, "after.txt")
+	os.WriteFile(before, []byte("a\nb\n"), 0o644)
+	os.WriteFile(after, []byte("a\nB\nc\n"), 0o644)
+	prefix := filepath.Join(dir, "status")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "diff", "--out", prefix, "--command", "bushi task status", before, after}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	var got struct {
+		Before, After captureFile
+		Layout        string
+		Changed       struct{ Before, After int }
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("stdout %q: %v", stdout.String(), err)
+	}
+	bw, bh := decodePNG(t, prefix+"-before.png")
+	aw, ah := decodePNG(t, prefix+"-after.png")
+	if bw != aw || bh != ah {
+		t.Errorf("before %dx%d, after %dx%d, want equal", bw, bh, aw, ah)
+	}
+	if got.Before.File != prefix+"-before.png" || got.After.File != prefix+"-after.png" || got.Before.Width != bw || got.After.Height != ah {
+		t.Errorf("JSON files = %+v %+v", got.Before, got.After)
+	}
+	if got.Layout != "side-by-side" || got.Changed.Before != 1 || got.Changed.After != 2 {
+		t.Errorf("layout %q, changed %+v, want side-by-side, 1 and 2", got.Layout, got.Changed)
+	}
+	if !strings.HasPrefix(got.Before.Alt, "Before: ") || !strings.HasPrefix(got.After.Alt, "After: ") || !strings.Contains(got.After.Alt, "2 changed") {
+		t.Errorf("alts = %q / %q, want each to name its side and the changed lines", got.Before.Alt, got.After.Alt)
+	}
+
+	os.WriteFile(after, []byte(strings.Repeat("w", 60)+"\n"), 0o644)
+	stdout.Reset()
+	if code := run([]string{"capture", "diff", "--out", prefix, "--command", "c", before, after}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), `"layout":"stacked"`) {
+		t.Errorf("wide output: exit %d, stdout %q, want stacked", code, stdout.String())
+	}
+}
+
+func TestCaptureDiffMissingFile(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "diff", "--out", filepath.Join(t.TempDir(), "p"), "--command", "c", "/no/such/before", "/no/such/after"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "bushi capture diff:") {
+		t.Errorf("exit %d, stderr %q, want 1 and an error", code, stderr.String())
+	}
+}
+
+func TestUsageListsCapture(t *testing.T) {
+	for _, want := range []string{"capture term --out <file.png> -- <command>", "capture diff --out <prefix> --command <text> <before> <after>"} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("usage lacks %q", want)
+		}
+	}
+}

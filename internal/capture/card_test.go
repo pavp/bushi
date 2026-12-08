@@ -2,11 +2,15 @@ package capture
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"image"
 	"image/color"
 	"image/png"
 	"testing"
 )
+
+const pixelsDigest = "ca080a15e93caf45d2f27bdcced5c87ca931ad63b21e9e492828ef87992fcd7e"
 
 func render(t *testing.T, c Card) (*image.NRGBA, layout) {
 	t.Helper()
@@ -137,6 +141,16 @@ func TestRenderBands(t *testing.T) {
 	tint := img.NRGBAAt(l.card.Max.X-l.pad, (r.Min.Y+r.Max.Y)/2)
 	if tint != blend(palette.amber, palette.bg, bandMix) {
 		t.Errorf("changed line tint = %v, want amber over the background", tint)
+	}
+}
+
+// TestRenderPixelsDigest pins the pixels of one card, so a run on another system (CI runs Linux) shows
+// whether captures render the same there. A deliberate change to the card's look updates the digest.
+func TestRenderPixelsDigest(t *testing.T) {
+	c := Card{Command: "bushi task status", Grid: Parse([]byte("Task demo\n  \x1b[32m[x]\x1b[0m T1 \x1b[1mparse\x1b[0m \x1b[2mdim\x1b[0m\n\x1b[31merror: over budget\x1b[0m")), Bands: map[int]Band{1: Changed, 2: Failed}}
+	sum := sha256.Sum256(Render(c).Pix)
+	if got := hex.EncodeToString(sum[:]); got != pixelsDigest {
+		t.Errorf("pixel digest = %s, want %s", got, pixelsDigest)
 	}
 }
 
