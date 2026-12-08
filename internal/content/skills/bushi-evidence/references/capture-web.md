@@ -1,6 +1,6 @@
-# Capturing web screens for a `same` criterion
+# Capturing web screens
 
-Use this for a web surface when the project already has Playwright; never install it. Without it, capture by hand with the browser driver you found and say which.
+Use this for a web surface, for a `same` or a `demo` criterion, when the project already has Playwright; never install it. Without it, capture by hand with the browser driver you found and say which.
 
 ## Capture
 
@@ -8,7 +8,7 @@ Use this for a web surface when the project already has Playwright; never instal
 node <skill folder>/scripts/capture-web.mjs <flows.json> <out folder>
 ```
 
-Run it from the project, once per side, against that side's running app, into `<evidence folder>/same/base` and `.../same/branch`. `flows.json` lists what to capture, the same file for both sides:
+Run it from the project, once per side, against that side's running app, into `<evidence folder>/same/base` and `.../same/branch` for a `same` criterion, or into `demo/base` and `demo/branch` of the evidence folder for a `demo` one. `flows.json` lists what to capture, the same file for both sides, its `baseURL` pointing at whichever side is running:
 
 ```json
 {"baseURL": "http://localhost:3000", "viewport": [1440, 900], "time": "2026-01-01T09:00:00Z",
@@ -17,9 +17,17 @@ Run it from the project, once per side, against that side's running app, into `<
    {"name": "create", "path": "/teams", "steps": [{"click": "text=New team"}], "present": "Create team"}]}]}
 ```
 
-Per screen it writes `<flow>/<screen>.aria.txt` (accessibility tree), `<flow>/<screen>.requests.txt` (method and path of every request, sorted, query strings dropped), and `<flow>/<screen>.png` (viewport). It freezes the clock and `Math.random`, turns animations off, and fails a screen whose `present` text is missing. Write `present.txt` from the same markers for `same-compare.sh --present`.
+Per screen it writes `<flow>/<screen>.aria.txt` (accessibility tree), `<flow>/<screen>.requests.txt` (method and path of every request, sorted, query strings dropped), and `<flow>/<screen>.png` (viewport). It freezes the clock and `Math.random`, turns animations off, and fails a screen whose `present` text is missing. For a `same` criterion, write `present.txt` from the same markers for `same-compare.sh --present`.
 
-## Pixels
+- **The marker** is text present on both sides, never the text that changes (a heading, a label the change leaves alone): one `flows.json` serves both sides, and a marker missing on one side fails that screen.
+- **Size and crop**: the same `viewport` on both sides gives the same size and crop. A pair publishes each image at about half the width of one alone, so give a screen meant for a pair a narrower viewport.
+- **A new screen** has no before: capture it on the branch side only, its marker text that screen shows, for `<name>-after.png` alone, which the card shows on its own line with no label.
+
+## Into the card
+
+Copy each screen the card shows to the evidence folder root, beside `pr-block.md`, as `<name>-before.png` from the base side and `<name>-after.png` from the branch side (`cp <evidence folder>/demo/base/<flow>/<screen>.png <evidence folder>/<name>-before.png`), for a `same` pair as for a `demo` one. A pair of screens goes in the `| Before | After |` table.
+
+## Pixels, for a `same` criterion only
 
 ```
 node <skill folder>/scripts/same-pixels.mjs <base folder> <branch folder> [--threshold <percent>]

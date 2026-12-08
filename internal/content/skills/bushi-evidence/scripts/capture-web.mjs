@@ -1,4 +1,4 @@
-// Capture screens for a same criterion: node capture-web.mjs <flows.json> <out folder>, from the project.
+// Capture web screens for a same or demo criterion: node capture-web.mjs <flows.json> <out folder>, from the project.
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
