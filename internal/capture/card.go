@@ -33,7 +33,10 @@ const (
 // Card is one terminal card: the command on its first line, then its output.
 type Card struct {
 	Command string
-	Grid    Grid
+	// Title replaces the command line for output no command printed, such as a saved answer: a muted
+	// ">" sign, unlike the shell's "$", then the title.
+	Title string
+	Grid  Grid
 	// Bands marks output lines by their index in Grid.Lines.
 	Bands map[int]Band
 	// Cols is the card's least width in columns, so the cards of a pair share one width.
@@ -137,7 +140,7 @@ func newLayout(c Card) layout {
 
 // columns is the card's width: its widest line, the command line included.
 func columns(c Card) int {
-	return max(c.Grid.Width(), promptLine(c.Command).Width(), c.Cols, 1)
+	return max(c.Grid.Width(), promptLine(c).Width(), c.Cols, 1)
 }
 
 // row is the full inner width of a row; row 0 is the command line.
@@ -153,10 +156,14 @@ func (l layout) cell(r, col int) image.Rectangle {
 	return image.Rect(x, y, x+l.cellW, y+l.lineH)
 }
 
-// promptLine is the card's first line: a muted prompt sign, then the command on one line.
-func promptLine(cmd string) Line {
-	line := Line{{Text: "$", Width: 1, Style: Style{FG: promptColor{}}}, {Text: " ", Width: 1}}
-	return append(line, Parse([]byte(strings.Join(strings.Fields(cmd), " "))).Lines[0]...)
+// promptLine is the card's first line: a muted sign, then the command or the title on one line.
+func promptLine(c Card) Line {
+	sign, text := "$", c.Command
+	if c.Title != "" {
+		sign, text = ">", c.Title
+	}
+	line := Line{{Text: sign, Width: 1, Style: Style{FG: promptColor{}}}, {Text: " ", Width: 1}}
+	return append(line, Parse([]byte(strings.Join(strings.Fields(text), " "))).Lines[0]...)
 }
 
 // Render draws c at 2x on a transparent canvas.
@@ -177,7 +184,7 @@ func Render(c Card) *image.NRGBA {
 		draw.Draw(img, image.Rect(r.Min.X, r.Min.Y, r.Min.X+l.accent, r.Max.Y), image.NewUniform(colorAt(edge)), image.Point{}, draw.Src)
 	}
 
-	drawLine(img, l, fs, 0, promptLine(c.Command))
+	drawLine(img, l, fs, 0, promptLine(c))
 	for i, line := range c.Grid.Lines {
 		drawLine(img, l, fs, i+1, line)
 	}

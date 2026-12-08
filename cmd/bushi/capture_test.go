@@ -70,11 +70,79 @@ func TestCaptureTermUnknownCommand(t *testing.T) {
 	}
 }
 
+func TestCaptureTermFromSavedFile(t *testing.T) {
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "answer.txt")
+	os.WriteFile(saved, []byte("Plan: 2 slices\nForecast 180 lines\n"), 0o644)
+	for _, tc := range []struct {
+		flag, value, alt string
+	}{
+		{"--title", "Plan the export", "Plan the export, 2 lines"},
+		{"--title", "¿Exportar el plan?", "¿Exportar el plan?, 2 lines"},
+		{"--command", "bushi task status", "Terminal output of bushi task status, 2 lines"},
+	} {
+		out := filepath.Join(dir, tc.value+".png")
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"capture", "term", "--out", out, "--file", saved, tc.flag, tc.value}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("%s: exit %d, stderr %q, want 0 and nothing", tc.flag, code, stderr.String())
+		}
+		var got map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("%s: stdout %q: %v", tc.flag, stdout.String(), err)
+		}
+		w, h := decodePNG(t, out)
+		if got["file"] != out || got["width"] != float64(w) || got["height"] != float64(h) || got["alt"] != tc.alt {
+			t.Errorf("%s: JSON = %v, want file %s, size %dx%d, alt %q", tc.flag, got, out, w, h, tc.alt)
+		}
+		if _, ok := got["exit"]; ok {
+			t.Errorf("%s: JSON has an exit, but no command ran", tc.flag)
+		}
+	}
+}
+
+func TestCaptureTermMissingFile(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "x.png")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "term", "--out", out, "--file", "/no/such/answer", "--title", "t"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "bushi capture term:") {
+		t.Errorf("exit %d, stdout %q, stderr %q, want 1 and only an error", code, stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("%s written for a missing file", out)
+	}
+}
+
+func TestCaptureDiffWithTitle(t *testing.T) {
+	dir := t.TempDir()
+	before, after := filepath.Join(dir, "before.txt"), filepath.Join(dir, "after.txt")
+	os.WriteFile(before, []byte("a\n"), 0o644)
+	os.WriteFile(after, []byte("a\nb\n"), 0o644)
+	prefix := filepath.Join(dir, "answer")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "diff", "--out", prefix, "--title", "Plan the export", before, after}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	var got struct{ Before, After captureFile }
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("stdout %q: %v", stdout.String(), err)
+	}
+	if got.Before.Alt != "Before: Plan the export, 2 lines, 0 changed" || got.After.Alt != "After: Plan the export, 2 lines, 1 changed" {
+		t.Errorf("alts = %q / %q, want the title, not terminal output", got.Before.Alt, got.After.Alt)
+	}
+	decodePNG(t, prefix+"-before.png")
+	decodePNG(t, prefix+"-after.png")
+}
+
 func TestCaptureUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"capture"},
 		{"capture", "term", "--", "true"},
 		{"capture", "term", "--out", "x.png"},
+		{"capture", "term", "--out", "x.png", "--file", "a"},
+		{"capture", "term", "--out", "x.png", "--file", "a", "--title", "t", "--command", "c"},
+		{"capture", "term", "--out", "x.png", "--title", "t", "--", "true"},
+		{"capture", "term", "--out", "x.png", "--command", "c", "--", "true"},
+		{"capture", "term", "--out", "x.png", "--file", "a", "--title", "t", "--", "true"},
+		{"capture", "diff", "--out", "x", "--title", "t", "--command", "c", "a", "b"},
 		{"capture", "diff", "--out", "x", "a", "b"},
 		{"capture", "diff", "--command", "c", "a", "b"},
 		{"capture", "diff", "--out", "x", "--command", "c", "a"},
@@ -135,7 +203,7 @@ func TestCaptureDiffMissingFile(t *testing.T) {
 }
 
 func TestUsageListsCapture(t *testing.T) {
-	for _, want := range []string{"capture term --out <file.png> -- <command>", "capture diff --out <prefix> --command <text> <before> <after>"} {
+	for _, want := range []string{"capture term --out <file.png> -- <command>", "capture term --out <file.png> --file <saved> (--command <text> | --title <text>)", "capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>"} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("usage lacks %q", want)
 		}

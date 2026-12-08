@@ -184,8 +184,15 @@ Commands:
                                 the same on macOS and Linux; prints one JSON line with file, width,
                                 height, alt and the command's exit; exits 0 whatever the command
                                 exited, 1 when it cannot start or the file cannot be written
-  capture diff --out <prefix> --command <text> <before> <after>
-                                Draw two saved outputs of the command as <prefix>-before.png and
+  capture term --out <file.png> --file <saved> (--command <text> | --title <text>)
+                                Draw a saved output instead of running a command: under
+                                "$ <text>" for --command, or under "> <text>" for --title when
+                                no command printed it, such as a saved answer; prints one JSON
+                                line with file, width, height and alt; exits 1 when the file
+                                cannot be read or written
+  capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>
+                                Draw two saved outputs, under the command or the title as in
+                                capture term --file, as <prefix>-before.png and
                                 <prefix>-after.png, the same size, with the lines only one side has
                                 marked in amber, or red when the command printed the whole line in
                                 red; prints one JSON line with both files, their changed line

@@ -13,7 +13,8 @@ import (
 )
 
 const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<arg>...]\n" +
-	"       bushi capture diff --out <prefix> --command <text> <before> <after>"
+	"       bushi capture term --out <file.png> --file <saved> (--command <text> | --title <text>)\n" +
+	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>"
 
 // The layout words bushi capture diff reports; the bushi-evidence skill names them.
 const (
@@ -28,55 +29,59 @@ type capturedFile struct {
 	Alt    string `json:"alt"`
 }
 
+// captureArgs holds what bushi capture was given; each subcommand checks which of them it accepts.
+type captureArgs struct {
+	out, file string
+	// head is the card's first line: the command or the title.
+	head  capture.Card
+	argv  []string
+	files []string
+}
+
 func runCapture(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
-		switch args[0] {
-		case "term":
-			if out, argv, ok := termArgs(args[1:]); ok {
-				return captureTerm(out, argv, stdout, stderr)
-			}
-		case "diff":
-			if out, command, files, ok := diffArgs(args[1:]); ok {
-				return captureDiff(out, command, files[0], files[1], stdout, stderr)
-			}
+		a, ok := parseCapture(args[1:])
+		// Exactly one of --command and --title names the input of output this command did not run.
+		oneHead := (a.head.Command == "") != (a.head.Title == "")
+		switch {
+		case !ok || a.out == "":
+		case args[0] == "term" && len(a.argv) > 0 && a.file == "" && a.head.Command == "" && a.head.Title == "" && len(a.files) == 0:
+			return captureTerm(a.out, a.argv, stdout, stderr)
+		case args[0] == "term" && a.file != "" && oneHead && len(a.argv) == 0 && len(a.files) == 0:
+			return captureSaved(a.out, a.file, a.head, stdout, stderr)
+		case args[0] == "diff" && oneHead && a.file == "" && len(a.argv) == 0 && len(a.files) == 2:
+			return captureDiff(a.out, a.head, a.files[0], a.files[1], stdout, stderr)
 		}
 	}
 	fmt.Fprintln(stderr, captureUsage)
 	return 2
 }
 
-func termArgs(args []string) (out string, argv []string, ok bool) {
+func parseCapture(args []string) (a captureArgs, ok bool) {
+	flags := map[string]*string{"--out": &a.out, "--file": &a.file, "--command": &a.head.Command, "--title": &a.head.Title}
 	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--out" && i+1 < len(args):
-			out = args[i+1]
+		switch dst, isFlag := flags[args[i]]; {
+		case isFlag && i+1 < len(args):
+			*dst = args[i+1]
 			i++
 		case args[i] == "--":
-			argv = args[i+1:]
-			return out, argv, out != "" && len(argv) > 0
+			a.argv = args[i+1:]
+			return a, true
+		case strings.HasPrefix(args[i], "-"):
+			return a, false
 		default:
-			return "", nil, false
+			a.files = append(a.files, args[i])
 		}
 	}
-	return "", nil, false
+	return a, true
 }
 
-func diffArgs(args []string) (out, command string, files []string, ok bool) {
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--out" && i+1 < len(args):
-			out = args[i+1]
-			i++
-		case args[i] == "--command" && i+1 < len(args):
-			command = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "-"):
-			return "", "", nil, false
-		default:
-			files = append(files, args[i])
-		}
+// describe names what a card shows, for its alt text.
+func describe(head capture.Card) string {
+	if head.Title != "" {
+		return head.Title
 	}
-	return out, command, files, out != "" && command != "" && len(files) == 2
+	return "terminal output of " + head.Command
 }
 
 func captureTerm(out string, argv []string, stdout, stderr io.Writer) int {
@@ -98,12 +103,29 @@ func captureTerm(out string, argv []string, stdout, stderr io.Writer) int {
 	}{f, exit})
 }
 
-func captureDiff(prefix, command, beforePath, afterPath string, stdout, stderr io.Writer) int {
+func captureSaved(out, path string, head capture.Card, stdout, stderr io.Writer) int {
+	output, err := os.ReadFile(path)
+	if err == nil {
+		head.Grid = capture.Parse(output)
+		alt := head.Title
+		if alt == "" {
+			alt = "Terminal output of " + head.Command
+		}
+		var f capturedFile
+		if f, err = writeCard(out, head, fmt.Sprintf("%s, %s", alt, lines(len(head.Grid.Lines)))); err == nil {
+			return printJSON(stdout, f)
+		}
+	}
+	fmt.Fprintf(stderr, "bushi capture term: %v\n", err)
+	return 1
+}
+
+func captureDiff(prefix string, head capture.Card, beforePath, afterPath string, stdout, stderr io.Writer) int {
 	before, err := os.ReadFile(beforePath)
 	if err == nil {
 		var after []byte
 		if after, err = os.ReadFile(afterPath); err == nil {
-			return writePair(prefix, capture.DiffCards(command, before, after), stdout, stderr)
+			return writePair(prefix, capture.DiffCards(head, before, after), stdout, stderr)
 		}
 	}
 	fmt.Fprintf(stderr, "bushi capture diff: %v\n", err)
@@ -128,7 +150,7 @@ func writePair(prefix string, p capture.Pair, stdout, stderr io.Writer) int {
 		dst  *capturedFile
 	}{{"before", p.Before, &report.Before}, {"after", p.After, &report.After}} {
 		label := strings.ToUpper(side.name[:1]) + side.name[1:]
-		alt := fmt.Sprintf("%s: terminal output of %s, %s, %d changed", label, side.card.Command, lines(len(side.card.Grid.Lines)), len(side.card.Bands))
+		alt := fmt.Sprintf("%s: %s, %s, %d changed", label, describe(side.card), lines(len(side.card.Grid.Lines)), len(side.card.Bands))
 		f, err := writeCard(prefix+"-"+side.name+".png", side.card, alt)
 		if err != nil {
 			fmt.Fprintf(stderr, "bushi capture diff: %v\n", err)

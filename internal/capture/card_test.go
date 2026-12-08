@@ -57,6 +57,21 @@ func TestRenderCommandWidensCard(t *testing.T) {
 	}
 }
 
+func TestRenderTitleLine(t *testing.T) {
+	titled, l := render(t, Card{Title: "Plan the export", Grid: Parse([]byte("ok"))})
+	if l.cols != len("> Plan the export") {
+		t.Errorf("columns = %d, want the title line's width", l.cols)
+	}
+	if inCell(titled, l, 0, 0, colorAt(palette.prompt)) == 0 || inCell(titled, l, 0, 2, colorAt(palette.fg)) == 0 {
+		t.Errorf("title line lacks a muted sign or the title in the default color")
+	}
+	command, _ := render(t, Card{Command: "Plan the export", Grid: Parse([]byte("ok"))})
+	sign := l.cell(0, 0)
+	if bytes.Equal(titled.SubImage(sign).(*image.NRGBA).Pix, command.SubImage(sign).(*image.NRGBA).Pix) {
+		t.Errorf("a titled card draws the same sign as a command card")
+	}
+}
+
 func TestRenderTransparentMarginAndRoundedCorner(t *testing.T) {
 	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("abc"))})
 	if a := img.NRGBAAt(0, 0).A; a != 0 {

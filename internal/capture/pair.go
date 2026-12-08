@@ -17,14 +17,14 @@ type Pair struct {
 	SideBySide bool
 }
 
-// DiffCards compares two outputs of command line by line, text and colors alike: a line only one side has
+// DiffCards compares two outputs line by line, under head's command or title, text and colors alike: a line only one side has
 // is marked Changed on that side, or Failed when the command printed it all in red.
-func DiffCards(command string, before, after []byte) Pair {
+func DiffCards(head Card, before, after []byte) Pair {
 	b, a := Parse(before), Parse(after)
 	bOnly, aOnly := diffLines(b.Lines, a.Lines)
 	p := Pair{
-		Before: Card{Command: command, Grid: b, Bands: bands(b, bOnly)},
-		After:  Card{Command: command, Grid: a, Bands: bands(a, aOnly)},
+		Before: Card{Command: head.Command, Title: head.Title, Grid: b, Bands: bands(b, bOnly)},
+		After:  Card{Command: head.Command, Title: head.Title, Grid: a, Bands: bands(a, aOnly)},
 	}
 	rows := max(len(b.Lines), len(a.Lines))
 	for _, c := range []*Card{&p.Before, &p.After} {
