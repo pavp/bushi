@@ -33,9 +33,11 @@ type capturedFile struct {
 type captureArgs struct {
 	out, file string
 	// head is the card's first line: the command or the title.
-	head  capture.Card
-	argv  []string
-	files []string
+	head capture.Card
+	argv []string
+	// dashed is set by "--", which only a command to run may follow.
+	dashed bool
+	files  []string
 }
 
 func runCapture(args []string, stdout, stderr io.Writer) int {
@@ -47,9 +49,9 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 		case !ok || a.out == "":
 		case args[0] == "term" && len(a.argv) > 0 && a.file == "" && a.head.Command == "" && a.head.Title == "" && len(a.files) == 0:
 			return captureTerm(a.out, a.argv, stdout, stderr)
-		case args[0] == "term" && a.file != "" && oneHead && len(a.argv) == 0 && len(a.files) == 0:
+		case args[0] == "term" && a.file != "" && oneHead && !a.dashed && len(a.files) == 0:
 			return captureSaved(a.out, a.file, a.head, stdout, stderr)
-		case args[0] == "diff" && oneHead && a.file == "" && len(a.argv) == 0 && len(a.files) == 2:
+		case args[0] == "diff" && oneHead && a.file == "" && !a.dashed && len(a.files) == 2:
 			return captureDiff(a.out, a.head, a.files[0], a.files[1], stdout, stderr)
 		}
 	}
@@ -65,7 +67,7 @@ func parseCapture(args []string) (a captureArgs, ok bool) {
 			*dst = args[i+1]
 			i++
 		case args[i] == "--":
-			a.argv = args[i+1:]
+			a.argv, a.dashed = args[i+1:], true
 			return a, true
 		case strings.HasPrefix(args[i], "-"):
 			return a, false

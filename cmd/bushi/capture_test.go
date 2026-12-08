@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"image/png"
 	"os"
@@ -143,6 +145,11 @@ func TestCaptureUsageErrors(t *testing.T) {
 		{"capture", "term", "--out", "x.png", "--command", "c", "--", "true"},
 		{"capture", "term", "--out", "x.png", "--file", "a", "--title", "t", "--", "true"},
 		{"capture", "diff", "--out", "x", "--title", "t", "--command", "c", "a", "b"},
+		{"capture", "diff", "--out", "x", "--command", "c", "a", "b", "--"},
+		{"capture", "diff", "--out", "x", "--title", "t", "a", "b", "--"},
+		{"capture", "term", "--out", "x.png", "--file", "a", "--title", "t", "--"},
+		{"capture", "term", "--out", "x.png", "--file", "a", "--title", ""},
+		{"capture", "term", "--out", "x.png", "--file", "a", "--title", "t", "extra"},
 		{"capture", "diff", "--out", "x", "a", "b"},
 		{"capture", "diff", "--command", "c", "a", "b"},
 		{"capture", "diff", "--out", "x", "--command", "c", "a"},
@@ -192,6 +199,35 @@ func TestCaptureDiffWritesPairAndLayout(t *testing.T) {
 	stdout.Reset()
 	if code := run([]string{"capture", "diff", "--out", prefix, "--command", "c", before, after}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), `"layout":"stacked"`) {
 		t.Errorf("wide output: exit %d, stdout %q, want stacked", code, stdout.String())
+	}
+}
+
+// TestCaptureOldFormsUnchanged pins the images the command forms that predate --file and --title drew
+// before those flags existed.
+func TestCaptureOldFormsUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	before, after := filepath.Join(dir, "before"), filepath.Join(dir, "after")
+	os.WriteFile(before, []byte("a\nb\n"), 0o644)
+	os.WriteFile(after, []byte("a\nB\nc\n\x1b[31merror: x\x1b[0m\n"), 0o644)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "term", "--out", filepath.Join(dir, "o.png"), "--", "printf", `hello\n`}, &stdout, &stderr); code != 0 {
+		t.Fatalf("term: exit %d, stderr %q", code, stderr.String())
+	}
+	if code := run([]string{"capture", "diff", "--out", filepath.Join(dir, "p"), "--command", "bushi x", before, after}, &stdout, &stderr); code != 0 {
+		t.Fatalf("diff: exit %d, stderr %q", code, stderr.String())
+	}
+	for name, want := range map[string]string{
+		"o.png":        "290bc097a9946244cbffef3df6f25913217ccde4d001cfb2b1d9e3536657014d",
+		"p-before.png": "792bfb40ff82e7ccf972e6cebbfbe00dcbf703e3cd08f77aab6edd78e23567fd",
+		"p-after.png":  "c619b08a9f036b5a284ec2c672b166559c59718a1526067d9708be661d74a4a5",
+	} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != want {
+			t.Errorf("%s changed: sha256 %x, want %s", name, sum, want)
+		}
 	}
 }
 
