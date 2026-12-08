@@ -1,6 +1,6 @@
 ### Code and conduct
 
 {{template "code-rules.md.tmpl" .}}{{if .DocsLookup}}- Before coding against a library API not already used in this repo, look up its docs with context7; queries name public libraries only.
-{{end}}- When you change a user interface, exercise it in a browser before calling it done; when you cannot, say it is unverified.
+{{end}}- When you change a user interface, exercise it in a browser before calling it done. When the user gave a reference for it (an image, an artifact, a mockup), build the screens the request names to it, compare the result with it side by side and report every remaining difference; only the user accepts one. Say what you could not exercise or compare is unverified.
 - Prefer a reversible step over an irreversible one. Never bypass checks (`--no-verify`, skipped hooks, disabled tests), and review the staged files for secrets before each commit.
 - No emojis. Before a batch of tool work, say in one short sentence what you are about to do.

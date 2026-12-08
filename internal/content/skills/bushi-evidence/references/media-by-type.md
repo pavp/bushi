@@ -15,7 +15,7 @@ Read when choosing what a card shows. Media come from what can be captured today
 | Refactor | One representative pair with `Identical output: <n> of <n> commands compared` | The unchanged captures, one pair drawn with `bushi capture diff` |
 | Dependency upgrade | The product command the upgraded dependency serves, unchanged, as for a refactor; the version change under `Also checked` | The unchanged captures; `Also checked` line `<dependency> <old version> → <new version>` |
 | Skill or agent text | The lines of one session's answer that show the behavior, verbatim and redacted; before and after when the behavior changed | The walker's answer saved and drawn with `bushi capture term --file <saved> --title <the request>`, or base and branch answers with `bushi capture diff --title <the request>`, captioned `Count: <the behavior> in <n> of <n> fresh sessions that saw only the request.` |
-| Web | The same screen at the same size and crop, before and after; a screen that is new shows after alone | The project's Playwright per `references/capture-web.md` |
+| Web | The same screen at the same size and crop, before and after; a screen that is new shows after alone; with a reference, the reference first | The project's Playwright per `references/capture-web.md` |
 
 - A feature flag: the pair is the flag off and on, the table header naming each side (`| Flag off | Flag on |`).
 - Several locales or variants of one screen: three images per row, one per locale, the header naming each.
