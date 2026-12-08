@@ -7,7 +7,7 @@ import (
 )
 
 func TestDiffCardsIdenticalOutputs(t *testing.T) {
-	p := DiffCards("bushi task status", []byte("a\nb"), []byte("a\nb"))
+	p := DiffCards(Card{Command: "bushi task status"}, []byte("a\nb"), []byte("a\nb"))
 	if len(p.Before.Bands) != 0 || len(p.After.Bands) != 0 {
 		t.Errorf("bands = %v and %v, want none for identical outputs", p.Before.Bands, p.After.Bands)
 	}
@@ -20,7 +20,7 @@ func TestDiffCardsIdenticalOutputs(t *testing.T) {
 }
 
 func TestDiffCardsMarksChangedLines(t *testing.T) {
-	p := DiffCards("x", []byte("a\nb\nc"), []byte("a\nB\nc\nd"))
+	p := DiffCards(Card{Command: "x"}, []byte("a\nb\nc"), []byte("a\nB\nc\nd"))
 	if want := map[int]Band{1: Changed}; !maps.Equal(p.Before.Bands, want) {
 		t.Errorf("before bands = %v, want %v", p.Before.Bands, want)
 	}
@@ -32,7 +32,7 @@ func TestDiffCardsMarksChangedLines(t *testing.T) {
 func TestDiffCardsRedOnlyForChangedErrorLines(t *testing.T) {
 	before := "\x1b[31merror: old\x1b[0m\nok"
 	after := "\x1b[31merror: old\x1b[0m\n\x1b[91merror: \x1b[1mnew\x1b[0m\nok \x1b[31mred word\x1b[0m"
-	p := DiffCards("x", []byte(before), []byte(after))
+	p := DiffCards(Card{Command: "x"}, []byte(before), []byte(after))
 	want := map[int]Band{1: Failed, 2: Changed}
 	if !maps.Equal(p.After.Bands, want) {
 		t.Errorf("after bands = %v, want %v (an unchanged error line keeps no band; one red word is not an error line)", p.After.Bands, want)
@@ -40,7 +40,7 @@ func TestDiffCardsRedOnlyForChangedErrorLines(t *testing.T) {
 }
 
 func TestDiffCardsEqualSize(t *testing.T) {
-	p := DiffCards("x", []byte("short"), []byte("a much longer line\nand a second\nand a third"))
+	p := DiffCards(Card{Command: "x"}, []byte("short"), []byte("a much longer line\nand a second\nand a third"))
 	b, a := Render(p.Before).Bounds(), Render(p.After).Bounds()
 	if b != a {
 		t.Errorf("before is %v, after is %v, want the same size", b.Size(), a.Size())
@@ -52,13 +52,16 @@ func TestDiffCardsEqualSize(t *testing.T) {
 
 func TestDiffCardsStackPastFortyEightColumns(t *testing.T) {
 	fits := strings.Repeat("x", 48)
-	if p := DiffCards("x", []byte(fits), []byte("y")); !p.SideBySide {
+	if p := DiffCards(Card{Command: "x"}, []byte(fits), []byte("y")); !p.SideBySide {
 		t.Errorf("48 columns stack, want side by side")
 	}
-	if p := DiffCards("x", []byte("y"), []byte(fits+"x")); p.SideBySide {
+	if p := DiffCards(Card{Command: "x"}, []byte("y"), []byte(fits+"x")); p.SideBySide {
 		t.Errorf("49 columns on one side sit side by side, want stacked")
 	}
-	if p := DiffCards(strings.Repeat("c", 47), []byte("y"), []byte("y")); p.SideBySide {
+	if p := DiffCards(Card{Command: strings.Repeat("c", 47)}, []byte("y"), []byte("y")); p.SideBySide {
 		t.Errorf("a 49-column command line sits side by side, want stacked")
+	}
+	if p := DiffCards(Card{Title: strings.Repeat("t", 47)}, []byte("y"), []byte("y")); p.SideBySide || p.After.Title == "" {
+		t.Errorf("a 49-column title line sits side by side, or the title is lost")
 	}
 }
