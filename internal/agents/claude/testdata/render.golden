@@ -44,7 +44,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/capture-web.md",
     "Match": "",
-    "Hash": "8ca251791b131c5f34d7b07f821fbeb8d1378f4d42b09891b9161133ea9cd1db",
+    "Hash": "ab13c0a8e963dedfba1031cfacff47b593a829b7859d99010924af946aed95f3",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -84,7 +84,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/scripts/capture-web.mjs",
     "Match": "",
-    "Hash": "eef5d48202e5bd7642542148e7c2c90de3ae9c9fbce887902c3bf99e3040a912",
+    "Hash": "98f99f2b4c227e8a8b1115a5aee2a3daf73cfcdd685025108f44f6e0c5056b4a",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
