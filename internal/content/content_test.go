@@ -20,7 +20,8 @@ import (
 // Raised by 87 for the trigger line that loads them, provisionally on the same terms (pr-evidence, 2026-12-01).
 // Raised by 8 for the line that makes an approved plan's delta wait for the user (plan-gates, 2026-12-02).
 // Raised by 83 for the read-only rule's exception that creates an analysis document (analysis-document, 2026-12-02).
-const startupBudgetEstimate = 6268
+// Raised by 117 for the UI reference rule and the line that hands a reference to a writer by path (ui-reference-parity, 2026-12-08).
+const startupBudgetEstimate = 6385
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -98,6 +99,21 @@ func TestStartupContentFitsTheBudget(t *testing.T) {
 	t.Logf("start-up content: about %d estimated tokens", chars/4)
 	if tokens := chars / 4; tokens > startupBudgetEstimate {
 		t.Errorf("start-up content is about %d estimated tokens, budget %d", tokens, startupBudgetEstimate)
+	}
+}
+
+func TestDelegationPassesAUIReferenceByPath(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"A UI reference reaches a writer only as a file path", "the path shown beside it", "stays inline, whatever the writer trigger says"} {
+		if !strings.Contains(style, want) {
+			t.Errorf("output style lacks %q", want)
+		}
+	}
+	if guidance := section(t, style, "### Code and conduct"); !strings.Contains(guidance, "only the user accepts one") {
+		t.Error("the UI reference rule must leave accepting a difference to the user")
 	}
 }
 
@@ -290,7 +306,7 @@ func TestBuiltInGuidanceSharesCodeRulesWithWriterAndStaysSmall(t *testing.T) {
 		t.Errorf("built-in guidance is about %d tokens, ceiling 500", tokens)
 	}
 	writer := agentByName(t, "bushi-writer").Body
-	for _, rule := range []string{"Write the minimal code the task needs", "Comment only a non-obvious why", "Never introduce injection-class vulnerabilities"} {
+	for _, rule := range []string{"Write the minimal code the task needs", "Comment only a non-obvious why", "Never introduce injection-class vulnerabilities", "compare the result with it side by side"} {
 		if !strings.Contains(guidance, rule) || !strings.Contains(writer, rule) {
 			t.Errorf("rule %q must be in both the guidance and the writer body", rule)
 		}
