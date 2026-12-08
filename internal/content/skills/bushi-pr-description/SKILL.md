@@ -54,7 +54,7 @@ The block lives in the git common directory, which file search tools skip: list 
 | No block, and the user asked to skip or limit checking | Do not run `bushi-evidence`: evidence between the markers, from what was observed; nothing observed → only `Not checked: <what> (<how to check it>)` |
 | No block | Load `bushi-evidence` and run it first, then come back |
 
-Evidence shape, from `pr-block.md`, between exactly one pair of `<!-- evidence:start -->` and `<!-- evidence:end -->`: its first line, folded detail and `Not checked` line copied literally; nothing else from the block is posted, its own marker lines (old or new) included. Never add a verdict word (READY, PASS, FAIL) or a count the block does not state. After upload each image in a table is `<img src="<url>" alt="<alt>" width="320">`, so all share one size; a video stays the `[<what it shows>](<url>)` link the upload wrote, alone on its line or in its cell, where GitHub plays it.
+Evidence shape, from `pr-block.md`, between exactly one pair of `<!-- evidence:start -->` and `<!-- evidence:end -->`: its first line, folded detail and `Not checked` line copied literally; nothing else from the block is posted, its own marker lines (old or new) included. Never add a verdict word (READY, PASS, FAIL) or a count the block does not state. After upload every image is `<img src="<url>" alt="<alt>" width="<w>">`: `width="{{.ImageWidths.Pair}}"` for each image of a pair, `width="{{.ImageWidths.Triple}}"` for each of three, `width="{{.ImageWidths.Single}}"` for an image stacked or alone. A video never sits in a table and takes no alt text: its URL sits alone in its own paragraph, where the block references it, so GitHub plays it.
 
 Diff checks are never posted: Changes names a replaced test or a new dependency under its area, read from the diff. The record (branch, commits, kinds) stays in the evidence folder, never in the PR.
 
@@ -72,13 +72,13 @@ Publish:
 3. Gather facts from the user's ask, the ticket, the diff (`git diff <target>...HEAD --stat`, then the diff), and the evidence package: problem, changes by area, type, what is left out.
 4. Fill each template section where it stands, top to bottom, never reordering: the problem in its summary, the evidence block with its markers in its evidence section, the changes, the checklist ticked only where true. Details (trade-offs, migrations, what did not work, what is left) only when a reviewer needs them; nothing to say → delete that section, never fill it with `None`. ELI5 goes in when the template has a slot for it, or with the own template.
 5. A slice of a stack: the summary names the PR it builds on (`Builds on #<n>`) when that PR exists, and the PR targets that slice's branch. Opening a PR that carries the evidence other open PRs point to → update each of those lines to `Proven in #<N>.`
-6. Publish or show per the gate. Publishing, in two passes: from the evidence folder, publish with every medium attached and written `![<alt>](./<file>)`, never `<img src="./…">`, which the upload does not rewrite, so each `./` reference becomes its URL; then read the body back, turn each image of the evidence tables into its `<img … width="320">`, and update the body once more with nothing attached. Then read the description back.
+6. Publish or show per the gate. Publishing, in two passes: from the evidence folder, publish with every medium attached: an image written `![<alt>](./<file>)` (never `<img src="./…">`, which the upload does not rewrite) and attached as `--attach './<image>#<alt>'`; a video attached as `--attach './<video>'` with no alt text (the upload refuses one), its `./<video>` line left in place, since the upload appends its URL after the body instead. Then read the body back, turn each image into its `<img … width="<w>">` per Evidence shape, move each video's URL from the end of the body to its own paragraph in place of its `./<video>` line, and update the body once more with nothing attached. Then read the description back.
 
 ## Output Contract
 
 The draft: a title line, then the description, then the command that publishes it.
 
-After publishing, reply with the PR URL and the read-back, each observed: evidence markers present · every sentence, before, after and result, and every command and media reference in `pr-block.md` found literally in the published description, checked one by one with a search, never by eye (a `\|` escaped for a table matches `|` outside it) · no `./` reference left · every image or video URL loads, every table image has `width="320"`, and every video renders as a player, never a bare link (the rendered body holds one `<video>` per video) · placeholders and template comments gone. A failed check → say which and fix it with one update, never claim it done.
+After publishing, reply with the PR URL and the read-back, each observed: evidence markers present · every sentence, before, after and result, and every command and media reference in `pr-block.md` found literally in the published description, checked one by one with a search, never by eye (a `\|` escaped for a table matches `|` outside it) · no `./` reference left · every image or video URL loads, every image has the width of its place ({{.ImageWidths.Pair}} in a pair, {{.ImageWidths.Triple}} in three, {{.ImageWidths.Single}} stacked or alone), no video after the evidence block or in a table, each alone in its paragraph where the block references it, and every video renders as a player, never a bare link (the rendered body holds one `<video>` per video) · placeholders and template comments gone. A failed check → say which and fix it with one update, never claim it done.
 
 Commands:
 
@@ -86,8 +86,8 @@ Commands:
 |---|---|---|
 | Find the template | `.github/pull_request_template.md`, `pull_request_template.md`, `docs/pull_request_template.md` (any case), or a `.github/PULL_REQUEST_TEMPLATE/` directory | yes, read-only |
 | Recent title convention | `gh pr list --state merged --limit 15 --json title` | yes, read-only |
-| Open the PR | `gh pr create --base <target> --title <title> --body-file <description.md> --attach './<file>#<alt>' …` | only per the publish gate |
-| Update an open PR | `gh pr view <n> --json body`, then `gh pr edit <n> --body-file <description.md> --attach './<file>#<alt>' …` | only per the publish gate |
+| Open the PR | `gh pr create --base <target> --title <title> --body-file <description.md> --attach './<image>#<alt>' --attach './<video>' …` | only per the publish gate |
+| Update an open PR | `gh pr view <n> --json body`, then `gh pr edit <n> --body-file <description.md> --attach './<image>#<alt>' --attach './<video>' …` | only per the publish gate |
 | Check upload support | `gh pr edit --help` lists `--attach` | yes, read-only |
 | Read back | `gh pr view <n> --json body,url`; rendered: `gh api -H "Accept: application/vnd.github.html+json" repos/{owner}/{repo}/pulls/<n> -q .body_html` | yes, after publishing |
 

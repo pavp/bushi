@@ -252,6 +252,24 @@ func TestPRDescriptionKeepsTheRepoTemplateRule(t *testing.T) {
 	}
 }
 
+func TestPRDescriptionSizesMediaOnPublish(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-pr-description"))
+	for _, w := range []string{"width=\"400\"` for each image of a pair", "`width=\"260\"` for each of three", "`width=\"760\"` for an image stacked or alone", "A video never sits in a table and takes no alt text", "alone in its own paragraph, where the block references it", "`--attach './<video>'`", "move each video's URL from the end of the body to its own paragraph", "no video after the evidence block or in a table"} {
+		if !strings.Contains(text, w) {
+			t.Errorf("bushi-pr-description lacks %q", w)
+		}
+	}
+	for _, noise := range []string{"width=\"320\"", "alone on its line or in its cell", "so all share one size"} {
+		if strings.Contains(text, noise) {
+			t.Errorf("bushi-pr-description still holds %q", noise)
+		}
+	}
+}
+
 func TestWorkUnitCommitsIsAStandingSkill(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
 	if err != nil {
