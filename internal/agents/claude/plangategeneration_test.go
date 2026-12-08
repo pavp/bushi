@@ -119,3 +119,37 @@ func TestADeliveryChangeUnderALaterGenerationAsksForAnUpgrade(t *testing.T) {
 		t.Errorf("a delivery this bushi cannot record: %q", got)
 	}
 }
+
+func TestAnAnsweredSubstackUnderALaterGenerationAsksForAnUpgrade(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	src := strings.NewReplacer("slices:\n", "substacks: 1\nslices:\n", "- [ ] T1", "- [x] T1").Replace(withLog("stacked", approval(2, "si, stacked")))
+	userSays(t, repo, "si, stacked")
+	writeGateDoc(t, repo, doc, src)
+	want := stampGeneration(t, repo, gateGeneration+1)
+	userSays(t, repo, "later")
+	writeGateDoc(t, repo, doc, src+"- L3 2026-12-02 approval: substack 1-1: \"later\"\n")
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "upgrade bushi") {
+		t.Errorf("a substack answer this bushi cannot record: %q", got)
+	}
+	file, _ := planGateFile(repo)
+	if got, _ := os.ReadFile(file); !bytes.Equal(got, want) {
+		t.Errorf("the newer state was rewritten:\n%s", got)
+	}
+}
+
+func TestANewPlanWrittenWithoutAnEditUnderALaterGenerationIsRefused(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	stampGeneration(t, repo, gateGeneration+1)
+	if out, err := exec.Command("git", "-C", repo, "switch", "-qc", "feat/y", "main").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	y := filepath.Join(repo, ".bushi", "tasks", "y.md")
+	src := strings.NewReplacer("task: x", "task: y", "branch: feat/x", "branch: feat/y", "DELIVERY", "", "BASE", shortRef(t, repo, "main")).Replace(gateDoc)
+	if err := os.WriteFile(y, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "upgrade bushi") {
+		t.Errorf("an unapproved plan written without an Edit: %q", got)
+	}
+}
