@@ -79,7 +79,7 @@ var TaskFrontmatter = []TaskField{
 	{"delivery", "<stacked or chain; empty until the user approves the slice plan and picks its strategy>"},
 	{"publish", "<empty, meaning substack when substacks lists cuts and end otherwise; end, every PR offered when the last slice passes; substack, each substack's PRs offered when its last slice passes; slice, each PR opens as its slice passes, only from the user's own words quoted in ## Log>"},
 	{"substacks", fmt.Sprintf("<empty until answered; none, or the slices each substack ends after, ascending, as 2,4; answered once the plan has more than %d slices>", SubstackSlices)},
-	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\", without the start sha until the slice starts, then budget=<n> or budget=exception only for a slice the user lets exceed budget>"},
+	{"slices", "<empty until slicing; then one line per slice: \"- <number> <name> <tasks, comma-separated> <start sha>\", without the start sha until the slice starts, then the slice's forecast as <low>-<high> (before or after the start sha), then budget=<n> or budget=exception only for a slice the user lets exceed budget>"},
 }
 
 const StyleDescription = "Bushi working instructions"

@@ -126,7 +126,7 @@ func TestVLegacyFinishedPlanAdoptedByGate(t *testing.T) {
 	a := st[realPath(doc)]
 	a.Fingerprint, a.Core = coreFingerprint([]byte(all)), ""
 	st[realPath(doc)] = a
-	savePlanGate(file, st)
+	savePlanGate(file, "test", st)
 	if got := refused(t, repo); got != "" {
 		t.Errorf("legacy finished plan refused: %q", got)
 	}
@@ -146,7 +146,7 @@ func TestVLegacySkipAdopted(t *testing.T) {
 	a := st[realPath(doc)]
 	a.Fingerprint, a.Skip, a.Core = coreFingerprint([]byte(src)), coreFingerprint([]byte(src)), ""
 	st[realPath(doc)] = a
-	savePlanGate(file, st)
+	savePlanGate(file, "test", st)
 	if got := refused(t, repo); got != "" {
 		t.Errorf("legacy skip refused: %q", got)
 	}

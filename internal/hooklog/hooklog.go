@@ -19,8 +19,13 @@ func Path(configDir string) string { return filepath.Join(configDir, "bushi", "h
 
 // Append writes one line; past maxSize the log first moves to hook.log.1, so at most two files exist.
 func Append(configDir string, now time.Time, event, msg string) error {
+	return AppendTo(Path(configDir), now, event, msg)
+}
+
+// AppendTo writes one line to the log at path in the hook log's format and rotation.
+func AppendTo(path string, now time.Time, event, msg string) error {
 	msg = strings.Join(strings.Fields(msg), " ")
-	return appendRotating(Path(configDir), fmt.Appendf(nil, "%s %s %s\n", now.UTC().Format(time.RFC3339), event, msg))
+	return appendRotating(path, fmt.Appendf(nil, "%s %s %s\n", now.UTC().Format(time.RFC3339), event, msg))
 }
 
 // appendRotating moves path to path.1 once it reaches maxSize, then appends data in a single write, so

@@ -95,7 +95,7 @@ func TestPlanApprovedBeforeTheUpgradeStaysApproved(t *testing.T) {
 	a := st[realPath(doc)]
 	a.Fingerprint, a.Core = coreFingerprint([]byte(src)), ""
 	st[realPath(doc)] = a
-	if err := savePlanGate(file, st); err != nil {
+	if err := savePlanGate(file, "test", st); err != nil {
 		t.Fatal(err)
 	}
 	writeGateDoc(t, repo, doc, src+"- L4 2026-12-02 note: after the upgrade\n")
@@ -149,7 +149,7 @@ func TestALegacyStateWhoseDocumentChangedIsNotAdopted(t *testing.T) {
 	a := st[realPath(doc)]
 	a.Fingerprint, a.Core = coreFingerprint([]byte(growPlan(src))), ""
 	st[realPath(doc)] = a
-	if err := savePlanGate(file, st); err != nil {
+	if err := savePlanGate(file, "test", st); err != nil {
 		t.Fatal(err)
 	}
 	writeGateDoc(t, repo, doc, src+"- L4 2026-12-02 note: after the upgrade\n")

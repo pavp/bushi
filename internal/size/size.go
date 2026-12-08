@@ -23,22 +23,55 @@ import (
 var lockfiles = []string{"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock", "go.sum"}
 
 type Report struct {
-	Start  string
-	Lines  int
-	Budget int
+	Slice     int // the row's number, 0 when the document has no started slice row
+	Name      string
+	Start     string
+	Lines     int
+	Tests     int // of Lines, the changed test lines
+	Budget    int // 0 under budget=exception
+	Exception bool
+	Forecast  string // the row's own <low>-<high>, empty when it has none
+	Landed    bool   // a commit landed on the branch since the last observation
+	New       bool   // over the budget, and not reported yet for this slice start and budget
 }
+
+// OverForecast returns the measured lines over the high end of the row's forecast, when they pass it.
+func (r Report) OverForecast() (factor float64, over bool) {
+	_, high, ok := strings.Cut(r.Forecast, "-")
+	h, err := strconv.Atoi(high)
+	if !ok || err != nil || h < 1 || r.Lines <= h {
+		return 0, false
+	}
+	return float64(r.Lines) / float64(h), true
+}
+
+// Lines is the changed lines of a measurement: the total, and how many of them are tests.
+type Lines struct {
+	Total, Tests int
+}
+
+func (l Lines) add(o Lines) Lines { return Lines{l.Total + o.Total, l.Tests + o.Tests} }
 
 // Start returns the commit the current slice starts at: the slice branch's own row, else where it
 // forked from the previous slice branch (the feature branch for slice 1), else the last started
 // row, else base-commit.
 func Start(repo string, doc []byte, branch string) string { return startRow(repo, doc, branch).Start }
 
-// startRow is the current slice's row, or a row holding only base-commit when no slice started.
+// startRow is the current slice's row; while no row has a start it is the first row measured from
+// base-commit on the task's own branch and on slice 1's, and a row holding only base-commit on any
+// other branch or when the document has no rows.
 func startRow(repo string, doc []byte, branch string) taskdoc.SliceRow {
 	if r, ok := Current(repo, doc, branch); ok {
 		return r
 	}
-	return taskdoc.SliceRow{Start: taskdoc.FrontmatterValue(doc, "base-commit")}
+	var r taskdoc.SliceRow
+	feature := taskdoc.FrontmatterValue(doc, "branch")
+	n, onSlice := taskdoc.SliceNumber(feature, branch)
+	if rows := taskdoc.SliceRows(doc); len(rows) > 0 && (branch == feature || onSlice && n == 1) {
+		r = rows[0]
+	}
+	r.Start = taskdoc.FrontmatterValue(doc, "base-commit")
+	return r
 }
 
 // Current returns the slice branch's own started row, else that row starting where the branch forked
@@ -77,24 +110,37 @@ func Current(repo string, doc []byte, branch string) (taskdoc.SliceRow, bool) {
 	return taskdoc.SliceRow{}, false
 }
 
-// Measure sums additions and deletions from start to HEAD, skipping binaries, lockfiles, snapshots,
-// linguist-generated paths and .bushi/, as the slicing skills count.
+// Measure is the total of MeasureLines.
 func Measure(repo, start string) (int, error) {
+	l, err := MeasureLines(repo, start)
+	return l.Total, err
+}
+
+// MeasureLines sums additions and deletions from start to HEAD, skipping binaries, lockfiles,
+// snapshots, linguist-generated paths and .bushi/, as the slicing skills count, and counts the
+// test lines among them apart (see IsTest).
+func MeasureLines(repo, start string) (Lines, error) {
 	return measure(repo, start+"..HEAD")
 }
 
-// Slice returns the current slice's row, its Start where the slice starts, and its changed lines,
+// Slice is the total of SliceLines.
+func Slice(repo string, doc []byte, branch string, next *Next) (taskdoc.SliceRow, int, error) {
+	row, l, err := SliceLines(repo, doc, branch, next)
+	return row, l.Total, err
+}
+
+// SliceLines returns the current slice's row, its Start where the slice starts, and its changed lines,
 // adding what next would commit when it is given. On the tracker of a delivery: chain the slices
 // arrive through merges, each measured on its own branch, so its slice is only the work committed on
 // it directly since base-commit, under a row holding only that start.
-func Slice(repo string, doc []byte, branch string, next *Next) (taskdoc.SliceRow, int, error) {
+func SliceLines(repo string, doc []byte, branch string, next *Next) (taskdoc.SliceRow, Lines, error) {
 	if taskdoc.FrontmatterValue(doc, "delivery") != "chain" || branch != taskdoc.FrontmatterValue(doc, "branch") {
 		row := startRow(repo, doc, branch)
 		if row.Start == "" {
-			return row, 0, nil
+			return row, Lines{}, nil
 		}
 		if next == nil {
-			lines, err := Measure(repo, row.Start)
+			lines, err := MeasureLines(repo, row.Start)
 			return row, lines, err
 		}
 		lines, err := MeasureNext(repo, row.Start, *next)
@@ -102,26 +148,26 @@ func Slice(repo string, doc []byte, branch string, next *Next) (taskdoc.SliceRow
 	}
 	row := taskdoc.SliceRow{Start: taskdoc.FrontmatterValue(doc, "base-commit")}
 	if row.Start == "" {
-		return row, 0, nil
+		return row, Lines{}, nil
 	}
 	commits, err := git(repo, "rev-list", "--first-parent", "--no-merges", row.Start+"..HEAD")
 	if err != nil {
-		return row, 0, err
+		return row, Lines{}, err
 	}
-	total := 0
+	var total Lines
 	for _, c := range strings.Fields(commits) {
 		n, err := measure(repo, c+"^!")
 		if err != nil {
-			return row, 0, err
+			return row, Lines{}, err
 		}
-		total += n
+		total = total.add(n)
 	}
 	if next != nil {
 		n, err := MeasureNext(repo, "HEAD", *next)
 		if err != nil {
-			return row, 0, err
+			return row, Lines{}, err
 		}
-		total += n
+		total = total.add(n)
 	}
 	return row, total, nil
 }
@@ -133,8 +179,8 @@ type Next struct {
 	Paths    []string
 }
 
-// MeasureNext counts as Measure does from start to what the next commit would hold.
-func MeasureNext(repo, start string, next Next) (int, error) {
+// MeasureNext counts as MeasureLines does from start to what the next commit would hold.
+func MeasureNext(repo, start string, next Next) (Lines, error) {
 	switch {
 	case len(next.Paths) > 0:
 		rest := []string{start, "HEAD", "--"}
@@ -143,20 +189,20 @@ func MeasureNext(repo, start string, next Next) (int, error) {
 		}
 		kept, err := measure(repo, rest...)
 		if err != nil {
-			return 0, err
+			return Lines{}, err
 		}
 		paths, err := measure(repo, append([]string{start, "--"}, next.Paths...)...)
-		return kept + paths, err
+		return kept.add(paths), err
 	case next.Worktree:
 		return measure(repo, start)
 	}
 	return measure(repo, "--cached", start)
 }
 
-func measure(repo string, rev ...string) (int, error) {
+func measure(repo string, rev ...string) (Lines, error) {
 	out, err := git(repo, append([]string{"diff", "--numstat", "-M", "-z"}, rev...)...)
 	if err != nil {
-		return 0, err
+		return Lines{}, err
 	}
 	type row struct {
 		path     string
@@ -182,7 +228,7 @@ func measure(repo string, rev ...string) (int, error) {
 		rows = append(rows, row{p, add, del})
 	}
 	if len(rows) == 0 {
-		return 0, nil
+		return Lines{}, nil
 	}
 	paths := make([]string, len(rows))
 	for i, r := range rows {
@@ -190,12 +236,16 @@ func measure(repo string, rev ...string) (int, error) {
 	}
 	generated, err := linguistGenerated(repo, paths)
 	if err != nil {
-		return 0, err
+		return Lines{}, err
 	}
-	total := 0
+	var total Lines
 	for _, r := range rows {
-		if !generated[r.path] {
-			total += r.add + r.del
+		if generated[r.path] {
+			continue
+		}
+		total.Total += r.add + r.del
+		if IsTest(r.path) {
+			total.Tests += r.add + r.del
 		}
 	}
 	return total, nil
@@ -228,11 +278,13 @@ type warned struct {
 
 type state struct {
 	Head   string   `json:"head"`
+	Branch string   `json:"branch,omitempty"`
 	Warned []warned `json:"warned"`
 }
 
-// Observe measures the slice when HEAD moved since the last call, and returns a report only when the
-// slice is over a numeric budget not yet reported for the same slice start.
+// Observe measures the slice when HEAD moved since the last call, and returns a report when a commit
+// landed on the branch since then, or the slice is over a numeric budget not yet reported for the same
+// slice start (the first call, which has no previous HEAD, and a checkout report only the latter).
 func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 	head, err := git(repo, "rev-parse", "HEAD")
 	if err != nil {
@@ -252,30 +304,63 @@ func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 		return Report{}, false, err
 	}
 	if st.Head == head {
-		return Report{}, false, nil
+		if st.Branch == branch {
+			return Report{}, false, nil
+		}
+		// A branch created at the tip leaves HEAD unchanged; its first commit must still count as landed.
+		st.Branch = branch
+		return Report{}, false, save(file, st)
 	}
-	st.Head = head
-	r, ok, err := over(repo, doc, branch, st.Warned)
+	landed := st.Head != "" && st.Branch == branch && advanced(repo, st.Head, head)
+	st.Head, st.Branch = head, branch
+	r, ok, err := measureReport(repo, doc, branch, st.Warned)
 	if err != nil {
 		return Report{}, false, err
 	}
-	if ok {
+	r.Landed = landed
+	report := ok && (landed || r.New)
+	if r.New {
 		st.Warned = append(st.Warned, warned{r.Start, r.Budget})
 	}
-	return r, ok, save(file, st)
+	if !report {
+		r = Report{}
+	}
+	return r, report, save(file, st)
 }
 
-func over(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
-	row, lines, err := Slice(repo, doc, branch, nil)
-	budget, nan := strconv.Atoi(taskdoc.SliceBudget(doc, row))
-	if nan != nil || budget < 1 {
+// advanced reports whether HEAD moved from prev to a descendant through commits that are not merges on
+// its first-parent line, the last move being a commit: an amend, rebase, reset or checkout leaves prev
+// out of HEAD's history, a merge only brings in work that was measured where it landed, and a forward
+// reset or fast-forward merge reaches a descendant without committing. The reflog is the only record of
+// that last move that also covers a commit a subagent made; with reflogs off nothing is reported.
+func advanced(repo, prev, head string) bool {
+	if _, err := git(repo, "merge-base", "--is-ancestor", prev, head); err != nil {
+		return false
+	}
+	move, err := git(repo, "reflog", "-1", "--format=%gs", "HEAD")
+	if err != nil || !(strings.HasPrefix(move, "commit") || strings.HasPrefix(move, "cherry-pick") || strings.HasPrefix(move, "revert")) {
+		return false
+	}
+	out, err := git(repo, "rev-list", "--first-parent", "--no-merges", "-1", prev+".."+head)
+	return err == nil && out != ""
+}
+
+// measureReport measures the current slice; it is not ok when the budget is neither a positive number
+// nor exception, or no slice has a start.
+func measureReport(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
+	row, lines, err := SliceLines(repo, doc, branch, nil)
+	b := taskdoc.SliceBudget(doc, row)
+	budget, nan := strconv.Atoi(b)
+	exception := b == "exception"
+	if !exception && (nan != nil || budget < 1) {
 		return Report{}, false, nil
 	}
 	if err != nil || row.Start == "" {
 		return Report{}, false, err
 	}
-	r := Report{Start: row.Start, Lines: lines, Budget: budget}
-	return r, lines > budget && !slices.Contains(done, warned{row.Start, budget}), nil
+	r := Report{Slice: row.Number, Name: row.Name, Start: row.Start, Lines: lines.Total, Tests: lines.Tests, Budget: budget, Exception: exception, Forecast: row.Forecast}
+	r.New = !exception && lines.Total > budget && !slices.Contains(done, warned{row.Start, budget})
+	return r, true, nil
 }
 
 // forkPoint returns where HEAD left branch, abbreviated, when branch exists locally.

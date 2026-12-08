@@ -36,7 +36,7 @@ func TestADocumentWithoutSliceBudgetsUsesItsBudget(t *testing.T) {
 }
 
 func TestCheckAcceptsASliceBudget(t *testing.T) {
-	src := strings.NewReplacer("  - 1 parse T1\n", "  - 1 parse T1 budget=exception\n", "  - 2 rules T2,T3 1a2b3c4", "  - 2 rules T2,T3 1a2b3c4 budget=600").Replace(validFrontmatter) + validBody
+	src := strings.NewReplacer("  - 1 parse T1 100-200\n", "  - 1 parse T1 100-200 budget=exception\n", "  - 2 rules T2,T3 1a2b3c4", "  - 2 rules T2,T3 1a2b3c4 budget=600").Replace(validFrontmatter) + validBody
 	if r := Check("demo", []byte(src)); len(r.Errors) != 0 {
 		t.Fatalf("errors %v", r.Errors)
 	}

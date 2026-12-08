@@ -211,7 +211,7 @@ substacks:
 slices:
 ---
 
-<!-- Slices rows, under slices: in the frontmatter: "  - <number> <name> <tasks as T1,T2> <start sha> [budget=<n>|budget=exception]"; omit the start sha until the slice starts; a slice's own budget overrides budget for that slice only. -->
+<!-- Slices rows, under slices: in the frontmatter: "  - <number> <name> <tasks as T1,T2> <start sha> [<low>-<high>] [budget=<n>|budget=exception]"; omit the start sha until the slice starts; <low>-<high> is the slice's own forecast, before or after the start sha; a slice's own budget overrides budget for that slice only. -->
 <!-- substacks: empty until answered; load bushi-slice-plan and answer by its substack rule; once slices has more than %[9]d rows, write none or the slices each substack ends after, ascending (2,4), with the reason as a decision line in ## Log. -->
 
 <!-- Goal: three lines before ## Specs, in plain words; no milestone codes and no process (who reviewed, strategy, branch names and PR numbers go in ## Log). -->

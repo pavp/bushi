@@ -10,13 +10,13 @@ import (
 func planWith(n int, substacks string) []byte {
 	var rows strings.Builder
 	for i := 1; i <= n; i++ {
-		fmt.Fprintf(&rows, "  - %d part%d T1\n", i, i)
+		fmt.Fprintf(&rows, "  - %d part%d T1 10-20\n", i, i)
 	}
 	line := ""
 	if substacks != "-" {
 		line = strings.TrimRight("substacks: "+substacks, " ") + "\n"
 	}
-	fm := strings.Replace(validFrontmatter, "slices:\n  - 1 parse T1\n  - 2 rules T2,T3 1a2b3c4\n", line+"slices:\n"+rows.String(), 1)
+	fm := strings.Replace(validFrontmatter, "slices:\n  - 1 parse T1 100-200\n  - 2 rules T2,T3 1a2b3c4\n", line+"slices:\n"+rows.String(), 1)
 	return with(fm, validBody)
 }
 

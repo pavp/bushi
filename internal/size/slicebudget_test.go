@@ -26,8 +26,8 @@ func TestObserveMeasuresTheSliceAgainstItsRowBudget(t *testing.T) {
 		t.Errorf("110 lines against the row's budget of 100: %+v, %v, %v", r, ok, err)
 	}
 	commit("c.go", 5)
-	if r, ok, err := Observe(dir, d("50", "1 a T1 BASE budget=exception"), "feat/x"); err != nil || ok {
-		t.Errorf("reported under the row's budget=exception: %+v, %v, %v", r, ok, err)
+	if r, ok, err := Observe(dir, d("50", "1 a T1 BASE budget=exception"), "feat/x"); err != nil || !ok || !r.Exception || r.New {
+		t.Errorf("the row's budget=exception is a landed line, never an overrun: %+v, %v, %v", r, ok, err)
 	}
 	commit("d.go", 5)
 	if r, ok, err := Observe(dir, d("50", "1 a T1 BASE"), "feat/x"); err != nil || !ok || r.Budget != 50 {
@@ -69,13 +69,48 @@ func TestARowBudgetReachesOnlyTheCurrentSliceAndNeverTheTracker(t *testing.T) {
 		{"no slices", "2", "", nil, 9, 2},
 	} {
 		src := strings.NewReplacer("BASE", base, "C1", c1, "delivery:\n", "delivery: "+tt.delivery+"\n").Replace(string(doc(tt.budget, tt.rows...)))
-		r, warn, err := over(dir, []byte(src), "feat/x", nil)
-		if err != nil || !warn || r.Lines != tt.lines || r.Budget != tt.want {
-			t.Errorf("%s: %+v, %v, %v; want %d lines over %d", tt.name, r, warn, err, tt.lines, tt.want)
+		r, ok, err := measureReport(dir, []byte(src), "feat/x", nil)
+		if err != nil || !ok || !r.New || r.Lines != tt.lines || r.Budget != tt.want {
+			t.Errorf("%s: %+v, %v, %v; want %d lines over %d", tt.name, r, ok, err, tt.lines, tt.want)
 		}
 	}
-	r, warn, err := over(dir, []byte(strings.ReplaceAll(string(doc("exception", "1 a T1 BASE")), "BASE", base)), "feat/x", nil)
-	if err != nil || warn {
-		t.Errorf("reported under the document's exception: %+v, %v, %v", r, warn, err)
+	r, ok, err := measureReport(dir, []byte(strings.ReplaceAll(string(doc("exception", "1 a T1 BASE")), "BASE", base)), "feat/x", nil)
+	if err != nil || !ok || r.New || !r.Exception {
+		t.Errorf("the document's exception is an overrun: %+v, %v, %v", r, ok, err)
+	}
+}
+
+func TestASliceTwoBranchBeforeAnyStartShaIsNotSliceOne(t *testing.T) {
+	dir, git := repo(t)
+	git("checkout", "-q", "-b", "feat/x")
+	base := git("rev-parse", "--short", "HEAD")
+	writeFile(t, dir, "a.go", lines(6))
+	git("add", "-A")
+	git("commit", "-q", "-m", "a")
+	git("switch", "-q", "-c", "feat/x-2-second")
+	writeFile(t, dir, "b.go", lines(15))
+	git("add", "-A")
+	git("commit", "-q", "-m", "b")
+	src := []byte(strings.ReplaceAll(string(doc("400", "1 first T1 5-8 budget=10", "2 second T2 100-200")), "BASE", base))
+	row, got, err := Slice(dir, src, "feat/x-2-second", nil)
+	if err != nil || got != 21 || row.Number != 0 || row.Budget != "" || row.Forecast != "" || row.Start != base {
+		t.Errorf("Slice = %+v, %d, %v", row, got, err)
+	}
+}
+
+func TestSliceBeforeAnyStartShaIsSliceOneFromBaseCommit(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "--short", "HEAD")
+	writeFile(t, dir, "a.go", lines(12))
+	git("add", "-A")
+	git("commit", "-q", "-m", "a")
+	src := []byte(strings.ReplaceAll(string(doc("50", "1 a T1 10-20 budget=100", "2 b T2")), "BASE", base))
+	row, got, err := Slice(dir, src, "feat/x", nil)
+	if err != nil || got != 12 || row.Number != 1 || row.Name != "a" || row.Start != base || row.Forecast != "10-20" || row.Budget != "100" {
+		t.Errorf("Slice = %+v, %d, %v", row, got, err)
+	}
+	row, got, err = Slice(dir, []byte(strings.ReplaceAll(string(doc("50")), "BASE", base)), "feat/x", nil)
+	if err != nil || got != 12 || row.Number != 0 || row.Name != "" {
+		t.Errorf("a document without rows: %+v, %d, %v", row, got, err)
 	}
 }

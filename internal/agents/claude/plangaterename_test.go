@@ -47,7 +47,7 @@ func saveLegacyState(t *testing.T, repo, doc, fp, core string) {
 	a := st[realPath(doc)]
 	a.Fingerprint, a.Core = fp, core
 	st[realPath(doc)] = a
-	if err := savePlanGate(file, st); err != nil {
+	if err := savePlanGate(file, "test", st); err != nil {
 		t.Fatal(err)
 	}
 }

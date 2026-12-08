@@ -236,7 +236,7 @@ func TestTheSubstackStateRoundTripsThroughPlanGateJSON(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "plan-gate.json")
 	want := map[string]planApproval{"/doc.md": {Fingerprint: "f", Mark: 2, Seen: 5, Prompts: []string{"ahora"},
 		substackWait: substackWait{Substack: taskdoc.Substack{First: 1, Last: 2}, SubstackMark: 4, SubstackPrompts: []string{"luego"}}}}
-	if err := savePlanGate(file, want); err != nil {
+	if err := savePlanGate(file, "test", want); err != nil {
 		t.Fatal(err)
 	}
 	got, err := loadPlanGate(file)

@@ -211,16 +211,16 @@ func TestObserveReportsOncePerSliceStartAndBudget(t *testing.T) {
 		t.Error("reported again without a HEAD change")
 	}
 	commit("c.go", 5)
-	if _, ok := observe(d("50")); ok {
-		t.Error("reported the same slice and budget twice")
+	if r, ok := observe(d("50")); !ok || r.New {
+		t.Errorf("a landed commit over a budget already reported is not a new overrun: %+v, %v", r, ok)
 	}
 	commit("d.go", 5)
-	if r, ok := observe(d("60")); !ok || r.Budget != 60 {
+	if r, ok := observe(d("60")); !ok || !r.New || r.Budget != 60 {
 		t.Errorf("a new budget was not reported: %+v, %v", r, ok)
 	}
 	commit("e.go", 5)
-	if _, ok := observe(d("exception")); ok {
-		t.Error("reported under budget: exception")
+	if r, ok := observe(d("exception")); !ok || !r.Exception || r.New {
+		t.Errorf("a landed commit under budget: exception: %+v, %v", r, ok)
 	}
 	gitDir := git("rev-parse", "--absolute-git-dir")
 	if _, err := os.Stat(filepath.Join(gitDir, "bushi", "size.json")); err != nil {

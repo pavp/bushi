@@ -34,6 +34,7 @@ import (
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/selfpath"
 	"github.com/pavp/bushi/internal/selfupdate"
+	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/status"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"github.com/pavp/bushi/internal/trial"
@@ -90,7 +91,9 @@ Commands:
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git; refuses a name
                                 archived under .bushi/tasks/archive/<name>/ (pick another; the branch
-                                stays free)
+                                stays free); then prints one line with the test:source ratio of the
+                                default branch's last 20 first-parent commits (a merge counts as one), to forecast tests at, or that it
+                                is not measured (fewer than 5 commits with source changes)
   analysis new <name>           Write the unfilled analysis document .bushi/analysis/<name>.md for a
                                 long investigation, on any branch, and keep .bushi/ out of git;
                                 the name is 2-3 lowercase words joined by hyphens
@@ -100,7 +103,8 @@ Commands:
                                 UI files same or above)
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task, the current slice's committed size
-                                against its budget, the slices that land together (substacks) with
+                                against its budget, the test:source ratio line task new prints
+                                (read from the document's base), the slices that land together (substacks) with
                                 the last one ready to deliver when PRs open by substack, and the
                                 check result; exits 1 when it has errors; the current branch's
                                 document is also found in another worktree, as the hooks find it
@@ -621,6 +625,10 @@ func runTaskNew(args []string, stdout, stderr io.Writer) int {
 	path, err := taskdoc.New(opts)
 	if path != "" {
 		fmt.Fprintf(stdout, "wrote %s\n", path)
+		base := taskdoc.DefaultBranch(opts.Repo)
+		// A base that cannot be read has no measured ratio.
+		ratio, _ := size.TestRatio(opts.Repo, base)
+		fmt.Fprintln(stdout, ratio.Line(base))
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task new: %v\n", err)
@@ -701,6 +709,9 @@ func runTaskStatus(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	in.Result = results[in.Path]
+	if in.Base = taskdoc.FrontmatterValue(in.Src, "base"); in.Base == "" {
+		in.Base = taskdoc.DefaultBranch(root)
+	}
 	status.Write(stdout, in)
 	if len(in.Result.Errors) > 0 {
 		return 1

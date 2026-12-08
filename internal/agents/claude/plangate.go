@@ -44,8 +44,15 @@ type planApproval struct {
 	Skip string `json:"skip,omitempty"`
 	// Core is the fingerprint of the tasks and slices alone; a state saved before it existed has none.
 	Core string `json:"core,omitempty"`
+	// Generation is the gateGeneration of the bushi that saved the entry last.
+	Generation int `json:"generation,omitempty"`
 	substackWait
 }
+
+// gateGeneration numbers the state's meaning: raise it whenever an older bushi would read a state this one
+// writes differently, such as a change of the fingerprint formula. A bushi never writes a state holding a later
+// generation, so an older binary cannot revoke what a newer one recorded.
+const gateGeneration = 1
 
 const (
 	keptPrompts    = 20
@@ -92,6 +99,7 @@ func loadForWrite(file, event string) map[string]planApproval {
 		return st
 	}
 	logGate(event, err)
+	journalLine(file, event, fmt.Sprintf("state unreadable, set aside as %s.corrupt: %v", filepath.Base(file), err))
 	_ = os.Rename(file, file+".corrupt")
 	return map[string]planApproval{}
 }
@@ -107,8 +115,24 @@ func lockState(file string) func() {
 	return unlock
 }
 
-func savePlanGate(file string, st map[string]planApproval) error {
-	logRevoked(file, st)
+// savePlanGate writes the gate state for the hook event that changed it, stamping every entry with this
+// bushi's generation; a state holding a later generation is left as it is.
+func savePlanGate(file, event string, st map[string]planApproval) error {
+	old, err := loadPlanGate(file)
+	if err == nil {
+		if g := laterGeneration(old); g > 0 {
+			journalLine(file, event, fmt.Sprintf("state left as it is: written by a newer bushi (generation %d)", g))
+			return fmt.Errorf("%s was written by a newer bushi (generation %d): upgrade bushi", file, g)
+		}
+	}
+	for doc, a := range st {
+		a.Generation = gateGeneration
+		st[doc] = a
+	}
+	if err == nil {
+		logRevoked(old, st)
+		journalGate(file, event, old, st)
+	}
 	data, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -122,16 +146,111 @@ func savePlanGate(file string, st map[string]planApproval) error {
 
 // logRevoked writes one hook log line for each plan the saved state had approved and st no longer does, so a
 // refusal the user did not expect can be traced to the write that revoked the approval.
-func logRevoked(file string, st map[string]planApproval) {
-	old, err := loadPlanGate(file)
-	if err != nil {
-		return
-	}
+func logRevoked(old, st map[string]planApproval) {
 	for doc, was := range old {
 		if now, ok := st[doc]; was.Approved && ok && !now.Approved {
 			logGate("approval", fmt.Errorf("approval reset for %s: fingerprint %s -> %s (bushi %s)", doc, was.Fingerprint, now.Fingerprint, Version))
 		}
 	}
+}
+
+// journalGate appends one line per document whose gate entry changed to plan-gate.log beside the state. The
+// hook log is kept per config directory, so a change written by another session's bushi would go unseen there;
+// the journal is shared by every worktree and session of the repository. Prompts are never written.
+func journalGate(file, event string, old, st map[string]planApproval) {
+	docs := make([]string, 0, len(old)+len(st))
+	for doc := range old {
+		docs = append(docs, doc)
+	}
+	for doc := range st {
+		if _, ok := old[doc]; !ok {
+			docs = append(docs, doc)
+		}
+	}
+	slices.Sort(docs)
+	for _, doc := range docs {
+		was, wasKnown := old[doc]
+		now, known := st[doc]
+		var change string
+		switch {
+		case !wasKnown:
+			change = fmt.Sprintf("created, approved %t, fingerprint %s", now.Approved, shortPrint(now.Fingerprint))
+		case !known:
+			change = "removed"
+		default:
+			change = strings.Join(gateChanges(was, now), ", ")
+		}
+		if change != "" {
+			journalLine(file, event, doc+": "+change)
+		}
+	}
+}
+
+func gateChanges(was, now planApproval) []string {
+	var c []string
+	if was.Approved != now.Approved {
+		c = append(c, fmt.Sprintf("approved %t -> %t", was.Approved, now.Approved))
+	}
+	if was.Mark != now.Mark {
+		c = append(c, fmt.Sprintf("mark %d -> %d", was.Mark, now.Mark))
+	}
+	if was.Fingerprint != now.Fingerprint {
+		c = append(c, fmt.Sprintf("fingerprint %s -> %s", shortPrint(was.Fingerprint), shortPrint(now.Fingerprint)))
+	}
+	if was.Core != now.Core {
+		c = append(c, fmt.Sprintf("core %s -> %s", shortPrint(was.Core), shortPrint(now.Core)))
+	}
+	if was.Delivery != now.Delivery {
+		c = append(c, fmt.Sprintf("delivery %q -> %q", was.Delivery, now.Delivery))
+	}
+	if was.Generation != now.Generation {
+		c = append(c, fmt.Sprintf("generation %d -> %d", was.Generation, now.Generation))
+	}
+	if was.Skip != now.Skip {
+		c = append(c, fmt.Sprintf("skip %s -> %s", shortPrint(was.Skip), shortPrint(now.Skip)))
+	}
+	return c
+}
+
+// newerStateRefusal decides a plan under a state a newer bushi wrote, which this one reads but never settles
+// or saves: a document without a slice plan passes, and so does a plan that state already lets through as it
+// stands (skipped, or approved with the same delivery and no substack waiting); anything this bushi would have
+// to record first, a plan the state does not hold included, waits for an upgrade.
+func newerStateRefusal(a planApproval, known bool, src []byte, name string, g int, again string) string {
+	if _, keep := settle(a, known, src); !keep {
+		return ""
+	}
+	fp := planFingerprint(src)
+	if known && a.Fingerprint == fp && (a.Skip == fp || a.Approved && taskdoc.FrontmatterValue(src, "delivery") == a.Delivery) {
+		if _, waits := substackWaits(a); !waits || finished(src) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("the plan gate state for %s was written by a newer bushi (generation %d), so this one cannot record what changed in the plan: upgrade bushi, then %s again.", name, g, again)
+}
+
+// laterGeneration returns the highest generation in st above this bushi's, or 0 when there is none.
+func laterGeneration(st map[string]planApproval) int {
+	g := 0
+	for _, a := range st {
+		if a.Generation > gateGeneration && a.Generation > g {
+			g = a.Generation
+		}
+	}
+	return g
+}
+
+func shortPrint(fp string) string {
+	if fp == "" {
+		return "none"
+	}
+	return fp[:min(12, len(fp))]
+}
+
+func journalLine(file, event, msg string) {
+	dir, _ := configDir()
+	path := filepath.Join(filepath.Dir(file), "plan-gate.log")
+	_ = hooklog.AppendTo(path, time.Now(), event, fmt.Sprintf("plan gate (bushi %s, config %s): %s", Version, dir, msg))
 }
 
 // planFingerprint covers the slice numbers with their task IDs, the task IDs and how the plan publishes
@@ -179,7 +298,7 @@ func fingerprint(src []byte, publishing, named bool) string {
 }
 
 // recordPlan settles the plan's state after a write of its task document.
-func recordPlan(cwd, doc string) error {
+func recordPlan(cwd, doc, event string) error {
 	doc = realPath(doc)
 	src, err := os.ReadFile(doc)
 	if err != nil {
@@ -190,7 +309,7 @@ func recordPlan(cwd, doc string) error {
 		return nil
 	}
 	defer lockState(file)()
-	st := loadForWrite(file, "post-tool-use")
+	st := loadForWrite(file, event)
 	prev, known, seeded := planState(st, doc, src)
 	a, keep := settle(prev, known, src)
 	if keep {
@@ -206,7 +325,7 @@ func recordPlan(cwd, doc string) error {
 	default:
 		st[doc] = a
 	}
-	return savePlanGate(file, st)
+	return savePlanGate(file, event, st)
 }
 
 // settleShellWrite records the current branch's task document after a Bash call, which may have written it
@@ -223,7 +342,7 @@ func settleShellWrite(cwd string) {
 		return
 	}
 	if doc, _, _ := resolvePlan(cwd, st); doc != "" {
-		if err := recordPlan(cwd, doc); err != nil {
+		if err := recordPlan(cwd, doc, "post-tool-use-bash"); err != nil {
 			logGate("post-tool-use-bash", err)
 		}
 	}
@@ -438,12 +557,12 @@ func answerPlan(cwd, prompt string) error {
 	switch words := collapse(prompt); {
 	case strings.EqualFold(words, releaseWords):
 		if releaseBranch(cwd, st) {
-			return savePlanGate(file, st)
+			return savePlanGate(file, "user-prompt-submit", st)
 		}
 		return nil
 	case strings.EqualFold(words, skipWords):
 		if skipPlan(cwd, st) {
-			return savePlanGate(file, st)
+			return savePlanGate(file, "user-prompt-submit", st)
 		}
 		return nil
 	}
@@ -451,7 +570,7 @@ func answerPlan(cwd, prompt string) error {
 	a, known := st[doc]
 	if !known {
 		if inherited {
-			return savePlanGate(file, st)
+			return savePlanGate(file, "user-prompt-submit", st)
 		}
 		return nil
 	}
@@ -461,7 +580,7 @@ func answerPlan(cwd, prompt string) error {
 		var keep bool
 		if a, keep = settle(a, true, src); !keep {
 			delete(st, doc)
-			return savePlanGate(file, st)
+			return savePlanGate(file, "user-prompt-submit", st)
 		}
 	}
 	if r := []rune(prompt); len(r) > keptPromptSize {
@@ -472,7 +591,7 @@ func answerPlan(cwd, prompt string) error {
 		a.SubstackPrompts = keepPrompt(a.SubstackPrompts, prompt)
 	}
 	st[doc] = a
-	return savePlanGate(file, st)
+	return savePlanGate(file, "user-prompt-submit", st)
 }
 
 // keepPrompt appends prompt to kept, dropping the oldest beyond keptPrompts.
@@ -559,6 +678,10 @@ func planWaits(cwd, session, again, event string) (string, error) {
 		return "", err
 	}
 	prev, known, seeded := planState(st, doc, src)
+	name := relTo(root, doc)
+	if g := laterGeneration(st); g > 0 {
+		return newerStateRefusal(prev, known, src, name, g, again), nil
+	}
 	if !known {
 		return "", nil
 	}
@@ -571,12 +694,11 @@ func planWaits(cwd, session, again, event string) (string, error) {
 			delete(st, doc)
 		}
 		// A failed save never opens the gate: the refusal below still holds.
-		if err := savePlanGate(file, st); err != nil {
+		if err := savePlanGate(file, event, st); err != nil {
 			logGate(event, err)
 		}
 	}
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
-	name := relTo(root, doc)
 	unbind := ""
 	if bound {
 		unbind = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
