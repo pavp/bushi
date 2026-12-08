@@ -255,7 +255,8 @@ func fillRounded(img *image.NRGBA, r image.Rectangle, rad int, c color.NRGBA) {
 			cx := min(max(x, r.Min.X+rad), r.Max.X-rad-1)
 			cy := min(max(y, r.Min.Y+rad), r.Max.Y-rad-1)
 			cover := 256
-			if cx != x || cy != y {
+			// Only the corners are round; a pixel on a straight edge is fully inside.
+			if cx != x && cy != y {
 				// Distance from the pixel's center to the corner circle's center, which sits at the far edge of
 				// pixel (cx, cy).
 				dx := float64(x-cx) + 0.5*sign(x-cx)

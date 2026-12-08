@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const pixelsDigest = "ca080a15e93caf45d2f27bdcced5c87ca931ad63b21e9e492828ef87992fcd7e"
+const pixelsDigest = "e43c077217c73386ec0991a9f9a469d8bfe1b0c4535374623cc903c4dfe470f8"
 
 func render(t *testing.T, c Card) (*image.NRGBA, layout) {
 	t.Helper()
@@ -69,6 +69,30 @@ func TestRenderTransparentMarginAndRoundedCorner(t *testing.T) {
 	mid := image.Pt((card.Min.X+card.Max.X)/2, card.Max.Y-l.pad/2)
 	if got := img.NRGBAAt(mid.X, mid.Y); got != colorAt(palette.bg) {
 		t.Errorf("card inside = %v, want the card background", got)
+	}
+}
+
+func TestRenderStraightEdgesOpaque(t *testing.T) {
+	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("abc\ndef"))})
+	mid := (l.card.Min.Y + l.card.Max.Y) / 2
+	for _, x := range []int{l.card.Min.X, l.card.Max.X - 1} {
+		if got := img.NRGBAAt(x, mid); got != colorAt(palette.border) {
+			t.Errorf("frame edge at x=%d = %v, want the opaque border color", x, got)
+		}
+	}
+	if got := img.NRGBAAt(l.card.Min.X+l.border, mid); got != colorAt(palette.bg) {
+		t.Errorf("first pixel inside the frame = %v, want the background", got)
+	}
+}
+
+func TestRenderOddInputsDoNotPanic(t *testing.T) {
+	if b := Render(Card{}).Bounds(); b.Empty() {
+		t.Errorf("an empty card renders empty")
+	}
+	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("界\nok")), Bands: map[int]Band{-1: Changed, 99: Failed, 1: Changed}})
+	r := l.row(1)
+	if got := img.NRGBAAt(l.card.Min.X+l.border+1, (r.Min.Y+r.Max.Y)/2); got != colorAt(palette.bg) {
+		t.Errorf("line 0 edge = %v, want no band from out-of-range indices", got)
 	}
 }
 
