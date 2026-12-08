@@ -95,6 +95,7 @@ type templateData struct {
 	Thresholds Thresholds
 	Sections   sectionNames
 	HighRisk   []RiskItem
+	RiskLabels []string
 	DocsLookup bool
 	Memory     bool
 	// SubstackSlices is the slice count that makes a plan answer substacks.
@@ -120,7 +121,7 @@ func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error
 	}
 	var b bytes.Buffer
 	data := newTemplateData(th)
-	data.HighRisk, data.DocsLookup, data.Memory = HighRiskItems, !f.NoDocsLookup, !f.NoMemory
+	data.HighRisk, data.RiskLabels, data.DocsLookup, data.Memory = HighRiskItems, RiskLabels, !f.NoDocsLookup, !f.NoMemory
 	if err := t.ExecuteTemplate(&b, name, data); err != nil {
 		return "", err
 	}

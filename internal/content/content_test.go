@@ -21,7 +21,7 @@ import (
 // Raised by 8 for the line that makes an approved plan's delta wait for the user (plan-gates, 2026-12-02).
 // Raised by 83 for the read-only rule's exception that creates an analysis document (analysis-document, 2026-12-02).
 // Raised by 123 for the UI reference rule and the line that hands a reference to a writer by path under its own heading (ui-reference-parity, 2026-12-08).
-const startupBudgetEstimate = 6391
+const startupBudgetEstimate = 6480
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -200,6 +200,19 @@ func TestRenderRejectsUnknownData(t *testing.T) {
 	fsys := fstest.MapFS{"templates/x.md.tmpl": {Data: []byte("{{.Thresholds.Missing}}")}}
 	if _, err := renderFS(fsys, "x.md.tmpl", DefaultThresholds, Features{}); err == nil {
 		t.Error("want an error for an unknown threshold")
+	}
+}
+
+func TestOutputStyleTeachesTheTranslatedRiskLine(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Commit trailers stay `Risk: item N (reason)` or `Risk: none`, in English"}
+	for _, want := range wants {
+		if !strings.Contains(got, want) {
+			t.Errorf("output style lacks %q", want)
+		}
 	}
 }
 

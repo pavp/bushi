@@ -67,7 +67,7 @@ func TestStopChecksTheRiskLineBeforeTheFirstCommit(t *testing.T) {
 		t.Errorf("Stop on an unborn HEAD with auth and migrations staged: %+v", got)
 	}
 	stage(t, repo, "README.md", "# demo\n")
-	if got := stop("Done.\n\nRisk: item 1 (migration), item 2 (auth)"); got.Decision != "" {
+	if got := stop("Done.\n\nRisk: irreversible data [R1] (migration), security [R2] (auth)"); got.Decision != "" {
 		t.Errorf("Stop with a Risk line declaring the items blocked: %+v", got)
 	}
 }

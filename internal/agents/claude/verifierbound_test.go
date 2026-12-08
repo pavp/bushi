@@ -38,7 +38,7 @@ func shortHead(t *testing.T, repo string) string {
 
 func stopReason(t *testing.T, repo string) string {
 	t.Helper()
-	got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: item 2 (auth), item 5 (go.mod)"})
+	got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: security [R2] (auth), delivery [R5] (go.mod)"})
 	if got.Decision != "block" {
 		return ""
 	}
@@ -250,7 +250,7 @@ func TestStopChecksTheVerifierBoundWithBackgroundTasksPending(t *testing.T) {
 	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
 		commitFile(t, repo, name, "x\n", "feat: "+name)
 	}
-	background := map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Risk: item 2 (auth), item 5 (go.mod)", "background_tasks": []any{map[string]any{"id": "b1"}}}
+	background := map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Risk: security [R2] (auth), delivery [R5] (go.mod)", "background_tasks": []any{map[string]any{"id": "b1"}}}
 	if got := runStop(t, background); got.Decision != "block" || !strings.Contains(got.Reason, "3 high-risk work-unit commits") {
 		t.Errorf("a background task that is no verifier hid the bound: %+v", got)
 	}
@@ -263,7 +263,7 @@ func TestStopWaitsForAVerifierRunningOnHead(t *testing.T) {
 		commitFile(t, repo, name, "x\n", "feat: "+name)
 	}
 	verifierAgentCall(t, repo, "agent_1", false)
-	background := map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Risk: item 2 (auth), item 5 (go.mod)", "background_tasks": []any{map[string]any{"id": "agent_1"}}}
+	background := map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Risk: security [R2] (auth), delivery [R5] (go.mod)", "background_tasks": []any{map[string]any{"id": "agent_1"}}}
 	if got := runStop(t, background); got.Decision != "" {
 		t.Errorf("asked for a verifier while one runs on HEAD: %+v", got)
 	}

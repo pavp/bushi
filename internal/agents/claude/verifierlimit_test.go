@@ -18,7 +18,7 @@ func blockedReport(blocker string) string {
 // verifierNotice runs Stop with a reply that declares nothing raised and returns its user-only message.
 func verifierNotice(t *testing.T, repo string) hookOutput {
 	t.Helper()
-	return runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: item 2 (auth), item 5 (go.mod)"})
+	return runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: security [R2] (auth), delivery [R5] (go.mod)"})
 }
 
 func userPrompt(t *testing.T, repo string) {

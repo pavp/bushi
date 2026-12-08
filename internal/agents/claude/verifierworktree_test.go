@@ -65,7 +65,7 @@ func TestStopInAWorktreeWaitsForAVerifierStartedOnItsHead(t *testing.T) {
 	withBushiConfig(t)
 	repo, wt := mainAndWorktree(t)
 	verifierStartedIn(t, repo, "agent_1")
-	background := map[string]any{"session_id": "s1", "cwd": wt, "last_assistant_message": "Risk: item 2 (auth), item 5 (go.mod)", "background_tasks": []any{map[string]any{"id": "agent_1"}}}
+	background := map[string]any{"session_id": "s1", "cwd": wt, "last_assistant_message": "Risk: security [R2] (auth), delivery [R5] (go.mod)", "background_tasks": []any{map[string]any{"id": "agent_1"}}}
 	if got := runStop(t, background); got.Decision != "" {
 		t.Errorf("asked for a verifier while one runs on the worktree's HEAD: %+v", got)
 	}
