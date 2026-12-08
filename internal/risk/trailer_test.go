@@ -23,6 +23,13 @@ func TestTrailer(t *testing.T) {
 		{"feat: x\n\nRisk: security [R2] (auth)", nil, false},
 		{"feat: x\n\nRisk: low", nil, false},
 		{"feat: x\n\nRiesgo: ninguno", nil, false},
+		{"feat: x\n\nRisk:", nil, false},
+		{"feat: x\n\nRisk: items", nil, false},
+		{"feat: x\n\nRisk: R2", nil, false},
+		{"feat: x\n\nRisk: none (item 5 not applicable)", nil, true},
+		{"feat: x\n\nRisk: none; item 2 touched", nil, true},
+		{"feat: x\n\nRisk: item 2 (a (b) 4)", []int{2}, true},
+		{"feat: x\n\nRisk: item 5\r\n", []int{5}, true},
 	}
 	for _, tt := range tests {
 		items, found := Trailer(tt.msg)

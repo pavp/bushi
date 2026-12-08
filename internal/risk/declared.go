@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	replyLine   = regexp.MustCompile(`(?im)(?:\brisk|^[ \t>*_•-]*(?:` + localLabels() + `))\**[ \t]*[:：]\**[ \t]*([^\n]*)`)
+	replyLine   = regexp.MustCompile(`(?im)(?:\brisk|^[ \t>*_•#-]*(?:\d+[.)][ \t]*)?\**(?:` + localLabels() + `))\**[ \t]*[:：]\**[ \t]*([^\n]*)`)
 	trailerLine = regexp.MustCompile(`(?im)^[ \t]*risk:[ \t]*([^\n]*)`)
 	code        = regexp.MustCompile(`\bR([1-6])\b`)
 	number      = regexp.MustCompile(`\b\d+\b`)

@@ -32,6 +32,18 @@ func TestDeclared(t *testing.T) {
 		{"El riesgo: bajo, dicho en prosa.", nil, false},
 		{"No risk line here; R5 mentioned in prose.", nil, false},
 		{"Fixed the typo. Risk: none, the script stands alone.", nil, true},
+		{"* **Risiko:** R1", []int{1}, true},
+		{"> Risco: dados [R1]", []int{1}, true},
+		{"Risk：security [R2]", []int{2}, true},
+		{"1. Riesgo: seguridad [R2]", []int{2}, true},
+		{"## Riesgo: seguridad [R2]", []int{2}, true},
+		{"Texto Riesgo: R2 a mitad de línea", nil, false},
+		{"Riesgo: ninguno (cambia parse() por #2)", nil, true},
+		{"Riesgo: PR2, R12, r2, R7", nil, true},
+		{"Riesgo: [R2][R5]", []int{2, 5}, true},
+		{"Riesgo: R2 (x) R5", []int{2, 5}, true},
+		{"Riesgo: ninguno\nmás\nRiesgo: seguridad [R2]", []int{2}, true},
+		{"Risk: items 1 and 5", nil, true},
 	}
 	for _, tt := range tests {
 		items, found := Declared(tt.msg)
