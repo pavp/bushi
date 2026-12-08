@@ -1,0 +1,113 @@
+package capture
+
+import (
+	"image/color"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+func lineText(t *testing.T, g Grid, i int) string {
+	t.Helper()
+	if i >= len(g.Lines) {
+		t.Fatalf("line %d missing, grid has %d lines", i, len(g.Lines))
+	}
+	return g.Lines[i].Text()
+}
+
+func TestParsePlainLines(t *testing.T) {
+	g := Parse([]byte("ok  internal/a\r\nFAIL internal/b\n"))
+	if len(g.Lines) != 2 {
+		t.Fatalf("lines = %d, want 2 (trailing newline adds no line)", len(g.Lines))
+	}
+	if got := lineText(t, g, 0); got != "ok  internal/a" {
+		t.Errorf("line 0 = %q", got)
+	}
+	if got := lineText(t, g, 1); got != "FAIL internal/b" {
+		t.Errorf("line 1 = %q", got)
+	}
+	if g.Width() != 15 {
+		t.Errorf("width = %d, want 15", g.Width())
+	}
+}
+
+func TestParseKeepsBlankLinesInside(t *testing.T) {
+	g := Parse([]byte("a\n\nb"))
+	if len(g.Lines) != 3 || lineText(t, g, 1) != "" {
+		t.Fatalf("lines = %d, want a, blank, b", len(g.Lines))
+	}
+}
+
+func TestParseSGRStyles(t *testing.T) {
+	in := "\x1b[1;31mE\x1b[0m" + // bold red
+		"\x1b[2mD\x1b[22m" + // dim, then normal
+		"\x1b[92mB" + // bright green
+		"\x1b[38;5;208mI" + // 256-color
+		"\x1b[38;2;10;20;30;48;2;1;2;3mT" + // true color fg and bg
+		"\x1b[39;49mN" + // default colors
+		"\x1b[4;7mU\x1b[mR" // underline and reverse, then an empty SGR resets
+	g := Parse([]byte(in))
+	cells := g.Lines[0]
+	if cells.Text() != "EDBITNUR" {
+		t.Fatalf("text = %q", cells.Text())
+	}
+	want := []Style{
+		{FG: ansi.BasicColor(1), Bold: true},
+		{Dim: true},
+		{FG: ansi.BasicColor(10)},
+		{FG: ansi.IndexedColor(208)},
+		{FG: color.RGBA{10, 20, 30, 0xff}, BG: color.RGBA{1, 2, 3, 0xff}},
+		{},
+		{Underline: true, Reverse: true},
+		{},
+	}
+	for i, w := range want {
+		if got := cells[i].Style; !sameStyle(got, w) {
+			t.Errorf("cell %d %q style = %+v, want %+v", i, cells[i].Text, got, w)
+		}
+	}
+}
+
+func TestParseCarriageReturnOverwrites(t *testing.T) {
+	g := Parse([]byte("progress 10%\rprogress 100%\ndone"))
+	if got := lineText(t, g, 0); got != "progress 100%" {
+		t.Errorf("line 0 = %q, want the last write", got)
+	}
+	g = Parse([]byte("abcdef\rXY"))
+	if got := lineText(t, g, 0); got != "XYcdef" {
+		t.Errorf("partial overwrite = %q, want XYcdef", got)
+	}
+}
+
+func TestParseTabsAndWideRunes(t *testing.T) {
+	g := Parse([]byte("a\tb\n界x"))
+	if got := lineText(t, g, 0); got != "a       b" {
+		t.Errorf("tab line = %q, want b at column 8", got)
+	}
+	if g.Lines[1][0].Width != 2 || g.Lines[1].Width() != 3 {
+		t.Errorf("wide rune width = %d, line width = %d, want 2 and 3", g.Lines[1][0].Width, g.Lines[1].Width())
+	}
+	if g.Width() != 9 {
+		t.Errorf("grid width = %d, want 9", g.Width())
+	}
+}
+
+func TestParseDropsOtherSequences(t *testing.T) {
+	in := "\x1b[?25l\x1b]8;;https://x.test\x1b\\link\x1b]8;;\x1b\\\x1b[2K!\a"
+	g := Parse([]byte(in))
+	if got := lineText(t, g, 0); got != "link!" {
+		t.Errorf("text = %q, want only printable text", got)
+	}
+}
+
+func sameStyle(a, b Style) bool {
+	return sameColor(a.FG, b.FG) && sameColor(a.BG, b.BG) && a.Bold == b.Bold && a.Dim == b.Dim &&
+		a.Italic == b.Italic && a.Underline == b.Underline && a.Reverse == b.Reverse
+}
+
+func sameColor(a, b color.Color) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a == b
+}

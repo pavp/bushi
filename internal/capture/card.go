@@ -1,0 +1,295 @@
+package capture
+
+import (
+	"image"
+	"image/color"
+	"image/draw"
+	"math"
+	"strings"
+	"sync"
+
+	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/gofont/gomonobold"
+	"golang.org/x/image/font/gofont/gomonobolditalic"
+	"golang.org/x/image/font/gofont/gomonoitalic"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
+)
+
+// Band marks a whole line of a card.
+type Band int
+
+const (
+	// Unmarked leaves a line as the command printed it.
+	Unmarked Band = iota
+	// Changed marks a line that differs from the other side of a pair.
+	Changed
+	// Failed marks a line that reports a real error.
+	Failed
+)
+
+// Card is one terminal card: the command on its first line, then its output.
+type Card struct {
+	Command string
+	Grid    Grid
+	// Bands marks output lines by their index in Grid.Lines.
+	Bands map[int]Band
+	// Cols is the card's least width in columns, so the cards of a pair share one width.
+	Cols int
+}
+
+// Sizes at 1x; a card is drawn at scale so it stays sharp on high-density screens.
+const (
+	scale    = 2
+	fontSize = 13
+	lineGap  = 1.45
+	marginPx = 12
+	padPx    = 14
+	borderPx = 1
+	radiusPx = 8
+	accentPx = 2
+	dimMix   = 128 // of 256: dim text is halfway between its color and the background
+	bandMix  = 56  // of 256: a band tints its line this much
+)
+
+var palette = struct {
+	bg, border, fg, prompt, amber, red uint32
+	ansi                               [16]uint32
+}{
+	bg: 0x161b22, border: 0x30363d, fg: 0xe6edf3, prompt: 0x7d8590, amber: 0xd29922, red: 0xf85149,
+	ansi: [16]uint32{
+		0x484f58, 0xff7b72, 0x3fb950, 0xd29922, 0x58a6ff, 0xbc8cff, 0x39c5cf, 0xb1bac4,
+		0x6e7681, 0xffa198, 0x56d364, 0xe3b341, 0x79c0ff, 0xd2a8ff, 0x56d4dd, 0xffffff,
+	},
+}
+
+func colorAt(rgb uint32) color.NRGBA {
+	return color.NRGBA{uint8(rgb >> 16), uint8(rgb >> 8), uint8(rgb), 0xff}
+}
+
+// blend mixes a over b, mix of 256 parts being a.
+func blend(a, b uint32, mix int) color.NRGBA {
+	return mixRGB(colorAt(a), colorAt(b), mix)
+}
+
+func mixRGB(a, b color.NRGBA, mix int) color.NRGBA {
+	m := func(x, y uint8) uint8 { return uint8((int(x)*mix + int(y)*(256-mix) + 128) / 256) }
+	return color.NRGBA{m(a.R, b.R), m(a.G, b.G), m(a.B, b.B), 0xff}
+}
+
+// fonts are the embedded Go Mono faces, so a card looks the same on every system.
+var fonts = sync.OnceValue(func() [4]*opentype.Font {
+	var fs [4]*opentype.Font
+	for i, ttf := range [][]byte{gomono.TTF, gomonobold.TTF, gomonoitalic.TTF, gomonobolditalic.TTF} {
+		f, err := opentype.Parse(ttf)
+		if err != nil {
+			panic("capture: embedded Go Mono font: " + err.Error())
+		}
+		fs[i] = f
+	}
+	return fs
+})
+
+// faces opens the four styles at the card's size; a face is not safe for concurrent use, so each render has
+// its own.
+func faces() [4]font.Face {
+	var out [4]font.Face
+	for i, f := range fonts() {
+		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: fontSize * scale, DPI: 72, Hinting: font.HintingFull})
+		if err != nil {
+			panic("capture: Go Mono face: " + err.Error())
+		}
+		out[i] = face
+	}
+	return out
+}
+
+type layout struct {
+	cols, rows                  int
+	cellW, lineH, ascent        int
+	pad, border, radius, accent int
+	card                        image.Rectangle
+	size                        image.Point
+}
+
+func newLayout(c Card) layout {
+	face := faces()[0]
+	adv, _ := face.GlyphAdvance('0')
+	m := face.Metrics()
+	l := layout{
+		cols:   columns(c),
+		rows:   1 + len(c.Grid.Lines),
+		cellW:  adv.Round(),
+		lineH:  int(math.Ceil(fontSize * scale * lineGap)),
+		pad:    padPx * scale,
+		border: borderPx * scale,
+		radius: radiusPx * scale,
+		accent: accentPx * scale,
+	}
+	l.ascent = (l.lineH-(m.Ascent+m.Descent).Round())/2 + m.Ascent.Round()
+	margin := marginPx * scale
+	l.card = image.Rect(margin, margin, margin+2*l.pad+l.cols*l.cellW, margin+2*l.pad+l.rows*l.lineH)
+	l.size = l.card.Max.Add(image.Pt(margin, margin))
+	return l
+}
+
+// columns is the card's width: its widest line, the command line included.
+func columns(c Card) int {
+	return max(c.Grid.Width(), promptLine(c.Command).Width(), c.Cols, 1)
+}
+
+// row is the full inner width of a row; row 0 is the command line.
+func (l layout) row(r int) image.Rectangle {
+	y := l.card.Min.Y + l.pad + r*l.lineH
+	return image.Rect(l.card.Min.X+l.border, y, l.card.Max.X-l.border, y+l.lineH)
+}
+
+// cell is the box of one column of a row.
+func (l layout) cell(r, col int) image.Rectangle {
+	x := l.card.Min.X + l.pad + col*l.cellW
+	y := l.card.Min.Y + l.pad + r*l.lineH
+	return image.Rect(x, y, x+l.cellW, y+l.lineH)
+}
+
+// promptLine is the card's first line: a muted prompt sign, then the command on one line.
+func promptLine(cmd string) Line {
+	line := Line{{Text: "$", Width: 1, Style: Style{FG: promptColor{}}}, {Text: " ", Width: 1}}
+	return append(line, Parse([]byte(strings.Join(strings.Fields(cmd), " "))).Lines[0]...)
+}
+
+// Render draws c at 2x on a transparent canvas.
+func Render(c Card) *image.NRGBA {
+	l := newLayout(c)
+	fs := faces()
+	img := image.NewNRGBA(image.Rectangle{Max: l.size})
+	fillRounded(img, l.card, l.radius, colorAt(palette.border))
+	fillRounded(img, l.card.Inset(l.border), l.radius-l.border, colorAt(palette.bg))
+
+	for i, b := range c.Bands {
+		edge := map[Band]uint32{Changed: palette.amber, Failed: palette.red}[b]
+		if b == Unmarked || i < 0 || i >= len(c.Grid.Lines) {
+			continue
+		}
+		r := l.row(i + 1)
+		draw.Draw(img, r, image.NewUniform(blend(edge, palette.bg, bandMix)), image.Point{}, draw.Src)
+		draw.Draw(img, image.Rect(r.Min.X, r.Min.Y, r.Min.X+l.accent, r.Max.Y), image.NewUniform(colorAt(edge)), image.Point{}, draw.Src)
+	}
+
+	drawLine(img, l, fs, 0, promptLine(c.Command))
+	for i, line := range c.Grid.Lines {
+		drawLine(img, l, fs, i+1, line)
+	}
+	return img
+}
+
+// promptColor marks the prompt sign, drawn in the muted prompt color.
+type promptColor struct{}
+
+func (promptColor) RGBA() (r, g, b, a uint32) { return colorAt(palette.prompt).RGBA() }
+
+func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
+	col := 0
+	for _, c := range line {
+		box := l.cell(r, col)
+		box.Max.X = box.Min.X + c.Width*l.cellW
+		col += c.Width
+		fg, bg := resolve(c.Style.FG, palette.fg), c.Style.BG
+		if c.Style.Reverse {
+			fg, bg = resolve(c.Style.BG, palette.bg), fgOrDefault(c.Style.FG)
+		}
+		if bg != nil {
+			draw.Draw(img, box, image.NewUniform(resolve(bg, palette.bg)), image.Point{}, draw.Src)
+		}
+		if c.Style.Dim {
+			fg = mixRGB(fg, colorAt(palette.bg), dimMix)
+		}
+		face := fs[styleIndex(c.Style)]
+		d := font.Drawer{Dst: img, Src: image.NewUniform(fg), Face: face, Dot: fixed.P(box.Min.X, box.Min.Y+l.ascent)}
+		d.DrawString(c.Text)
+		if c.Style.Underline {
+			y := box.Min.Y + l.ascent + 2*scale
+			draw.Draw(img, image.Rect(box.Min.X, y, box.Max.X, y+scale), image.NewUniform(fg), image.Point{}, draw.Src)
+		}
+	}
+}
+
+func fgOrDefault(c color.Color) color.Color {
+	if c == nil {
+		return colorAt(palette.fg)
+	}
+	return c
+}
+
+func styleIndex(s Style) int {
+	i := 0
+	if s.Bold {
+		i |= 1
+	}
+	if s.Italic {
+		i |= 2
+	}
+	return i
+}
+
+// resolve maps the 16 basic colors to the card's palette and keeps any other color as the command gave it.
+func resolve(c color.Color, def uint32) color.NRGBA {
+	switch v := c.(type) {
+	case nil:
+		return colorAt(def)
+	case ansi.BasicColor:
+		return colorAt(palette.ansi[v&15])
+	case ansi.IndexedColor:
+		if v < 16 {
+			return colorAt(palette.ansi[v])
+		}
+	}
+	return color.NRGBAModel.Convert(c).(color.NRGBA)
+}
+
+// fillRounded paints r with rounded corners of radius rad, anti-aliased over what is below.
+func fillRounded(img *image.NRGBA, r image.Rectangle, rad int, c color.NRGBA) {
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			cx := min(max(x, r.Min.X+rad), r.Max.X-rad-1)
+			cy := min(max(y, r.Min.Y+rad), r.Max.Y-rad-1)
+			cover := 256
+			// Only the corners are round; a pixel on a straight edge is fully inside.
+			if cx != x && cy != y {
+				// Distance from the pixel's center to the corner circle's center, which sits at the far edge of
+				// pixel (cx, cy).
+				dx := float64(x-cx) + 0.5*sign(x-cx)
+				dy := float64(y-cy) + 0.5*sign(y-cy)
+				cover = int(math.Round(256 * min(max(float64(rad)+0.5-math.Hypot(dx, dy)+0.5, 0), 1)))
+			}
+			img.SetNRGBA(x, y, over(img.NRGBAAt(x, y), c, cover))
+		}
+	}
+}
+
+func sign(v int) float64 {
+	switch {
+	case v > 0:
+		return 1
+	case v < 0:
+		return -1
+	}
+	return 0
+}
+
+// over composites opaque src at cover/256 over dst.
+func over(dst, src color.NRGBA, cover int) color.NRGBA {
+	if cover >= 256 {
+		return src
+	}
+	if cover <= 0 {
+		return dst
+	}
+	if dst.A == 0 {
+		return color.NRGBA{src.R, src.G, src.B, uint8(cover * 255 / 256)}
+	}
+	out := mixRGB(src, dst, cover)
+	out.A = uint8(int(dst.A) + (255-int(dst.A))*cover/256)
+	return out
+}
