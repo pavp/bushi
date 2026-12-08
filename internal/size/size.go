@@ -57,12 +57,18 @@ func (l Lines) add(o Lines) Lines { return Lines{l.Total + o.Total, l.Tests + o.
 // row, else base-commit.
 func Start(repo string, doc []byte, branch string) string { return startRow(repo, doc, branch).Start }
 
-// startRow is the current slice's row, or a row holding only base-commit when no slice started.
+// startRow is the current slice's row; while no row has a start it is the first row measured from
+// base-commit, and a row holding only base-commit when the document has no rows.
 func startRow(repo string, doc []byte, branch string) taskdoc.SliceRow {
 	if r, ok := Current(repo, doc, branch); ok {
 		return r
 	}
-	return taskdoc.SliceRow{Start: taskdoc.FrontmatterValue(doc, "base-commit")}
+	var r taskdoc.SliceRow
+	if rows := taskdoc.SliceRows(doc); len(rows) > 0 {
+		r = rows[0]
+	}
+	r.Start = taskdoc.FrontmatterValue(doc, "base-commit")
+	return r
 }
 
 // Current returns the slice branch's own started row, else that row starting where the branch forked

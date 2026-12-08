@@ -364,3 +364,28 @@ func TestSizeHookWithReflogsOffStaysSilentUnderBudgetAndReportsOverBudget(t *tes
 		t.Errorf("a commit over budget lacks the over-budget report: %q", got)
 	}
 }
+
+func TestSizeHookNamesSliceOneBeforeAnyRowHasAStartSha(t *testing.T) {
+	f := newSizeFixture(t, func(string) string {
+		return "budget: 400\nslices:\n  - 1 first T1 10-20\n  - 2 second T2\n"
+	})
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	want := "Slice 1 (first) of task document"
+	if !strings.Contains(got, want) || strings.Contains(got, "The task of") {
+		t.Errorf("line lacks %q: %q", want, got)
+	}
+	want = "30 changed lines (10 of them tests) since " + f.base + ", forecast 10-20, budget 400, 370 lines left; over its forecast (x1.5): before the next slice starts, re-forecast the unstarted slices by that factor."
+	if !strings.Contains(got, want) {
+		t.Errorf("line lacks %q: %q", want, got)
+	}
+}
+
+func TestSizeHookBeforeAnyStartShaUsesTheRowBudget(t *testing.T) {
+	f := newSizeFixture(t, func(string) string { return "budget: 400\nslices:\n  - 1 first T1 budget=25\n" })
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	if !strings.Contains(got, "30 changed lines") || !strings.Contains(got, "over its budget of 25") || strings.Contains(got, "budget of 400") {
+		t.Errorf("line = %q", got)
+	}
+}

@@ -79,3 +79,20 @@ func TestARowBudgetReachesOnlyTheCurrentSliceAndNeverTheTracker(t *testing.T) {
 		t.Errorf("the document's exception is an overrun: %+v, %v, %v", r, ok, err)
 	}
 }
+
+func TestSliceBeforeAnyStartShaIsSliceOneFromBaseCommit(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "--short", "HEAD")
+	writeFile(t, dir, "a.go", lines(12))
+	git("add", "-A")
+	git("commit", "-q", "-m", "a")
+	src := []byte(strings.ReplaceAll(string(doc("50", "1 a T1 10-20 budget=100", "2 b T2")), "BASE", base))
+	row, got, err := Slice(dir, src, "feat/x", nil)
+	if err != nil || got != 12 || row.Number != 1 || row.Name != "a" || row.Start != base || row.Forecast != "10-20" || row.Budget != "100" {
+		t.Errorf("Slice = %+v, %d, %v", row, got, err)
+	}
+	row, got, err = Slice(dir, []byte(strings.ReplaceAll(string(doc("50")), "BASE", base)), "feat/x", nil)
+	if err != nil || got != 12 || row.Number != 0 || row.Name != "" {
+		t.Errorf("a document without rows: %+v, %d, %v", row, got, err)
+	}
+}
