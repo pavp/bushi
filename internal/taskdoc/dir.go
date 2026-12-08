@@ -97,12 +97,17 @@ type SliceRow struct {
 	Budget string
 }
 
-// SliceRows returns the frontmatter's slices rows that parse as
-// "<number> <name> <tasks> [<start sha>] [<low>-<high>] [budget=<n>]", the sha and the forecast in either order.
+// SliceRows returns the frontmatter's slices rows, "<number> <name> <tasks> [<start sha>] [<low>-<high>]
+// [budget=<n>]", the sha and the forecast in either order. A row whose tail holds a token this parser does not
+// know keeps the tokens it does, so a document written for a later grammar keeps its rows; the validator
+// still reports it.
 func SliceRows(src []byte) []SliceRow {
 	var out []SliceRow
 	for _, f := range sliceFields(src) {
-		row, _, _ := rowTail(f.fields[3:])
+		row, _, ok := rowTail(f.fields[3:])
+		if !ok {
+			row = knownTokens(f.fields[3:])
+		}
 		row.Number, row.Name = f.n, f.fields[1]
 		out = append(out, row)
 	}
@@ -137,6 +142,23 @@ func rowTail(rest []string) (row SliceRow, hasBudget, ok bool) {
 		return row, hasBudget, false
 	}
 	return row, hasBudget, true
+}
+
+// knownTokens takes the first start sha and forecast range from a tail rowTail cannot place, and budget= only
+// in its place at the end: a malformed row never raises its slice's budget.
+func knownTokens(rest []string) (row SliceRow) {
+	if k := len(rest) - 1; k >= 0 && strings.HasPrefix(rest[k], budgetToken) {
+		row.Budget, rest = strings.TrimPrefix(rest[k], budgetToken), rest[:k]
+	}
+	for _, tok := range rest {
+		switch {
+		case rangeVal.MatchString(tok) && row.Forecast == "":
+			row.Forecast = tok
+		case sha.MatchString(tok) && row.Start == "":
+			row.Start = tok
+		}
+	}
+	return row
 }
 
 const budgetToken = "budget="
@@ -199,9 +221,7 @@ func sliceFields(src []byte) []sliceRow {
 			f := strings.Fields(m[1])
 			n, err := strconv.Atoi(f[0])
 			if err == nil && len(f) >= 3 {
-				if _, _, ok := rowTail(f[3:]); ok {
-					out = append(out, sliceRow{n, f})
-				}
+				out = append(out, sliceRow{n, f})
 			}
 			continue
 		}
