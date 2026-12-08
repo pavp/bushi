@@ -18,7 +18,7 @@ Walks read the implementation when their launch prompt invites it: setup that to
 8. The walker's report ends with every file it read and every command it ran.
 9. The walker loads no skill; besides its prompt it may read only this walking reference.
 
-Report format to ask for: per criterion, PRESENT and ABSENT named first, what was observed on each side, runs n of n, the capture paths, what could not be reached, then the files read and commands run.
+Report format to ask for: per criterion, PRESENT and ABSENT named first, what was observed on each side, runs n of n, the capture paths, or for a session that only answered, its answer verbatim, what could not be reached, then the files read and commands run.
 
 ## What a probe may touch
 
