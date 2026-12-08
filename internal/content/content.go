@@ -45,6 +45,7 @@ type sectionNames struct {
 	EditSurfaces  string
 	Verification  string
 	KnownFailures string
+	UIReference   string
 }
 
 // Sections names the per-launch sections of a delegation prompt; parent instructions and agent contracts render the same names.
@@ -53,6 +54,7 @@ var Sections = sectionNames{
 	EditSurfaces:  "Edit surfaces",
 	Verification:  "Verification",
 	KnownFailures: "Known failures",
+	UIReference:   "UI reference",
 }
 
 type TaskField struct {

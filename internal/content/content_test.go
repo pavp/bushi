@@ -20,8 +20,8 @@ import (
 // Raised by 87 for the trigger line that loads them, provisionally on the same terms (pr-evidence, 2026-12-01).
 // Raised by 8 for the line that makes an approved plan's delta wait for the user (plan-gates, 2026-12-02).
 // Raised by 83 for the read-only rule's exception that creates an analysis document (analysis-document, 2026-12-02).
-// Raised by 117 for the UI reference rule and the line that hands a reference to a writer by path (ui-reference-parity, 2026-12-08).
-const startupBudgetEstimate = 6385
+// Raised by 123 for the UI reference rule and the line that hands a reference to a writer by path under its own heading (ui-reference-parity, 2026-12-08).
+const startupBudgetEstimate = 6391
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -115,6 +115,9 @@ func TestDelegationPassesAUIReferenceByPath(t *testing.T) {
 	if guidance := section(t, style, "### Code and conduct"); !strings.Contains(guidance, "only the user accepts one") {
 		t.Error("the UI reference rule must leave accepting a difference to the user")
 	}
+	if writer := agentByName(t, "bushi-writer").Body; !strings.Contains(writer, "`## "+Sections.UIReference+"` section") {
+		t.Errorf("the writer body must name the %q section", Sections.UIReference)
+	}
 }
 
 func TestReadOnlyRuleNamesTheAnalysisException(t *testing.T) {
@@ -204,7 +207,7 @@ func TestOutputStyleRoutesToBushiAgentsWithLaunchSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	wants := []string{"bushi-explorer", "bushi-writer", "bushi-verifier", "Risk: item N (reason)", "Risk: none"}
-	for _, s := range []string{Sections.SkillsToLoad, Sections.EditSurfaces, Sections.Verification, Sections.KnownFailures} {
+	for _, s := range []string{Sections.SkillsToLoad, Sections.EditSurfaces, Sections.Verification, Sections.KnownFailures, Sections.UIReference} {
 		wants = append(wants, "`## "+s+"`")
 	}
 	for _, want := range wants {
