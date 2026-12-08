@@ -97,7 +97,7 @@ func TestStopProbeCorruptGateKeepsTheRiskBlock(t *testing.T) {
 	var out bytes.Buffer
 	err := Stop(bytes.NewReader(raw), &out)
 	t.Logf("err=%v out=%s", err, out.String())
-	if err != nil || !strings.Contains(out.String(), "item 5") {
+	if err != nil || !strings.Contains(out.String(), "[R5]") {
 		t.Errorf("Risk block lost with a corrupt plan-gate.json: err=%v out=%q", err, out.String())
 	}
 }

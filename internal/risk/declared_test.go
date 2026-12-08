@@ -18,13 +18,20 @@ func TestDeclared(t *testing.T) {
 		found bool
 	}{
 		{"Done.\n\nRisk: none", nil, true},
-		{"Risk: item 5 (installer: changes settings.json)", []int{5}, true},
-		{"**Risk:** items 1 and 5 (migration 2024_01, CI)", []int{1, 5}, true},
-		{"Risk: item 2 (auth), item 3 (shared parser used by 4 commands)", []int{2, 3}, true},
-		{"Risk: item 1\nlater text\nRisk: none", nil, true},
-		{"No risk line here; item 5 mentioned in prose.", nil, false},
+		{"Riesgo: ninguno", nil, true},
+		{"Riesgo: seguridad [R2], instalación [R5] (escribe permissions.defaultMode)", []int{2, 5}, true},
+		{"**Risk:** security [R2] (guard)", []int{2}, true},
+		{"- **Risque :** sécurité [R2] (modifie le guard)", []int{2}, true},
+		{"Risiko: Sicherheit R2 (ohne Klammern)", []int{2}, true},
+		{"Riesgo：seguridad [R2]", []int{2}, true},
+		{"Riesgo: seguridad [R2] (toca auth), entrega [R5] (go.mod)", []int{2, 5}, true},
+		{"Risk: shared contract [R3] (parse() now reads R5)", []int{3}, true},
+		{"Riesgo: ninguno, 2 archivos y R12 no cuentan", nil, true},
+		{"Risk: item 5 (installer: changes settings.json)", nil, true},
+		{"Riesgo: seguridad [R2]\nmás texto\nRiesgo: ninguno", nil, true},
+		{"El riesgo: bajo, dicho en prosa.", nil, false},
+		{"No risk line here; R5 mentioned in prose.", nil, false},
 		{"Fixed the typo. Risk: none, the script stands alone.", nil, true},
-		{"Updated go.mod (Risk: item 5, dependency manifest).", []int{5}, true},
 	}
 	for _, tt := range tests {
 		items, found := Declared(tt.msg)

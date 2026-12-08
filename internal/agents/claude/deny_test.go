@@ -169,7 +169,7 @@ var denyCases = []denyCase{
 			in := func(msg string) map[string]any {
 				return map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": msg}
 			}
-			return config, in("Added the module.\n\nRisk: none"), in("Risk: item 5 (dependency manifest go.mod)")
+			return config, in("Added the module.\n\nRisk: none"), in("Risk: delivery [R5] (dependency manifest go.mod)")
 		},
 	},
 	{

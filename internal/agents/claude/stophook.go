@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/sessionstate"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -379,9 +380,9 @@ func missingReason(header string, raised []risk.Finding, missing []int) string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString(header + "; add them to the Risk line before finishing:\n")
+	b.WriteString(header + "; add them to the Risk line before finishing, in the user's language, each item's short name translated beside its code:\n")
 	for _, item := range slices.Sorted(maps.Keys(byItem)) {
-		fmt.Fprintf(&b, "Risk: item %d (%s)\n", item, strings.Join(byItem[item], ", "))
+		fmt.Fprintf(&b, "Risk: %s [R%d] (%s)\n", content.RiskName(item), item, strings.Join(byItem[item], ", "))
 	}
 	return b.String()
 }

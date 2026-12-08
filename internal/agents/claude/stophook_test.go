@@ -62,12 +62,16 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 
 	write("go.mod", "module x\n")
 	got = stop("Added the module.\n\nRisk: none", nil)
-	if got.Decision != "block" || !strings.HasPrefix(got.Reason, "bushi dev: ") || !strings.Contains(got.Reason, "item 5") || !strings.Contains(got.Reason, "go.mod") {
+	if got.Decision != "block" || !strings.HasPrefix(got.Reason, "bushi dev: ") || !strings.Contains(got.Reason, "delivery [R5]") || !strings.Contains(got.Reason, "user's language") || !strings.Contains(got.Reason, "go.mod") {
 		t.Errorf("a raised item missing from the Risk line: %+v", got)
 	}
 	write("go.mod", "module x\n\ngo 1.25\n")
-	if got := stop("Risk: item 5 (dependency manifest go.mod)", nil); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
-		t.Errorf("a Risk line naming the raised item: %+v", got)
+	if got := stop("Risk: item 5 (dependency manifest go.mod)", nil); got.Decision != "block" || !strings.Contains(got.Reason, "[R5]") {
+		t.Errorf("the old item form declares nothing in a reply: %+v", got)
+	}
+	write("go.mod", "module x\n\ngo 1.26\n")
+	if got := stop("Riesgo: entrega [R5] (manifiesto go.mod)", nil); got.Decision != "" || got.HookSpecificOutput != nil || got.SystemMessage != "" {
+		t.Errorf("a translated Risk line naming the raised item: %+v", got)
 	}
 
 	for name, extra := range map[string]map[string]any{
@@ -89,7 +93,7 @@ func TestStopChecksTheRiskLineWithBackgroundTasksPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Risk: none", "background_tasks": []any{map[string]any{"id": "b1"}}})
-	if got.Decision != "block" || !strings.Contains(got.Reason, "item 5") {
+	if got.Decision != "block" || !strings.Contains(got.Reason, "[R5]") {
 		t.Errorf("a raised item missing from the Risk line while a background task runs: %+v", got)
 	}
 }
@@ -147,7 +151,7 @@ func TestStopAcceptsTheBranchRiskTrailers(t *testing.T) {
 		repo := repoOnBranch(t, "feat/x")
 		runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
 		commitFile(t, repo, "go.mod", "module x\n", "feat: add the module\n\nRisk: none")
-		if got := stop(repo, "Committed the module."); got.Decision != "block" || !strings.Contains(got.Reason, "item 5") {
+		if got := stop(repo, "Committed the module."); got.Decision != "block" || !strings.Contains(got.Reason, "[R5]") {
 			t.Errorf("item 5 declared nowhere: %+v", got)
 		}
 	})
