@@ -117,6 +117,8 @@ func TestDelegationPassesAUIReferenceByPath(t *testing.T) {
 	}
 	if writer := agentByName(t, "bushi-writer").Body; !strings.Contains(writer, "`## "+Sections.UIReference+"` section") {
 		t.Errorf("the writer body must name the %q section", Sections.UIReference)
+	} else if !strings.Contains(writer, "each remaining difference from the reference") {
+		t.Error("the writer report must list each remaining difference from the reference")
 	}
 }
 
