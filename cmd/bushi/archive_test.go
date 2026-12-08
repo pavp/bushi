@@ -344,9 +344,17 @@ func TestTaskArchiveKeepsLiveKeysOfOtherDocumentsAndWorktrees(t *testing.T) {
 	if code, _, stderr := runArchive("x", "--yes"); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
+	var st map[string]struct {
+		Fingerprint string `json:"fingerprint"`
+		Approved    bool   `json:"approved"`
+	}
+	if err := json.Unmarshal([]byte(r.read(t, gate)), &st); err != nil {
+		t.Fatal(err)
+	}
 	for i, k := range keys {
-		if kept := strings.Contains(r.read(t, gate), entries[i]); kept != (i == 1 || i == 2) {
-			t.Errorf("key %s kept: %v", k, kept)
+		e, kept := st[k]
+		if kept != (i == 1 || i == 2) || kept && (e.Fingerprint != fmt.Sprintf("f%d", i) || !e.Approved) {
+			t.Errorf("key %s kept: %v, entry %+v", k, kept, e)
 		}
 	}
 }

@@ -44,8 +44,15 @@ type planApproval struct {
 	Skip string `json:"skip,omitempty"`
 	// Core is the fingerprint of the tasks and slices alone; a state saved before it existed has none.
 	Core string `json:"core,omitempty"`
+	// Generation is the gateGeneration of the bushi that saved the entry last.
+	Generation int `json:"generation,omitempty"`
 	substackWait
 }
+
+// gateGeneration numbers the state's meaning: raise it whenever an older bushi would read a state this one
+// writes differently, such as a change of the fingerprint formula. A bushi never writes a state holding a later
+// generation, so an older binary cannot revoke what a newer one recorded.
+const gateGeneration = 1
 
 const (
 	keptPrompts    = 20
@@ -108,9 +115,21 @@ func lockState(file string) func() {
 	return unlock
 }
 
-// savePlanGate writes the gate state for the hook event that changed it.
+// savePlanGate writes the gate state for the hook event that changed it, stamping every entry with this
+// bushi's generation; a state holding a later generation is left as it is.
 func savePlanGate(file, event string, st map[string]planApproval) error {
-	if old, err := loadPlanGate(file); err == nil {
+	old, err := loadPlanGate(file)
+	if err == nil {
+		if g := laterGeneration(old); g > 0 {
+			journalLine(file, event, fmt.Sprintf("state left as it is: written by a newer bushi (generation %d)", g))
+			return fmt.Errorf("%s was written by a newer bushi (generation %d): upgrade bushi", file, g)
+		}
+	}
+	for doc, a := range st {
+		a.Generation = gateGeneration
+		st[doc] = a
+	}
+	if err == nil {
 		logRevoked(old, st)
 		journalGate(file, event, old, st)
 	}
@@ -184,10 +203,24 @@ func gateChanges(was, now planApproval) []string {
 	if was.Delivery != now.Delivery {
 		c = append(c, fmt.Sprintf("delivery %q -> %q", was.Delivery, now.Delivery))
 	}
+	if was.Generation != now.Generation {
+		c = append(c, fmt.Sprintf("generation %d -> %d", was.Generation, now.Generation))
+	}
 	if was.Skip != now.Skip {
 		c = append(c, fmt.Sprintf("skip %s -> %s", shortPrint(was.Skip), shortPrint(now.Skip)))
 	}
 	return c
+}
+
+// laterGeneration returns the highest generation in st above this bushi's, or 0 when there is none.
+func laterGeneration(st map[string]planApproval) int {
+	g := 0
+	for _, a := range st {
+		if a.Generation > gateGeneration && a.Generation > g {
+			g = a.Generation
+		}
+	}
+	return g
 }
 
 func shortPrint(fp string) string {
@@ -631,21 +664,29 @@ func planWaits(cwd, session, again, event string) (string, error) {
 	if !known {
 		return "", nil
 	}
-	// A document written by other means than an Edit or Write is settled here.
-	a, keep := settle(prev, known, src)
-	if inherited || seeded || !equalApproval(prev, a) {
-		if keep {
-			st[doc] = a
-		} else {
-			delete(st, doc)
+	name := relTo(root, doc)
+	a, keep := prev, true
+	if g := laterGeneration(st); g > 0 {
+		// A newer bushi's state is read, never settled or saved: only its record of this very plan passes.
+		if fp := planFingerprint(src); a.Fingerprint != fp || !a.Approved && a.Skip != fp {
+			return fmt.Sprintf("the plan gate state for %s was written by a newer bushi (generation %d), so this one cannot record what changed in the plan: upgrade bushi, then %s again.", name, g, again), nil
 		}
-		// A failed save never opens the gate: the refusal below still holds.
-		if err := savePlanGate(file, event, st); err != nil {
-			logGate(event, err)
+	} else {
+		// A document written by other means than an Edit or Write is settled here.
+		a, keep = settle(prev, known, src)
+		if inherited || seeded || !equalApproval(prev, a) {
+			if keep {
+				st[doc] = a
+			} else {
+				delete(st, doc)
+			}
+			// A failed save never opens the gate: the refusal below still holds.
+			if err := savePlanGate(file, event, st); err != nil {
+				logGate(event, err)
+			}
 		}
 	}
 	delivery := taskdoc.FrontmatterValue(src, "delivery")
-	name := relTo(root, doc)
 	unbind := ""
 	if bound {
 		unbind = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
