@@ -80,6 +80,24 @@ func TestARowBudgetReachesOnlyTheCurrentSliceAndNeverTheTracker(t *testing.T) {
 	}
 }
 
+func TestASliceTwoBranchBeforeAnyStartShaIsNotSliceOne(t *testing.T) {
+	dir, git := repo(t)
+	git("checkout", "-q", "-b", "feat/x")
+	base := git("rev-parse", "--short", "HEAD")
+	writeFile(t, dir, "a.go", lines(6))
+	git("add", "-A")
+	git("commit", "-q", "-m", "a")
+	git("switch", "-q", "-c", "feat/x-2-second")
+	writeFile(t, dir, "b.go", lines(15))
+	git("add", "-A")
+	git("commit", "-q", "-m", "b")
+	src := []byte(strings.ReplaceAll(string(doc("400", "1 first T1 5-8 budget=10", "2 second T2 100-200")), "BASE", base))
+	row, got, err := Slice(dir, src, "feat/x-2-second", nil)
+	if err != nil || got != 21 || row.Number != 0 || row.Budget != "" || row.Forecast != "" || row.Start != base {
+		t.Errorf("Slice = %+v, %d, %v", row, got, err)
+	}
+}
+
 func TestSliceBeforeAnyStartShaIsSliceOneFromBaseCommit(t *testing.T) {
 	dir, git := repo(t)
 	base := git("rev-parse", "--short", "HEAD")

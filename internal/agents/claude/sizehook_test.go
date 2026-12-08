@@ -389,3 +389,23 @@ func TestSizeHookBeforeAnyStartShaUsesTheRowBudget(t *testing.T) {
 		t.Errorf("line = %q", got)
 	}
 }
+
+func TestSizeHookOnASliceTwoBranchBeforeAnyStartShaIsNotSliceOne(t *testing.T) {
+	f := newSizeFixture(t, func(string) string {
+		return "budget: 400\nslices:\n  - 1 first T1 5-8 budget=10\n  - 2 second T2 100-200\n"
+	})
+	f.commit(6, 0)
+	f.hook("git commit -m a", "")
+	f.git("switch", "-q", "-c", "feat/x-2-second")
+	f.hook("git status", "")
+	f.commit(15, 0)
+	got := f.hook("git commit -m b", "")
+	for _, bad := range []string{"budget of 10", "Slice 1", "over its forecast", "forecast 5-8"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("line holds %q: %q", bad, got)
+		}
+	}
+	if want := "21 changed lines"; !strings.Contains(got, want) {
+		t.Errorf("line lacks %q: %q", want, got)
+	}
+}

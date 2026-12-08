@@ -58,13 +58,16 @@ func (l Lines) add(o Lines) Lines { return Lines{l.Total + o.Total, l.Tests + o.
 func Start(repo string, doc []byte, branch string) string { return startRow(repo, doc, branch).Start }
 
 // startRow is the current slice's row; while no row has a start it is the first row measured from
-// base-commit, and a row holding only base-commit when the document has no rows.
+// base-commit on the task's own branch and on slice 1's, and a row holding only base-commit on any
+// other branch or when the document has no rows.
 func startRow(repo string, doc []byte, branch string) taskdoc.SliceRow {
 	if r, ok := Current(repo, doc, branch); ok {
 		return r
 	}
 	var r taskdoc.SliceRow
-	if rows := taskdoc.SliceRows(doc); len(rows) > 0 {
+	feature := taskdoc.FrontmatterValue(doc, "branch")
+	n, onSlice := taskdoc.SliceNumber(feature, branch)
+	if rows := taskdoc.SliceRows(doc); len(rows) > 0 && (branch == feature || onSlice && n == 1) {
 		r = rows[0]
 	}
 	r.Start = taskdoc.FrontmatterValue(doc, "base-commit")
