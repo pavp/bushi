@@ -86,7 +86,7 @@ Status: decided. Analyses (local): `docs/analysis/working-instructions-rules.md`
 Status: decided.
 
 - One fixed neutral persona, no selector. It covers reply tone and register (warm, professional, no regional slang), reply language and teaching behavior. It ships as a section of the single Bushi output style. A regional voice can be added later as a small config option that swaps only that section; not built now.
-- Reply language: the language of the user's latest own message; harness messages (task notifications, tool results, subagent reports, hook output, pasted content) never switch it, and subagent findings are translated before they reach the user.
+- Reply language: the language of the user's latest own message, for all text the user reads, the lines between tool calls included (2026-12-08: in long sessions with English tool output, Haiku and Opus wrote those lines in English while the final reply stayed in Spanish); harness messages (task notifications, tool results, subagent reports, hook output, pasted content) never switch it, and subagent findings are translated before they reach the user. Generated artifacts stay in English.
 - Not ported from the base persona: emphasis in capitals, and pushing back when the user asks for code without context (it conflicts with continuing authorized work without asking).
 - No persona block in `~/.claude/CLAUDE.md`. The base block only points to the output style and repeats its rules; Explore, Plan and web-fetch skip CLAUDE.md, and conversational rules (short replies, one question then wait) are wrong for subagents, whose reader is the parent. A displaced output style is handled by the planned SessionStart warning, not by a fallback.
 
