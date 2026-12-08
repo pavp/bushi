@@ -145,7 +145,7 @@ func rowTail(rest []string) (row SliceRow, hasBudget, ok bool) {
 }
 
 // knownTokens takes the first start sha and forecast range from a tail rowTail cannot place, and budget= only
-// in its place at the end: a malformed row never raises its slice's budget.
+// in its place at the end of the row, as the grammar puts it.
 func knownTokens(rest []string) (row SliceRow) {
 	if k := len(rest) - 1; k >= 0 && strings.HasPrefix(rest[k], budgetToken) {
 		row.Budget, rest = strings.TrimPrefix(rest[k], budgetToken), rest[:k]
