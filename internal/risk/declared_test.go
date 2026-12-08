@@ -44,6 +44,16 @@ func TestDeclared(t *testing.T) {
 		{"Riesgo: R2 (x) R5", []int{2, 5}, true},
 		{"Riesgo: ninguno\nmás\nRiesgo: seguridad [R2]", []int{2}, true},
 		{"Risk: items 1 and 5", nil, true},
+		{"2) Riesgo: R2", []int{2}, true},
+		{"### **Riesgo:** R2", []int{2}, true},
+		{"1. **Riesgo:** R2", []int{2}, true},
+		{"- 1. Risiko: R1", []int{1}, true},
+		{"## El riesgo: R2", nil, false},
+		{"## Notas sobre Riesgo: R2", nil, false},
+		{"3. El riesgo: R5 de prosa", nil, false},
+		{"2024 Riesgo: R2", nil, false},
+		{"1.5 Riesgo: R2", nil, false},
+		{"1. Riesgos: R2", nil, false},
 	}
 	for _, tt := range tests {
 		items, found := Declared(tt.msg)
