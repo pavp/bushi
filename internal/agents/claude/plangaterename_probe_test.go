@@ -146,7 +146,7 @@ func TestVProbeLegacySkipCarried(t *testing.T) {
 	a := st[realPath(doc)]
 	a.Skip = old
 	st[realPath(doc)] = a
-	savePlanGate(file, st)
+	savePlanGate(file, "test", st)
 	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); got != "" {
 		t.Errorf("legacy skip lost: %q", got)
 	}

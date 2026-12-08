@@ -40,5 +40,5 @@ func DropGateKeys(repo, doc string, dryRun bool) ([]string, error) {
 	for _, k := range removed {
 		delete(st, k)
 	}
-	return removed, savePlanGate(file, st)
+	return removed, savePlanGate(file, "task archive", st)
 }

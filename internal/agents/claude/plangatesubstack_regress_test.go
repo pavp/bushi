@@ -156,7 +156,7 @@ func TestGateJSONKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := savePlanGate(file, st); err != nil {
+	if err := savePlanGate(file, "test", st); err != nil {
 		t.Fatal(err)
 	}
 	data2, _ := os.ReadFile(file)
