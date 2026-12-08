@@ -22,6 +22,7 @@ Per screen it writes `<flow>/<screen>.aria.txt` (accessibility tree), `<flow>/<s
 - **The marker** is text present on both sides, never the text that changes (a heading, a label the change leaves alone): one `flows.json` serves both sides, and a marker missing on one side fails that screen.
 - **Size and crop**: the same `viewport` on both sides gives the same size and crop. A pair publishes each image at about half the width of one alone, so give a screen meant for a pair a narrower viewport.
 - **A new screen** has no before: capture it on the branch side only, its marker text that screen shows, for `<name>-after.png` alone, which the card shows on its own line with no label.
+- **A reference**: an image is copied as it is to `<name>-reference.png`; an HTML artifact is opened in the browser at the same `viewport` and screenshotted by hand. A reference is never compared with `scripts/same-pixels.mjs`: it is checked by its checklist.
 
 ## Into the card
 
