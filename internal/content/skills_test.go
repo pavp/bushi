@@ -211,9 +211,9 @@ func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
 	}
 	s := skillByName(t, skills, "bushi-evidence")
 	for path, want := range map[string][]string{
-		"SKILL.md":              {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "The commit stays in the record", "never lower one without the user", "### <the criterion, stated as a fact>", "`Input:`, `Conditions:`, `Count:` or `Identical output:`", "Identical output: <n> of <n>", "Also checked:", "a code block above the media", "reports `side-by-side`", "never inside an image", "becomes a pair of images", "`bushi capture term --out", "`bushi capture diff --out", "Evidence in #<N>.", "runs twice, or the block says it was tried once", "`go test ./... passes`", "never who ran a check or which tool did", "one plain line for the overall result", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`scripts/same-compare.sh`", "`references/same.md`", "`references/capture-web.md`", "`references/media-by-type.md`", "A banned word is allowed only quoted exactly as the user sees or types it", "Evidence in a later pull request that builds on this one, not open yet.", "No project-internal metric", "never estimated", "a new test never seen failing on the base", ") · <"},
+		"SKILL.md":                    {"Each criterion is checked by its kind", "Only a `walk` is blind", "`references/walking.md`", "A verifier's corrections come first", "Verification adds nothing to the repository", "The commit stays in the record", "never lower one without the user", "### <the criterion, stated as a fact>", "`Input:`, `Conditions:`, `Count:` or `Identical output:`", "Identical output: <n> of <n>", "Also checked:", "a code block above the media", "reports `side-by-side`", "never inside an image", "becomes a pair of images", "`bushi capture term --out", "`bushi capture diff --out", "Evidence in #<N>.", "runs twice, or the block says it was tried once", "`go test ./... passes`", "never who ran a check or which tool did", "one plain line for the overall result", "one Log line per escape", "Checks: S1 test asserted", "`bushi-pr-description`", "`$(git rev-parse --git-common-dir)/bushi/evidence/", "`scripts/same-compare.sh`", "`references/same.md`", "`references/capture-web.md`", "`references/media-by-type.md`", "A banned word is allowed only quoted exactly as the user sees or types it", "Evidence in a later pull request that builds on this one, not open yet.", "No project-internal metric", "never estimated", "a new test never seen failing on the base", ") · <"},
 		"references/media-by-type.md": {"| CLI |", "| API |", "| Hooks |", "| Logs |", "| Infra |", "| Release |", "| Refactor |", "| Dependency upgrade |", "| Web |", "never a test runner's", "`bushi capture diff`", "`references/capture-web.md`", "plan only, not applied", "A security fix", "cannot be redacted", "Non-deterministic output", "Huge output", "never shown", "empty boxes"},
-		"references/walking.md": {"You prepare everything before the launch", "Never the repository path, a copy of the tree, a worktree, a diff", "The diff checks are yours", "every file it read and every command it ran", "The walker loads no skill", "may read only this walking reference", "rules 3 to 9 of this list"},
+		"references/walking.md":       {"You prepare everything before the launch", "Never the repository path, a copy of the tree, a worktree, a diff", "The diff checks are yours", "every file it read and every command it ran", "The walker loads no skill", "may read only this walking reference", "rules 3 to 9 of this list"},
 	} {
 		var text string
 		for _, f := range s.Files {
@@ -231,6 +231,26 @@ func TestEvidenceSkillChecksEachCriterionByItsKind(t *testing.T) {
 	for _, noise := range []string{"Evidence names the commit it was observed on", "<base-sha>", "<test names> fail on the base", "bushi evidence isolation", "may have read the change", "Checked by the author", "NOT isolated", "contact sheet", "at this commit", "Proven", "How it was checked", "<details>"} {
 		if strings.Contains(text, noise) {
 			t.Errorf("bushi-evidence still holds %q", noise)
+		}
+	}
+}
+
+func TestPRDescriptionKeepsItsWidthsWhateverTheThresholds(t *testing.T) {
+	th := DefaultThresholds
+	th.SliceBudget = 500
+	skills, err := Skills(th)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-pr-description"))
+	for _, w := range []string{"width=\"400\"", "width=\"260\"", "width=\"760\"", "(400 in a pair, 260 in three, 760 stacked or alone)"} {
+		if !strings.Contains(text, w) {
+			t.Errorf("with a slice budget of 500, bushi-pr-description lacks %q", w)
+		}
+	}
+	for _, w := range []string{"width=\"0\"", "width=\"500\""} {
+		if strings.Contains(text, w) {
+			t.Errorf("with a slice budget of 500, bushi-pr-description holds %q", w)
 		}
 	}
 }

@@ -121,6 +121,17 @@ func TestNoAnalysisSkillShipsYet(t *testing.T) {
 	}
 }
 
+func TestRenderersShareTheirTemplateData(t *testing.T) {
+	data := newTemplateData(DefaultThresholds)
+	if data.Sections != Sections || data.SubstackSlices != SubstackSlices || data.ImageWidths != ImageWidths {
+		t.Errorf("newTemplateData = %+v, want Sections, SubstackSlices and ImageWidths filled", data)
+	}
+	out, err := renderText("t", "{{.ImageWidths.Pair}} {{.SubstackSlices}} {{.Sections.Verification}}", DefaultThresholds)
+	if err != nil || out != "400 5 Verification" {
+		t.Errorf("renderText = %q, %v, want the shared fields rendered", out, err)
+	}
+}
+
 func TestTemplatesHaveNoThresholdLiterals(t *testing.T) {
 	values := []int{
 		DefaultThresholds.InvestigationCalls,
