@@ -18,7 +18,7 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 	for _, sc := range shellCommands(command, cwd) {
 		words := sc.words
 		// The parser leaves a compound command's keyword on the command it opens.
-		for len(words) > 0 && slices.Contains([]string{"{", "then", "do", "else", "builtin"}, words[0]) {
+		for len(words) > 0 && slices.Contains([]string{"{", "if", "elif", "then", "while", "until", "do", "else", "!", "time", "builtin"}, words[0]) {
 			words = words[1:]
 		}
 		if len(words) == 0 || path.Base(words[0]) != "echo" {

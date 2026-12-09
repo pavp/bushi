@@ -48,6 +48,12 @@ func TestTheEchoedRiskOfACommitIsKeptPending(t *testing.T) {
 		{`{ echo "Risk: item 3 (g)"; }; ` + markedCommit, []int{3}},
 		{`builtin echo "Risk: item 4 (g)" && ` + markedCommit, []int{4}},
 		{`/bin/echo "Risk: item 6 (g)" && ` + markedCommit, []int{6}},
+		{`echo "Risk: none"; if echo "Risk: item 2 (g)"; then :; fi; ` + markedCommit, []int{2}},
+		{`echo "Risk: none"; if false; then :; elif echo "Risk: item 2 (g)"; then :; fi; ` + markedCommit, []int{2}},
+		{`echo "Risk: none"; while echo "Risk: item 2 (g)"; do break; done; ` + markedCommit, []int{2}},
+		{`echo "Risk: none"; until echo "Risk: item 2 (g)"; do :; done; ` + markedCommit, []int{2}},
+		{`echo "Risk: none"; ! echo "Risk: item 2 (g)"; ` + markedCommit, []int{2}},
+		{`echo "Risk: none"; time echo "Risk: item 2 (g)"; ` + markedCommit, []int{2}},
 	} {
 		repo := identityRepo(t)
 		if got := runPreToolUseBash(t, repo, c.cmd, ""); got != "" {
@@ -101,6 +107,8 @@ func TestARiskMarkerTheHookCannotReadIsRefused(t *testing.T) {
 		`echo "Risk: none, item 2" && ` + markedCommit,
 		`echo -ne "Risk: $X" && ` + markedCommit,
 		`{ echo "Risk: $X"; }; ` + markedCommit,
+		`while echo "Risk: $X"; do break; done; ` + markedCommit,
+		`time echo "Risk: item 9"; ` + markedCommit,
 	} {
 		repo := identityRepo(t)
 		got := runPreToolUseBash(t, repo, cmd, "")
