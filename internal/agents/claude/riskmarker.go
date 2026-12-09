@@ -24,9 +24,7 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 	for _, sc := range shellCommands(command, cwd) {
 		words := sc.words
 		// The parser leaves a compound command's keyword on the command it opens.
-		for len(words) > 0 && slices.Contains([]string{"{", "if", "elif", "then", "while", "until", "do", "else", "!", "time", "-p", "nohup", "builtin"}, words[0]) {
-			words = words[1:]
-		}
+		words = withoutKeywords(words)
 		if len(words) == 0 || !riskLabel.MatchString(strings.Join(words, " ")) {
 			continue
 		}
@@ -69,6 +67,16 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 	return items, found, problems
 }
 
+// compoundKeywords are the words the parser leaves on the command a compound command or a prefix opens.
+var compoundKeywords = []string{"{", "if", "elif", "then", "while", "until", "do", "else", "!", "time", "-p", "nohup", "builtin"}
+
+func withoutKeywords(words []string) []string {
+	for len(words) > 0 && slices.Contains(compoundKeywords, words[0]) {
+		words = words[1:]
+	}
+	return words
+}
+
 // printsRisk reports whether a command hands echo or printf a Risk line through a wrapper: a later word names
 // echo or printf, or eval runs a string that does, with the label after it.
 func printsRisk(words []string) bool {
@@ -91,6 +99,13 @@ func addProblem(problems []problem, text string) []problem {
 	return append(problems, problem{ruleCommitRiskTrailer, text})
 }
 
+// reflogDisabled reports whether dir's worktree is set not to keep a HEAD reflog, which binds its commits'
+// declarations to nothing: git does not create logs/HEAD when core.logAllRefUpdates is false.
+func reflogDisabled(dir string) bool {
+	v, err := gitOutput(dir, "config", "--type=bool", "--get", "core.logAllRefUpdates")
+	return err == nil && v == "false"
+}
+
 // recordPending keeps what the hook let through for a command that runs commits, per worktree, until the
 // command's post hook closes it: its echoed risk, or, when it echoed none, a mark that its commits are
 // nobody else's.
@@ -102,7 +117,8 @@ func recordPending(id string, calls []commitCall, items []int, marked bool) erro
 			continue
 		}
 		seen[gitDir] = true
-		p := risk.Pending{ID: id, Since: len(headReflog(gitDir)), Items: items, Undeclared: !marked}
+		entries := headReflog(gitDir)
+		p := risk.Pending{ID: id, Since: len(entries), SinceAnchor: anchorAt(entries, len(entries)), Items: items, Undeclared: !marked}
 		if err := risk.AddPending(risk.PendingPath(gitDir), p); err != nil {
 			return err
 		}

@@ -14,6 +14,8 @@ import (
 // headMove is one move of HEAD, as its reflog records it: Prev is where HEAD was before it.
 type headMove struct {
 	prev, sha, subject string
+	// line is the whole reflog line, which pins a position in the reflog to its content.
+	line string
 }
 
 // binding is one declaration to store for a commit that landed; amend says it rewrote prev.
@@ -53,16 +55,35 @@ func closeRisk(dir, gitDir, id string) error {
 	if err != nil || !slices.ContainsFunc(ps, func(p risk.Pending) bool { return p.ID == id && p.Until == 0 }) {
 		return err
 	}
-	return risk.ClosePending(path, id, len(headReflog(gitDir)))
+	entries := headReflog(gitDir)
+	return risk.ClosePending(path, id, len(entries), anchorAt(entries, len(entries)))
+}
+
+// anchorAt is the reflog line that pins the position n, the one n entries in; there is none at 0.
+func anchorAt(entries []headMove, n int) string {
+	if n == 0 || n > len(entries) {
+		return ""
+	}
+	return entries[n-1].line
+}
+
+// anchored reports whether the reflog still holds, at position n, what it held when anchor was taken. git gc
+// and reflog expire drop old lines and leave the rest, so a position past the new end, or one whose line is
+// another, says the reflog was rewritten and every index counted before is void.
+func anchored(entries []headMove, n int, anchor string) bool {
+	return n == 0 || n <= len(entries) && entries[n-1].line == anchor
 }
 
 // settleRisk binds the pending declarations of dir's worktree to the commits that landed in their windows, in
 // the store under the git common dir. A pending entry covers the commit at reflog index i when Since <= i and
 // it is open or i < Until; a commit takes the union of the items of every entry covering it, and each reflog
-// index is bound once, up to the watermark kept beside the pending file. The bindings are computed under the
-// pending file's lock, which is released before the store is written, so that no store lock is taken while
-// it is held; a crash before the watermark moves rebinds the same union. A closed entry is dropped once the
-// watermark reaches its end.
+// index is bound once, up to the watermark kept beside the pending file. The positions are pinned to reflog
+// lines: when the watermark's or an entry's line is gone, git gc or reflog expire rewrote the reflog, and the
+// commits are bound again from the start, each such entry covering what it can have covered, which only
+// widens a union. The bindings are computed under the pending file's lock, which is released before the
+// store is written, so that no store lock is taken while it is held; a crash before the watermark moves
+// rebinds the same union. A closed entry is dropped once settled, and an open one whose start was lost
+// starts at the watermark.
 func settleRisk(dir string) error {
 	gitDir, err := gitOutput(dir, "rev-parse", "--absolute-git-dir")
 	if err != nil {
@@ -78,23 +99,38 @@ func settleRisk(dir string) error {
 	}
 	storePath := risk.StorePath(common)
 	var (
-		binds []binding
-		n     int
-		reset bool
+		binds   []binding
+		mark    risk.Bound
+		reset   bool
+		settled []risk.Pending
 	)
-	err = risk.ViewPending(pendingPath, func(pending []risk.Pending, bound int) error {
+	err = risk.ViewPending(pendingPath, func(pending []risk.Pending, bound risk.Bound) error {
 		entries := headReflog(gitDir)
-		n = len(entries)
-		// An expired reflog is shorter than the position it was bound up to, or than an entry's Since: bind again
-		// from the start.
-		if bound > n || slices.ContainsFunc(pending, func(p risk.Pending) bool { return p.Since > n }) {
-			bound, reset = 0, true
+		mark = risk.Bound{N: len(entries), Anchor: anchorAt(entries, len(entries))}
+		from := bound.N
+		if reset = !anchored(entries, bound.N, bound.Anchor); reset {
+			from = 0
+		}
+		covering := slices.Clone(pending)
+		for i, p := range pending {
+			if !anchored(entries, p.Since, p.SinceAnchor) {
+				covering[i].Since, from = 0, 0
+				if p.Until == 0 {
+					settled = append(settled, p)
+				}
+			}
+			if p.Until > 0 {
+				settled = append(settled, p)
+				if !anchored(entries, p.Until, p.UntilAnchor) {
+					covering[i].Until, from = mark.N, 0
+				}
+			}
 		}
 		stored, err := risk.Load(storePath)
 		if err != nil {
 			return err
 		}
-		binds, err = bindings(dir, entries, pending, bound, stored)
+		binds, err = bindings(dir, entries, covering, from, stored)
 		return err
 	})
 	if err != nil {
@@ -110,15 +146,15 @@ func settleRisk(dir string) error {
 			return err
 		}
 	}
-	return risk.MarkBound(pendingPath, n, reset)
+	return risk.MarkBound(pendingPath, mark, reset, settled)
 }
 
 // bindings computes what to store for the commit entries of the reflog from index from on. A commit no
 // entry covers binds nothing; one whose covering entries are all none binds none; one whose union is empty
 // while a covering entry is undeclared binds nothing, since it may be that command's. An amend replaces the
-// declaration of the commit it rewrote only when exactly one declared entry covers it; otherwise it keeps the
-// union with that commit's items, and when it binds nothing it carries them to the new commit. An index
-// bound before keeps what it has.
+// declaration of the commit it rewrote only when exactly one entry covers it and that entry is declared;
+// otherwise it keeps the union with that commit's items, and when it binds nothing it carries them to the
+// new commit. An index bound before keeps what it has.
 func bindings(dir string, entries []headMove, pending []risk.Pending, from int, stored []risk.Declaration) ([]binding, error) {
 	computed := map[string]risk.Declaration{}
 	itemsOf := func(sha string) ([]int, bool) {
@@ -139,16 +175,12 @@ func bindings(dir string, entries []headMove, pending []risk.Pending, from int, 
 			continue
 		}
 		var union, only []int
-		declared, undeclared := 0, false
+		covering, declared, undeclared := 0, 0, false
 		for _, p := range pending {
-			since := p.Since
-			// An expired reflog is shorter than the entry's position: it covers everything left.
-			if since > len(entries) {
-				since = 0
-			}
-			if since > i || p.Until != 0 && i >= p.Until {
+			if p.Since > i || p.Until != 0 && i >= p.Until {
 				continue
 			}
+			covering++
 			if p.Undeclared {
 				undeclared = true
 				continue
@@ -167,7 +199,7 @@ func bindings(dir string, entries []headMove, pending []risk.Pending, from int, 
 		switch {
 		case declared > 0 && (len(union) > 0 || !undeclared):
 			items = union
-			if amend && declared == 1 {
+			if amend && covering == 1 {
 				items = only
 			} else if amend {
 				items = mergeItems(union, prev)
@@ -215,7 +247,7 @@ func headReflog(gitDir string) []headMove {
 		if strings.Trim(prev, "0") == "" {
 			prev = unbornHead
 		}
-		entries = append(entries, headMove{prev: prev, sha: fields[1], subject: subject})
+		entries = append(entries, headMove{prev: prev, sha: fields[1], subject: subject, line: line})
 	}
 	return entries
 }

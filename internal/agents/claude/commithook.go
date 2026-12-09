@@ -95,15 +95,21 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		if input.ToolInput.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
 			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without run_in_background or a trailing &")
 		}
-	}
-	if len(problems) == 0 && len(secrets) == 0 {
-		if err := recordPending(input.ToolUseID, calls, markers, marked); err != nil {
-			problems = append(problems, problem{ruleCommitRiskTrailer, fmt.Sprintf("the commit's risk declaration could not be recorded (%v), so it would not be bound to the commit: repair or remove the file it names, then run the commit again", err)})
+		for _, c := range calls {
+			if reflogDisabled(c.dir) {
+				problems = addProblem(problems, "the risk declaration is bound to the commit through the HEAD reflog, which this repository is set not to keep (core.logAllRefUpdates is false): run git config core.logAllRefUpdates true, then commit again")
+			}
 		}
 	}
 	for _, p := range append(publishProblems(input.ToolInput.Command, input.Cwd), stateProblems(input.ToolInput.Command, input.Cwd)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)
+		}
+	}
+	// Only a command the hook lets through leaves a pending entry: a denied one never runs, so nothing would close it.
+	if len(problems) == 0 && len(secrets) == 0 {
+		if err := recordPending(input.ToolUseID, calls, markers, marked); err != nil {
+			problems = append(problems, problem{ruleCommitRiskTrailer, fmt.Sprintf("the commit's risk declaration could not be recorded (%v), so it would not be bound to the commit: repair or remove the file it names, then run the commit again", err)})
 		}
 	}
 	var decision, reason string
@@ -623,14 +629,15 @@ func commitCallsOf(commands []shellCommand) []commitCall {
 	var calls []commitCall
 	var staged []string
 	for _, sc := range commands {
-		if len(sc.words) == 0 || sc.words[0] != "git" {
+		words := withoutKeywords(sc.words)
+		if len(words) == 0 || words[0] != "git" {
 			continue
 		}
-		if c, ok := parseCommit(sc.words[1:], sc.dir, sc.env); ok {
+		if c, ok := parseCommit(words[1:], sc.dir, sc.env); ok {
 			c.stagedIn = slices.Clone(staged)
 			c.background = sc.background
 			calls = append(calls, c)
-		} else if sub, args, d := gitSubcommand(sc.words[1:], sc.dir); changesIndex(sub, args) {
+		} else if sub, args, d := gitSubcommand(words[1:], sc.dir); changesIndex(sub, args) {
 			staged = append(staged, d)
 		}
 	}
@@ -1343,7 +1350,10 @@ func substitutionEnd(r []rune, i int) int {
 func shellSegmentsIn(command string, whole bool) []shellSegment {
 	var segments []shellSegment
 	// listStart is where the segments of the and-or list being read begin: a lone & backgrounds all of them.
+	// A compound command opened by a keyword is one command of its list, so groups keep the listStart of each
+	// one still open and its closing keyword restores it.
 	listStart := 0
+	var groups []int
 	var words, writes []string
 	var word strings.Builder
 	inWord, dropNext, writeNext := false, false, false
@@ -1368,6 +1378,21 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 	}
 	endSegment := func() {
 		endWord()
+	scan:
+		for _, w := range words {
+			switch w {
+			case "{", "if", "while", "until", "for", "select", "case":
+				groups = append(groups, listStart)
+			case "}", "fi", "done", "esac":
+				if n := len(groups); n > 0 {
+					listStart, groups = groups[n-1], groups[:n-1]
+				}
+				break scan
+			case "then", "do", "else", "elif", "!", "time":
+			default:
+				break scan
+			}
+		}
 		if len(words) > 0 || len(writes) > 0 {
 			segments = append(segments, shellSegment{words: words, writes: writes})
 			words, writes = nil, nil

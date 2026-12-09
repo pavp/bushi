@@ -301,6 +301,13 @@ func TestACommitRunInTheBackgroundIsDenied(t *testing.T) {
 		{markedCommit + " && echo done &", nil},
 		{markedCommit + " & wait", nil},
 		{`bash -c '` + markedCommit + `' &`, nil},
+		{"{ " + markedCommit + "; } &", nil},
+		{"{ " + markedCommit + "; }&", nil},
+		{"{\n" + markedCommit + "\n} &", nil},
+		{"if true; then " + markedCommit + "; fi &", nil},
+		{"for i in 1; do " + markedCommit + "; done &", nil},
+		{"while true; do " + markedCommit + "; done &", nil},
+		{"{ { " + markedCommit + "; }; } &", nil},
 	} {
 		repo := identityRepo(t)
 		decision, reason := preBash(t, repo, c.cmd, "toolu_bg", c.extra)
@@ -326,11 +333,31 @@ func TestACommitInTheForegroundIsNotTakenForOneInTheBackground(t *testing.T) {
 		{markedCommit + " 2>&1", nil},
 		{markedCommit + " &> /dev/null", nil},
 		{markedCommit + " |& cat", nil},
+		{"{ sleep 1; } & " + markedCommit, nil},
+		{"{ " + markedCommit + "; } ; echo done &", nil},
+		{"{ echo a; } &\n" + markedCommit, nil},
+		{"if true; then echo a; fi & " + markedCommit, nil},
+		{"{ echo a & " + markedCommit + "; }", nil},
 	} {
 		repo := identityRepo(t)
 		if decision, reason := preBash(t, repo, c.cmd, "toolu_fg", c.extra); decision != "" {
 			t.Errorf("%q %v: %q %q", c.cmd, c.extra, decision, reason)
 		}
+	}
+}
+
+func TestACommitWithoutAHEADReflogIsDenied(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "config", "core.logAllRefUpdates", "false")
+	decision, reason := preBash(t, repo, markedCommit, "toolu_nolog", nil)
+	if decision != "deny" || !strings.Contains(reason, "HEAD reflog") || !strings.Contains(reason, "git config core.logAllRefUpdates true") {
+		t.Errorf("%q %q", decision, reason)
+	}
+	if _, err := os.Stat(risk.PendingPath(filepath.Join(repo, ".git"))); err == nil {
+		t.Error("a denied commit left a pending entry")
+	}
+	if decision, reason := preBash(t, repo, "git status", "toolu_status", nil); decision != "" {
+		t.Errorf("a command without a commit: %q %q", decision, reason)
 	}
 }
 

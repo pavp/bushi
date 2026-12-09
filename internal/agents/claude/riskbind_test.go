@@ -49,7 +49,8 @@ func addPending(t *testing.T, repo string, p risk.Pending) risk.Pending {
 		t.Fatal(err)
 	}
 	pendingSeq++
-	p.ID, p.Since = "toolu_"+strconv.Itoa(pendingSeq), len(headReflog(gitDir))
+	entries := headReflog(gitDir)
+	p.ID, p.Since, p.SinceAnchor = "toolu_"+strconv.Itoa(pendingSeq), len(entries), anchorAt(entries, len(entries))
 	if err := risk.AddPending(risk.PendingPath(gitDir), p); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +297,12 @@ func TestSettleAnAmendCoveredByOneDeclaredEntryReplaces(t *testing.T) {
 		commitAt(t, repo, "feat: a reworded", true)
 		ended(t, repo, ps...)
 		decls := settled(t, repo)
-		if len(decls) != 1 || !slices.Equal(decls[0].Items, []int{5}) || decls[0].SHA != headOf(t, repo) {
+		want := []int{5}
+		if withUndeclared {
+			// Another entry covering the amend, undeclared or not, leaves it unknown whose the rewrite is.
+			want = []int{2, 5}
+		}
+		if len(decls) != 1 || !slices.Equal(decls[0].Items, want) || decls[0].SHA != headOf(t, repo) {
 			t.Errorf("with an undeclared entry %v: store = %+v", withUndeclared, decls)
 		}
 	}
@@ -662,5 +668,165 @@ func TestSettleLeavesPendingAloneWhenTheStoreCannotBeRead(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); strings.TrimSpace(string(b)) != "{}" || len(pendingIn(t, repo)) != 1 {
 		t.Errorf("store %q, pending %+v", b, pendingIn(t, repo))
+	}
+}
+
+// runCommand runs one Bash command through both hooks as Claude Code does: its pre-check, the commits it
+// runs, then its post hook.
+func runCommand(t *testing.T, repo, id, cmd string, run func()) {
+	t.Helper()
+	if decision, reason := preBash(t, repo, cmd, id, nil); decision != "" {
+		t.Fatalf("%s: %s %s", cmd, decision, reason)
+	}
+	run()
+	postBash(t, repo, cmd, id)
+}
+
+func TestSettleAfterReflogExpiry(t *testing.T) {
+	for _, shrink := range [][]string{{"reflog", "expire", "--expire=now", "--all"}, {"gc", "-q"}} {
+		t.Run(shrink[0], func(t *testing.T) {
+			repo := identityRepo(t)
+			commitAt(t, repo, "chore: init", false)
+			none := `echo "Risk: none" && git commit -m "feat: b" -m "Risk: none"`
+			runCommand(t, repo, "toolu_none", none, func() { commitAt(t, repo, "feat: b", false) })
+			if decls := storeOf(t, repo); len(decls) != 1 {
+				t.Fatalf("store = %+v", decls)
+			}
+			before := len(headReflog(filepath.Join(repo, ".git")))
+			gitIn(t, repo, shrink...)
+			if n := len(headReflog(filepath.Join(repo, ".git"))); n >= before {
+				t.Fatalf("the reflog went from %d to %d entries", before, n)
+			}
+			// As many new commits as the reflog had entries: each lands below the old watermark.
+			var shas []string
+			cmd := `echo "Risk: item 2"`
+			for i := range before {
+				cmd += fmt.Sprintf(` && git commit -m "feat: c%d" -m "Risk: item 2 (guard)"`, i)
+			}
+			runCommand(t, repo, "toolu_new", cmd, func() {
+				for i := range before {
+					commitAt(t, repo, fmt.Sprintf("feat: c%d", i), false)
+					shas = append(shas, headOf(t, repo))
+				}
+			})
+			decls := storeOf(t, repo)
+			for _, sha := range shas {
+				if d, ok := declOf(t, decls, sha); !ok || !slices.Contains(d.Items, 2) {
+					t.Errorf("commit %s: %+v %v, store %+v", sha, d, ok, decls)
+				}
+			}
+			if p := pendingIn(t, repo); len(p) != 0 {
+				t.Errorf("pending = %+v", p)
+			}
+		})
+	}
+}
+
+const forcePush = " && git push --force origin HEAD:main"
+
+func TestDeniedCommandLeavesNoPending(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "config", "user.email", "t@e")
+	x := `echo "Risk: item 6" && git commit -m "feat: x" -m "Risk: item 6 (no test)"`
+	runCommand(t, repo, "toolu_x", x, func() { commitAt(t, repo, "feat: x", false) })
+	xSHA := headOf(t, repo)
+	denied := `echo "Risk: item 2" && git commit -m "feat: y" -m "Risk: item 2 (guard)"` + forcePush
+	if decision, _ := preBash(t, repo, denied, "toolu_denied", nil); decision != "deny" {
+		t.Fatalf("decision %q", decision)
+	}
+	if p := pendingIn(t, repo); len(p) != 0 {
+		t.Fatalf("a denied command left %+v", p)
+	}
+	amend := "git commit --amend --no-edit"
+	runCommand(t, repo, "toolu_amend", amend, func() { gitIn(t, repo, "commit", "-q", "--allow-empty", "--amend", "-m", "feat: x reworded") })
+	decls := storeOf(t, repo)
+	if _, ok := declOf(t, decls, xSHA); ok || len(decls) != 1 || !slices.Equal(decls[0].Items, []int{6}) {
+		t.Errorf("store = %+v", decls)
+	}
+}
+
+func TestUnmarkedAmendUnderOneDeclaredWindowKeepsUnion(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "config", "user.email", "t@e")
+	x := `echo "Risk: item 6" && git commit -m "feat: x" -m "Risk: item 6 (no test)"`
+	runCommand(t, repo, "toolu_x", x, func() { commitAt(t, repo, "feat: x", false) })
+	a := `echo "Risk: item 2" && git commit -m "feat: a" -m "Risk: item 2 (guard)"`
+	if decision, reason := preBash(t, repo, a, "toolu_a", nil); decision != "" {
+		t.Fatalf("%s %s", decision, reason)
+	}
+	amend := "git commit --amend --no-edit"
+	runCommand(t, repo, "toolu_amend", amend, func() { gitIn(t, repo, "commit", "-q", "--allow-empty", "--amend", "-m", "feat: x reworded") })
+	if got := itemsAt(t, storeOf(t, repo), headOf(t, repo)); !slices.Equal(got, []int{2, 6}) {
+		t.Errorf("the amend's items = %v", got)
+	}
+}
+
+func TestDeniedUnmarkedLeavesNoneBinding(t *testing.T) {
+	repo := identityRepo(t)
+	denied := `git commit -m "feat: x" -m "Risk: none"` + forcePush
+	if decision, _ := preBash(t, repo, denied, "toolu_denied", nil); decision != "deny" {
+		t.Fatalf("decision %q", decision)
+	}
+	none := `echo "Risk: none" && git commit -m "feat: y" -m "Risk: none"`
+	runCommand(t, repo, "toolu_none", none, func() { gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: y") })
+	if d, ok := declOf(t, storeOf(t, repo), headOf(t, repo)); !ok || len(d.Items) != 0 {
+		t.Errorf("the commit's declaration = %+v %v", d, ok)
+	}
+}
+
+// dropOldestReflogLines keeps the last n lines of HEAD's reflog, as git reflog expire would.
+func dropOldestReflogLines(t *testing.T, repo string, n int) {
+	t.Helper()
+	gitDir, _ := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+	log := filepath.Join(gitDir, "logs", "HEAD")
+	b, _ := os.ReadFile(log)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if err := os.WriteFile(log, []byte(strings.Join(lines[len(lines)-n:], "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSettleAnOpenEntryWhoseStartTheReflogLostStartsAgainAtTheWatermark(t *testing.T) {
+	repo := identityRepo(t)
+	for _, s := range []string{"c1", "c2", "c3"} {
+		gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: "+s)
+	}
+	p := pend(t, repo, 3)
+	dropOldestReflogLines(t, repo, 1)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: c4")
+	c4 := headOf(t, repo)
+	settled(t, repo)
+	gitDir, _ := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+	entries := headReflog(gitDir)
+	if got := pendingIn(t, repo); len(got) != 1 || got[0].ID != p.ID || got[0].Until != 0 || got[0].Since != len(entries) || !anchored(entries, got[0].Since, got[0].SinceAnchor) {
+		t.Fatalf("pending = %+v, reflog of %d", got, len(entries))
+	}
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: c5")
+	ended(t, repo, p)
+	decls := settled(t, repo)
+	for _, sha := range []string{c4, headOf(t, repo)} {
+		if got := itemsAt(t, decls, sha); !slices.Equal(got, []int{3}) {
+			t.Errorf("commit %s = %v", sha, got)
+		}
+	}
+	if len(pendingIn(t, repo)) != 0 {
+		t.Errorf("pending = %+v", pendingIn(t, repo))
+	}
+}
+
+func TestSettleAClosedEntryWhoseEndTheReflogLostIsSettledAndDropped(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: base")
+	p := pend(t, repo, 3)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	a := headOf(t, repo)
+	ended(t, repo, p)
+	dropOldestReflogLines(t, repo, 1)
+	decls := settled(t, repo)
+	if got := itemsAt(t, decls, a); !slices.Equal(got, []int{3}) || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("a = %v, pending %+v", got, pendingIn(t, repo))
+	}
+	if again := settled(t, repo); !reflect.DeepEqual(again, decls) {
+		t.Errorf("a second settle changed the store: %+v", again)
 	}
 }
