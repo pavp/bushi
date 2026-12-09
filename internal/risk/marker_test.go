@@ -21,6 +21,11 @@ func TestMarkerReadsTheEchoedDeclaration(t *testing.T) {
 		{"Risk: security [R2], delivery [R5] (guard and CI)", []int{2, 5}},
 		{"Risk: R2", []int{2}},
 		{"Risk: item 2, R5 (guard and release)", []int{2, 5}},
+		{"Risk: R2,R5", []int{2, 5}},
+		{"risk : item 2", []int{2}},
+		{"Risk: none (docs)\nRisk: item 2 (guard)", []int{2}},
+		{"Risk: item 2 (guard)\nRisk: item 6 (no test)", []int{2, 6}},
+		{"Risk: item 2\n\n", []int{2}},
 	} {
 		items, ok, err := Marker(c.text)
 		if err != nil || !ok || !slices.Equal(items, c.items) {
@@ -30,7 +35,8 @@ func TestMarkerReadsTheEchoedDeclaration(t *testing.T) {
 }
 
 func TestMarkerIgnoresOtherEchoes(t *testing.T) {
-	for _, text := range []string{"hello", "", "build done", "no Risk: none here", "Riesgo: ninguno", "risky: none"} {
+	for _, text := range []string{"hello", "", "build done", "no Risk: none here", "Riesgo: ninguno", "risky: none",
+		"Risk： item 2", "Rіsk: item 2", "**Risk:** none", "Risks: none", "Risk=none", "Riesgo: item 2", "Commit: Risk: item 2"} {
 		if items, ok, err := Marker(text); ok || err != nil || items != nil {
 			t.Errorf("%q: %v %v %v", text, items, ok, err)
 		}
@@ -48,6 +54,20 @@ func TestMarkerRefusesWhatItCannotRead(t *testing.T) {
 		"Risk: item 0",
 		"Risk: R9",
 		"Risk: item",
+		"Risk: item 2 costs $0",
+		"Risk: item 99999999999999999999",
+		"Risk: R1 R2 R3 R4 R5 R6 R0",
+		"Risk: item 2 R7",
+		"Risk: low (item 2)",
+		"Risk: none\nitem 2",
+		"note\nRisk: item 2",
+		"Risk: none, item 2",
+		"Risk: none except item 2",
+		"Risk: none [R2]",
+		"Risk: items 2-6",
+		"Risk: items 2 to 6",
+		"Risk: item 2.5",
+		"Risk: item -2",
 	} {
 		if _, _, err := Marker(text); !errors.Is(err, ErrMarker) {
 			t.Errorf("%q: err %v", text, err)
