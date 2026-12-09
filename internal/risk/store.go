@@ -25,10 +25,6 @@ type Declaration struct {
 	Items []int  `json:"items"`
 }
 
-type store struct {
-	Declarations *[]Declaration `json:"declarations"`
-}
-
 // StorePath is where a repository keeps its declarations: under the git common dir, so every worktree
 // shares them and nothing lands in the history others read.
 func StorePath(commonDir string) string {
@@ -37,23 +33,7 @@ func StorePath(commonDir string) string {
 
 // Load reads the declarations at path, oldest first; a missing store holds none.
 func Load(path string) ([]Declaration, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var s store
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&s); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if _, err := dec.Token(); s.Declarations == nil || err != io.EOF {
-		return nil, fmt.Errorf("%s: not a risk declaration store", path)
-	}
-	return *s.Declarations, nil
+	return loadList[Declaration](path)
 }
 
 // Record stores d, replacing an earlier declaration of the same commit. It holds the store's lock as a
@@ -75,18 +55,52 @@ func write(path, old string, d Declaration) error {
 	if d.SHA == "" {
 		return errors.New("declaration without a commit")
 	}
+	return updateList(path, func(decls []Declaration) []Declaration {
+		decls = slices.DeleteFunc(decls, func(o Declaration) bool { return o.SHA == d.SHA || o.SHA == old })
+		return append(decls, d)
+	})
+}
+
+// list is the JSON shape of the store and of the pending file.
+type list[T any] struct {
+	Declarations *[]T `json:"declarations"`
+}
+
+// loadList reads the list at path; a missing file holds none, and one of any other shape is an error.
+func loadList[T any](path string) ([]T, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var s list[T]
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if _, err := dec.Token(); s.Declarations == nil || err != io.EOF {
+		return nil, fmt.Errorf("%s: not a risk declaration list", path)
+	}
+	return *s.Declarations, nil
+}
+
+// updateList rewrites the list at path with change under its lock, a leaf lock: nothing else is locked while
+// it is held. A file it cannot read is left as it is.
+func updateList[T any](path string, change func([]T) []T) error {
 	unlock, err := atomicfile.Lock(path)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	decls, err := Load(path)
+	items, err := loadList[T](path)
 	if err != nil {
 		return err
 	}
-	decls = slices.DeleteFunc(decls, func(o Declaration) bool { return o.SHA == d.SHA || o.SHA == old })
-	decls = append(decls, d)
-	b, err := json.MarshalIndent(store{&decls}, "", "  ")
+	items = change(items)
+	b, err := json.MarshalIndent(list[T]{&items}, "", "  ")
 	if err != nil {
 		return err
 	}

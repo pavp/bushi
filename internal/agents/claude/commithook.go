@@ -84,6 +84,13 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		p, s := commitProblems(c, input.SessionID)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
+	var markers []int
+	var marked bool
+	if len(calls) > 0 {
+		var mp []problem
+		markers, marked, mp = riskMarkers(input.ToolInput.Command, input.Cwd)
+		problems = append(problems, mp...)
+	}
 	for _, p := range append(publishProblems(input.ToolInput.Command, input.Cwd), stateProblems(input.ToolInput.Command, input.Cwd)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)
@@ -94,6 +101,9 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		if decision != "deny" {
 			for _, c := range calls {
 				recordPreCheck(c.dir, !c.known)
+			}
+			if marked {
+				recordPending(calls, markers)
 			}
 		}
 	}()
