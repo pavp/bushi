@@ -110,6 +110,6 @@ func recordPending(calls []commitCall, items []int) {
 		if err != nil {
 			head = unbornHead
 		}
-		_ = risk.AddPending(risk.PendingPath(gitDir), risk.Pending{Parent: head, Commits: commits[gitDir], Items: items})
+		_ = risk.AddPending(risk.PendingPath(gitDir), risk.Pending{Parent: head, Since: len(headReflog(gitDir)), Commits: commits[gitDir], Items: items})
 	}
 }

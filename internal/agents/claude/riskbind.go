@@ -2,6 +2,8 @@ package claude
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,8 +18,9 @@ type headMove struct {
 
 // settleRisk binds the pending declarations of dir's worktree to the commits their commands landed, in the
 // store under the git common dir, and drops each pending entry once all its commits are bound. An entry whose
-// commits have not landed stays. Nothing is bound for a commit no pending entry names, so a scratch commit
-// records nothing.
+// commits have not landed stays, unless a newer entry exists: commands run one after another, so the older one
+// is over, and the commits it made lie between its position in HEAD's reflog and the newer one's. Nothing is
+// bound for a commit no pending entry names, so a scratch commit records nothing.
 func settleRisk(dir string) error {
 	gitDir, err := gitOutput(dir, "rev-parse", "--absolute-git-dir")
 	if err != nil {
@@ -32,26 +35,20 @@ func settleRisk(dir string) error {
 	if err != nil {
 		return err
 	}
-	entries := headReflog(dir)
+	entries := headReflog(gitDir)
 
-	type claim struct {
-		items []int
-		n     int
-	}
-	claims := map[int]*claim{}
+	claims := map[int][]int{}
 	var done []risk.Pending
-	for _, p := range pending {
-		landed := landedCommits(entries, p)
-		for _, i := range landed {
-			c := claims[i]
-			if c == nil {
-				c = &claim{}
-				claims[i] = c
-			}
-			c.items = unionItems(c.items, p.Items)
-			c.n++
+	for k, p := range pending {
+		end := len(entries)
+		if k+1 < len(pending) {
+			end = pending[k+1].Since
 		}
-		if len(landed) >= p.Commits {
+		landed := landedCommits(entries, p, end)
+		for _, i := range landed {
+			claims[i] = p.Items
+		}
+		if len(landed) >= p.Commits || k+1 < len(pending) {
 			done = append(done, p)
 		}
 	}
@@ -60,10 +57,6 @@ func settleRisk(dir string) error {
 	}
 
 	storePath := risk.StorePath(common)
-	stored, err := risk.Load(storePath)
-	if err != nil {
-		return err
-	}
 	order := make([]int, 0, len(claims))
 	for i := range claims {
 		order = append(order, i)
@@ -75,13 +68,7 @@ func settleRisk(dir string) error {
 		if err != nil {
 			return err
 		}
-		d.Items = claims[i].items
-		// Several pending declarations claim this commit: none can be told from the others, so it keeps
-		// theirs and what its key already holds.
-		if claims[i].n > 1 {
-			prior, _ := risk.Lookup(stored, d.Email, d.Time)
-			d.Items = unionItems(d.Items, prior)
-		}
+		d.Items = claims[i]
 		decls[k] = d
 	}
 	for k, i := range order {
@@ -97,16 +84,13 @@ func settleRisk(dir string) error {
 	return risk.RemovePending(pendingPath, done...)
 }
 
-// landedCommits returns the indexes of the commit entries p's command made: the first whose previous HEAD is
-// p's parent, then the one after it, up to p.Commits.
-func landedCommits(entries []headMove, p risk.Pending) []int {
+// landedCommits returns the indexes of the commit entries p's command made, among those from p.Since up to
+// end: the first whose previous HEAD is p's parent, then the one after it, up to p.Commits.
+func landedCommits(entries []headMove, p risk.Pending, end int) []int {
 	var landed []int
 	cur := p.Parent
-	for i, e := range entries {
-		if len(landed) == p.Commits {
-			break
-		}
-		if e.prev == cur && strings.HasPrefix(e.subject, "commit") {
+	for i := p.Since; i < min(end, len(entries)) && len(landed) < p.Commits; i++ {
+		if e := entries[i]; e.prev == cur && strings.HasPrefix(e.subject, "commit") {
 			landed = append(landed, i)
 			cur = e.sha
 		}
@@ -114,24 +98,26 @@ func landedCommits(entries []headMove, p risk.Pending) []int {
 	return landed
 }
 
-// headReflog reads HEAD's reflog oldest first. A repository without one, an unborn HEAD, has no entries.
-func headReflog(dir string) []headMove {
-	out, err := gitOutput(dir, "reflog", "show", "--format=%H%x09%gs", "HEAD")
-	if err != nil || out == "" {
+// headReflog reads HEAD's reflog under gitDir, oldest first, from its file: git cannot show it while HEAD is
+// unborn, as on an orphan branch, and the position Pending.Since counts must exist then too. A repository
+// without a reflog has no entries.
+func headReflog(gitDir string) []headMove {
+	b, err := os.ReadFile(filepath.Join(gitDir, "logs", "HEAD"))
+	if err != nil {
 		return nil
 	}
-	lines := strings.Split(out, "\n")
-	slices.Reverse(lines)
-	entries := make([]headMove, 0, len(lines))
-	prev := ""
-	for _, line := range lines {
-		sha, subject, _ := strings.Cut(line, "\t")
-		e := headMove{prev: prev, sha: sha, subject: subject}
-		if strings.HasPrefix(subject, "commit (initial)") {
-			e.prev = unbornHead
+	var entries []headMove
+	for _, line := range strings.Split(string(b), "\n") {
+		meta, subject, _ := strings.Cut(line, "\t")
+		fields := strings.Fields(meta)
+		if len(fields) < 2 {
+			continue
 		}
-		entries = append(entries, e)
-		prev = sha
+		prev := fields[0]
+		if strings.Trim(prev, "0") == "" {
+			prev = unbornHead
+		}
+		entries = append(entries, headMove{prev: prev, sha: fields[1], subject: subject})
 	}
 	return entries
 }
@@ -147,14 +133,4 @@ func landedDeclaration(dir, sha string) (risk.Declaration, error) {
 		return risk.Declaration{}, fmt.Errorf("commit %s: author %q is not an email and a time", sha, out)
 	}
 	return risk.Declaration{Email: email, Time: when, SHA: sha}, nil
-}
-
-func unionItems(a, b []int) []int {
-	for _, i := range b {
-		if !slices.Contains(a, i) {
-			a = append(a, i)
-		}
-	}
-	slices.Sort(a)
-	return a
 }

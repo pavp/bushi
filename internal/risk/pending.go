@@ -6,9 +6,11 @@ import (
 )
 
 // Pending is a risk an agent echoed in a command that runs commits, kept until those commits land: Parent is
-// HEAD when the hook let the command run, Commits how many commits the command makes in that worktree.
+// HEAD when the hook let the command run, Since how many entries HEAD's reflog held then (only later entries
+// are the command's), Commits how many commits the command makes in that worktree.
 type Pending struct {
 	Parent  string `json:"parent"`
+	Since   int    `json:"since"`
 	Commits int    `json:"commits"`
 	Items   []int  `json:"items"`
 }
@@ -30,7 +32,7 @@ func RemovePending(path string, done ...Pending) error {
 	return updateList(path, func(ps []Pending) []Pending {
 		for _, d := range done {
 			if i := slices.IndexFunc(ps, func(p Pending) bool {
-				return p.Parent == d.Parent && p.Commits == d.Commits && slices.Equal(p.Items, d.Items)
+				return p.Parent == d.Parent && p.Since == d.Since && p.Commits == d.Commits && slices.Equal(p.Items, d.Items)
 			}); i >= 0 {
 				ps = slices.Delete(ps, i, i+1)
 			}

@@ -59,6 +59,10 @@ func TestTheEchoedRiskOfACommitIsKeptPending(t *testing.T) {
 		{`echo "Risk: none"; until echo "Risk: item 2 (g)"; do :; done; ` + markedCommit, []int{2}},
 		{`echo "Risk: none"; ! echo "Risk: item 2 (g)"; ` + markedCommit, []int{2}},
 		{`echo "Risk: none"; time echo "Risk: item 2 (g)"; ` + markedCommit, []int{2}},
+		{`echo "Risk: item 2" "Risk: item 6" && ` + markedCommit, []int{2, 6}},
+		{`env FOO=1 echo "Risk: item 2 (g)" && ` + markedCommit, []int{2}},
+		{`bash -c 'echo "Risk: item 2 (g)"' && ` + markedCommit, []int{2}},
+		{`\echo "Risk: item 2 (g)" && ` + markedCommit, []int{2}},
 	} {
 		repo := identityRepo(t)
 		if got := runPreToolUseBash(t, repo, c.cmd, ""); got != "" {
@@ -135,6 +139,7 @@ func TestARiskMarkerTheHookCannotReadIsRefused(t *testing.T) {
 		`echo $"Risk: item 2 (g)" && ` + markedCommit,
 		`time -p echo "Risk: $X"; ` + markedCommit,
 		`printf 'Risk: item 2 (g)\n' && ` + markedCommit,
+		`echo "build: Risk: item 2" && ` + markedCommit,
 	} {
 		repo := identityRepo(t)
 		got := runPreToolUseBash(t, repo, cmd, "")
@@ -208,5 +213,31 @@ func TestAnUnreadRiskLineIsReportedOnce(t *testing.T) {
 	got := runPreToolUseBash(t, repo, "printf 'Risk: a\\n'; printf 'Risk: b\\n'; "+markedCommit, "")
 	if n := strings.Count(got, "cannot read as a risk marker"); n != 1 {
 		t.Errorf("reported %d times: %q", n, got)
+	}
+}
+
+func TestEveryItemErrorOfACommandIsAProblem(t *testing.T) {
+	_, _, problems := riskMarkers(`echo "Risk: item 9"; echo "Risk: item 8"; `+markedCommit, t.TempDir())
+	if len(problems) != 2 {
+		t.Errorf("problems = %+v", problems)
+	}
+}
+
+func TestOneCommandCommittingInTwoWorktreesIsPendingInEachGitDir(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "commit", "-qm", "feat: base", "-m", "Risk: none")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/wt", wt)
+	stage(t, repo, "b.txt", "y\n")
+	stage(t, wt, "c.txt", "z\n")
+	cmd := `echo "Risk: item 2 (x)" && ` + markedCommit + ` && git -C ` + wt + " " + strings.TrimPrefix(markedCommit, "git ")
+	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+		t.Fatalf("%q", got)
+	}
+	for dir, gitDir := range map[string]string{repo: filepath.Join(repo, ".git"), wt: filepath.Join(repo, ".git", "worktrees", "wt")} {
+		p, err := risk.LoadPending(risk.PendingPath(gitDir))
+		if err != nil || len(p) != 1 || p[0].Parent != headOf(t, dir) || p[0].Commits != 1 || p[0].Since < 1 || p[0].Since != len(headReflog(gitDir)) || !slices.Equal(p[0].Items, []int{2}) {
+			t.Errorf("%s: pending %+v, %v", gitDir, p, err)
+		}
 	}
 }

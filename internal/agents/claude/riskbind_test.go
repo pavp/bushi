@@ -32,11 +32,11 @@ func pend(t *testing.T, repo string, commits int, items ...int) risk.Pending {
 	if err != nil {
 		head = unbornHead
 	}
-	p := risk.Pending{Parent: head, Commits: commits, Items: items}
 	gitDir, err := gitOutput(repo, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		t.Fatal(err)
 	}
+	p := risk.Pending{Parent: head, Since: len(headReflog(gitDir)), Commits: commits, Items: items}
 	if err := risk.AddPending(risk.PendingPath(gitDir), p); err != nil {
 		t.Fatal(err)
 	}
@@ -237,24 +237,102 @@ func TestSettleKeepsTheUnionForCommitsSharingAnAuthorEmailAndTime(t *testing.T) 
 	}
 }
 
-func TestSettleKeepsTheUnionWhenTwoPendingDeclarationsClaimOneCommit(t *testing.T) {
+func TestSettleRiskBindsTheNewestCommitFromTheParent(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		start func(t *testing.T) string
+		again func(t *testing.T, repo string)
+	}{
+		{"another branch at the same base", func(t *testing.T) string {
+			repo := identityRepo(t)
+			gitIn(t, repo, "commit", "-q", "-m", "feat: base")
+			gitIn(t, repo, "branch", "b")
+			gitIn(t, repo, "switch", "-q", "-c", "a")
+			return repo
+		}, func(t *testing.T, repo string) { gitIn(t, repo, "switch", "-q", "b") }},
+		{"a soft reset after keeping a branch", func(t *testing.T) string {
+			repo := identityRepo(t)
+			gitIn(t, repo, "commit", "-q", "-m", "feat: base")
+			return repo
+		}, func(t *testing.T, repo string) {
+			gitIn(t, repo, "branch", "keep")
+			gitIn(t, repo, "reset", "-q", "--soft", "HEAD~1")
+		}},
+		{"an orphan branch for a second root", func(t *testing.T) string {
+			repo := t.TempDir()
+			gitIn(t, repo, "init", "-q", "-b", "feat/x")
+			return repo
+		}, func(t *testing.T, repo string) { gitIn(t, repo, "checkout", "-q", "--orphan", "o") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := c.start(t)
+			pend(t, repo, 1, 2)
+			gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: first")
+			first := headOf(t, repo)
+			if decls := settled(t, repo); len(decls) != 1 {
+				t.Fatalf("store = %+v", decls)
+			}
+			c.again(t, repo)
+			pend(t, repo, 1)
+			gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: second")
+			decls := settled(t, repo)
+			if d, ok := declOf(t, decls, first); !ok || !slices.Equal(d.Items, []int{2}) {
+				t.Errorf("the older commit's declaration = %+v %v", d, ok)
+			}
+			if d, ok := declOf(t, decls, headOf(t, repo)); !ok || len(d.Items) != 0 {
+				t.Errorf("the newer commit's declaration = %+v %v", d, ok)
+			}
+			if len(decls) != 2 || len(pendingIn(t, repo)) != 0 {
+				t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+			}
+		})
+	}
+}
+
+func TestSettleRiskStaleNoneDoesNotDeclareAnUndeclaredCommit(t *testing.T) {
+	for _, c := range []struct{ stale, newer []int }{{nil, []int{2}}, {[]int{3}, nil}} {
+		repo := identityRepo(t)
+		gitIn(t, repo, "commit", "-q", "-m", "feat: base")
+		pend(t, repo, 1, c.stale...)
+		pend(t, repo, 1, c.newer...)
+		if decls := settled(t, repo); len(decls) != 0 {
+			t.Fatalf("store = %+v before any commit", decls)
+		}
+		if p := pendingIn(t, repo); len(p) != 1 || !slices.Equal(p[0].Items, c.newer) {
+			t.Fatalf("pending = %+v: the stale entry was kept", p)
+		}
+		gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+		decls := settled(t, repo)
+		if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, c.newer) || len(decls) != 1 || len(pendingIn(t, repo)) != 0 {
+			t.Errorf("stale %v, newer %v: store %+v, pending %+v", c.stale, c.newer, decls, pendingIn(t, repo))
+		}
+	}
+}
+
+func TestSettleRiskSkipsOtherReflogMoves(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 2)
-	commitAt(t, repo, "feat: other", false)
-	other := headOf(t, repo)
-	if decls := settled(t, repo); len(decls) != 1 {
-		t.Fatalf("store = %+v", decls)
-	}
-	pend(t, repo, 1, 1)
-	pend(t, repo, 1, 3)
-	commitAt(t, repo, "feat: a", false)
+	gitIn(t, repo, "commit", "-q", "-m", "feat: base")
+	base := headOf(t, repo)
+	gitIn(t, repo, "switch", "-q", "-c", "side")
+	stage(t, repo, "side.txt", "s\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: side")
+	side := headOf(t, repo)
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	stage(t, repo, "main.txt", "m\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: main")
+	main := headOf(t, repo)
+	gitIn(t, repo, "reset", "-q", "--hard", base)
+	pend(t, repo, 1, 4)
+	gitIn(t, repo, "cherry-pick", side)
+	gitIn(t, repo, "reset", "-q", "--hard", base)
+	gitIn(t, repo, "switch", "-q", "side")
+	gitIn(t, repo, "rebase", "-q", main)
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	gitIn(t, repo, "reset", "-q", "--hard", base)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: new")
 	decls := settled(t, repo)
-	d, ok := declOf(t, decls, headOf(t, repo))
-	if !ok || !slices.Equal(d.Items, []int{1, 2, 3}) || len(decls) != 2 {
-		t.Fatalf("store = %+v", decls)
-	}
-	if o, _ := declOf(t, decls, other); !slices.Equal(o.Items, []int{2}) || len(pendingIn(t, repo)) != 0 {
-		t.Errorf("other = %+v, pending %+v", o, pendingIn(t, repo))
+	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, []int{4}) || len(decls) != 1 || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
 	}
 }
 
