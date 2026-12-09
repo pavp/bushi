@@ -2,21 +2,30 @@ package claude
 
 import (
 	"fmt"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/risk"
 )
 
+var echoFlags = regexp.MustCompile(`^-[neE]+$`)
+
 // riskMarkers reads the risk an agent echoes in a Bash command, echo "Risk: item N (reason)" or echo "Risk: none",
 // before or after its commits: every marker applies to every commit of the command, so their items are unioned.
 func riskMarkers(command, cwd string) (items []int, found bool, problems []problem) {
 	for _, sc := range shellCommands(command, cwd) {
-		if len(sc.words) == 0 || sc.words[0] != "echo" {
+		words := sc.words
+		// The parser leaves a compound command's keyword on the command it opens.
+		for len(words) > 0 && slices.Contains([]string{"{", "then", "do", "else", "builtin"}, words[0]) {
+			words = words[1:]
+		}
+		if len(words) == 0 || path.Base(words[0]) != "echo" {
 			continue
 		}
-		args := sc.words[1:]
-		for len(args) > 0 && slices.Contains([]string{"-n", "-e", "-E"}, args[0]) {
+		args := words[1:]
+		for len(args) > 0 && echoFlags.MatchString(args[0]) {
 			args = args[1:]
 		}
 		got, ok, err := risk.Marker(strings.Join(args, " "))

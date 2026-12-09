@@ -39,6 +39,15 @@ func TestTheEchoedRiskOfACommitIsKeptPending(t *testing.T) {
 		{markedCommit + `; echo "Risk: none"`, nil},
 		{`echo "Risk: item 2 (guard)"; echo "Risk: item 6 (no test)"; ` + markedCommit, []int{2, 6}},
 		{`echo -n Risk: item 5 && ` + markedCommit, []int{5}},
+		{`echo -ne "Risk: item 2 (guard)\n" && ` + markedCommit, []int{2}},
+		{`echo -en "Risk: item 5" && ` + markedCommit, []int{5}},
+		{`echo "Risk: none" && echo -ne "Risk: item 2 (guard)" && ` + markedCommit, []int{2}},
+		{`echo -e "Risk: item 5 (x)" && ` + markedCommit, []int{5}},
+		{`bash -c "echo 'Risk: item 2 (g)' && git commit -m 'feat: a' -m 'Risk: item 2 (g)'"`, []int{2}},
+		{`echo "Risk: none"; if true; then echo "Risk: item 2 (g)"; fi; ` + markedCommit, []int{2}},
+		{`{ echo "Risk: item 3 (g)"; }; ` + markedCommit, []int{3}},
+		{`builtin echo "Risk: item 4 (g)" && ` + markedCommit, []int{4}},
+		{`/bin/echo "Risk: item 6 (g)" && ` + markedCommit, []int{6}},
 	} {
 		repo := identityRepo(t)
 		if got := runPreToolUseBash(t, repo, c.cmd, ""); got != "" {
@@ -90,6 +99,8 @@ func TestARiskMarkerTheHookCannotReadIsRefused(t *testing.T) {
 		`echo "Risk: item $N (guard)" && ` + markedCommit,
 		`echo "Risk: item 9" && ` + markedCommit,
 		`echo "Risk: none, item 2" && ` + markedCommit,
+		`echo -ne "Risk: $X" && ` + markedCommit,
+		`{ echo "Risk: $X"; }; ` + markedCommit,
 	} {
 		repo := identityRepo(t)
 		got := runPreToolUseBash(t, repo, cmd, "")
@@ -99,5 +110,42 @@ func TestARiskMarkerTheHookCannotReadIsRefused(t *testing.T) {
 		if len(pendingIn(t, repo)) != 0 {
 			t.Errorf("%s: a refused command left a pending declaration", cmd)
 		}
+	}
+}
+
+func TestThePendingRiskOfAnotherWorktreeIsKeptInItsGitDir(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "commit", "-qm", "feat: base", "-m", "Risk: none")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/wt", wt)
+	gitIn(t, wt, "commit", "-q", "--allow-empty", "-m", "feat: moved", "-m", "Risk: none")
+	stage(t, wt, "b.txt", "y\n")
+	for _, c := range []struct{ cwd, cmd string }{
+		{repo, "cd " + wt + ` && echo "Risk: item 1 (x)" && ` + markedCommit},
+		{repo, `echo "Risk: item 3 (x)" && git -C ` + wt + " " + strings.TrimPrefix(markedCommit, "git ")},
+	} {
+		if got := runPreToolUseBash(t, c.cwd, c.cmd, ""); got != "" {
+			t.Fatalf("%s: %q", c.cmd, got)
+		}
+	}
+	p, err := risk.LoadPending(risk.PendingPath(filepath.Join(repo, ".git", "worktrees", "wt")))
+	if err != nil || len(p) != 2 || p[0].Parent != headOf(t, wt) || p[1].Parent != headOf(t, wt) {
+		t.Errorf("worktree pending %+v, %v", p, err)
+	}
+	if _, err := os.Stat(risk.PendingPath(filepath.Join(repo, ".git"))); err == nil {
+		t.Error("the main worktree got the other worktree's pending risk")
+	}
+}
+
+func TestAFirstCommitIsPendingOnAnUnbornHead(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "feat/x")
+	gitIn(t, repo, "config", "user.email", "me@example.com")
+	stage(t, repo, "a.txt", "x\n")
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+		t.Fatalf("%q", got)
+	}
+	if p := pendingIn(t, repo); len(p) != 1 || p[0].Parent != unbornHead {
+		t.Errorf("pending %+v", p)
 	}
 }
