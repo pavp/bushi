@@ -16,7 +16,7 @@ var ErrMarker = errors.New("unreadable risk marker")
 var (
 	markerLabel = regexp.MustCompile(`(?i)^[ \t]*risk[ \t]*:`)
 	markerCode  = regexp.MustCompile(`\bR(\d+)\b`)
-	markerRange = regexp.MustCompile(`(?i)\d[ \t]*(?:[.-]|to\b)|-[ \t]*\d`)
+	markerRange = regexp.MustCompile(`(?i)\d[ \t]*(?:[./-]|to\b)|-[ \t]*\d`)
 	markerExtra = regexp.MustCompile(`(?i)\d|\bitem|\bR\d`)
 )
 

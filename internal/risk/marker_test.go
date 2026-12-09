@@ -26,6 +26,12 @@ func TestMarkerReadsTheEchoedDeclaration(t *testing.T) {
 		{"Risk: none (docs)\nRisk: item 2 (guard)", []int{2}},
 		{"Risk: item 2 (guard)\nRisk: item 6 (no test)", []int{2, 6}},
 		{"Risk: item 2\n\n", []int{2}},
+		{"Risk: item 2 (guard)\nRisk: none (docs)", []int{2}},
+		{"Risk: none\r\nRisk: item 2\r\n", []int{2}},
+		{"\n\nRisk: none\n\n\nRisk: item 2\n", []int{2}},
+		{"Risk: none\nRisk: item 3\nRisk: none", []int{3}},
+		{"Risk: none\r\nRisk: none\r\nRisk: item 6", []int{6}},
+		{"Risk: none\n\tRisk: item 2", []int{2}},
 	} {
 		items, ok, err := Marker(c.text)
 		if err != nil || !ok || !slices.Equal(items, c.items) {
@@ -68,6 +74,11 @@ func TestMarkerRefusesWhatItCannotRead(t *testing.T) {
 		"Risk: items 2 to 6",
 		"Risk: item 2.5",
 		"Risk: item -2",
+		"Risk: item 2 3/4",
+		"Risk: none\rRisk: item 2",
+		"Risk: none\u2028Risk: item 2",
+		"Risk: none\nRisk: item 9",
+		"Risk: none\nRisk: item 2 $(x)",
 	} {
 		if _, _, err := Marker(text); !errors.Is(err, ErrMarker) {
 			t.Errorf("%q: err %v", text, err)
