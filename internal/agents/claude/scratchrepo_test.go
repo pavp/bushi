@@ -95,6 +95,9 @@ func TestCommitHookChecksACommitSentToTheSessionFromAScratchDirectory(t *testing
 	for _, cmd := range []string{
 		"cd " + scratch + " && GIT_DIR=" + session + "/.git GIT_WORK_TREE=" + session + " git commit -q -m bad",
 		"cd " + scratch + " && git --git-dir=" + session + "/.git --work-tree=" + session + " commit -q -m bad",
+		"bash -c 'cd " + scratch + " && GIT_DIR=" + session + "/.git GIT_WORK_TREE=" + session + " git commit -q -m bad'",
+		"cd " + scratch + " && git --git-dir " + session + "/.git --work-tree " + session + " commit -q -m bad",
+		"cd " + scratch + " && export GIT_DIR=" + session + "/.git GIT_WORK_TREE=" + session + "; git commit -q -m bad",
 	} {
 		if got := runPreToolUseBash(t, session, cmd, ""); !strings.Contains(got, "Conventional Commit") {
 			t.Errorf("%s: %q", cmd, got)
