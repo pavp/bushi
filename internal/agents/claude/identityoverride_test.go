@@ -32,6 +32,8 @@ func TestCommitHookRefusesAnAuthorEmailOtherThanUserEmail(t *testing.T) {
 		"export GIT_AUTHOR_EMAIL=bot@example.com && git " + identityMessage,
 		"export FOO=1 GIT_AUTHOR_EMAIL=bot@example.com; git " + identityMessage,
 		"declare -x GIT_AUTHOR_EMAIL=bot@example.com; git " + identityMessage,
+		"typeset -x GIT_AUTHOR_EMAIL=bot@example.com; git " + identityMessage,
+		"declare -gx GIT_AUTHOR_EMAIL=bot@example.com && git " + identityMessage,
 		"GIT_AUTHOR_EMAIL=bot@example.com; git " + identityMessage,
 		"bash -c 'GIT_AUTHOR_EMAIL=bot@example.com git " + identityMessage + "'",
 		"GIT_AUTHOR_EMAIL=bot@example.com bash -c 'git " + identityMessage + "'",
@@ -62,6 +64,10 @@ func TestCommitHookRefusesAnAuthorEmailItCannotRead(t *testing.T) {
 		"GIT_AUTHOR_EMAIL=`echo bot@example.com` git " + identityMessage,
 		"env GIT_AUTHOR_EMAIL=`echo bot@example.com` git " + identityMessage,
 		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.email GIT_CONFIG_VALUE_0=`echo bot@example.com` git " + identityMessage,
+		"git -c author.email=$(echo bot@example.com) " + identityMessage,
+		"git -c user.email=bot$(echo @example.com) " + identityMessage,
+		"git -c user.email=$(echo $(echo bot@example.com)) " + identityMessage,
+		"bash -c 'git -c user.email=$(echo bot@example.com) " + identityMessage + "'",
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "author email") || !strings.Contains(got, "cannot read") {
 			t.Errorf("%s: %q", cmd, got)
@@ -77,6 +83,8 @@ func TestCommitHookLetsTheRepositorysOwnEmailAndOtherOverridesThrough(t *testing
 		"GIT_AUTHOR_EMAIL=me@example.com git " + identityMessage,
 		"export GIT_AUTHOR_EMAIL=me@example.com; git " + identityMessage,
 		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.email GIT_CONFIG_VALUE_0=me@example.com git " + identityMessage,
+		"declare -r GIT_AUTHOR_EMAIL=bot@example.com; git " + identityMessage,
+		"declare -x GIT_AUTHOR_EMAIL=me@example.com; git " + identityMessage,
 		"git -c user.name=Someone -c core.editor=true " + identityMessage,
 		"git --config-env=core.editor=EDITOR_CMD " + identityMessage,
 		"FOO=1 git " + identityMessage,
