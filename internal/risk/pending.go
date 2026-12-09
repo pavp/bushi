@@ -1,6 +1,9 @@
 package risk
 
-import "path/filepath"
+import (
+	"path/filepath"
+	"slices"
+)
 
 // Pending is a risk an agent echoed in a command that runs commits, kept until those commits land: Parent is
 // HEAD when the hook let the command run, Commits how many commits the command makes in that worktree.
@@ -19,6 +22,21 @@ func PendingPath(gitDir string) string {
 // its commits however long the user takes to answer.
 func LoadPending(path string) ([]Pending, error) {
 	return loadList[Pending](path)
+}
+
+// RemovePending drops one stored entry equal to each of done, under the file's leaf lock; entries added since
+// are left alone.
+func RemovePending(path string, done ...Pending) error {
+	return updateList(path, func(ps []Pending) []Pending {
+		for _, d := range done {
+			if i := slices.IndexFunc(ps, func(p Pending) bool {
+				return p.Parent == d.Parent && p.Commits == d.Commits && slices.Equal(p.Items, d.Items)
+			}); i >= 0 {
+				ps = slices.Delete(ps, i, i+1)
+			}
+		}
+		return ps
+	})
 }
 
 // AddPending appends p under the file's leaf lock.

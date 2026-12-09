@@ -1,0 +1,290 @@
+package claude
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/pavp/bushi/internal/risk"
+)
+
+// commitAt makes an empty commit authored at a fixed time, so commits made in one test share their key.
+func commitAt(t *testing.T, repo, subject string, amend bool) {
+	t.Helper()
+	args := []string{"-C", repo, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", subject}
+	if amend {
+		args = append(args, "--amend")
+	}
+	cmd := exec.Command("git", args...)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE=1700000000 +0000", "GIT_COMMITTER_DATE=1700000000 +0000")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v %s", err, out)
+	}
+}
+
+func pend(t *testing.T, repo string, commits int, items ...int) risk.Pending {
+	t.Helper()
+	head, err := gitOutput(repo, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err != nil {
+		head = unbornHead
+	}
+	p := risk.Pending{Parent: head, Commits: commits, Items: items}
+	gitDir, err := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := risk.AddPending(risk.PendingPath(gitDir), p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func storeOf(t *testing.T, repo string) []risk.Declaration {
+	t.Helper()
+	common, err := commonDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decls, err := risk.Load(risk.StorePath(common))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decls
+}
+
+func declOf(t *testing.T, decls []risk.Declaration, sha string) (risk.Declaration, bool) {
+	t.Helper()
+	for _, d := range decls {
+		if d.SHA == sha {
+			return d, true
+		}
+	}
+	return risk.Declaration{}, false
+}
+
+func settled(t *testing.T, repo string) []risk.Declaration {
+	t.Helper()
+	if err := settleRisk(repo); err != nil {
+		t.Fatal(err)
+	}
+	return storeOf(t, repo)
+}
+
+func TestSettleBindsAPendingDeclarationToItsLandedCommit(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 2)
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	decls := settled(t, repo)
+	d, ok := declOf(t, decls, headOf(t, repo))
+	at, _ := gitOutput(repo, "log", "-1", "--format=%at")
+	if !ok || len(decls) != 1 || d.Email != "t@e" || strconv.FormatInt(d.Time, 10) != at || !slices.Equal(d.Items, []int{2}) {
+		t.Fatalf("store = %+v, head author time %s", decls, at)
+	}
+	if p := pendingIn(t, repo); len(p) != 0 {
+		t.Errorf("pending kept after its commit was bound: %+v", p)
+	}
+	if again := settled(t, repo); len(again) != 1 {
+		t.Errorf("a second settle changed the store: %+v", again)
+	}
+}
+
+func TestSettleBindsEveryCommitOfOneCommand(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 2, 1)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	first := headOf(t, repo)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	decls := settled(t, repo)
+	for _, sha := range []string{first, headOf(t, repo)} {
+		if d, ok := declOf(t, decls, sha); !ok || !slices.Equal(d.Items, []int{1}) {
+			t.Errorf("commit %s: %+v %v", sha, d, ok)
+		}
+	}
+	if len(decls) != 2 || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleLeavesACommitOnlyOtherCommandsLandedUnrecorded(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "scratch")
+	pend(t, repo, 1, 3)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	decls := settled(t, repo)
+	if len(decls) != 1 || decls[0].SHA != headOf(t, repo) {
+		t.Errorf("store = %+v", decls)
+	}
+}
+
+func TestSettleKeepsAPendingDeclarationUntilItsCommitsLand(t *testing.T) {
+	repo := identityRepo(t)
+	want := pend(t, repo, 2, 5)
+	if decls := settled(t, repo); len(decls) != 0 {
+		t.Fatalf("store = %+v before any commit", decls)
+	}
+	if p := pendingIn(t, repo); len(p) != 1 || p[0].Parent != want.Parent {
+		t.Fatalf("pending = %+v", p)
+	}
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	if decls := settled(t, repo); len(decls) != 1 || len(pendingIn(t, repo)) != 1 {
+		t.Fatalf("one of two commits: store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	if decls := settled(t, repo); len(decls) != 2 || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("both commits: store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleKeepsANoneDeclaration(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	decls := settled(t, repo)
+	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || len(d.Items) != 0 {
+		t.Fatalf("store = %+v", decls)
+	}
+	if items, found := risk.Lookup(decls, decls[0].Email, decls[0].Time); !found || len(items) != 0 {
+		t.Errorf("lookup = %v %v", items, found)
+	}
+}
+
+func TestSettleBindsTheFirstCommitOfAnUnbornHead(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "feat/x")
+	pend(t, repo, 1, 1)
+	if decls := settled(t, repo); len(decls) != 0 {
+		t.Fatalf("store = %+v before the commit", decls)
+	}
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	decls := settled(t, repo)
+	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, []int{1}) || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleBindsAWorktreesCommitIntoTheSharedStore(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "commit", "-q", "-m", "feat: base")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/wt", wt)
+	pend(t, wt, 1, 4)
+	pend(t, repo, 1, 6)
+	gitIn(t, wt, "commit", "-q", "--allow-empty", "-m", "feat: wt")
+	decls := settled(t, wt)
+	if d, ok := declOf(t, decls, headOf(t, wt)); !ok || !slices.Equal(d.Items, []int{4}) || len(decls) != 1 {
+		t.Fatalf("store = %+v", decls)
+	}
+	if p := pendingIn(t, repo); len(p) != 1 || !slices.Equal(p[0].Items, []int{6}) {
+		t.Errorf("the main worktree's pending = %+v", p)
+	}
+	if decls := storeOf(t, repo); len(decls) != 1 {
+		t.Errorf("main worktree sees %+v", decls)
+	}
+}
+
+func TestSettleAnAmendReplacesOnlyTheCommitItRewrote(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 1)
+	commitAt(t, repo, "feat: a", false)
+	a := headOf(t, repo)
+	pend(t, repo, 1, 5)
+	commitAt(t, repo, "feat: b", false)
+	b := headOf(t, repo)
+	if decls := settled(t, repo); len(decls) != 2 {
+		t.Fatalf("store = %+v", decls)
+	}
+	pend(t, repo, 1)
+	commitAt(t, repo, "feat: b reworded", true)
+	decls := settled(t, repo)
+	if _, ok := declOf(t, decls, b); ok {
+		t.Errorf("the rewritten commit kept its declaration: %+v", decls)
+	}
+	if d, ok := declOf(t, decls, a); !ok || !slices.Equal(d.Items, []int{1}) {
+		t.Errorf("the other commit's declaration = %+v %v", d, ok)
+	}
+	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || len(d.Items) != 0 || len(decls) != 2 {
+		t.Errorf("store = %+v", decls)
+	}
+}
+
+func TestSettleAnAmendInTheCommandOfItsCommitKeepsOneDeclaration(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 2, 2)
+	commitAt(t, repo, "feat: a", false)
+	commitAt(t, repo, "feat: a reworded", true)
+	decls := settled(t, repo)
+	if len(decls) != 1 || decls[0].SHA != headOf(t, repo) || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleKeepsTheUnionForCommitsSharingAnAuthorEmailAndTime(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 2)
+	commitAt(t, repo, "feat: a", false)
+	pend(t, repo, 1, 5)
+	commitAt(t, repo, "feat: b", false)
+	decls := settled(t, repo)
+	if len(decls) != 2 || decls[0].Time != decls[1].Time || decls[0].Email != decls[1].Email {
+		t.Fatalf("store = %+v", decls)
+	}
+	if items, _ := risk.Lookup(decls, decls[0].Email, decls[0].Time); !slices.Equal(items, []int{2, 5}) {
+		t.Errorf("union = %v", items)
+	}
+}
+
+func TestSettleKeepsTheUnionWhenTwoPendingDeclarationsClaimOneCommit(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 2)
+	commitAt(t, repo, "feat: other", false)
+	other := headOf(t, repo)
+	if decls := settled(t, repo); len(decls) != 1 {
+		t.Fatalf("store = %+v", decls)
+	}
+	pend(t, repo, 1, 1)
+	pend(t, repo, 1, 3)
+	commitAt(t, repo, "feat: a", false)
+	decls := settled(t, repo)
+	d, ok := declOf(t, decls, headOf(t, repo))
+	if !ok || !slices.Equal(d.Items, []int{1, 2, 3}) || len(decls) != 2 {
+		t.Fatalf("store = %+v", decls)
+	}
+	if o, _ := declOf(t, decls, other); !slices.Equal(o.Items, []int{2}) || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("other = %+v, pending %+v", o, pendingIn(t, repo))
+	}
+}
+
+func TestSettleWithNothingPendingTouchesNothing(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	if err := settleRisk(repo); err != nil {
+		t.Fatal(err)
+	}
+	common, _ := commonDir(repo)
+	if _, err := os.Stat(risk.StorePath(common)); err == nil {
+		t.Error("a store was written with nothing pending")
+	}
+	if err := settleRisk(t.TempDir()); err != nil {
+		t.Errorf("outside a repository: %v", err)
+	}
+}
+
+func TestSettleLeavesPendingAloneWhenTheStoreCannotBeRead(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 2)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	common, _ := commonDir(repo)
+	path := risk.StorePath(common)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.WriteFile(path, []byte("{}"), 0o644)
+	if err := settleRisk(repo); err == nil {
+		t.Error("settle over an unreadable store returned no error")
+	}
+	if b, _ := os.ReadFile(path); strings.TrimSpace(string(b)) != "{}" || len(pendingIn(t, repo)) != 1 {
+		t.Errorf("store %q, pending %+v", b, pendingIn(t, repo))
+	}
+}
