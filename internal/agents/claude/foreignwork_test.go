@@ -140,3 +140,73 @@ func TestAmendingAForeignCommitIsDenied(t *testing.T) {
 		t.Fatalf("fixture HEAD author: %q %v", out, err)
 	}
 }
+
+func TestAbbreviatedAuthorAndAmendAreDenied(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	stage(t, repo, "a.go", "package x\n")
+	for _, cmd := range []string{
+		`git commit --auth="Bot <b@e>" -m "feat: a" -m "Risk: none"`,
+		`git commit --autho "Bot <b@e>" -m "feat: a" -m "Risk: none"`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "--author") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
+	stage(t, repo, "b.go", "package x\n")
+	if got := runPreToolUseBash(t, repo, `git commit --amen -m "chore(deps): x" -m "Risk: item 5 (package.json)"`, ""); !strings.Contains(got, "amend") {
+		t.Errorf("--amen on a foreign HEAD: %q", got)
+	}
+}
+
+func TestReusingAForeignCommitsMessageIsDenied(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	bump := commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad\n\nRisk: item 5 (package.json)")
+	commitFile(t, repo, "a.go", "package x\n", "feat: a\n\nRisk: none")
+	mine := shortHead(t, repo)
+	stage(t, repo, "z.go", "package x\n")
+	for _, cmd := range []string{
+		"git commit -C " + bump,
+		"git commit -c " + bump,
+		"git commit -C" + bump,
+		"git commit --reuse-message=" + bump,
+		"git commit --reedit-message " + bump,
+		"git commit --reu=" + bump,
+		"git commit -C " + bump + ` -m "feat: z" -m "Risk: item 2 (auth)"`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "copy the author of") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	if got := runPreToolUseBash(t, repo, "git commit -C "+mine, ""); strings.Contains(got, "author") {
+		t.Errorf("reusing an own commit's message: %q", got)
+	}
+}
+
+func TestOwnCommitsAloneAreListedOnPushAndPullRequestCreation(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	bump := commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
+	commitFile(t, repo, "go.mod", "module x\n", "chore: pin go\n\nRisk: item 5 (go.mod)")
+	own := shortHead(t, repo)
+	for _, cmd := range []string{"git push -u origin feat/x", "gh pr create --fill"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "1 high-risk work-unit commit") || !strings.Contains(got, own) || strings.Contains(got, bump) {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+}
+
+func TestVerifierDueSkipsAForeignHead(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitAuthoredBy(t, repo, "Teammate <mate@example.com>", "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	if got := verifierDue(repo); got != "" {
+		t.Errorf("a foreign HEAD naming item 2: %q", got)
+	}
+	commitFile(t, repo, "internal/auth/b.go", "package auth\n", "feat(auth): add b\n\nRisk: item 2 (auth)")
+	if got := verifierDue(repo); !strings.Contains(got, "names item 2") {
+		t.Errorf("an own HEAD naming item 2: %q", got)
+	}
+}
