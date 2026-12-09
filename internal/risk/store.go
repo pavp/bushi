@@ -1,6 +1,7 @@
 package risk
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,7 +25,7 @@ type Declaration struct {
 }
 
 type store struct {
-	Declarations []Declaration `json:"declarations"`
+	Declarations *[]Declaration `json:"declarations"`
 }
 
 // StorePath is where a repository keeps its declarations: under the git common dir, so every worktree
@@ -43,15 +44,36 @@ func Load(path string) ([]Declaration, error) {
 		return nil, err
 	}
 	var s store
-	if err := json.Unmarshal(b, &s); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return s.Declarations, nil
+	if s.Declarations == nil || dec.More() {
+		return nil, fmt.Errorf("%s: not a risk declaration store", path)
+	}
+	return *s.Declarations, nil
 }
 
 // Record stores d, replacing an earlier declaration of the same commit. It holds the store's lock as a
 // leaf lock: nothing else is locked while it is held. A store it cannot read is left as it is.
 func Record(path string, d Declaration) error {
+	return write(path, d.SHA, d)
+}
+
+// Amend stores d for the commit that rewrote old, replacing old's declaration: an amend keeps the author
+// email and time but not the sha, and another commit sharing that key keeps its own.
+func Amend(path, old string, d Declaration) error {
+	if old == "" {
+		return errors.New("amend of an unnamed commit")
+	}
+	return write(path, old, d)
+}
+
+func write(path, old string, d Declaration) error {
+	if d.SHA == "" {
+		return errors.New("declaration without a commit")
+	}
 	unlock, err := atomicfile.Lock(path)
 	if err != nil {
 		return err
@@ -61,8 +83,9 @@ func Record(path string, d Declaration) error {
 	if err != nil {
 		return err
 	}
-	decls = slices.DeleteFunc(decls, func(o Declaration) bool { return o.SHA == d.SHA })
-	b, err := json.MarshalIndent(store{append(decls, d)}, "", "  ")
+	decls = slices.DeleteFunc(decls, func(o Declaration) bool { return o.SHA == d.SHA || o.SHA == old })
+	decls = append(decls, d)
+	b, err := json.MarshalIndent(store{&decls}, "", "  ")
 	if err != nil {
 		return err
 	}

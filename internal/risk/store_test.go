@@ -117,3 +117,46 @@ func TestACorruptStoreIsReportedAndLeftAlone(t *testing.T) {
 		t.Errorf("corrupt store rewritten: %q", b)
 	}
 }
+
+func TestAnAmendReplacesTheDeclarationOfTheCommitItRewrites(t *testing.T) {
+	path := storePath(t)
+	_ = Record(path, Declaration{Email: "me@example.com", Time: 100, SHA: "a1", Items: []int{1, 2}})
+	_ = Record(path, Declaration{Email: "me@example.com", Time: 100, SHA: "c3", Items: []int{5}})
+	if err := Amend(path, "a1", Declaration{Email: "me@example.com", Time: 100, SHA: "b2", Items: []int{3}}); err != nil {
+		t.Fatal(err)
+	}
+	decls, _ := Load(path)
+	if len(decls) != 2 {
+		t.Fatalf("entries = %v", decls)
+	}
+	if items, _ := Lookup(decls, "me@example.com", 100); !slices.Equal(items, []int{3, 5}) {
+		t.Errorf("items = %v", items)
+	}
+}
+
+func TestAStoreOfAnotherShapeIsReportedAndLeftAlone(t *testing.T) {
+	for _, c := range []string{"null", "{}", `{"decls":[{"email":"a","time":1,"sha":"z","items":[2]}]}`} {
+		path := storePath(t)
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		_ = os.WriteFile(path, []byte(c), 0o644)
+		if _, err := Load(path); err == nil {
+			t.Errorf("%s: Load returned no error", c)
+		}
+		if err := Record(path, Declaration{Email: "me@example.com", Time: 1, SHA: "a"}); err == nil {
+			t.Errorf("%s: Record returned no error", c)
+		}
+		if b, _ := os.ReadFile(path); string(b) != c {
+			t.Errorf("%s: rewritten to %q", c, b)
+		}
+	}
+}
+
+func TestADeclarationWithoutACommitIsRefused(t *testing.T) {
+	path := storePath(t)
+	if err := Record(path, Declaration{Email: "me@example.com", Time: 1}); err == nil {
+		t.Error("Record without a sha returned no error")
+	}
+	if err := Amend(path, "", Declaration{Email: "me@example.com", Time: 1, SHA: "b"}); err == nil {
+		t.Error("Amend without the rewritten sha returned no error")
+	}
+}
