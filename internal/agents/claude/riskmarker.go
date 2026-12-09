@@ -12,6 +12,7 @@ import (
 
 var (
 	echoFlags = regexp.MustCompile(`^-[neE]+$`)
+	printer   = regexp.MustCompile(`\b(?:echo|printf)\b`)
 	riskLabel = regexp.MustCompile(`(?i)\brisk[ \t]*:`)
 )
 
@@ -37,6 +38,11 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 			continue
 		case "echo":
 		default:
+			// A wrapper the hook does not strip (sudo, eval, nice, xargs, exec) still lets echo or printf print the
+			// line, so it is refused rather than dropped.
+			if printsRisk(words) {
+				problems = addProblem(problems, unreadMarker)
+			}
 			continue
 		}
 		args := words[1:]
@@ -61,6 +67,20 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 	}
 	slices.Sort(items)
 	return items, found, problems
+}
+
+// printsRisk reports whether a command hands echo or printf a Risk line through a wrapper: a later word names
+// echo or printf, or eval runs a string that does, with the label after it.
+func printsRisk(words []string) bool {
+	for i, w := range words[1:] {
+		if words[0] == "eval" && printer.MatchString(w) && riskLabel.MatchString(w) {
+			return true
+		}
+		if b := path.Base(w); (b == "echo" || b == "printf") && riskLabel.MatchString(strings.Join(words[i+2:], " ")) {
+			return true
+		}
+	}
+	return false
 }
 
 // addProblem adds a marker problem once, however many commands raise it.
