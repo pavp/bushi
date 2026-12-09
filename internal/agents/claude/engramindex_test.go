@@ -29,6 +29,12 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("CLAUDE_CONFIG_DIR", config)
+	// Fixtures commit as t@e; the hooks compare authors with user.email, so it must not be the developer's.
+	gitConfig := filepath.Join(config, "gitconfig")
+	if err := os.WriteFile(gitConfig, []byte("[user]\n\temail = t@e\n\tname = t\n"), 0o644); err != nil {
+		panic(err)
+	}
+	os.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
 	// A hook given no cwd must never find this checkout's state through the package directory.
 	if wd, err := os.Getwd(); err == nil {
 		os.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(wd))

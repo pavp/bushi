@@ -312,7 +312,7 @@ type riskCommit struct {
 }
 
 // unverified returns the newest passing head in ref's history, else the risk base, and the branch's own
-// commits up to ref (see ownCommits) whose paths risk.Classify raises or whose Risk trailer declares an item and
+// commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises or whose Risk trailer declares an item and
 // that no passing verdict's range holds, oldest first; blocker names a blocked verdict in ref's history with no
 // passing verdict at or above it within ref.
 func unverified(root string, st verifierState, ref string) (boundary string, commits []riskCommit, blocker string) {
@@ -348,7 +348,8 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		}
 	}
 	blocker = openBlocker(root, all, ref)
-	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
+	own := ownEmail(root)
+	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
 	if err != nil {
 		return boundary, nil, blocker
 	}
@@ -356,8 +357,9 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		head, files, _ := strings.Cut(entry, "\x1e")
 		head, message, _ := strings.Cut(head, "\x1f")
 		full, head, _ := strings.Cut(head, "\t")
-		short, subject, _ := strings.Cut(head, "\t")
-		if covered[full] {
+		short, head, _ := strings.Cut(head, "\t")
+		author, subject, _ := strings.Cut(head, "\t")
+		if covered[full] || foreignAuthor(own, author) {
 			continue
 		}
 		items := map[int]bool{}
@@ -373,6 +375,19 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		}
 	}
 	return boundary, commits, blocker
+}
+
+// ownEmail is the repository's user.email, the author of the user's own work.
+func ownEmail(root string) string {
+	email, _ := gitOutput(root, "config", "user.email")
+	return strings.TrimSpace(email)
+}
+
+// foreignAuthor reports whether a commit authored by email is someone else's work (a bot's or a teammate's),
+// which never waits for a bushi-verifier. The author, unlike the committer, survives a rebase or squash on
+// GitHub; without a user.email nothing is foreign.
+func foreignAuthor(own, email string) bool {
+	return own != "" && !strings.EqualFold(own, strings.TrimSpace(email))
 }
 
 // openBlocker names the first blocked verdict on the branch's own commits in ref's history that no passing
