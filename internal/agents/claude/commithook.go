@@ -46,6 +46,8 @@ type commitCall struct {
 	gitDir bool
 	// emails are the author emails the command sets with -c, GIT_AUTHOR_EMAIL or GIT_CONFIG_KEY_n.
 	emails []emailOverride
+	// background is true when the command runs detached, ended by a lone &.
+	background bool
 }
 
 // emailOverride is one way a command sets the author email of its commit.
@@ -90,6 +92,14 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		var mp []problem
 		markers, marked, mp = riskMarkers(input.ToolInput.Command, input.Cwd)
 		problems = append(problems, mp...)
+		if input.ToolInput.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
+			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without run_in_background or a trailing &")
+		}
+	}
+	if len(problems) == 0 && len(secrets) == 0 {
+		if err := recordPending(input.ToolUseID, calls, markers, marked); err != nil {
+			problems = append(problems, problem{ruleCommitRiskTrailer, fmt.Sprintf("the commit's risk declaration could not be recorded (%v), so it would not be bound to the commit: repair or remove the file it names, then run the commit again", err)})
+		}
 	}
 	for _, p := range append(publishProblems(input.ToolInput.Command, input.Cwd), stateProblems(input.ToolInput.Command, input.Cwd)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
@@ -102,7 +112,6 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 			for _, c := range calls {
 				recordPreCheck(c.dir, !c.known)
 			}
-			recordPending(calls, markers, marked)
 		}
 	}()
 	switch {
@@ -619,6 +628,7 @@ func commitCallsOf(commands []shellCommand) []commitCall {
 		}
 		if c, ok := parseCommit(sc.words[1:], sc.dir, sc.env); ok {
 			c.stagedIn = slices.Clone(staged)
+			c.background = sc.background
 			calls = append(calls, c)
 		} else if sub, args, d := gitSubcommand(sc.words[1:], sc.dir); changesIndex(sub, args) {
 			staged = append(staged, d)
@@ -635,6 +645,8 @@ type shellCommand struct {
 	// env is the environment the command runs in as far as the hook can tell: what an enclosing shell
 	// exported or assigned earlier, then the command's own leading assignments and env operands.
 	env map[string]string
+	// background is true when the command runs detached, ended by a lone &.
+	background bool
 }
 
 // shellCommands reads each simple command of a Bash command, without its leading variable assignments
@@ -668,7 +680,7 @@ func shellCommandsIn(command, cwd string, inherited map[string]string, whole boo
 				shellEnv[name] = value
 			}
 		}
-		sc := shellCommand{words, at, seg.writes, env}
+		sc := shellCommand{words: words, dir: at, writes: seg.writes, env: env, background: seg.background}
 		switch {
 		case len(words) == 0:
 			maps.Copy(shellEnv, env)
@@ -686,7 +698,11 @@ func shellCommandsIn(command, cwd string, inherited map[string]string, whole boo
 			sc.words = nil
 		case shells[filepath.Base(words[0])]:
 			if script, ok := shellScript(words[1:]); ok {
-				out = append(out, shellCommandsIn(script, at, env, whole)...)
+				inner := shellCommandsIn(script, at, env, whole)
+				for i := range inner {
+					inner[i].background = inner[i].background || seg.background
+				}
+				out = append(out, inner...)
 			}
 			sc.words = nil
 		}
@@ -1276,6 +1292,8 @@ func subjectOf(message string, known bool) (string, bool) {
 type shellSegment struct {
 	words  []string
 	writes []string
+	// background is true when a lone & ends the list the command belongs to, so it runs detached.
+	background bool
 }
 
 // shellSegments splits a command into the words of each simple command, honouring quotes and
@@ -1324,6 +1342,8 @@ func substitutionEnd(r []rune, i int) int {
 // instead of ending the command.
 func shellSegmentsIn(command string, whole bool) []shellSegment {
 	var segments []shellSegment
+	// listStart is where the segments of the and-or list being read begin: a lone & backgrounds all of them.
+	listStart := 0
 	var words, writes []string
 	var word strings.Builder
 	inWord, dropNext, writeNext := false, false, false
@@ -1349,7 +1369,7 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 	endSegment := func() {
 		endWord()
 		if len(words) > 0 || len(writes) > 0 {
-			segments = append(segments, shellSegment{words, writes})
+			segments = append(segments, shellSegment{words: words, writes: writes})
 			words, writes = nil, nil
 		}
 	}
@@ -1424,6 +1444,7 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 			dropNext, writeNext = true, strings.Contains(op, ">") && !strings.HasSuffix(op, "&")
 		case ch == '\n':
 			endSegment()
+			listStart = len(segments)
 			for _, h := range heredocs {
 				for i+1 < len(r) {
 					end := i + 1
@@ -1443,6 +1464,15 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 			heredocs = nil
 		case ch == ';' || ch == '&' || ch == '|' || ch == '(' || ch == ')':
 			endSegment()
+			switch {
+			case ch == ';':
+				listStart = len(segments)
+			case ch == '&' && peek(i+1) != '&' && (i == 0 || r[i-1] != '&' && r[i-1] != '|'):
+				for j := listStart; j < len(segments); j++ {
+					segments[j].background = true
+				}
+				listStart = len(segments)
+			}
 		case ch == ' ' || ch == '\t':
 			endWord()
 		default:

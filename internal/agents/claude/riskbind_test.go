@@ -1,9 +1,11 @@
 package claude
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,32 +28,46 @@ func commitAt(t *testing.T, repo, subject string, amend bool) {
 	}
 }
 
-func pend(t *testing.T, repo string, commits int, items ...int) risk.Pending {
+var pendingSeq int
+
+// pend records the entry the hook leaves for a command that echoed items, open as at its pre-check.
+func pend(t *testing.T, repo string, items ...int) risk.Pending {
 	t.Helper()
-	return addPending(t, repo, risk.Pending{Commits: commits, Items: items})
+	return addPending(t, repo, risk.Pending{Items: items})
 }
 
 // pendUndeclared records the entry the hook leaves for a command that echoed no risk.
-func pendUndeclared(t *testing.T, repo string, commits int) risk.Pending {
+func pendUndeclared(t *testing.T, repo string) risk.Pending {
 	t.Helper()
-	return addPending(t, repo, risk.Pending{Commits: commits, Undeclared: true})
+	return addPending(t, repo, risk.Pending{Undeclared: true})
 }
 
 func addPending(t *testing.T, repo string, p risk.Pending) risk.Pending {
 	t.Helper()
-	head, err := gitOutput(repo, "rev-parse", "--verify", "--quiet", "HEAD")
-	if err != nil {
-		head = unbornHead
-	}
 	gitDir, err := gitOutput(repo, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.Parent, p.Since = head, len(headReflog(gitDir))
+	pendingSeq++
+	p.ID, p.Since = "toolu_"+strconv.Itoa(pendingSeq), len(headReflog(gitDir))
 	if err := risk.AddPending(risk.PendingPath(gitDir), p); err != nil {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// ended runs what the post hook of each command does to its entry: it closes it.
+func ended(t *testing.T, repo string, ps ...risk.Pending) {
+	t.Helper()
+	gitDir, err := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ps {
+		if err := closeRisk(repo, gitDir, p.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func storeOf(t *testing.T, repo string) []risk.Declaration {
@@ -85,10 +101,20 @@ func settled(t *testing.T, repo string) []risk.Declaration {
 	return storeOf(t, repo)
 }
 
+func itemsAt(t *testing.T, decls []risk.Declaration, sha string) []int {
+	t.Helper()
+	d, ok := declOf(t, decls, sha)
+	if !ok {
+		t.Fatalf("no declaration for %s in %+v", sha, decls)
+	}
+	return d.Items
+}
+
 func TestSettleBindsAPendingDeclarationToItsLandedCommit(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 2)
+	p := pend(t, repo, 2)
 	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	ended(t, repo, p)
 	decls := settled(t, repo)
 	d, ok := declOf(t, decls, headOf(t, repo))
 	at, _ := gitOutput(repo, "log", "-1", "--format=%at")
@@ -96,19 +122,20 @@ func TestSettleBindsAPendingDeclarationToItsLandedCommit(t *testing.T) {
 		t.Fatalf("store = %+v, head author time %s", decls, at)
 	}
 	if p := pendingIn(t, repo); len(p) != 0 {
-		t.Errorf("pending kept after its commit was bound: %+v", p)
+		t.Errorf("pending kept after its command ended and its commit was bound: %+v", p)
 	}
-	if again := settled(t, repo); len(again) != 1 {
+	if again := settled(t, repo); !reflect.DeepEqual(again, decls) {
 		t.Errorf("a second settle changed the store: %+v", again)
 	}
 }
 
 func TestSettleBindsEveryCommitOfOneCommand(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 2, 1)
+	p := pend(t, repo, 1)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
 	first := headOf(t, repo)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	ended(t, repo, p)
 	decls := settled(t, repo)
 	for _, sha := range []string{first, headOf(t, repo)} {
 		if d, ok := declOf(t, decls, sha); !ok || !slices.Equal(d.Items, []int{1}) {
@@ -123,37 +150,37 @@ func TestSettleBindsEveryCommitOfOneCommand(t *testing.T) {
 func TestSettleLeavesACommitOnlyOtherCommandsLandedUnrecorded(t *testing.T) {
 	repo := identityRepo(t)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "scratch")
-	pend(t, repo, 1, 3)
+	p := pend(t, repo, 3)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	ended(t, repo, p)
 	decls := settled(t, repo)
 	if len(decls) != 1 || decls[0].SHA != headOf(t, repo) {
 		t.Errorf("store = %+v", decls)
 	}
 }
 
-func TestSettleKeepsAPendingDeclarationUntilItsCommitsLand(t *testing.T) {
+func TestSettleKeepsAnOpenDeclarationUntilItsCommandEnds(t *testing.T) {
 	repo := identityRepo(t)
-	want := pend(t, repo, 2, 5)
-	if decls := settled(t, repo); len(decls) != 0 {
-		t.Fatalf("store = %+v before any commit", decls)
-	}
-	if p := pendingIn(t, repo); len(p) != 1 || p[0].Parent != want.Parent {
-		t.Fatalf("pending = %+v", p)
+	p := pend(t, repo, 5)
+	if decls := settled(t, repo); len(decls) != 0 || len(pendingIn(t, repo)) != 1 {
+		t.Fatalf("before any commit: store %+v, pending %+v", decls, pendingIn(t, repo))
 	}
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
 	if decls := settled(t, repo); len(decls) != 1 || len(pendingIn(t, repo)) != 1 {
-		t.Fatalf("one of two commits: store %+v, pending %+v", decls, pendingIn(t, repo))
+		t.Fatalf("a commit of the open command: store %+v, pending %+v", decls, pendingIn(t, repo))
 	}
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	ended(t, repo, p)
 	if decls := settled(t, repo); len(decls) != 2 || len(pendingIn(t, repo)) != 0 {
-		t.Errorf("both commits: store %+v, pending %+v", decls, pendingIn(t, repo))
+		t.Errorf("once ended: store %+v, pending %+v", decls, pendingIn(t, repo))
 	}
 }
 
 func TestSettleKeepsANoneDeclaration(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1)
+	p := pend(t, repo)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	ended(t, repo, p)
 	decls := settled(t, repo)
 	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || len(d.Items) != 0 {
 		t.Fatalf("store = %+v", decls)
@@ -166,11 +193,12 @@ func TestSettleKeepsANoneDeclaration(t *testing.T) {
 func TestSettleBindsTheFirstCommitOfAnUnbornHead(t *testing.T) {
 	repo := t.TempDir()
 	gitIn(t, repo, "init", "-q", "-b", "feat/x")
-	pend(t, repo, 1, 1)
+	p := pend(t, repo, 1)
 	if decls := settled(t, repo); len(decls) != 0 {
 		t.Fatalf("store = %+v before the commit", decls)
 	}
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	ended(t, repo, p)
 	decls := settled(t, repo)
 	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, []int{1}) || len(pendingIn(t, repo)) != 0 {
 		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
@@ -182,9 +210,10 @@ func TestSettleBindsAWorktreesCommitIntoTheSharedStore(t *testing.T) {
 	gitIn(t, repo, "commit", "-q", "-m", "feat: base")
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/wt", wt)
-	pend(t, wt, 1, 4)
-	pend(t, repo, 1, 6)
+	inWt := pend(t, wt, 4)
+	pend(t, repo, 6)
 	gitIn(t, wt, "commit", "-q", "--allow-empty", "-m", "feat: wt")
+	ended(t, wt, inWt)
 	decls := settled(t, wt)
 	if d, ok := declOf(t, decls, headOf(t, wt)); !ok || !slices.Equal(d.Items, []int{4}) || len(decls) != 1 {
 		t.Fatalf("store = %+v", decls)
@@ -199,17 +228,20 @@ func TestSettleBindsAWorktreesCommitIntoTheSharedStore(t *testing.T) {
 
 func TestSettleAnAmendReplacesOnlyTheCommitItRewrote(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 1)
+	p1 := pend(t, repo, 1)
 	commitAt(t, repo, "feat: a", false)
 	a := headOf(t, repo)
-	pend(t, repo, 1, 5)
+	ended(t, repo, p1)
+	p2 := pend(t, repo, 5)
 	commitAt(t, repo, "feat: b", false)
 	b := headOf(t, repo)
+	ended(t, repo, p2)
 	if decls := settled(t, repo); len(decls) != 2 {
 		t.Fatalf("store = %+v", decls)
 	}
-	pend(t, repo, 1)
+	p3 := pend(t, repo)
 	commitAt(t, repo, "feat: b reworded", true)
+	ended(t, repo, p3)
 	decls := settled(t, repo)
 	if _, ok := declOf(t, decls, b); ok {
 		t.Errorf("the rewritten commit kept its declaration: %+v", decls)
@@ -224,21 +256,60 @@ func TestSettleAnAmendReplacesOnlyTheCommitItRewrote(t *testing.T) {
 
 func TestSettleAnAmendInTheCommandOfItsCommitKeepsOneDeclaration(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 2, 2)
+	p := pend(t, repo, 2)
 	commitAt(t, repo, "feat: a", false)
 	commitAt(t, repo, "feat: a reworded", true)
+	ended(t, repo, p)
 	decls := settled(t, repo)
 	if len(decls) != 1 || decls[0].SHA != headOf(t, repo) || len(pendingIn(t, repo)) != 0 {
 		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
 	}
 }
 
+func TestSettleAnAmendCoveredByTwoEntriesUnionsWithTheStoredItems(t *testing.T) {
+	repo := identityRepo(t)
+	p := pend(t, repo, 2)
+	commitAt(t, repo, "feat: a", false)
+	ended(t, repo, p)
+	settled(t, repo)
+	x, y := pend(t, repo, 5), pend(t, repo, 6)
+	commitAt(t, repo, "feat: a reworded", true)
+	ended(t, repo, x, y)
+	decls := settled(t, repo)
+	if len(decls) != 1 || !slices.Equal(decls[0].Items, []int{2, 5, 6}) || decls[0].SHA != headOf(t, repo) {
+		t.Errorf("store = %+v", decls)
+	}
+}
+
+func TestSettleAnAmendCoveredByOneDeclaredEntryReplaces(t *testing.T) {
+	for _, withUndeclared := range []bool{false, true} {
+		repo := identityRepo(t)
+		p := pend(t, repo, 2)
+		commitAt(t, repo, "feat: a", false)
+		ended(t, repo, p)
+		settled(t, repo)
+		x := pend(t, repo, 5)
+		ps := []risk.Pending{x}
+		if withUndeclared {
+			ps = append(ps, pendUndeclared(t, repo))
+		}
+		commitAt(t, repo, "feat: a reworded", true)
+		ended(t, repo, ps...)
+		decls := settled(t, repo)
+		if len(decls) != 1 || !slices.Equal(decls[0].Items, []int{5}) || decls[0].SHA != headOf(t, repo) {
+			t.Errorf("with an undeclared entry %v: store = %+v", withUndeclared, decls)
+		}
+	}
+}
+
 func TestSettleKeepsTheUnionForCommitsSharingAnAuthorEmailAndTime(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 2)
+	p1 := pend(t, repo, 2)
 	commitAt(t, repo, "feat: a", false)
-	pend(t, repo, 1, 5)
+	ended(t, repo, p1)
+	p2 := pend(t, repo, 5)
 	commitAt(t, repo, "feat: b", false)
+	ended(t, repo, p2)
 	decls := settled(t, repo)
 	if len(decls) != 2 || decls[0].Time != decls[1].Time || decls[0].Email != decls[1].Email {
 		t.Fatalf("store = %+v", decls)
@@ -248,7 +319,7 @@ func TestSettleKeepsTheUnionForCommitsSharingAnAuthorEmailAndTime(t *testing.T) 
 	}
 }
 
-func TestSettleRiskBindsTheNewestCommitFromTheParent(t *testing.T) {
+func TestSettleRiskBindsOnlyTheCommitsAfterTheEntry(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		start func(t *testing.T) string
@@ -277,15 +348,17 @@ func TestSettleRiskBindsTheNewestCommitFromTheParent(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo := c.start(t)
-			pend(t, repo, 1, 2)
+			p1 := pend(t, repo, 2)
 			gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: first")
 			first := headOf(t, repo)
+			ended(t, repo, p1)
 			if decls := settled(t, repo); len(decls) != 1 {
 				t.Fatalf("store = %+v", decls)
 			}
 			c.again(t, repo)
-			pend(t, repo, 1)
+			p2 := pend(t, repo)
 			gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: second")
+			ended(t, repo, p2)
 			decls := settled(t, repo)
 			if d, ok := declOf(t, decls, first); !ok || !slices.Equal(d.Items, []int{2}) {
 				t.Errorf("the older commit's declaration = %+v %v", d, ok)
@@ -300,24 +373,24 @@ func TestSettleRiskBindsTheNewestCommitFromTheParent(t *testing.T) {
 	}
 }
 
-func TestSettleRiskStaleNoneDoesNotDeclareAnUndeclaredCommit(t *testing.T) {
-	for _, c := range []struct{ stale, newer []int }{{nil, []int{2}}, {[]int{3}, nil}} {
+func TestSettleRiskUnionsCommandsThatRanTogether(t *testing.T) {
+	for _, c := range []struct{ first, second []int }{{nil, []int{2}}, {[]int{3}, nil}} {
 		repo := identityRepo(t)
 		gitIn(t, repo, "commit", "-q", "-m", "feat: base")
-		pend(t, repo, 1, c.stale...)
-		pend(t, repo, 1, c.newer...)
+		x, y := pend(t, repo, c.first...), pend(t, repo, c.second...)
 		if decls := settled(t, repo); len(decls) != 0 {
 			t.Fatalf("store = %+v before any commit", decls)
 		}
 		gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+		ended(t, repo, x, y)
 		decls := settled(t, repo)
-		want := slices.Compact(slices.Sorted(slices.Values(slices.Concat(c.stale, c.newer))))
+		want := mergeItems(c.first, c.second)
 		if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, want) || len(decls) != 1 {
-			t.Errorf("stale %v, newer %v: store %+v, want the union %v", c.stale, c.newer, decls, want)
+			t.Errorf("first %v, second %v: store %+v, want the union %v", c.first, c.second, decls, want)
 		}
-		pendUndeclared(t, repo, 1)
+		pendUndeclared(t, repo)
 		if settled(t, repo); len(pendingIn(t, repo)) != 1 {
-			t.Errorf("stale %v, newer %v: pending %+v: the stale entry was kept past the next command", c.stale, c.newer, pendingIn(t, repo))
+			t.Errorf("first %v, second %v: pending %+v", c.first, c.second, pendingIn(t, repo))
 		}
 	}
 }
@@ -325,9 +398,10 @@ func TestSettleRiskStaleNoneDoesNotDeclareAnUndeclaredCommit(t *testing.T) {
 func TestSettleDoesNotBindStaleDeclarationToUnmarkedCommit(t *testing.T) {
 	repo := identityRepo(t)
 	gitIn(t, repo, "commit", "-q", "-m", "feat: base")
-	pend(t, repo, 1)
-	pendUndeclared(t, repo, 1)
+	pend(t, repo)
+	u := pendUndeclared(t, repo)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	ended(t, repo, u)
 	if decls := settled(t, repo); len(decls) != 0 {
 		t.Errorf("store = %+v: the unmarked commit took a declaration", decls)
 	}
@@ -335,14 +409,15 @@ func TestSettleDoesNotBindStaleDeclarationToUnmarkedCommit(t *testing.T) {
 
 func TestSettleStaleDeclarationDoesNotReplaceOnAmend(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 2)
+	p := pend(t, repo, 2)
 	commitAt(t, repo, "feat: a", false)
+	ended(t, repo, p)
 	if decls := settled(t, repo); len(decls) != 1 {
 		t.Fatalf("store = %+v", decls)
 	}
-	pend(t, repo, 1)
-	pendUndeclared(t, repo, 1)
+	x, u := pend(t, repo), pendUndeclared(t, repo)
 	commitAt(t, repo, "feat: a reworded", true)
+	ended(t, repo, x, u)
 	decls := settled(t, repo)
 	if items, found := risk.Lookup(decls, "t@e", 1700000000); !found || !slices.Equal(items, []int{2}) || len(decls) != 1 {
 		t.Errorf("store = %+v, lookup = %v %v", decls, items, found)
@@ -351,12 +426,12 @@ func TestSettleStaleDeclarationDoesNotReplaceOnAmend(t *testing.T) {
 
 func TestSettleConcurrentPendingKeepsUnion(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 2)
-	pend(t, repo, 1)
+	x, y := pend(t, repo, 2), pend(t, repo)
 	commitAt(t, repo, "feat: a", false)
 	a := headOf(t, repo)
 	commitAt(t, repo, "feat: b", false)
 	b := headOf(t, repo)
+	ended(t, repo, x, y)
 	decls := settled(t, repo)
 	for _, sha := range []string{a, b} {
 		if d, ok := declOf(t, decls, sha); !ok || !slices.Equal(d.Items, []int{2}) {
@@ -368,28 +443,32 @@ func TestSettleConcurrentPendingKeepsUnion(t *testing.T) {
 	}
 }
 
-func TestSettleSharedWindowBindsTheUnionEvenIfOneCommandNeverCommits(t *testing.T) {
+func TestSettleAnOpenCommandThatNeverEndsLetsLaterCommandsTakeItsItems(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 2)
-	pend(t, repo, 1)
+	pend(t, repo, 2)
+	later := pend(t, repo)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
 	a := headOf(t, repo)
-	if d, ok := declOf(t, settled(t, repo), a); !ok || !slices.Equal(d.Items, []int{2}) {
-		t.Fatalf("before the window closed: %+v %v", d, ok)
+	ended(t, repo, later)
+	if got := itemsAt(t, settled(t, repo), a); !slices.Equal(got, []int{2}) {
+		t.Fatalf("a = %v", got)
 	}
-	pendUndeclared(t, repo, 1)
+	last := pend(t, repo)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	b := headOf(t, repo)
+	ended(t, repo, last)
 	decls := settled(t, repo)
-	if d, ok := declOf(t, decls, a); !ok || !slices.Equal(d.Items, []int{2}) || len(decls) != 1 || len(pendingIn(t, repo)) != 1 {
-		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	if got := itemsAt(t, decls, b); !slices.Equal(got, []int{2}) || len(decls) != 2 || len(pendingIn(t, repo)) != 1 {
+		t.Errorf("b = %v, store %+v, pending %+v", got, decls, pendingIn(t, repo))
 	}
 }
 
 func TestSettleUndeclaredEntryInASharedWindowAddsNothing(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 2)
-	pendUndeclared(t, repo, 1)
+	x, u := pend(t, repo, 2), pendUndeclared(t, repo)
 	commitAt(t, repo, "feat: a", false)
 	commitAt(t, repo, "feat: b", false)
+	ended(t, repo, x, u)
 	decls := settled(t, repo)
 	if items, _ := risk.Lookup(decls, "t@e", 1700000000); !slices.Equal(items, []int{2}) || len(decls) != 2 || len(pendingIn(t, repo)) != 0 {
 		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
@@ -398,13 +477,131 @@ func TestSettleUndeclaredEntryInASharedWindowAddsNothing(t *testing.T) {
 
 func TestSettleAnUndeclaredCommitEndsAtTheNextCommand(t *testing.T) {
 	repo := identityRepo(t)
-	pendUndeclared(t, repo, 1)
+	u := pendUndeclared(t, repo)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
-	pend(t, repo, 1, 3)
+	ended(t, repo, u)
+	p := pend(t, repo, 3)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	ended(t, repo, p)
 	decls := settled(t, repo)
 	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, []int{3}) || len(decls) != 1 || len(pendingIn(t, repo)) != 0 {
 		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleAnInterleavedCommandKeepsItsOwnItems(t *testing.T) {
+	repo := identityRepo(t)
+	a := pend(t, repo, 2)
+	b := pend(t, repo)
+	commitAt(t, repo, "feat: b", false)
+	bSHA := headOf(t, repo)
+	ended(t, repo, b)
+	settled(t, repo)
+	c := pend(t, repo)
+	commitAt(t, repo, "feat: a", false)
+	aSHA := headOf(t, repo)
+	commitAt(t, repo, "feat: c", false)
+	cSHA := headOf(t, repo)
+	ended(t, repo, c)
+	settled(t, repo)
+	ended(t, repo, a)
+	decls := settled(t, repo)
+	if got := itemsAt(t, decls, aSHA); !slices.Equal(got, []int{2}) {
+		t.Errorf("a = %v: its declaration was lost to a newer pre-check", got)
+	}
+	for name, sha := range map[string]string{"b": bSHA, "c": cSHA} {
+		if got := itemsAt(t, decls, sha); len(got) != 0 && !slices.Equal(got, []int{2}) {
+			t.Errorf("%s = %v", name, got)
+		}
+	}
+	if len(decls) != 3 || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleAnAmendAfterAnEndedCommandWithoutCommitsKeepsTheStoredItems(t *testing.T) {
+	repo := identityRepo(t)
+	p := pend(t, repo, 2)
+	commitAt(t, repo, "feat: a", false)
+	ended(t, repo, p)
+	settled(t, repo)
+	noCommit := pend(t, repo, 6)
+	ended(t, repo, noCommit)
+	settled(t, repo)
+	u := pendUndeclared(t, repo)
+	commitAt(t, repo, "feat: a reworded", true)
+	ended(t, repo, u)
+	decls := settled(t, repo)
+	if len(decls) != 1 || decls[0].SHA != headOf(t, repo) || !slices.Equal(decls[0].Items, []int{2}) {
+		t.Errorf("store = %+v", decls)
+	}
+	if len(pendingIn(t, repo)) != 0 {
+		t.Errorf("pending = %+v", pendingIn(t, repo))
+	}
+}
+
+func TestSettleTwiceAfterEntriesAreRemovedChangesNothing(t *testing.T) {
+	repo := identityRepo(t)
+	p := pend(t, repo, 2)
+	commitAt(t, repo, "feat: a", false)
+	ended(t, repo, p)
+	first := settled(t, repo)
+	if len(pendingIn(t, repo)) != 0 {
+		t.Fatalf("pending = %+v", pendingIn(t, repo))
+	}
+	q := pend(t, repo)
+	commitAt(t, repo, "feat: a reworded", true)
+	ended(t, repo, q)
+	second := settled(t, repo)
+	if third := settled(t, repo); !reflect.DeepEqual(third, second) || len(second) != 1 || len(first) != 1 {
+		t.Errorf("first %+v, second %+v, third %+v", first, second, third)
+	}
+	if got := second[0].Items; len(got) != 0 {
+		t.Errorf("the amend's none was changed to %v", got)
+	}
+}
+
+func TestSettleNeverNarrowsAStoredUnion(t *testing.T) {
+	repo := identityRepo(t)
+	x := pend(t, repo, 2)
+	pend(t, repo, 5)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	sha := headOf(t, repo)
+	if got := itemsAt(t, settled(t, repo), sha); !slices.Equal(got, []int{2, 5}) {
+		t.Fatalf("union = %v", got)
+	}
+	// A settle that crashed before moving the watermark binds again, here with only one entry left.
+	gitDir, _ := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+	if err := os.Remove(filepath.Join(gitDir, "bushi", "risk-bound.json")); err != nil {
+		t.Fatal(err)
+	}
+	left := fmt.Sprintf(`{"declarations": [{"id": %q, "since": %d, "items": [2]}]}`, x.ID, x.Since)
+	if err := os.WriteFile(risk.PendingPath(gitDir), []byte(left), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := itemsAt(t, settled(t, repo), sha); !slices.Equal(got, []int{2, 5}) {
+		t.Errorf("after a second settle: %v", got)
+	}
+}
+
+func TestSettleAReflogShorterThanAnEntryCoversEverythingLeft(t *testing.T) {
+	repo := identityRepo(t)
+	for _, s := range []string{"c1", "c2", "c3"} {
+		gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: "+s)
+	}
+	p := pend(t, repo, 3)
+	gitDir, _ := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+	log := filepath.Join(gitDir, "logs", "HEAD")
+	b, _ := os.ReadFile(log)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if err := os.WriteFile(log, []byte(lines[len(lines)-1]+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: c4")
+	ended(t, repo, p)
+	decls := settled(t, repo)
+	if got := itemsAt(t, decls, headOf(t, repo)); !slices.Equal(got, []int{3}) {
+		t.Errorf("the commit after the expiry = %v, store %+v", got, decls)
 	}
 }
 
@@ -421,7 +618,7 @@ func TestSettleRiskSkipsOtherReflogMoves(t *testing.T) {
 	gitIn(t, repo, "commit", "-q", "-m", "feat: main")
 	main := headOf(t, repo)
 	gitIn(t, repo, "reset", "-q", "--hard", base)
-	pend(t, repo, 1, 4)
+	p := pend(t, repo, 4)
 	gitIn(t, repo, "cherry-pick", side)
 	gitIn(t, repo, "reset", "-q", "--hard", base)
 	gitIn(t, repo, "switch", "-q", "side")
@@ -429,6 +626,7 @@ func TestSettleRiskSkipsOtherReflogMoves(t *testing.T) {
 	gitIn(t, repo, "switch", "-q", "feat/x")
 	gitIn(t, repo, "reset", "-q", "--hard", base)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: new")
+	ended(t, repo, p)
 	decls := settled(t, repo)
 	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, []int{4}) || len(decls) != 1 || len(pendingIn(t, repo)) != 0 {
 		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
@@ -452,8 +650,9 @@ func TestSettleWithNothingPendingTouchesNothing(t *testing.T) {
 
 func TestSettleLeavesPendingAloneWhenTheStoreCannotBeRead(t *testing.T) {
 	repo := identityRepo(t)
-	pend(t, repo, 1, 2)
+	p := pend(t, repo, 2)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	ended(t, repo, p)
 	common, _ := commonDir(repo)
 	path := risk.StorePath(common)
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)

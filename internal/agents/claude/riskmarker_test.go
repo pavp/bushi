@@ -1,6 +1,9 @@
 package claude
 
 import (
+	"bytes"
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,23 +68,23 @@ func TestTheEchoedRiskOfACommitIsKeptPending(t *testing.T) {
 		{`\echo "Risk: item 2 (g)" && ` + markedCommit, []int{2}},
 	} {
 		repo := identityRepo(t)
-		if got := runPreToolUseBash(t, repo, c.cmd, ""); got != "" {
+		if decision, got := preBash(t, repo, c.cmd, "toolu_1", nil); decision != "" {
 			t.Fatalf("%s: %q", c.cmd, got)
 		}
 		p := pendingIn(t, repo)
-		if len(p) != 1 || p[0].Parent != headOf(t, repo) || p[0].Commits != 1 || !slices.Equal(p[0].Items, c.items) {
+		if len(p) != 1 || p[0].ID != "toolu_1" || p[0].Since != len(headReflog(filepath.Join(repo, ".git"))) || p[0].Until != 0 || !slices.Equal(p[0].Items, c.items) {
 			t.Errorf("%s: pending %+v", c.cmd, p)
 		}
 	}
 }
 
-func TestEveryCommitOfACommandCountsTowardsItsPendingRisk(t *testing.T) {
+func TestACommandWithTwoCommitsIsOnePendingEntryPerGitDir(t *testing.T) {
 	repo := identityRepo(t)
 	cmd := `echo "Risk: item 2 (guard)" && ` + markedCommit + ` && ` + markedCommit
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("%q", got)
 	}
-	if p := pendingIn(t, repo); len(p) != 1 || p[0].Commits != 2 {
+	if p := pendingIn(t, repo); len(p) != 1 || !slices.Equal(p[0].Items, []int{2}) {
 		t.Errorf("pending %+v", p)
 	}
 }
@@ -108,7 +111,7 @@ func TestACommitWithoutAMarkerIsPendingUndeclared(t *testing.T) {
 			t.Fatalf("%s: %q", cmd, got)
 		}
 		p := pendingIn(t, repo)
-		if len(p) != 1 || !p[0].Undeclared || len(p[0].Items) != 0 || p[0].Commits != 1 || p[0].Parent != headOf(t, repo) {
+		if len(p) != 1 || !p[0].Undeclared || len(p[0].Items) != 0 || p[0].Until != 0 {
 			t.Errorf("%s: pending %+v", cmd, p)
 		}
 	}
@@ -181,7 +184,8 @@ func TestThePendingRiskOfAnotherWorktreeIsKeptInItsGitDir(t *testing.T) {
 		}
 	}
 	p, err := risk.LoadPending(risk.PendingPath(filepath.Join(repo, ".git", "worktrees", "wt")))
-	if err != nil || len(p) != 2 || p[0].Parent != headOf(t, wt) || p[1].Parent != headOf(t, wt) {
+	wtGitDir := filepath.Join(repo, ".git", "worktrees", "wt")
+	if err != nil || len(p) != 2 || p[0].Since != len(headReflog(wtGitDir)) || p[1].Since != len(headReflog(wtGitDir)) {
 		t.Errorf("worktree pending %+v, %v", p, err)
 	}
 	if _, err := os.Stat(risk.PendingPath(filepath.Join(repo, ".git"))); err == nil {
@@ -197,7 +201,7 @@ func TestAFirstCommitIsPendingOnAnUnbornHead(t *testing.T) {
 	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
 		t.Fatalf("%q", got)
 	}
-	if p := pendingIn(t, repo); len(p) != 1 || p[0].Parent != unbornHead {
+	if p := pendingIn(t, repo); len(p) != 1 || p[0].Since != 0 {
 		t.Errorf("pending %+v", p)
 	}
 }
@@ -247,10 +251,155 @@ func TestOneCommandCommittingInTwoWorktreesIsPendingInEachGitDir(t *testing.T) {
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("%q", got)
 	}
-	for dir, gitDir := range map[string]string{repo: filepath.Join(repo, ".git"), wt: filepath.Join(repo, ".git", "worktrees", "wt")} {
+	for _, gitDir := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, ".git", "worktrees", "wt")} {
 		p, err := risk.LoadPending(risk.PendingPath(gitDir))
-		if err != nil || len(p) != 1 || p[0].Parent != headOf(t, dir) || p[0].Commits != 1 || p[0].Since < 1 || p[0].Since != len(headReflog(gitDir)) || !slices.Equal(p[0].Items, []int{2}) {
+		if err != nil || len(p) != 1 || p[0].Since < 1 || p[0].Since != len(headReflog(gitDir)) || !slices.Equal(p[0].Items, []int{2}) {
 			t.Errorf("%s: pending %+v, %v", gitDir, p, err)
 		}
+	}
+}
+
+// preBash runs PreToolUseBash as Claude Code does, with the call's tool_use_id and any extra tool_input
+// fields, and returns its decision and reason.
+func preBash(t *testing.T, cwd, command, id string, extra map[string]any) (string, string) {
+	t.Helper()
+	toolInput := map[string]any{"command": command}
+	maps.Copy(toolInput, extra)
+	raw, err := json.Marshal(map[string]any{"cwd": cwd, "tool_use_id": id, "tool_name": "Bash", "tool_input": toolInput})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := PreToolUseBash(bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() == 0 {
+		return "", ""
+	}
+	var o hookOutput
+	if err := json.Unmarshal(out.Bytes(), &o); err != nil || o.HookSpecificOutput == nil {
+		t.Fatalf("output %s", out.String())
+	}
+	return o.HookSpecificOutput.PermissionDecision, o.HookSpecificOutput.PermissionDecisionReason
+}
+
+// postBash runs PostToolUseBash for a command that finished.
+func postBash(t *testing.T, cwd, command, id string) {
+	t.Helper()
+	runSizeHook(t, map[string]any{"cwd": cwd, "tool_use_id": id, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+}
+
+func TestACommitRunInTheBackgroundIsDenied(t *testing.T) {
+	for _, c := range []struct {
+		cmd   string
+		extra map[string]any
+	}{
+		{markedCommit, map[string]any{"run_in_background": true}},
+		{markedCommit + " &", nil},
+		{markedCommit + "&", nil},
+		{`echo "Risk: none" && ` + markedCommit + " &", nil},
+		{markedCommit + " && echo done &", nil},
+		{markedCommit + " & wait", nil},
+		{`bash -c '` + markedCommit + `' &`, nil},
+	} {
+		repo := identityRepo(t)
+		decision, reason := preBash(t, repo, c.cmd, "toolu_bg", c.extra)
+		if decision != "deny" || !strings.Contains(reason, "in the background") {
+			t.Errorf("%s %v: %q %q", c.cmd, c.extra, decision, reason)
+		}
+		if _, err := os.Stat(risk.PendingPath(filepath.Join(repo, ".git"))); err == nil {
+			t.Errorf("%s: a denied commit left a pending entry", c.cmd)
+		}
+	}
+}
+
+func TestACommitInTheForegroundIsNotTakenForOneInTheBackground(t *testing.T) {
+	for _, c := range []struct {
+		cmd   string
+		extra map[string]any
+	}{
+		{markedCommit, map[string]any{"run_in_background": false}},
+		{markedCommit + " && echo done", nil},
+		{markedCommit + " ; echo done &", nil},
+		{"echo started &\n" + markedCommit, nil},
+		{"sleep 1 & " + markedCommit, nil},
+		{markedCommit + " 2>&1", nil},
+		{markedCommit + " &> /dev/null", nil},
+		{markedCommit + " |& cat", nil},
+	} {
+		repo := identityRepo(t)
+		if decision, reason := preBash(t, repo, c.cmd, "toolu_fg", c.extra); decision != "" {
+			t.Errorf("%q %v: %q %q", c.cmd, c.extra, decision, reason)
+		}
+	}
+}
+
+func TestACommitIsDeniedWhenItsPendingEntryCannotBeRecorded(t *testing.T) {
+	repo := identityRepo(t)
+	if err := os.MkdirAll(risk.PendingPath(filepath.Join(repo, ".git")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	decision, reason := preBash(t, repo, markedCommit, "toolu_x", nil)
+	if decision != "deny" || !strings.Contains(reason, "could not be recorded") {
+		t.Errorf("%q %q", decision, reason)
+	}
+}
+
+func TestAFailureToRecordLeavesACommandWithoutCommitsAlone(t *testing.T) {
+	repo := identityRepo(t)
+	if err := os.MkdirAll(risk.PendingPath(filepath.Join(repo, ".git")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if decision, reason := preBash(t, repo, "git status", "toolu_x", nil); decision != "" {
+		t.Errorf("%q %q", decision, reason)
+	}
+}
+
+func TestThePostHookClosesItsEntryAndBindsTheCommit(t *testing.T) {
+	repo := identityRepo(t)
+	cmd := `echo "Risk: item 2 (guard)" && ` + markedCommit
+	if decision, reason := preBash(t, repo, cmd, "toolu_e2e", nil); decision != "" {
+		t.Fatalf("%q", reason)
+	}
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	if p := pendingIn(t, repo); len(p) != 1 || p[0].Until != 0 {
+		t.Fatalf("before the post hook: %+v", p)
+	}
+	postBash(t, repo, cmd, "toolu_e2e")
+	decls := storeOf(t, repo)
+	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, []int{2}) || len(decls) != 1 {
+		t.Errorf("store = %+v", decls)
+	}
+	if p := pendingIn(t, repo); len(p) != 0 {
+		t.Errorf("pending = %+v", p)
+	}
+}
+
+func TestACommandWhosePostHookNeverRunsStaysOpenAndIsBoundByTheNextOne(t *testing.T) {
+	repo := identityRepo(t)
+	cmd := `echo "Risk: item 3 (guard)" && ` + markedCommit + " && false"
+	if decision, reason := preBash(t, repo, cmd, "toolu_failed", nil); decision != "" {
+		t.Fatalf("%q", reason)
+	}
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	committed := headOf(t, repo)
+	postBash(t, repo, "git status", "toolu_other")
+	decls := storeOf(t, repo)
+	if d, ok := declOf(t, decls, committed); !ok || !slices.Equal(d.Items, []int{3}) {
+		t.Errorf("store = %+v", decls)
+	}
+	if p := pendingIn(t, repo); len(p) != 1 || p[0].ID != "toolu_failed" || p[0].Until != 0 {
+		t.Errorf("pending = %+v", p)
+	}
+}
+
+func TestAPostHookWithoutAnIDClosesNothing(t *testing.T) {
+	repo := identityRepo(t)
+	if decision, reason := preBash(t, repo, markedCommit, "", nil); decision != "" {
+		t.Fatalf("%q", reason)
+	}
+	postBash(t, repo, markedCommit, "")
+	if p := pendingIn(t, repo); len(p) != 1 || p[0].Until != 0 {
+		t.Errorf("pending = %+v", p)
 	}
 }

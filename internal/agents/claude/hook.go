@@ -43,8 +43,10 @@ type hookInput struct {
 		FilePath     string `json:"file_path"`
 		NotebookPath string `json:"notebook_path"`
 		Command      string `json:"command"`
-		SubagentType string `json:"subagent_type"`
-		Prompt       string `json:"prompt"`
+		// RunInBackground is Bash's run_in_background: the call returns before the command finishes.
+		RunInBackground bool   `json:"run_in_background"`
+		SubagentType    string `json:"subagent_type"`
+		Prompt          string `json:"prompt"`
 	} `json:"tool_input"`
 }
 
@@ -301,6 +303,7 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	if !strings.Contains(input.ToolInput.Command, "git") {
 		return nil
 	}
+	closeCommand(input.ToolInput.Command, input.Cwd, input.ToolUseID)
 	var msgs []string
 	s, landed := postCheck(input.Cwd)
 	if s != "" {

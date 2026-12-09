@@ -91,26 +91,21 @@ func addProblem(problems []problem, text string) []problem {
 	return append(problems, problem{ruleCommitRiskTrailer, text})
 }
 
-// recordPending keeps what the hook let through for a command that runs commits, per worktree, until the commits
-// land: its echoed risk, or, when it echoed none, a mark that its commits are nobody else's.
-func recordPending(calls []commitCall, items []int, marked bool) {
-	commits := map[string]int{}
-	var dirs []string
+// recordPending keeps what the hook let through for a command that runs commits, per worktree, until the
+// command's post hook closes it: its echoed risk, or, when it echoed none, a mark that its commits are
+// nobody else's.
+func recordPending(id string, calls []commitCall, items []int, marked bool) error {
+	seen := map[string]bool{}
 	for _, c := range calls {
 		gitDir, err := gitOutput(c.dir, "rev-parse", "--absolute-git-dir")
-		if err != nil {
+		if err != nil || seen[gitDir] {
 			continue
 		}
-		if commits[gitDir] == 0 {
-			dirs = append(dirs, gitDir)
+		seen[gitDir] = true
+		p := risk.Pending{ID: id, Since: len(headReflog(gitDir)), Items: items, Undeclared: !marked}
+		if err := risk.AddPending(risk.PendingPath(gitDir), p); err != nil {
+			return err
 		}
-		commits[gitDir]++
 	}
-	for _, gitDir := range dirs {
-		head, err := gitOutput(gitDir, "rev-parse", "--verify", "--quiet", "HEAD")
-		if err != nil {
-			head = unbornHead
-		}
-		_ = risk.AddPending(risk.PendingPath(gitDir), risk.Pending{Parent: head, Since: len(headReflog(gitDir)), Commits: commits[gitDir], Items: items, Undeclared: !marked})
-	}
+	return nil
 }
