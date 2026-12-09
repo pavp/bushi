@@ -31,6 +31,7 @@ func TestCommitHookRefusesAnAuthorEmailOtherThanUserEmail(t *testing.T) {
 		"env -i GIT_AUTHOR_EMAIL=bot@example.com git " + identityMessage,
 		"export GIT_AUTHOR_EMAIL=bot@example.com && git " + identityMessage,
 		"export FOO=1 GIT_AUTHOR_EMAIL=bot@example.com; git " + identityMessage,
+		"declare -x GIT_AUTHOR_EMAIL=bot@example.com; git " + identityMessage,
 		"GIT_AUTHOR_EMAIL=bot@example.com; git " + identityMessage,
 		"bash -c 'GIT_AUTHOR_EMAIL=bot@example.com git " + identityMessage + "'",
 		"GIT_AUTHOR_EMAIL=bot@example.com bash -c 'git " + identityMessage + "'",
@@ -56,6 +57,11 @@ func TestCommitHookRefusesAnAuthorEmailItCannotRead(t *testing.T) {
 		"git --config-env user.email=BOT_EMAIL " + identityMessage,
 		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.email git " + identityMessage,
 		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.email GIT_CONFIG_VALUE_0=$BOT git " + identityMessage,
+		"git -c user.email=$(echo bot@example.com) " + identityMessage,
+		"git -c user.email=`echo bot@example.com` " + identityMessage,
+		"GIT_AUTHOR_EMAIL=`echo bot@example.com` git " + identityMessage,
+		"env GIT_AUTHOR_EMAIL=`echo bot@example.com` git " + identityMessage,
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.email GIT_CONFIG_VALUE_0=`echo bot@example.com` git " + identityMessage,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "author email") || !strings.Contains(got, "cannot read") {
 			t.Errorf("%s: %q", cmd, got)

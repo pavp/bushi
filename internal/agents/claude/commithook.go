@@ -584,9 +584,28 @@ func verifierItems(paths []string, declared []int) []string {
 // commitCalls finds the git commit invocations of a Bash command, following cd and git -C. It reads the
 // command as plain words: variables, globs and command substitutions stay unevaluated.
 func commitCalls(command, cwd string) []commitCall {
+	calls := commitCallsOf(shellCommands(command, cwd))
+	if slices.ContainsFunc(calls, hasUnreadableEmail) {
+		return calls
+	}
+	// shellSegments cuts a command at an unquoted $( or backtick, so a commit whose email value holds
+	// one is never parsed; read the command again with the substitution kept in its word.
+	for _, c := range commitCallsOf(shellCommandsIn(command, cwd, nil, true)) {
+		if hasUnreadableEmail(c) {
+			calls = append(calls, c)
+		}
+	}
+	return calls
+}
+
+func hasUnreadableEmail(c commitCall) bool {
+	return slices.ContainsFunc(c.emails, func(o emailOverride) bool { return !o.readable() })
+}
+
+func commitCallsOf(commands []shellCommand) []commitCall {
 	var calls []commitCall
 	var staged []string
-	for _, sc := range shellCommands(command, cwd) {
+	for _, sc := range commands {
 		if len(sc.words) == 0 || sc.words[0] != "git" {
 			continue
 		}
@@ -615,21 +634,21 @@ type shellCommand struct {
 // returned, and the script of sh -c, bash -c or zsh -c is read as its own commands. A cd, a shell or a
 // bare redirection with output redirections is returned without words.
 func shellCommands(command, cwd string) []shellCommand {
-	return shellCommandsIn(command, cwd, nil)
+	return shellCommandsIn(command, cwd, nil, false)
 }
 
 // shellCommandsIn is shellCommands for a script that inherits env. An assignment on a line of its own and
 // an export persist for the commands after it, whether or not the shell would export the first: a variable
 // the hook cannot tell is exported counts as one. A leading assignment persists only when its value holds
-// a substitution.
-func shellCommandsIn(command, cwd string, inherited map[string]string) []shellCommand {
+// a substitution. With whole, an unquoted substitution stays in its word (see shellSegmentsIn).
+func shellCommandsIn(command, cwd string, inherited map[string]string, whole bool) []shellCommand {
 	var out []shellCommand
 	dir := cwd
 	shellEnv := maps.Clone(inherited)
 	if shellEnv == nil {
 		shellEnv = map[string]string{}
 	}
-	for _, seg := range shellSegments(command) {
+	for _, seg := range shellSegmentsIn(command, whole) {
 		words, at, assigned := unwrapCommand(seg.words, dir)
 		env := maps.Clone(shellEnv)
 		for _, a := range assigned {
@@ -645,7 +664,7 @@ func shellCommandsIn(command, cwd string, inherited map[string]string) []shellCo
 		switch {
 		case len(words) == 0:
 			maps.Copy(shellEnv, env)
-		case words[0] == "export":
+		case words[0] == "export" || exportsWithDeclare(words):
 			maps.Copy(shellEnv, env)
 			for _, w := range words[1:] {
 				if name, value, ok := strings.Cut(w, "="); ok {
@@ -659,7 +678,7 @@ func shellCommandsIn(command, cwd string, inherited map[string]string) []shellCo
 			sc.words = nil
 		case shells[filepath.Base(words[0])]:
 			if script, ok := shellScript(words[1:]); ok {
-				out = append(out, shellCommandsIn(script, at, env)...)
+				out = append(out, shellCommandsIn(script, at, env, whole)...)
 			}
 			sc.words = nil
 		}
@@ -668,6 +687,13 @@ func shellCommandsIn(command, cwd string, inherited map[string]string) []shellCo
 		}
 	}
 	return out
+}
+
+// exportsWithDeclare reports whether words are declare -x or typeset -x, which export like export does.
+func exportsWithDeclare(words []string) bool {
+	return (words[0] == "declare" || words[0] == "typeset") && slices.ContainsFunc(words[1:], func(w string) bool {
+		return strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.Contains(w, "x")
+	})
 }
 
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
@@ -1246,8 +1272,49 @@ type shellSegment struct {
 
 // shellSegments splits a command into the words of each simple command, honouring quotes and
 // backslashes; ;, &, |, newlines and comments end a command, heredoc bodies are dropped, and redirections
-// are left out of the words, keeping the targets of those that write a file.
+// are left out of the words, keeping the targets of those that write a file. An unquoted $( or backtick
+// ends the command, and the words inside the substitution are commands of their own.
 func shellSegments(command string) []shellSegment {
+	return shellSegmentsIn(command, false)
+}
+
+// substitutionEnd returns the index of the rune that closes the command substitution opened at r[i], a $(
+// or a backtick, or the last index when it never closes.
+func substitutionEnd(r []rune, i int) int {
+	if r[i] == '`' {
+		for i++; i < len(r) && r[i] != '`'; i++ {
+			if r[i] == '\\' {
+				i++
+			}
+		}
+		return min(i, len(r)-1)
+	}
+	depth := 0
+	for ; i < len(r); i++ {
+		switch r[i] {
+		case '\\':
+			i++
+		case '\'', '"':
+			quote := r[i]
+			for i++; i < len(r) && r[i] != quote; i++ {
+				if r[i] == '\\' && quote == '"' {
+					i++
+				}
+			}
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(r) - 1
+}
+
+// shellSegmentsIn is shellSegments; with whole, an unquoted $(...) or backtick pair stays inside its word
+// instead of ending the command.
+func shellSegmentsIn(command string, whole bool) []shellSegment {
 	var segments []shellSegment
 	var words, writes []string
 	var word strings.Builder
@@ -1306,6 +1373,11 @@ func shellSegments(command string) []shellSegment {
 				word.WriteRune(r[i+1])
 			}
 			i++
+		case whole && (ch == '`' || ch == '$' && peek(i+1) == '('):
+			inWord = true
+			end := substitutionEnd(r, i)
+			word.WriteString(string(r[i : end+1]))
+			i = end
 		case ch == '#' && !inWord:
 			for i < len(r) && r[i] != '\n' {
 				i++
