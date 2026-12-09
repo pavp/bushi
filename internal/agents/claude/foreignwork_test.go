@@ -210,3 +210,34 @@ func TestVerifierDueSkipsAForeignHead(t *testing.T) {
 		t.Errorf("an own HEAD naming item 2: %q", got)
 	}
 }
+
+func TestIdentityDenialCoversEveryOptionSpelling(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "a.go", "package x\n", "feat: a\n\nRisk: none")
+	mine := shortHead(t, repo)
+	bump := commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad\n\nRisk: item 5 (package.json)")
+	stage(t, repo, "z.go", "package x\n")
+	m := ` -m "fix(a): change" -m "Risk: none"`
+	for _, cmd := range []string{
+		"git commit --au=\"O <o@y>\"" + m, "git commit --am" + m,
+		"git commit -c" + bump, "git commit -aC" + bump, "git commit -vC " + bump, "git commit -qc" + bump,
+		"git commit -C HEAD", "git commit -C main~0 -C " + bump, "git commit -C " + bump + " -- z.go", "git commit --reed=" + bump,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "someone else's work") && !strings.Contains(got, "their work") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	for _, cmd := range []string{"git commit -c " + mine, "git commit --reuse-message=" + mine} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); strings.Contains(got, "author") {
+			t.Errorf("%s reuses an own commit: %q", cmd, got)
+		}
+	}
+	gitIn(t, repo, "commit", "-q", "-m", "feat: z", "-m", "Risk: none")
+	stage(t, repo, "y.go", "package x\n")
+	for _, cmd := range []string{"git commit --amen" + m, "git commit -C HEAD --amend"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); strings.Contains(got, "author") {
+			t.Errorf("%s on an own HEAD: %q", cmd, got)
+		}
+	}
+}
