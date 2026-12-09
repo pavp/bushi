@@ -48,6 +48,8 @@ func TestTheEchoedRiskOfACommitIsKeptPending(t *testing.T) {
 		{`{ echo "Risk: item 3 (g)"; }; ` + markedCommit, []int{3}},
 		{`builtin echo "Risk: item 4 (g)" && ` + markedCommit, []int{4}},
 		{`/bin/echo "Risk: item 6 (g)" && ` + markedCommit, []int{6}},
+		{`echo "Risk: none"; time -p echo "Risk: item 2 (g)"; ` + markedCommit, []int{2}},
+		{`nohup echo "Risk: item 2 (g)" && ` + markedCommit, []int{2}},
 		{`echo "Risk: none"; ! time echo "Risk: item 2 (g)"; ` + markedCommit, []int{2}},
 		{`echo "Risk: none"; while ! echo "Risk: item 2 (g)"; do :; done; ` + markedCommit, []int{2}},
 		{`echo "Risk: none"; if echo "Risk: item 2 (g)"; then :; fi; ` + markedCommit, []int{2}},
@@ -111,13 +113,11 @@ func TestARiskMarkerTheHookCannotReadIsRefused(t *testing.T) {
 		`{ echo "Risk: $X"; }; ` + markedCommit,
 		`while echo "Risk: $X"; do break; done; ` + markedCommit,
 		`time echo "Risk: item 9"; ` + markedCommit,
-		`echo "Risk: none"; time -p echo "Risk: item 2 (g)"; ` + markedCommit,
 		`echo $'Risk: item 2 (g)' && ` + markedCommit,
 		`echo "Risk: none"; echo $'Risk: item 2 (g)' && ` + markedCommit,
 		`echo $"Risk: item 2 (g)" && ` + markedCommit,
 		`time -p echo "Risk: $X"; ` + markedCommit,
 		`printf 'Risk: item 2 (g)\n' && ` + markedCommit,
-		`nohup echo "Risk: item 2 (g)" && ` + markedCommit,
 	} {
 		repo := identityRepo(t)
 		got := runPreToolUseBash(t, repo, cmd, "")
@@ -172,10 +172,22 @@ func TestACommitMessageHoldingARiskLineIsNotAMarker(t *testing.T) {
 		"git commit -F - <<'EOF'\nfeat: a\n\nRisk: item 2 (guard)\nEOF",
 		"git commit -m \"$(cat <<'EOF'\nfeat: a\n\nRisk: item 2 (guard)\nEOF\n)\"",
 		"git log --grep 'Risk: item' && " + markedCommit,
+		`grep -rn "Risk:" . ; ` + markedCommit,
+		`rg "Risk: item" docs; ` + markedCommit,
+		`sed -i '' '/Risk:/d' msg.txt; ` + markedCommit,
+		markedCommit + ` && gh pr create --title x --body "Risk: none"`,
 	} {
 		repo := identityRepo(t)
 		if got := runPreToolUseBash(t, repo, cmd, ""); strings.Contains(got, "risk marker") || strings.Contains(got, "Risk line") {
 			t.Errorf("%s: %q", cmd, got)
 		}
+	}
+}
+
+func TestAnUnreadRiskLineIsReportedOnce(t *testing.T) {
+	repo := identityRepo(t)
+	got := runPreToolUseBash(t, repo, "printf 'Risk: a\\n'; printf 'Risk: b\\n'; "+markedCommit, "")
+	if n := strings.Count(got, "cannot read as a risk marker"); n != 1 {
+		t.Errorf("reported %d times: %q", n, got)
 	}
 }
