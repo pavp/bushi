@@ -42,6 +42,8 @@ type commitCall struct {
 	// stagedIn holds the directories of git commands earlier in the same Bash command that change the
 	// index; the hook runs before them, so the index it would read is stale.
 	stagedIn []string
+	// created holds the directories git init, git clone and git worktree add earlier in the same Bash command create.
+	created []string
 	// gitDir is GIT_DIR or --git-dir: the commit goes to a repository the hook does not follow.
 	gitDir bool
 	// emails are the author emails the command sets with -c, GIT_AUTHOR_EMAIL or GIT_CONFIG_KEY_n.
@@ -99,8 +101,8 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 			if reflogDisabled(c.dir) {
 				problems = addProblem(problems, "the risk declaration is bound to the commit through the HEAD reflog, which this repository is set not to keep (core.logAllRefUpdates is false): run git config core.logAllRefUpdates true, then commit again")
 			}
-			if marked && !inRepository(c.dir) {
-				problems = addProblem(problems, "the commit runs in a directory that is not a git repository yet (this command creates it, or it does not exist), so its risk declaration cannot be bound to it: create the repository in one command, then run the commit with its echo declaration in the next")
+			if marked && !c.inExistingRepository() {
+				problems = addProblem(problems, "the commit runs in a directory that is not a git repository yet (this command creates it, or it lies outside any repository), so its risk declaration cannot be bound to it: create the repository in one command, then run the commit with its echo declaration in the next")
 			}
 		}
 	}
@@ -588,14 +590,15 @@ func defaultBranchRiskProblem(root string, c commitCall) string {
 	if c.known && !c.amend {
 		declared, _ = risk.Trailer(c.message)
 	}
-	if items := verifierItems(changedBy(root, added, "--diff-filter=ACDMRT"), declared); len(items) > 0 {
+	if items := verifierItems(changedBy(root, added, "--diff-filter=ACDMRT"), declared, nil); len(items) > 0 {
 		return fmt.Sprintf("the commit puts %s work on the default branch %s, where no bushi-verifier check counts it: create a feature branch from here (git switch -c <branch>) and commit there, or leave the commit to the user", strings.Join(items, " and "), def)
 	}
 	return ""
 }
 
-// verifierItems describes the items 1 and 2 that paths raise or declared names, one entry per item.
-func verifierItems(paths []string, declared []int) []string {
+// verifierItems describes the items 1 and 2 that paths raise or the Risk trailer or the stored declaration
+// names, one entry per item, with the source of one only declared.
+func verifierItems(paths []string, trailer, stored []int) []string {
 	var out []string
 	for _, item := range []int{content.RiskData, content.RiskSecurity} {
 		var raised []string
@@ -607,8 +610,12 @@ func verifierItems(paths []string, declared []int) []string {
 		switch {
 		case len(raised) > 0:
 			out = append(out, fmt.Sprintf("item %d (%s)", item, strings.Join(raised, ", ")))
-		case slices.Contains(declared, item):
+		case slices.Contains(trailer, item) && slices.Contains(stored, item):
+			out = append(out, fmt.Sprintf("item %d (declared in the Risk trailer and the stored risk declaration)", item))
+		case slices.Contains(trailer, item):
 			out = append(out, fmt.Sprintf("item %d (declared in the Risk trailer)", item))
+		case slices.Contains(stored, item):
+			out = append(out, fmt.Sprintf("item %d (declared in the stored risk declaration)", item))
 		}
 	}
 	return out
@@ -637,7 +644,7 @@ func hasUnreadableEmail(c commitCall) bool {
 
 func commitCallsOf(commands []shellCommand) []commitCall {
 	var calls []commitCall
-	var staged []string
+	var staged, created []string
 	for _, sc := range commands {
 		words := withoutKeywords(sc.words)
 		if len(words) == 0 || words[0] != "git" {
@@ -645,10 +652,13 @@ func commitCallsOf(commands []shellCommand) []commitCall {
 		}
 		if c, ok := parseCommit(words[1:], sc.dir, sc.env); ok {
 			c.stagedIn = slices.Clone(staged)
+			c.created = slices.Clone(created)
 			c.background = sc.background
 			calls = append(calls, c)
 		} else if sub, args, d := gitSubcommand(words[1:], sc.dir); changesIndex(sub, args) {
 			staged = append(staged, d)
+		} else if dir := createdDir(sub, args, d); dir != "" {
+			created = append(created, dir)
 		}
 	}
 	return calls

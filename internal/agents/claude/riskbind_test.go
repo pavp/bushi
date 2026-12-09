@@ -1256,16 +1256,7 @@ func corruptStore(t *testing.T, repo string) string {
 	return path
 }
 
-func TestACorruptStoreFallsBackToTheTrailersAndDeniesWhatItCouldHide(t *testing.T) {
-	t.Run("trailers name no item", func(t *testing.T) {
-		repo := riskRepo(t)
-		commitEmpty(t, repo, "feat: a", "Risk: none")
-		corruptStore(t, repo)
-		out := preBashOutput(t, repo, "git push")
-		if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "" || strings.Count(out.HookSpecificOutput.AdditionalContext, riskWarned) != 1 {
-			t.Errorf("push = %+v", out.HookSpecificOutput)
-		}
-	})
+func TestACorruptStoreDeniesWhatItCouldHide(t *testing.T) {
 	t.Run("an item 2 stored before the file broke", func(t *testing.T) {
 		repo := riskRepo(t)
 		commitEmpty(t, repo, "feat: a")
@@ -1278,17 +1269,17 @@ func TestACorruptStoreFallsBackToTheTrailersAndDeniesWhatItCouldHide(t *testing.
 			}
 		}
 	})
-	t.Run("the readers that never deny warn once and go on", func(t *testing.T) {
+	t.Run("a commit whose trailer names item 2 needs no word about the store", func(t *testing.T) {
 		withBushiConfig(t)
 		repo := riskRepo(t)
 		commitEmpty(t, repo, "feat: a", "Risk: item 2 (guard)")
 		corruptStore(t, repo)
 		runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
 		got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."})
-		if got.Decision != "block" || !strings.Contains(got.Reason, "bushi-verifier") || strings.Count(got.SystemMessage, riskWarned) != 1 {
+		if got.Decision != "block" || !strings.Contains(got.Reason, "bushi-verifier") || strings.Contains(got.SystemMessage, riskWarned) {
 			t.Errorf("stop = %+v", got)
 		}
-		if got := verifierDue(repo); strings.Count(got, riskWarned) != 1 || !strings.Contains(got, "bushi-verifier is due") {
+		if got := verifierDue(repo); strings.Contains(got, riskWarned) || !strings.Contains(got, "names item 2") {
 			t.Errorf("verifierDue = %q", got)
 		}
 	})
@@ -1352,4 +1343,188 @@ func TestACommitIntoADirectoryTheSameCommandCreatesIsDenied(t *testing.T) {
 	if p := pendingIn(t, repo); len(p) != 0 {
 		t.Errorf("a denied command left %+v", p)
 	}
+}
+
+func TestAMarkedCommitIntoANewSubdirectoryOfTheRepositoryIsLetThrough(t *testing.T) {
+	for _, c := range []struct {
+		declared string
+		items    []int
+	}{{"none", nil}, {"item 2", []int{2}}} {
+		t.Run(c.declared, func(t *testing.T) {
+			repo := identityRepo(t)
+			cmd := `mkdir -p newsub && cd newsub && echo a > f.txt && git add f.txt && echo "Risk: ` + c.declared + `" && git commit -m "feat: a" -m "Risk: ` + c.declared + `"`
+			runCommand(t, repo, "toolu_sub", cmd, func() {
+				if err := os.Mkdir(filepath.Join(repo, "newsub"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				commitAt(t, repo, "feat: a", false)
+			})
+			d, ok := declOf(t, storeOf(t, repo), headOf(t, repo))
+			if !ok || !slices.Equal(d.Items, c.items) {
+				t.Errorf("stored %+v, found %v", d, ok)
+			}
+		})
+	}
+}
+
+func TestAMarkedCommitIntoANewRepositoryOrOutsideAnyIsDenied(t *testing.T) {
+	outside := t.TempDir()
+	for name, build := range map[string]func(repo string) (cwd, cmd string){
+		"git init inside the repository": func(repo string) (string, string) {
+			return repo, "git init newsub && cd newsub && %s"
+		},
+		"mkdir and git init": func(repo string) (string, string) {
+			return repo, "mkdir newsub && cd newsub && git init && %s"
+		},
+		"git -C init": func(repo string) (string, string) {
+			return repo, "mkdir newsub && git -C newsub init && cd newsub && %s"
+		},
+		"git clone inside the repository": func(repo string) (string, string) {
+			return repo, "git clone " + repo + " newsub && cd newsub && %s"
+		},
+		"git clone to the url's name": func(repo string) (string, string) {
+			return repo, "git clone " + repo + " && cd " + filepath.Base(repo) + " && %s"
+		},
+		"git worktree add inside the repository": func(repo string) (string, string) {
+			return repo, "git worktree add -b nb newsub && cd newsub && %s"
+		},
+		"outside every repository": func(repo string) (string, string) {
+			return repo, "mkdir -p " + outside + "/a/b && cd " + outside + "/a/b && %s"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := identityRepo(t)
+			cwd, cmd := build(repo)
+			cmd = strings.Replace(cmd, "%s", `echo "Risk: item 2" && git commit --allow-empty -m "feat: a" -m "Risk: item 2 (guard)"`, 1)
+			decision, reason := preBash(t, cwd, cmd, "toolu_new", nil)
+			if decision != "deny" || !strings.Contains(reason, "not a git repository") {
+				t.Errorf("%q %q", decision, reason)
+			}
+			if p := pendingIn(t, repo); len(p) != 0 {
+				t.Errorf("a denied command left %+v", p)
+			}
+		})
+	}
+}
+
+func TestACorruptStoreDeniesATrailerNoneCommitWithAStoredItem(t *testing.T) {
+	for _, c := range []struct {
+		name, command string
+		elsewhere     bool
+	}{
+		{"git push", "git push", false},
+		{"git -C repo2 push", "git -C REPO push", true},
+		{"gh pr create --fill", "gh pr create --fill", false},
+		{"gh pr merge 1", "gh pr merge 1", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := riskRepo(t)
+			commitEmpty(t, repo, "feat: a", "Risk: none")
+			storeAtHead(t, repo, []int{2})
+			path := corruptStore(t, repo)
+			cwd := repo
+			if c.elsewhere {
+				cwd = repoOnBranch(t, "feat/y")
+			}
+			saved := prHead
+			t.Cleanup(func() { prHead = saved })
+			prHead = func(string, string, string) (string, error) { return headOf(t, repo), nil }
+			decision, reason := preBash(t, cwd, strings.ReplaceAll(c.command, "REPO", repo), "toolu_pub", nil)
+			if decision != "deny" || !strings.Contains(reason, path) || !strings.Contains(reason, "could not be read") || strings.Contains(reason, riskWarned) {
+				t.Errorf("%q %q", decision, reason)
+			}
+		})
+	}
+}
+
+func TestStopBlocksOnACorruptStore(t *testing.T) {
+	for name, paragraph := range map[string][]string{"trailer none": {"Risk: none"}, "no trailer": nil} {
+		t.Run(name, func(t *testing.T) {
+			withBushiConfig(t)
+			repo := riskRepo(t)
+			commitEmpty(t, repo, "feat: a", paragraph...)
+			path := corruptStore(t, repo)
+			runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+			got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."})
+			if got.Decision != "block" || !strings.Contains(got.Reason, path) || !strings.Contains(got.Reason, "could not be read") {
+				t.Errorf("stop = %+v", got)
+			}
+		})
+	}
+}
+
+func TestTheVerifierDueAndTheLandedReportNameAnUnreadableStore(t *testing.T) {
+	t.Run("verifier due", func(t *testing.T) {
+		repo := riskRepo(t)
+		commitEmpty(t, repo, "feat: a", "Risk: none")
+		path := corruptStore(t, repo)
+		got := verifierDue(repo)
+		if !strings.Contains(got, path) || !strings.Contains(got, "could not be read") || strings.Contains(got, riskWarned) {
+			t.Errorf("verifierDue = %q", got)
+		}
+	})
+	t.Run("landed on the default branch", func(t *testing.T) {
+		for name, paragraph := range map[string][]string{"trailer none": {"Risk: none"}, "no trailer": nil} {
+			repo := riskRepo(t)
+			gitIn(t, repo, "switch", "-q", "main")
+			commitEmpty(t, repo, "feat: a", paragraph...)
+			path := corruptStore(t, repo)
+			message := "feat: a"
+			if len(paragraph) > 0 {
+				message += "\n\n" + paragraph[0]
+			}
+			got := landedDefaultBranchRisk(repo, message)
+			if !strings.Contains(got, path) || !strings.Contains(got, "could not be read") {
+				t.Errorf("%s: %q", name, got)
+			}
+		}
+	})
+}
+
+func TestTheLandedRefusalNamesTheStoredDeclaration(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		message string
+		trailer bool
+		stored  []int
+		want    string
+	}{
+		{"trailer", "feat: a\n\nRisk: item 2 (guard)", true, nil, "item 2 (declared in the Risk trailer)"},
+		{"stored", "feat: a", false, []int{2}, "item 2 (declared in the stored risk declaration)"},
+		{"both", "feat: a\n\nRisk: item 2 (guard)", true, []int{2}, "item 2 (declared in the Risk trailer and the stored risk declaration)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := riskRepo(t)
+			gitIn(t, repo, "switch", "-q", "main")
+			if c.trailer {
+				commitEmpty(t, repo, "feat: a", "Risk: item 2 (guard)")
+			} else {
+				commitEmpty(t, repo, "feat: a")
+			}
+			if c.stored != nil {
+				storeAtHead(t, repo, c.stored)
+			}
+			if got := landedDefaultBranchRisk(repo, c.message); !strings.Contains(got, c.want) {
+				t.Errorf("%q does not hold %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestACorruptStoreLeavesAPushWithoutOwnCommitsToDeclareAlone(t *testing.T) {
+	t.Run("no commit on the branch", func(t *testing.T) {
+		repo := riskRepo(t)
+		corruptStore(t, repo)
+		if decision, reason := preBash(t, repo, "git push", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "high-risk work-unit commit") {
+			t.Errorf("%q %q", decision, reason)
+		}
+	})
+	t.Run("a teammate's commit", func(t *testing.T) {
+		repo := riskRepo(t)
+		gitIn(t, repo, "-c", "user.email=other@e", "commit", "-q", "--allow-empty", "--author=Other <other@e>", "-m", "feat: theirs")
+		corruptStore(t, repo)
+		if decision, reason := preBash(t, repo, "git push", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "high-risk work-unit commit") {
+			t.Errorf("%q %q", decision, reason)
+		}
+	})
 }

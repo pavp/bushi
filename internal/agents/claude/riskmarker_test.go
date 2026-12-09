@@ -434,3 +434,27 @@ func TestAPostHookWithoutAnIDClosesNothing(t *testing.T) {
 		t.Errorf("pending = %+v", p)
 	}
 }
+
+func TestCreatedDirNamesWhatGitInitCloneAndWorktreeAddCreate(t *testing.T) {
+	for _, c := range []struct {
+		sub  string
+		args []string
+		want string
+	}{
+		{"init", nil, "/w"},
+		{"init", []string{"new"}, "/w/new"},
+		{"init", []string{"-b", "main", "--template", "t", "new"}, "/w/new"},
+		{"init", []string{"/abs/new"}, "/abs/new"},
+		{"clone", []string{"https://h/o/r.git"}, "/w/r"},
+		{"clone", []string{"git@h:o/r.git/"}, "/w/r"},
+		{"clone", []string{"--depth", "1", "-b", "x", "/p/r", "dest"}, "/w/dest"},
+		{"worktree", []string{"add", "-b", "nb", "wt"}, "/w/wt"},
+		{"worktree", []string{"add", "wt", "HEAD"}, "/w/wt"},
+		{"worktree", []string{"list"}, ""},
+		{"status", nil, ""},
+	} {
+		if got := createdDir(c.sub, c.args, "/w"); got != c.want {
+			t.Errorf("git %s %v = %q, want %q", c.sub, c.args, got, c.want)
+		}
+	}
+}

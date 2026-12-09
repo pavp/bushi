@@ -182,8 +182,9 @@ func joinLines(reports ...string) string {
 }
 
 // landedDefaultBranchRisk states that a commit landed on the default branch holds item 1 or 2 work, by its paths,
-// its Risk trailer or its stored declaration, that no verifier bound counts, and how to check it anyway. A commit without a parent and a merge are left out,
-// as the commit hook leaves them.
+// its Risk trailer or its stored declaration, that no verifier bound counts, and how to check it anyway; with
+// an unreadable store it says the commit may hold such work, since the store may declare it. A commit without a
+// parent and a merge are left out, as the commit hook leaves them.
 func landedDefaultBranchRisk(root, message string) string {
 	if branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); err != nil || branch != taskdoc.DefaultBranch(root) {
 		return ""
@@ -192,15 +193,20 @@ func landedDefaultBranchRisk(root, message string) string {
 	if len(strings.Fields(parents)) != 2 {
 		return ""
 	}
-	declared, _ := risk.Trailer(message)
+	trailer, _ := risk.Trailer(message)
+	var stored []int
+	store := loadStored(root)
 	if d, err := landedDeclaration(root, "HEAD"); err == nil {
-		stored, _ := loadStored(root).of(d.SHA, d.Email, d.Time)
-		declared = mergeItems(declared, stored)
+		stored, _ = store.of(d.SHA, d.Email, d.Time)
 	}
-	items := verifierItems(committedPaths(root, commitCall{}), declared)
-	if len(items) == 0 {
-		return ""
-	}
+	items := verifierItems(committedPaths(root, commitCall{}), trailer, stored)
 	parent, _ := gitOutput(root, "rev-parse", "--short", "HEAD^")
-	return fmt.Sprintf("it puts %s work on the default branch %s, where no bushi-verifier check counts it: launch a bushi-verifier on it with %s as baseline", strings.Join(items, " and "), taskdoc.DefaultBranch(root), parent)
+	def := taskdoc.DefaultBranch(root)
+	switch {
+	case len(items) > 0:
+		return fmt.Sprintf("it puts %s work on the default branch %s, where no bushi-verifier check counts it: launch a bushi-verifier on it with %s as baseline", strings.Join(items, " and "), def, parent)
+	case store.err != nil:
+		return fmt.Sprintf("it may put item 1 or 2 work on the default branch %s, where no bushi-verifier check counts it: the stored risk declarations in %s could not be read (%v), so one it declares is unknown; launch a bushi-verifier on it with %s as baseline", def, store.path, store.err, parent)
+	}
+	return ""
 }

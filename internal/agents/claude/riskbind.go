@@ -35,7 +35,8 @@ func riskWarning(err error) string {
 }
 
 // storedRisk is the declarations stored for a repository, as a reader of commits' risk sees them. When the
-// store cannot be read it holds none and err says why, so the reader falls back to the Risk trailers alone.
+// store cannot be read it holds none and err says why, and the reader must treat every commit as one the
+// store may declare item 1 or 2 for.
 type storedRisk struct {
 	path  string
 	decls []risk.Declaration
@@ -58,20 +59,14 @@ func (s storedRisk) of(sha, email string, at int64) ([]int, bool) {
 	return risk.LookupCommit(s.decls, sha, email, at)
 }
 
-// settleWarning settles dir's worktree and returns the warning line for a settle that failed or a store that
-// cannot be read, else "": a reader of a commit's risk goes on whatever the settle did, with the trailers
-// alone when the store is unreadable.
+// settleWarning settles dir's worktree and returns the warning line for a settle that failed, else "": a
+// reader of a commit's risk goes on whatever the settle did. A store that cannot be read is the readers'
+// to report, for each commit it may hide a declaration of (see unverified).
 func settleWarning(dir string) string {
-	var warnings []string
-	for _, err := range []error{settleRisk(dir), loadStored(dir).err} {
-		if err == nil {
-			continue
-		}
-		if w := riskWarning(err); !slices.Contains(warnings, w) {
-			warnings = append(warnings, w)
-		}
+	if err := settleRisk(dir); err != nil {
+		return riskWarning(err)
 	}
-	return strings.Join(warnings, "\n")
+	return ""
 }
 
 // onceWarned joins the hook's messages, dropping a risk warning line a later message repeats.

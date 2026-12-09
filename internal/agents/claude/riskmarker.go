@@ -106,6 +106,7 @@ func addProblem(problems []problem, text string) []problem {
 // reflogDisabled reports whether dir's worktree keeps no HEAD reflog, which binds its commits' declarations to
 // nothing: git does not create logs/HEAD when core.logAllRefUpdates is false, but it appends to one that exists.
 func reflogDisabled(dir string) bool {
+	dir = existingDir(dir)
 	v, err := gitOutput(dir, "config", "--type=bool", "--get", "core.logAllRefUpdates")
 	if err != nil || v != "false" {
 		return false
@@ -118,10 +119,85 @@ func reflogDisabled(dir string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-// inRepository reports whether dir is inside a git repository now.
-func inRepository(dir string) bool {
-	_, err := gitOutput(dir, "rev-parse", "--git-dir")
+// inExistingRepository reports whether the commit's declaration can be bound where the hook stands: its
+// directory is no one an earlier git init, git clone or git worktree add of the command creates, and the
+// nearest directory that exists, which is the directory itself unless the command makes it, lies inside a
+// repository.
+func (c commitCall) inExistingRepository() bool {
+	for _, made := range c.created {
+		if _, err := os.Stat(filepath.Join(made, ".git")); err == nil {
+			continue
+		}
+		if rel, err := filepath.Rel(filepath.Clean(made), filepath.Clean(c.dir)); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false
+		}
+	}
+	_, err := gitOutput(existingDir(c.dir), "rev-parse", "--git-dir")
 	return err == nil
+}
+
+// existingDir returns dir, or its nearest ancestor that exists when a command of the same line has yet to
+// create it.
+func existingDir(dir string) string {
+	for {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir
+		}
+		dir = parent
+	}
+}
+
+// createdDir returns the directory a git init, git clone or git worktree add with these arguments creates, run
+// in dir; "" for any other subcommand.
+func createdDir(sub string, args []string, dir string) string {
+	switch sub {
+	case "init":
+		if p := positionals(args, "-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"); len(p) > 0 {
+			return joinDir(dir, p[0])
+		}
+		return dir
+	case "clone":
+		p := positionals(args, "-b", "--branch", "-o", "--origin", "--depth", "--template", "-c", "--config", "--reference", "--reference-if-able", "--separate-git-dir", "-j", "--jobs", "-u", "--upload-pack", "--filter", "--server-option", "--shallow-since", "--shallow-exclude", "--bundle-uri", "--revision", "--ref-format", "--object-format")
+		switch {
+		case len(p) > 1:
+			return joinDir(dir, p[1])
+		case len(p) == 1:
+			name := strings.TrimSuffix(strings.TrimRight(p[0], "/"), ".git")
+			name = name[strings.LastIndexAny(name, "/:")+1:]
+			if name != "" {
+				return joinDir(dir, name)
+			}
+		}
+	case "worktree":
+		if len(args) > 0 && args[0] == "add" {
+			if p := positionals(args[1:], "-b", "-B", "--reason"); len(p) > 0 {
+				return joinDir(dir, p[0])
+			}
+		}
+	}
+	return ""
+}
+
+// positionals returns the words of args that are no option nor the value of one of valued, which take the
+// next word as theirs.
+func positionals(args []string, valued ...string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--":
+			return append(out, args[i+1:]...)
+		case slices.Contains(valued, a):
+			i++
+		case strings.HasPrefix(a, "-") && a != "-":
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // recordPending keeps what the hook let through for a command that runs commits, per worktree, until the
@@ -130,7 +206,7 @@ func inRepository(dir string) bool {
 func recordPending(id string, calls []commitCall, items []int, marked bool) error {
 	seen := map[string]bool{}
 	for _, c := range calls {
-		gitDir, err := gitOutput(c.dir, "rev-parse", "--absolute-git-dir")
+		gitDir, err := gitOutput(existingDir(c.dir), "rev-parse", "--absolute-git-dir")
 		if err != nil || seen[gitDir] {
 			continue
 		}
