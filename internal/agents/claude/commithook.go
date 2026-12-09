@@ -59,7 +59,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	}
 	var problems []problem
 	var secrets []string
-	calls := commitCalls(input.ToolInput.Command, input.Cwd)
+	calls := slices.DeleteFunc(commitCalls(input.ToolInput.Command, input.Cwd), func(c commitCall) bool { return scratchRepository(input.Cwd, c.dir) })
 	for _, c := range calls {
 		p, s := commitProblems(c, input.SessionID)
 		problems, secrets = append(problems, p...), append(secrets, s...)
@@ -94,6 +94,40 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	return deny(out, input, "pre-tool-use-bash", rulesOf(problems), refusal(reason))
+}
+
+// scratchRoots are the temporary directories a probe or a scratch repository lives under; $TMPDIR is left
+// out on purpose, since the hook sees Claude Code's, which a user may point anywhere.
+var scratchRoots = []string{"/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"}
+
+// scratchRepository reports whether dir is a throwaway repository: not the session's repository nor one
+// of its worktrees, under a temporary root, and without a remote, so nothing committed there can leave
+// except through the session's repository or a push, both still checked. A verifier's probes commit
+// there by the dozen, and the commit checks only made them retry.
+func scratchRepository(cwd, dir string) bool {
+	session, err := commonDir(cwd)
+	if cwd == "" || err != nil {
+		return false
+	}
+	if repo, err := commonDir(dir); err != nil || repo == session {
+		return false
+	}
+	top, err := gitOutput(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(top); err == nil {
+		top = resolved
+	}
+	if remotes, err := gitOutput(dir, "remote"); err != nil || remotes != "" {
+		return false
+	}
+	return slices.ContainsFunc(scratchRoots, func(root string) bool {
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		return strings.HasPrefix(top, root+string(filepath.Separator))
+	})
 }
 
 // commitProblems returns the problems that deny the commit and its secret findings.
