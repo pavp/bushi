@@ -1,0 +1,119 @@
+package risk
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+)
+
+func storePath(t *testing.T) string {
+	t.Helper()
+	return StorePath(filepath.Join(t.TempDir(), ".git"))
+}
+
+func TestStorePathLivesUnderTheCommonDir(t *testing.T) {
+	if got := StorePath("/r/.git"); got != filepath.Join("/r/.git", "bushi", "risk.json") {
+		t.Fatalf("StorePath = %q", got)
+	}
+}
+
+func TestLoadOfAMissingStoreIsEmpty(t *testing.T) {
+	got, err := Load(storePath(t))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("Load = %v, %v", got, err)
+	}
+}
+
+func TestRecordedDeclarationsAreFoundByAuthorEmailAndTime(t *testing.T) {
+	path := storePath(t)
+	for _, d := range []Declaration{
+		{Email: "me@example.com", Time: 100, SHA: "a1", Items: []int{2}},
+		{Email: "me@example.com", Time: 200, SHA: "b2", Items: nil},
+	} {
+		if err := Record(path, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decls, err := Load(path)
+	if err != nil || len(decls) != 2 {
+		t.Fatalf("Load = %v, %v", decls, err)
+	}
+	if items, ok := Lookup(decls, "ME@example.com", 100); !ok || !slices.Equal(items, []int{2}) {
+		t.Errorf("item 2 commit: %v %v", items, ok)
+	}
+	if items, ok := Lookup(decls, "me@example.com", 200); !ok || len(items) != 0 {
+		t.Errorf("none commit: %v %v", items, ok)
+	}
+	if _, ok := Lookup(decls, "me@example.com", 300); ok {
+		t.Error("an undeclared commit was found")
+	}
+	if _, ok := Lookup(decls, "you@example.com", 100); ok {
+		t.Error("another author's commit was found")
+	}
+}
+
+func TestRecordingTheSameCommitAgainReplacesItsItems(t *testing.T) {
+	path := storePath(t)
+	for _, items := range [][]int{{1, 2}, {3}} {
+		if err := Record(path, Declaration{Email: "me@example.com", Time: 100, SHA: "a1", Items: items}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decls, _ := Load(path)
+	if len(decls) != 1 {
+		t.Fatalf("entries = %v", decls)
+	}
+	if items, _ := Lookup(decls, "me@example.com", 100); !slices.Equal(items, []int{3}) {
+		t.Errorf("items = %v", items)
+	}
+}
+
+func TestCommitsSharingAKeyKeepTheUnionOfTheirItems(t *testing.T) {
+	path := storePath(t)
+	_ = Record(path, Declaration{Email: "me@example.com", Time: 100, SHA: "a1", Items: []int{5}})
+	_ = Record(path, Declaration{Email: "me@example.com", Time: 100, SHA: "b2", Items: []int{2, 5}})
+	decls, _ := Load(path)
+	if items, ok := Lookup(decls, "me@example.com", 100); !ok || !slices.Equal(items, []int{2, 5}) {
+		t.Errorf("items = %v %v", items, ok)
+	}
+}
+
+func TestConcurrentRecordsAreAllKept(t *testing.T) {
+	path := storePath(t)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := Record(path, Declaration{Email: "me@example.com", Time: int64(i), SHA: fmt.Sprint(i)}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if decls, err := Load(path); err != nil || len(decls) != 20 {
+		t.Fatalf("kept %d entries, %v", len(decls), err)
+	}
+}
+
+func TestACorruptStoreIsReportedAndLeftAlone(t *testing.T) {
+	path := storePath(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Error("Load of a corrupt store returned no error")
+	}
+	if err := Record(path, Declaration{Email: "me@example.com", Time: 1, SHA: "a"}); err == nil {
+		t.Error("Record over a corrupt store returned no error")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "{not json" {
+		t.Errorf("corrupt store rewritten: %q", b)
+	}
+}
