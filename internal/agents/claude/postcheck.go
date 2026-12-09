@@ -181,8 +181,8 @@ func joinLines(reports ...string) string {
 	return strings.Join(slices.DeleteFunc(reports, func(s string) bool { return s == "" }), "\n")
 }
 
-// landedDefaultBranchRisk states that a commit landed on the default branch holds item 1 or 2 work no
-// verifier bound counts, and how to check it anyway. A commit without a parent and a merge are left out,
+// landedDefaultBranchRisk states that a commit landed on the default branch holds item 1 or 2 work, by its paths,
+// its Risk trailer or its stored declaration, that no verifier bound counts, and how to check it anyway. A commit without a parent and a merge are left out,
 // as the commit hook leaves them.
 func landedDefaultBranchRisk(root, message string) string {
 	if branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); err != nil || branch != taskdoc.DefaultBranch(root) {
@@ -193,6 +193,10 @@ func landedDefaultBranchRisk(root, message string) string {
 		return ""
 	}
 	declared, _ := risk.Trailer(message)
+	if d, err := landedDeclaration(root, "HEAD"); err == nil {
+		stored, _ := loadStored(root).of(d.SHA, d.Email, d.Time)
+		declared = mergeItems(declared, stored)
+	}
 	items := verifierItems(committedPaths(root, commitCall{}), declared)
 	if len(items) == 0 {
 		return ""

@@ -118,6 +118,12 @@ func reflogDisabled(dir string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
+// inRepository reports whether dir is inside a git repository now.
+func inRepository(dir string) bool {
+	_, err := gitOutput(dir, "rev-parse", "--git-dir")
+	return err == nil
+}
+
 // recordPending keeps what the hook let through for a command that runs commits, per worktree, until the
 // command's post hook closes it: its echoed risk, or, when it echoed none, a mark that its commits are
 // nobody else's.

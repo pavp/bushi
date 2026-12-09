@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -312,10 +313,17 @@ type riskCommit struct {
 }
 
 // unverified returns the newest passing head in ref's history, else the risk base, and the branch's own
-// commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises or whose Risk trailer declares an item and
-// that no passing verdict's range holds, oldest first; blocker names a blocked verdict in ref's history with no
-// passing verdict at or above it within ref.
+// commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises
+// or whose Risk trailer or stored declaration names an item and that no passing verdict's range holds, oldest
+// first; blocker names a blocked verdict in ref's history with no passing verdict at or above it within ref.
 func unverified(root string, st verifierState, ref string) (boundary string, commits []riskCommit, blocker string) {
+	boundary, commits, blocker, _ = unverifiedWith(root, st, ref, loadStored(root))
+	return boundary, commits, blocker
+}
+
+// unverifiedWith is unverified over the declarations stored; with an unreadable store, unread lists the
+// commits that have no Risk trailer and raise no item by their paths, for which the store may declare one.
+func unverifiedWith(root string, st verifierState, ref string, stored storedRisk) (boundary string, commits []riskCommit, blocker string, unread []riskCommit) {
 	all := st.verdicts()
 	for i := len(all) - 1; i >= 0 && boundary == ""; i-- {
 		if all[i].Pass && isAncestor(root, all[i].Head, ref) {
@@ -349,16 +357,17 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	}
 	blocker = openBlocker(root, all, ref)
 	own := ownEmail(root)
-	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
+	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
 	if err != nil {
-		return boundary, nil, blocker
+		return boundary, nil, blocker, nil
 	}
 	for _, entry := range strings.Split(out, "\x00")[1:] {
 		head, files, _ := strings.Cut(entry, "\x1e")
 		head, message, _ := strings.Cut(head, "\x1f")
 		full, head, _ := strings.Cut(head, "\t")
 		short, head, _ := strings.Cut(head, "\t")
-		author, subject, _ := strings.Cut(head, "\t")
+		author, head, _ := strings.Cut(head, "\t")
+		at, subject, _ := strings.Cut(head, "\t")
 		if covered[full] || foreignAuthor(own, author) {
 			continue
 		}
@@ -366,15 +375,20 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		for _, f := range risk.Classify(strings.Fields(files)) {
 			items[f.Item] = true
 		}
-		declared, _ := risk.Trailer(message)
-		for _, item := range declared {
+		declared, trailed := risk.Trailer(message)
+		when, _ := strconv.ParseInt(at, 10, 64)
+		storedItems, _ := stored.of(full, author, when)
+		for _, item := range slices.Concat(declared, storedItems) {
 			items[item] = true
 		}
-		if len(items) > 0 {
+		switch {
+		case len(items) > 0:
 			commits = append(commits, riskCommit{short, subject, slices.Sorted(maps.Keys(items))})
+		case stored.err != nil && !trailed:
+			unread = append(unread, riskCommit{short, subject, nil})
 		}
 	}
-	return boundary, commits, blocker
+	return boundary, commits, blocker, unread
 }
 
 // ownEmail is the repository's user.email, the author of the user's own work.
@@ -494,15 +508,35 @@ func unverifiedProblem(dir, ref string) string {
 		return ""
 	}
 	st := loadVerifier(file)
-	_, commits, blocker := unverified(root, st, ref)
+	stored := loadStored(root)
+	_, commits, blocker, unread := unverifiedWith(root, st, ref, stored)
+	var unreadLine string
+	if len(unread) > 0 {
+		unreadLine = fmt.Sprintf("%d commit%s without a Risk trailer may hold a risk declaration stored in %s, which cannot be read (%v): repair or remove that file, then publish again:\n%s", len(unread), pluralS(len(unread)), stored.path, stored.err, strings.TrimSuffix(listUnread(unread), "\n"))
+	}
 	if len(commits) == 0 {
-		return blocker
+		return joinLines(blocker, unreadLine)
 	}
-	plural := ""
-	if len(commits) > 1 {
-		plural = "s"
+	msg := fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker), "\n"))
+	if unreadLine != "" {
+		msg += "\n" + unreadLine
 	}
-	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s%s", len(commits), plural, listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker), "\n"))
+	return msg
+}
+
+func pluralS(n int) string {
+	if n > 1 {
+		return "s"
+	}
+	return ""
+}
+
+func listUnread(commits []riskCommit) string {
+	var b strings.Builder
+	for _, c := range commits {
+		fmt.Fprintf(&b, "  - %s %s\n", c.short, c.subject)
+	}
+	return b.String()
 }
 
 func blockerLine(blocker string) string {

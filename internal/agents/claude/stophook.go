@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,7 +193,7 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 		return "", "", nil
 	}
 	replyItems, replyFound := risk.Declared(input.LastAssistantMessage)
-	trailerItems, trailerFound := branchTrailers(root, base)
+	trailerItems, trailerFound := branchDeclarations(root, base, loadStored(root))
 	var reasons []string
 	if raised := risk.Classify(uncommitted); len(risk.Missing(raised, replyItems)) > 0 {
 		reasons = append(reasons, missingReason("the uncommitted paths raise high-risk items the Risk line omits", raised, risk.Missing(raised, replyItems)))
@@ -214,17 +215,24 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 	return "", "", nil
 }
 
-// branchTrailers returns the items the Risk trailers of the branch's own commits since base (see ownCommits) declare, and
-// whether any commit has one.
-func branchTrailers(root, base string) ([]int, bool) {
-	out, err := gitOutput(root, append([]string{"log", "--format=%B%x00"}, ownCommits(root, base, "HEAD")...)...)
+// branchDeclarations returns the items the branch's own commits since base (see ownCommits) declare, by their
+// Risk trailers or by the declarations stored for them, and whether any commit has one.
+func branchDeclarations(root, base string, stored storedRisk) ([]int, bool) {
+	out, err := gitOutput(root, append([]string{"log", "--format=%H%x1f%ae%x1f%at%x1f%B%x00"}, ownCommits(root, base, "HEAD")...)...)
 	if err != nil {
 		return nil, false
 	}
 	var items []int
 	found := false
-	for _, message := range strings.Split(out, "\x00") {
+	for _, entry := range strings.Split(out, "\x00") {
+		sha, rest, _ := strings.Cut(strings.TrimLeft(entry, "\n"), "\x1f")
+		email, rest, _ := strings.Cut(rest, "\x1f")
+		at, message, _ := strings.Cut(rest, "\x1f")
 		if declared, ok := risk.Trailer(message); ok {
+			items, found = append(items, declared...), true
+		}
+		when, _ := strconv.ParseInt(at, 10, 64)
+		if declared, ok := stored.of(sha, email, when); ok {
 			items, found = append(items, declared...), true
 		}
 	}

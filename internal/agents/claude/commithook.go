@@ -99,6 +99,9 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 			if reflogDisabled(c.dir) {
 				problems = addProblem(problems, "the risk declaration is bound to the commit through the HEAD reflog, which this repository is set not to keep (core.logAllRefUpdates is false): run git config core.logAllRefUpdates true, then commit again")
 			}
+			if marked && !inRepository(c.dir) {
+				problems = addProblem(problems, "the commit runs in a directory that is not a git repository yet (this command creates it, or it does not exist), so its risk declaration cannot be bound to it: create the repository in one command, then run the commit with its echo declaration in the next")
+			}
 		}
 	}
 	published, warnings := publishProblems(input.ToolInput.Command, input.Cwd)

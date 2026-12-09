@@ -61,6 +61,26 @@ func write(path, old string, d Declaration) error {
 	})
 }
 
+// LookupCommit returns the items declared for a commit, ascending: those stored under its author email and
+// time (see Lookup) together with those stored under its sha. Found says the store holds a declaration for it,
+// a none included.
+func LookupCommit(decls []Declaration, sha, email string, time int64) ([]int, bool) {
+	items, found := Lookup(decls, email, time)
+	for _, d := range decls {
+		if d.SHA != sha {
+			continue
+		}
+		found = true
+		for _, i := range d.Items {
+			if !slices.Contains(items, i) {
+				items = append(items, i)
+			}
+		}
+	}
+	slices.Sort(items)
+	return items, found
+}
+
 // list is the JSON shape of the store and of the pending file.
 type list[T any] struct {
 	Declarations *[]T `json:"declarations"`

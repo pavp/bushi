@@ -212,3 +212,28 @@ func TestRecordWaitsForTheStoreLockAndLoadDoesNot(t *testing.T) {
 		t.Errorf("entries = %v", decls)
 	}
 }
+
+func TestACommitIsFoundByItsShaOrByItsAuthorEmailAndTime(t *testing.T) {
+	decls := []Declaration{
+		{Email: "me@example.com", Time: 100, SHA: "a1", Items: []int{2}},
+		{Email: "me@example.com", Time: 200, SHA: "b2"},
+		{Email: "me@example.com", Time: 300, SHA: "c3", Items: []int{6}},
+	}
+	for _, c := range []struct {
+		name, sha, email string
+		time             int64
+		items            []int
+		found            bool
+	}{
+		{"by the key after a rewrite", "new", "ME@example.com", 100, []int{2}, true},
+		{"by the sha when the author time changed", "a1", "me@example.com", 999, []int{2}, true},
+		{"a none", "b2", "me@example.com", 200, nil, true},
+		{"the union of both", "a1", "me@example.com", 300, []int{2, 6}, true},
+		{"neither", "zz", "you@example.com", 100, nil, false},
+	} {
+		items, found := LookupCommit(decls, c.sha, c.email, c.time)
+		if found != c.found || !slices.Equal(items, c.items) {
+			t.Errorf("%s: %v %v, want %v %v", c.name, items, found, c.items, c.found)
+		}
+	}
+}
