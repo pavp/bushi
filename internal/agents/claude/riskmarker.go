@@ -1,8 +1,12 @@
 package claude
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -99,11 +103,19 @@ func addProblem(problems []problem, text string) []problem {
 	return append(problems, problem{ruleCommitRiskTrailer, text})
 }
 
-// reflogDisabled reports whether dir's worktree is set not to keep a HEAD reflog, which binds its commits'
-// declarations to nothing: git does not create logs/HEAD when core.logAllRefUpdates is false.
+// reflogDisabled reports whether dir's worktree keeps no HEAD reflog, which binds its commits' declarations to
+// nothing: git does not create logs/HEAD when core.logAllRefUpdates is false, but it appends to one that exists.
 func reflogDisabled(dir string) bool {
 	v, err := gitOutput(dir, "config", "--type=bool", "--get", "core.logAllRefUpdates")
-	return err == nil && v == "false"
+	if err != nil || v != "false" {
+		return false
+	}
+	gitDir, err := gitOutput(dir, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(gitDir, "logs", "HEAD"))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // recordPending keeps what the hook let through for a command that runs commits, per worktree, until the

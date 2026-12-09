@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -828,5 +830,283 @@ func TestSettleAClosedEntryWhoseEndTheReflogLostIsSettledAndDropped(t *testing.T
 	}
 	if again := settled(t, repo); !reflect.DeepEqual(again, decls) {
 		t.Errorf("a second settle changed the store: %+v", again)
+	}
+}
+
+// breakStore makes the store unreadable, so a settle that binds a commit fails.
+func breakStore(t *testing.T, repo string) {
+	t.Helper()
+	common, err := commonDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := risk.StorePath(common)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// closedUnsettled leaves a command that declared item 2, committed and ended, whose post hook never settled.
+func closedUnsettled(t *testing.T, repo string) {
+	t.Helper()
+	p := pend(t, repo, 2)
+	commitAt(t, repo, "feat: a", false)
+	ended(t, repo, p)
+}
+
+func TestSettleAfterTheOldestReflogLinesAreDeleted(t *testing.T) {
+	for k := 1; k <= 3; k++ {
+		t.Run(strconv.Itoa(k), func(t *testing.T) {
+			repo := identityRepo(t)
+			for _, s := range []string{"c1", "c2", "c3"} {
+				commitAt(t, repo, "feat: "+s, false)
+			}
+			none := `echo "Risk: none" && git commit -m "feat: base" -m "Risk: none"`
+			runCommand(t, repo, "toolu_none", none, func() { commitAt(t, repo, "feat: base", false) })
+			gitDir := filepath.Join(repo, ".git")
+			for range k {
+				gitIn(t, repo, "reflog", "delete", fmt.Sprintf("HEAD@{%d}", len(headReflog(gitDir))-1))
+			}
+			for i := range k - 1 {
+				commitAt(t, repo, fmt.Sprintf("feat: outside%d", i), false)
+			}
+			runCommand(t, repo, "toolu_item2", `echo "Risk: item 2" && `+markedCommit, func() { commitAt(t, repo, "feat: a", false) })
+			if got := itemsAt(t, storeOf(t, repo), headOf(t, repo)); !slices.Equal(got, []int{2}) {
+				t.Errorf("the hook commit = %v", got)
+			}
+		})
+	}
+}
+
+func TestSettleACommandThatExpiresTheReflogBetweenItsCommits(t *testing.T) {
+	for j := range 4 {
+		t.Run(strconv.Itoa(j), func(t *testing.T) {
+			repo := identityRepo(t)
+			for _, s := range []string{"c1", "c2"} {
+				commitAt(t, repo, "feat: "+s, false)
+			}
+			cmd := `echo "Risk: item 2" && git reflog expire --expire=now --all`
+			for i := range j {
+				cmd += fmt.Sprintf(` && git commit --allow-empty -m "feat: e%d" -m "Risk: item 2 (guard)"`, i)
+			}
+			cmd += ` && git commit -a -m "feat: z" -m "Risk: item 2 (guard)"`
+			var shas []string
+			runCommand(t, repo, "toolu_expire", cmd, func() {
+				gitIn(t, repo, "reflog", "expire", "--expire=now", "--all")
+				for i := range j + 1 {
+					commitAt(t, repo, fmt.Sprintf("feat: e%d", i), false)
+					shas = append(shas, headOf(t, repo))
+				}
+			})
+			decls := storeOf(t, repo)
+			for _, sha := range shas {
+				if got := itemsAt(t, decls, sha); !slices.Equal(got, []int{2}) {
+					t.Errorf("commit %s = %v", sha, got)
+				}
+			}
+		})
+	}
+}
+
+func TestAnAmendAfterAPreCheckThatNeverRanKeepsTheStoredItemsAndTheNewOnes(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "config", "user.email", "t@e")
+	x := `echo "Risk: item 6" && git commit -m "feat: x" -m "Risk: item 6 (no test)"`
+	runCommand(t, repo, "toolu_x", x, func() { commitAt(t, repo, "feat: x", false) })
+	never := `git commit -m "feat: never" -m "Risk: none"`
+	if decision, reason := preBash(t, repo, never, "toolu_never", nil); decision != "" {
+		t.Fatalf("%s %s", decision, reason)
+	}
+	amend := `echo "Risk: item 2" && git commit --amend --no-edit`
+	runCommand(t, repo, "toolu_amend", amend, func() { commitAt(t, repo, "feat: x reworded", true) })
+	if got := itemsAt(t, storeOf(t, repo), headOf(t, repo)); !slices.Equal(got, []int{2, 6}) {
+		t.Errorf("the amend's items = %v", got)
+	}
+}
+
+func TestAnAmendOutsideTheHookUnderAStaleOpenEntryKeepsTheStoredItems(t *testing.T) {
+	repo := identityRepo(t)
+	runCommand(t, repo, "toolu_a", `echo "Risk: item 2" && `+markedCommit, func() { commitAt(t, repo, "feat: a", false) })
+	stale := `echo "Risk: none" && git commit -m "feat: b" -m "Risk: none"`
+	if decision, reason := preBash(t, repo, stale, "toolu_stale", nil); decision != "" {
+		t.Fatalf("%s %s", decision, reason)
+	}
+	commitAt(t, repo, "feat: a reworded", true)
+	runCommand(t, repo, "toolu_log", "git log --oneline", func() {})
+	decls := storeOf(t, repo)
+	if got := itemsAt(t, decls, headOf(t, repo)); !slices.Equal(got, []int{2}) || len(decls) != 1 {
+		t.Errorf("store = %+v", decls)
+	}
+}
+
+func TestSettleAnAmendCoveredByOneEntryReplacesOnlyOnceTheEntryIsClosed(t *testing.T) {
+	repo := identityRepo(t)
+	p := pend(t, repo, 2)
+	commitAt(t, repo, "feat: a", false)
+	ended(t, repo, p)
+	settled(t, repo)
+	q := pend(t, repo, 5)
+	commitAt(t, repo, "feat: a reworded", true)
+	if got := itemsAt(t, settled(t, repo), headOf(t, repo)); !slices.Equal(got, []int{2, 5}) {
+		t.Fatalf("under the open entry: %v", got)
+	}
+	ended(t, repo, q)
+	if got := itemsAt(t, settled(t, repo), headOf(t, repo)); !slices.Equal(got, []int{2, 5}) {
+		t.Errorf("once the entry closed, the index bound before changed to %v", got)
+	}
+}
+
+func TestACommitBehindTimeOrInsideAnIfBindsItsMarker(t *testing.T) {
+	for _, cmd := range []string{
+		`echo "Risk: item 2"; time ` + markedCommit,
+		`if true; then echo "Risk: item 2"; ` + markedCommit + `; fi`,
+		`time ` + markedCommit + `; echo "Risk: item 2"`,
+	} {
+		repo := identityRepo(t)
+		runCommand(t, repo, "toolu_x", cmd, func() { commitAt(t, repo, "feat: a", false) })
+		if got := itemsAt(t, storeOf(t, repo), headOf(t, repo)); !slices.Equal(got, []int{2}) {
+			t.Errorf("%s: %v", cmd, got)
+		}
+	}
+}
+
+func TestAnyCommitFormRunInTheBackgroundIsDenied(t *testing.T) {
+	for _, cmd := range []string{
+		"time " + markedCommit + " &",
+		"for i in 1 2; do " + markedCommit + "; done &",
+		"if true; then " + markedCommit + "; fi &",
+	} {
+		repo := identityRepo(t)
+		if decision, reason := preBash(t, repo, cmd, "toolu_bg", nil); decision != "deny" || !strings.Contains(reason, "in the background") {
+			t.Errorf("%s: %q %q", cmd, decision, reason)
+		}
+	}
+}
+
+func TestACommitIsAllowedAndBoundWhileTheHEADReflogExistsWhateverCoreLogAllRefUpdatesSays(t *testing.T) {
+	repo := identityRepo(t)
+	commitAt(t, repo, "chore: init", false)
+	gitIn(t, repo, "config", "core.logAllRefUpdates", "false")
+	runCommand(t, repo, "toolu_x", `echo "Risk: item 2" && `+markedCommit, func() { commitAt(t, repo, "feat: a", false) })
+	if got := itemsAt(t, storeOf(t, repo), headOf(t, repo)); !slices.Equal(got, []int{2}) {
+		t.Errorf("items = %v", got)
+	}
+}
+
+func TestSettleWarnsOnceWhereAHookCannotBindADeclaration(t *testing.T) {
+	const warning = "could not be bound"
+	count := func(s string) int { return strings.Count(s, warning) }
+	t.Run("post hook", func(t *testing.T) {
+		repo := identityRepo(t)
+		closedUnsettled(t, repo)
+		breakStore(t, repo)
+		out := runSizeHook(t, map[string]any{"cwd": repo, "tool_use_id": "toolu_s", "tool_input": map[string]any{"command": "git status"}})
+		if count(out) != 1 {
+			t.Errorf("the post hook's output holds %d warnings: %q", count(out), out)
+		}
+		if p := pendingIn(t, repo); len(p) != 1 {
+			t.Errorf("a failed settle changed the pending entries: %+v", p)
+		}
+	})
+	t.Run("post check", func(t *testing.T) {
+		repo := identityRepo(t)
+		closedUnsettled(t, repo)
+		breakStore(t, repo)
+		if report, _ := postCheck(repo); count(report) != 1 {
+			t.Errorf("report = %q", report)
+		}
+	})
+	t.Run("verifier due", func(t *testing.T) {
+		repo := identityRepo(t)
+		closedUnsettled(t, repo)
+		breakStore(t, repo)
+		if got := verifierDue(repo); count(got) != 1 {
+			t.Errorf("verifierDue = %q", got)
+		}
+	})
+	t.Run("stop", func(t *testing.T) {
+		withBushiConfig(t)
+		repo := identityRepo(t)
+		runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+		closedUnsettled(t, repo)
+		breakStore(t, repo)
+		got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."})
+		if count(got.SystemMessage) != 1 || got.Decision != "" {
+			t.Errorf("stop = %+v", got)
+		}
+	})
+	t.Run("publish guard", func(t *testing.T) {
+		repo := identityRepo(t)
+		closedUnsettled(t, repo)
+		breakStore(t, repo)
+		out := preBashOutput(t, repo, "gh pr create --fill")
+		if out.HookSpecificOutput == nil || count(out.HookSpecificOutput.AdditionalContext) != 1 || out.HookSpecificOutput.PermissionDecision != "" {
+			t.Errorf("output = %+v", out)
+		}
+		denied := preBashOutput(t, repo, "gh pr create --fill && git push --force origin HEAD:main")
+		if denied.HookSpecificOutput == nil || denied.HookSpecificOutput.PermissionDecision != "deny" || count(denied.HookSpecificOutput.PermissionDecisionReason) != 1 {
+			t.Errorf("denied output = %+v", denied)
+		}
+	})
+}
+
+// preBashOutput runs PreToolUseBash and returns what it wrote.
+func preBashOutput(t *testing.T, cwd, command string) hookOutput {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"cwd": cwd, "tool_use_id": "toolu_out", "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := PreToolUseBash(bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	var o hookOutput
+	if out.Len() > 0 {
+		if err := json.Unmarshal(out.Bytes(), &o); err != nil {
+			t.Fatalf("output %s", out.String())
+		}
+	}
+	return o
+}
+
+func TestPostCheckAndTheVerifierDueSettleTheDeclarationsTheirCommitsLeft(t *testing.T) {
+	for name, read := range map[string]func(repo string){
+		"post check":    func(repo string) { postCheck(repo) },
+		"verifier due":  func(repo string) { verifierDue(repo) },
+		"publish guard": func(repo string) { preBash(t, repo, "gh pr create --fill", "toolu_pr", nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			withBushiConfig(t)
+			repo := identityRepo(t)
+			closedUnsettled(t, repo)
+			if decls := storeOf(t, repo); len(decls) != 0 {
+				t.Fatalf("store = %+v before the reader", decls)
+			}
+			read(repo)
+			decls := storeOf(t, repo)
+			if got := itemsAt(t, decls, headOf(t, repo)); !slices.Equal(got, []int{2}) || len(pendingIn(t, repo)) != 0 {
+				t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+			}
+		})
+	}
+}
+
+func TestTheReadersLeaveARepositoryWithoutPendingDeclarationsAlone(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	postCheck(repo)
+	verifierDue(repo)
+	runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."})
+	preBash(t, repo, "gh pr create --fill", "toolu_pr", nil)
+	for _, name := range []string{"risk.json", "risk-pending.json", "risk-bound.json"} {
+		if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", name)); err == nil {
+			t.Errorf("%s was written for a repository with nothing pending", name)
+		}
 	}
 }

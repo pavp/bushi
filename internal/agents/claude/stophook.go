@@ -25,7 +25,7 @@ type stopInput struct {
 	BackgroundTasks      []any  `json:"background_tasks"`
 }
 
-// Stop checks the final message's Risk line, with the Risk trailers of the branch's commits for committed
+// Stop settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the Risk trailers of the branch's commits for committed
 // work, when the work changed since the last check. It blocks when the changed paths raise an item nobody declares, and once
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
 // a bushi-verifier started on HEAD still runs in the background. It also blocks once per session when a
@@ -44,6 +44,7 @@ func Stop(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return nil
 	}
+	warning := settleWarning(root)
 	block, notice, err := riskLine(root, input)
 	if err != nil {
 		return err
@@ -71,9 +72,9 @@ func Stop(in io.Reader, out io.Writer) error {
 	}
 	told := blockedNotice(root)
 	if block != "" {
-		return deny(out, input.hookInput, "stop", rules, hookOutput{Decision: "block", Reason: limit(block), SystemMessage: joinNotices(waiting, told)})
+		return deny(out, input.hookInput, "stop", rules, hookOutput{Decision: "block", Reason: limit(block), SystemMessage: joinNotices(warning, waiting, told)})
 	}
-	if msg := joinNotices(notice, waiting, told); msg != "" {
+	if msg := joinNotices(warning, notice, waiting, told); msg != "" {
 		return json.NewEncoder(out).Encode(hookOutput{SystemMessage: msg})
 	}
 	return nil

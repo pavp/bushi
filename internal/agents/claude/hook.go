@@ -303,8 +303,10 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	if !strings.Contains(input.ToolInput.Command, "git") {
 		return nil
 	}
-	closeCommand(input.ToolInput.Command, input.Cwd, input.ToolUseID)
 	var msgs []string
+	if warn := closeCommand(input.ToolInput.Command, input.Cwd, input.ToolUseID); warn != "" {
+		msgs = append(msgs, warn)
+	}
 	s, landed := postCheck(input.Cwd)
 	if s != "" {
 		msgs = append(msgs, s)
@@ -330,7 +332,7 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	if len(msgs) == 0 {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: zone, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(strings.Join(msgs, "\n"))}})
+	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: zone, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(onceWarned(msgs))}})
 }
 
 func sizeReport(input hookInput) (string, error) {

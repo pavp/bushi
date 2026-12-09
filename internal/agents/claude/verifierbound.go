@@ -459,8 +459,13 @@ func verifierReason(root string, background bool) string {
 }
 
 // verifierDue says, when HEAD is an unverified commit naming item 1 or 2, that a bushi-verifier is due at
-// the slice's close and from which baseline; it only reads the state, so Stop keeps its one block.
+// the slice's close and from which baseline; it only reads the state, so Stop keeps its one block. It settles
+// the worktree's pending risk declarations first, and a settle that failed adds its warning.
 func verifierDue(cwd string) string {
+	return joinLines(settleWarning(cwd), verifierDueNow(cwd))
+}
+
+func verifierDueNow(cwd string) string {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	file, ok := verifierFile(cwd)
 	if err != nil || !ok {

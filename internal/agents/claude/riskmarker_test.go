@@ -349,6 +349,10 @@ func TestACommitInTheForegroundIsNotTakenForOneInTheBackground(t *testing.T) {
 func TestACommitWithoutAHEADReflogIsDenied(t *testing.T) {
 	repo := identityRepo(t)
 	gitIn(t, repo, "config", "core.logAllRefUpdates", "false")
+	// Git keeps appending to a reflog that exists, so only a repository without one cannot bind.
+	if err := os.Remove(filepath.Join(repo, ".git", "logs", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
 	decision, reason := preBash(t, repo, markedCommit, "toolu_nolog", nil)
 	if decision != "deny" || !strings.Contains(reason, "HEAD reflog") || !strings.Contains(reason, "git config core.logAllRefUpdates true") {
 		t.Errorf("%q %q", decision, reason)

@@ -25,9 +25,50 @@ type binding struct {
 	decl  risk.Declaration
 }
 
+// riskWarned marks the warning line of a settle that failed, so a hook that settles more than once reports it once.
+const riskWarned = "could not be bound"
+
+// riskWarning words a failed settle for a hook's output: the pending entries stay as they were, so the next
+// settle binds them.
+func riskWarning(err error) string {
+	return stamp("warning: the risk declarations of the commits %s (%v); they stay pending and the next hook that settles tries again", riskWarned, err)
+}
+
+// settleWarning settles dir's worktree and returns the warning line for a settle that failed, else "": a
+// reader of a commit's risk goes on whatever the settle did.
+func settleWarning(dir string) string {
+	if err := settleRisk(dir); err != nil {
+		return riskWarning(err)
+	}
+	return ""
+}
+
+// onceWarned joins the hook's messages, dropping a risk warning line a later message repeats.
+func onceWarned(msgs []string) string {
+	var lines []string
+	for _, m := range msgs {
+		for _, l := range strings.Split(m, "\n") {
+			if !strings.Contains(l, riskWarned) || !slices.Contains(lines, l) {
+				lines = append(lines, l)
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // closeCommand ends the pending entries the Bash command with tool_use_id id opened and settles the
-// declarations of every worktree it may have committed in: the one it ran in and those its commits name.
-func closeCommand(command, cwd, id string) {
+// declarations of every worktree it may have committed in: the one it ran in and those its commits name. It
+// returns the warning for a close or settle that failed.
+func closeCommand(command, cwd, id string) string {
+	var warnings []string
+	warn := func(err error) {
+		if err == nil {
+			return
+		}
+		if w := riskWarning(err); !slices.Contains(warnings, w) {
+			warnings = append(warnings, w)
+		}
+	}
 	dirs := []string{cwd}
 	for _, c := range commitCalls(command, cwd) {
 		dirs = append(dirs, c.dir)
@@ -40,10 +81,11 @@ func closeCommand(command, cwd, id string) {
 		}
 		seen[gitDir] = true
 		if id != "" {
-			_ = closeRisk(dir, gitDir, id)
+			warn(closeRisk(dir, gitDir, id))
 		}
-		_ = settleRisk(dir)
+		warn(settleRisk(dir))
 	}
+	return strings.Join(warnings, "\n")
 }
 
 // closeRisk ends the open entries of command id in one worktree at HEAD's reflog length now. An empty id
@@ -152,9 +194,11 @@ func settleRisk(dir string) error {
 // bindings computes what to store for the commit entries of the reflog from index from on. A commit no
 // entry covers binds nothing; one whose covering entries are all none binds none; one whose union is empty
 // while a covering entry is undeclared binds nothing, since it may be that command's. An amend replaces the
-// declaration of the commit it rewrote only when exactly one entry covers it and that entry is declared;
-// otherwise it keeps the union with that commit's items, and when it binds nothing it carries them to the
-// new commit. An index bound before keeps what it has.
+// declaration of the commit it rewrote only when exactly one entry covers it and that entry is declared and
+// closed, its own post hook having run: under an open entry (a failed command, or an amend made outside the
+// hook) the amend may be someone else's rewrite, so it keeps the union with that commit's items, as it does
+// under several entries, and when it binds nothing it carries them to the new commit. An index bound before
+// keeps what it has.
 func bindings(dir string, entries []headMove, pending []risk.Pending, from int, stored []risk.Declaration) ([]binding, error) {
 	computed := map[string]risk.Declaration{}
 	itemsOf := func(sha string) ([]int, bool) {
@@ -175,7 +219,7 @@ func bindings(dir string, entries []headMove, pending []risk.Pending, from int, 
 			continue
 		}
 		var union, only []int
-		covering, declared, undeclared := 0, 0, false
+		covering, declared, undeclared, onlyClosed := 0, 0, false, false
 		for _, p := range pending {
 			if p.Since > i || p.Until != 0 && i >= p.Until {
 				continue
@@ -186,7 +230,7 @@ func bindings(dir string, entries []headMove, pending []risk.Pending, from int, 
 				continue
 			}
 			declared++
-			only = p.Items
+			only, onlyClosed = p.Items, p.Until != 0
 			union = mergeItems(union, p.Items)
 		}
 		amend := strings.HasPrefix(e.subject, "commit (amend)")
@@ -199,7 +243,7 @@ func bindings(dir string, entries []headMove, pending []risk.Pending, from int, 
 		switch {
 		case declared > 0 && (len(union) > 0 || !undeclared):
 			items = union
-			if amend && covering == 1 {
+			if amend && covering == 1 && onlyClosed {
 				items = only
 			} else if amend {
 				items = mergeItems(union, prev)

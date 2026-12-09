@@ -101,7 +101,8 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 			}
 		}
 	}
-	for _, p := range append(publishProblems(input.ToolInput.Command, input.Cwd), stateProblems(input.ToolInput.Command, input.Cwd)...) {
+	published, warnings := publishProblems(input.ToolInput.Command, input.Cwd)
+	for _, p := range append(published, stateProblems(input.ToolInput.Command, input.Cwd)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)
 		}
@@ -134,7 +135,13 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		decision, reason = "deny", stamp("this commit was not run: it may hold secrets (%s); take them out of the commit, or, when the user confirms they are not secrets, the user commits it from their own terminal", strings.Join(secrets, ", "))
 		problems = []problem{{ruleCommitSecrets, ""}}
 	default:
-		return nil
+		if len(warnings) == 0 {
+			return nil
+		}
+		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PreToolUse", AdditionalContext: strings.Join(warnings, "\n")}})
+	}
+	if len(warnings) > 0 {
+		reason += "\n" + strings.Join(warnings, "\n")
 	}
 	return deny(out, input, "pre-tool-use-bash", rulesOf(problems), refusal(reason))
 }
@@ -796,9 +803,14 @@ func shellScript(args []string) (string, bool) {
 }
 
 // publishProblems returns the problems of each git push, git clean, gh pr create and gh pr merge in a Bash
-// command.
-func publishProblems(command, cwd string) []problem {
-	var out []problem
+// command, and the warnings for the risk declarations it could not settle before the publish check read the
+// commits' risk.
+func publishProblems(command, cwd string) (out []problem, warnings []string) {
+	settle := func(dir string) {
+		if w := settleWarning(dir); w != "" && !slices.Contains(warnings, w) {
+			warnings = append(warnings, w)
+		}
+	}
 	add := func(ps ...problem) {
 		for _, p := range ps {
 			if p.text != "" && !slices.ContainsFunc(out, func(q problem) bool { return q.text == p.text }) {
@@ -814,6 +826,7 @@ func publishProblems(command, cwd string) []problem {
 		case "git":
 			switch sub, args, d := gitSubcommand(w[1:], sc.dir); sub {
 			case "push":
+				settle(d)
 				add(pushProblems(d, args)...)
 			case "clean":
 				add(problem{ruleGitClean, cleanProblem(d, args)})
@@ -822,14 +835,16 @@ func publishProblems(command, cwd string) []problem {
 			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" {
 				switch rest[1] {
 				case "create":
+					settle(sc.dir)
 					add(problem{rulePublishUnverified, unverifiedProblem(sc.dir, "HEAD")})
 				case "merge":
+					settle(sc.dir)
 					add(problem{rulePublishUnverified, mergeProblem(sc.dir, rest[2:])})
 				}
 			}
 		}
 	}
-	return out
+	return out, warnings
 }
 
 // pushProblems checks a git push: a branch it deletes must be merged into the default branch, it must

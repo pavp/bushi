@@ -84,7 +84,14 @@ func commitLanded(cwd string) bool {
 // alias, a hook that failed open, an older bushi), with what the checks find on the landed commit;
 // landed reports whether this call is the first to see HEAD as a commit that just landed. A commit
 // changing only the tests its parent's code-only change covers is reported either way (testSplitWarning).
+// It first settles the pending risk declarations of the worktree, and a settle that failed adds its warning.
 func postCheck(cwd string) (report string, landed bool) {
+	warning := settleWarning(cwd)
+	report, landed = checkLanded(cwd)
+	return joinLines(warning, report), landed
+}
+
+func checkLanded(cwd string) (report string, landed bool) {
 	file, ok := postCheckFile(cwd)
 	if !ok {
 		return "", false
