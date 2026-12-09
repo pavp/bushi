@@ -27,7 +27,9 @@ type commitCall struct {
 	all bool
 	// amend replaces HEAD, so the commit holds HEAD's changes too.
 	amend bool
-	paths []string
+	// author is --author: the commit would be recorded as someone else's work.
+	author bool
+	paths  []string
 	// subject is the first -m line; known is false when the message comes from a file, an editor or a
 	// command substitution the hook cannot evaluate.
 	subject string
@@ -134,6 +136,9 @@ func commitProblems(c commitCall, session string) ([]problem, []string) {
 			problems = append(problems, problem{ruleCommitRiskTrailer, p})
 		}
 	}
+	if p := identityProblem(root, c); p != "" {
+		problems = append(problems, problem{ruleCommitIdentity, p})
+	}
 	if p := defaultBranchProblem(root); p != "" {
 		problems = append(problems, problem{ruleCommitDefaultBranch, p})
 	}
@@ -146,6 +151,22 @@ func commitProblems(c commitCall, session string) ([]problem, []string) {
 		problems = append(problems, problem{rulePlanGate, p})
 	}
 	return problems, secrets
+}
+
+// identityProblem refuses a commit that would hide the agent's work under another author, since work
+// authored by someone else never waits for a bushi-verifier: --author, or --amend of a foreign HEAD, which
+// keeps HEAD's author.
+func identityProblem(root string, c commitCall) string {
+	if c.author {
+		return "--author records the commit as someone else's work, which no bushi-verifier checks: commit without --author; only the user records another author, from their own terminal"
+	}
+	if !c.amend {
+		return ""
+	}
+	if author, err := gitOutput(root, "log", "-1", "--format=%ae", "HEAD"); err == nil && foreignAuthor(ownEmail(root), author) {
+		return fmt.Sprintf("--amend keeps HEAD's author, %s, so your change would pass as their work, which no bushi-verifier checks: commit it as a new commit instead", strings.TrimSpace(author))
+	}
+	return ""
 }
 
 // planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
@@ -772,12 +793,26 @@ func mergeProblem(dir string, args []string) string {
 				return fmt.Sprintf("gh pr merge %s names a pull request this check could not look up: check out the pull request's branch, then run gh pr merge with no number", target)
 			}
 			if _, err := gitOutput(root, "cat-file", "-e", oid+"^{commit}"); err != nil {
-				return fmt.Sprintf("gh pr merge %s: the pull request's head %s is not in this repository: fetch it, or check out the pull request's branch, then run gh pr merge with no number", target, oid)
+				return fmt.Sprintf("gh pr merge %s: the pull request's head %s is not in this repository: run %s as its own command, since this check reads the whole command before any of it runs, then gh pr merge again; or check out the pull request's branch, then run gh pr merge with no number", target, oid, fetchCommand(root, target))
 			}
 			ref = oid
 		}
 	}
 	return unverifiedProblem(dir, ref)
+}
+
+// fetchCommand names the fetch that brings a pull request's head, by number or URL, or its branch, along
+// with the default branch, so the range the check reads is current.
+func fetchCommand(root, target string) string {
+	ref := target
+	n := target
+	if i := strings.LastIndex(target, "/pull/"); i >= 0 {
+		n, _, _ = strings.Cut(target[i+len("/pull/"):], "/")
+	}
+	if _, err := strconv.Atoi(n); err == nil {
+		ref = "pull/" + n + "/head"
+	}
+	return "git fetch origin " + taskdoc.DefaultBranch(root) + " " + ref
 }
 
 // cleanProblem denies a git clean that removes ignored files while .bushi/ exists: git ignores the task
@@ -908,7 +943,12 @@ func parseCommit(args []string, dir string) (commitCall, bool) {
 			other = true
 		case strings.HasPrefix(a, "--file=") || strings.HasPrefix(a, "--reuse-message=") || strings.HasPrefix(a, "--reedit-message=") || strings.HasPrefix(a, "--fixup=") || strings.HasPrefix(a, "--squash=") || strings.HasPrefix(a, "--template="):
 			other = true
-		case a == "--author" || a == "--date" || a == "--cleanup" || a == "--trailer" || a == "--pathspec-from-file":
+		case a == "--author":
+			c.author = true
+			next()
+		case strings.HasPrefix(a, "--author="):
+			c.author = true
+		case a == "--date" || a == "--cleanup" || a == "--trailer" || a == "--pathspec-from-file":
 			next()
 		case strings.HasPrefix(a, "--"):
 		case strings.HasPrefix(a, "-") && len(a) > 1:

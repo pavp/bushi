@@ -21,6 +21,7 @@ const (
 	ruleCommitRiskTrailer       rule = "commit-risk-trailer"
 	ruleCommitDefaultBranch     rule = "commit-default-branch"
 	ruleCommitDefaultBranchRisk rule = "commit-default-branch-risk"
+	ruleCommitIdentity          rule = "commit-identity"
 	ruleCommitSecrets           rule = "commit-secrets"
 	ruleCommitTestsUnstaged     rule = "commit-tests-unstaged"
 	ruleCommitTestWeakened      rule = "commit-test-weakened"
