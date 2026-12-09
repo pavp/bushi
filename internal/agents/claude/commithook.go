@@ -59,7 +59,12 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	}
 	var problems []problem
 	var secrets []string
-	calls := slices.DeleteFunc(commitCalls(input.ToolInput.Command, input.Cwd), func(c commitCall) bool { return scratchRepository(input.Cwd, c.dir) })
+	calls := commitCalls(input.ToolInput.Command, input.Cwd)
+	// GIT_DIR, --git-dir and their work-tree pair send a commit to a repository other than the directory
+	// it runs in, which the hook does not follow, so such a command never counts as scratch.
+	if !gitDirRedirect.MatchString(input.ToolInput.Command) {
+		calls = slices.DeleteFunc(calls, func(c commitCall) bool { return scratchRepository(input.Cwd, c.dir) })
+	}
 	for _, c := range calls {
 		p, s := commitProblems(c, input.SessionID)
 		problems, secrets = append(problems, p...), append(secrets, s...)
@@ -95,6 +100,8 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	}
 	return deny(out, input, "pre-tool-use-bash", rulesOf(problems), refusal(reason))
 }
+
+var gitDirRedirect = regexp.MustCompile(`GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree`)
 
 // scratchRoots are the temporary directories a probe or a scratch repository lives under; $TMPDIR is left
 // out on purpose, since the hook sees Claude Code's, which a user may point anywhere.
