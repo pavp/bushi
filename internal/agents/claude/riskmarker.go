@@ -10,7 +10,12 @@ import (
 	"github.com/pavp/bushi/internal/risk"
 )
 
-var echoFlags = regexp.MustCompile(`^-[neE]+$`)
+var (
+	echoFlags = regexp.MustCompile(`^-[neE]+$`)
+	riskLabel = regexp.MustCompile(`(?i)\brisk[ \t]*:`)
+)
+
+const unreadMarker = `the command prints a Risk line the hook cannot read as a risk marker; declare it with a plain echo "Risk: item N (reason)" or echo "Risk: none" in the same command`
 
 // riskMarkers reads the risk an agent echoes in a Bash command, echo "Risk: item N (reason)" or echo "Risk: none",
 // before or after its commits: every marker applies to every commit of the command, so their items are unioned.
@@ -21,7 +26,13 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 		for len(words) > 0 && slices.Contains([]string{"{", "if", "elif", "then", "while", "until", "do", "else", "!", "time", "builtin"}, words[0]) {
 			words = words[1:]
 		}
-		if len(words) == 0 || path.Base(words[0]) != "echo" {
+		if len(words) == 0 || words[0] == "git" || !riskLabel.MatchString(strings.Join(words, " ")) {
+			continue
+		}
+		// Bash prints a Risk line in more ways than the hook can read; any it does not read as a marker is
+		// refused, so no declared item is lost.
+		if path.Base(words[0]) != "echo" {
+			problems = append(problems, problem{ruleCommitRiskTrailer, unreadMarker})
 			continue
 		}
 		args := words[1:]
@@ -33,12 +44,14 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 			problems = append(problems, problem{ruleCommitRiskTrailer, fmt.Sprintf("the risk marker cannot be read (%v); echo it as \"Risk: item N (reason)\" or \"Risk: none\", items 1 to 6, the reason in parentheses, without $ or backticks", err)})
 			continue
 		}
-		if ok {
-			found = true
-			for _, i := range got {
-				if !slices.Contains(items, i) {
-					items = append(items, i)
-				}
+		if !ok {
+			problems = append(problems, problem{ruleCommitRiskTrailer, unreadMarker})
+			continue
+		}
+		found = true
+		for _, i := range got {
+			if !slices.Contains(items, i) {
+				items = append(items, i)
 			}
 		}
 	}
