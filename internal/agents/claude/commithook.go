@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,7 +42,21 @@ type commitCall struct {
 	// stagedIn holds the directories of git commands earlier in the same Bash command that change the
 	// index; the hook runs before them, so the index it would read is stale.
 	stagedIn []string
+	// gitDir is GIT_DIR or --git-dir: the commit goes to a repository the hook does not follow.
+	gitDir bool
+	// emails are the author emails the command sets with -c, GIT_AUTHOR_EMAIL or GIT_CONFIG_KEY_n.
+	emails []emailOverride
 }
+
+// emailOverride is one way a command sets the author email of its commit.
+type emailOverride struct {
+	// source names the option or variable, for the refusal.
+	source string
+	value  string
+}
+
+// readable reports whether the hook knows the value: a variable or command substitution is not evaluated.
+func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$`") }
 
 // PreToolUseBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
 // a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
@@ -139,11 +154,16 @@ func scratchRepository(cwd, dir string) bool {
 
 // commitProblems returns the problems that deny the commit and its secret findings.
 func commitProblems(c commitCall, session string) ([]problem, []string) {
+	var problems []problem
+	// GIT_DIR and --git-dir name a repository other than the one c.dir resolves to, so no later check or
+	// the author lookup would read the repository the commit lands in.
+	if c.gitDir {
+		problems = append(problems, problem{ruleCommitIdentity, "GIT_DIR and --git-dir send the commit to a repository the hook does not follow, so its checks and its author cannot be read: run the commit from the repository's directory, with git -C when needed"})
+	}
 	root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil, nil
+		return problems, nil
 	}
-	var problems []problem
 	var secrets []string
 	blind := stagesFirst(root, c)
 	if blind {
@@ -204,6 +224,9 @@ func identityProblem(root string, c commitCall) string {
 		return "--author records the commit as someone else's work, which no bushi-verifier checks: commit without --author; only the user records another author, from their own terminal"
 	}
 	own := ownEmail(root)
+	if p := emailProblem(own, c.emails); p != "" {
+		return p
+	}
 	if c.reuse != "" {
 		if author, err := gitOutput(root, "log", "-1", "--format=%ae", c.reuse, "--"); err == nil && foreignAuthor(own, author) {
 			return fmt.Sprintf("-C, -c, --reuse-message and --reedit-message copy the author of %s, %s, so your change would pass as their work, which no bushi-verifier checks: write the message with -m instead", c.reuse, strings.TrimSpace(author))
@@ -214,6 +237,22 @@ func identityProblem(root string, c commitCall) string {
 	}
 	if author, err := gitOutput(root, "log", "-1", "--format=%ae", "HEAD"); err == nil && foreignAuthor(own, author) {
 		return fmt.Sprintf("--amend keeps HEAD's author, %s, so your change would pass as their work, which no bushi-verifier checks: commit it as a new commit instead", strings.TrimSpace(author))
+	}
+	return ""
+}
+
+// emailProblem refuses an author email other than the repository's user.email, or one the hook cannot
+// read: it would record the agent's work as someone else's.
+func emailProblem(own string, overrides []emailOverride) string {
+	for _, o := range overrides {
+		if o.readable() && strings.EqualFold(own, strings.TrimSpace(o.value)) {
+			continue
+		}
+		what := fmt.Sprintf("a value the hook cannot read (%s)", o.value)
+		if o.readable() {
+			what = fmt.Sprintf("%s, not this repository's user.email", strings.TrimSpace(o.value))
+		}
+		return fmt.Sprintf("%s sets the commit's author email to %s, so your change would pass as someone else's work, which no bushi-verifier checks: commit with the configured identity; only the user commits under another one, from their own terminal", o.source, what)
 	}
 	return ""
 }
@@ -551,7 +590,7 @@ func commitCalls(command, cwd string) []commitCall {
 		if len(sc.words) == 0 || sc.words[0] != "git" {
 			continue
 		}
-		if c, ok := parseCommit(sc.words[1:], sc.dir); ok {
+		if c, ok := parseCommit(sc.words[1:], sc.dir, sc.env); ok {
 			c.stagedIn = slices.Clone(staged)
 			calls = append(calls, c)
 		} else if sub, args, d := gitSubcommand(sc.words[1:], sc.dir); changesIndex(sub, args) {
@@ -566,6 +605,9 @@ type shellCommand struct {
 	dir   string
 	// writes are the targets of the command's output redirections.
 	writes []string
+	// env is the environment the command runs in as far as the hook can tell: what an enclosing shell
+	// exported or assigned earlier, then the command's own leading assignments and env operands.
+	env map[string]string
 }
 
 // shellCommands reads each simple command of a Bash command, without its leading variable assignments
@@ -573,13 +615,43 @@ type shellCommand struct {
 // returned, and the script of sh -c, bash -c or zsh -c is read as its own commands. A cd, a shell or a
 // bare redirection with output redirections is returned without words.
 func shellCommands(command, cwd string) []shellCommand {
+	return shellCommandsIn(command, cwd, nil)
+}
+
+// shellCommandsIn is shellCommands for a script that inherits env. An assignment on a line of its own and
+// an export persist for the commands after it, whether or not the shell would export the first: a variable
+// the hook cannot tell is exported counts as one. A leading assignment persists only when its value holds
+// a substitution.
+func shellCommandsIn(command, cwd string, inherited map[string]string) []shellCommand {
 	var out []shellCommand
 	dir := cwd
+	shellEnv := maps.Clone(inherited)
+	if shellEnv == nil {
+		shellEnv = map[string]string{}
+	}
 	for _, seg := range shellSegments(command) {
-		words, at := unwrapCommand(seg.words, dir)
-		sc := shellCommand{words, at, seg.writes}
+		words, at, assigned := unwrapCommand(seg.words, dir)
+		env := maps.Clone(shellEnv)
+		for _, a := range assigned {
+			name, value, _ := strings.Cut(a, "=")
+			env[name] = value
+			// The hook reads a substitution's words as commands of their own, so the command an assignment
+			// holding one prefixes may be one the hook never sees.
+			if strings.ContainsAny(value, "$`") {
+				shellEnv[name] = value
+			}
+		}
+		sc := shellCommand{words, at, seg.writes, env}
 		switch {
 		case len(words) == 0:
+			maps.Copy(shellEnv, env)
+		case words[0] == "export":
+			maps.Copy(shellEnv, env)
+			for _, w := range words[1:] {
+				if name, value, ok := strings.Cut(w, "="); ok {
+					shellEnv[name] = value
+				}
+			}
 		case words[0] == "cd":
 			if len(words) > 1 {
 				dir = joinDir(dir, words[1])
@@ -587,7 +659,7 @@ func shellCommands(command, cwd string) []shellCommand {
 			sc.words = nil
 		case shells[filepath.Base(words[0])]:
 			if script, ok := shellScript(words[1:]); ok {
-				out = append(out, shellCommands(script, at)...)
+				out = append(out, shellCommandsIn(script, at, env)...)
 			}
 			sc.words = nil
 		}
@@ -601,11 +673,14 @@ func shellCommands(command, cwd string) []shellCommand {
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
 
 // unwrapCommand drops leading variable assignments and env and command wrappers, returning the command
-// they run and the directory env -C runs it in; command -v and -V only look a name up, so they run nothing.
-func unwrapCommand(words []string, dir string) ([]string, string) {
+// they run, the directory env -C runs it in and the assignments it dropped; command -v and -V only look a
+// name up, so they run nothing.
+func unwrapCommand(words []string, dir string) ([]string, string, []string) {
+	var assigned []string
 	for len(words) > 0 {
 		switch w := words[0]; {
 		case strings.Contains(w, "=") && !strings.HasPrefix(w, "-"):
+			assigned = append(assigned, w)
 			words = words[1:]
 		case filepath.Base(w) == "env":
 			words = words[1:]
@@ -631,15 +706,15 @@ func unwrapCommand(words []string, dir string) ([]string, string) {
 			words = words[1:]
 			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
 				if strings.ContainsAny(words[0], "vV") {
-					return nil, dir
+					return nil, dir, assigned
 				}
 				words = words[1:]
 			}
 		default:
-			return words, dir
+			return words, dir, assigned
 		}
 	}
-	return words, dir
+	return words, dir, assigned
 }
 
 // shellScript returns the script a shell runs with -c, alone or in a cluster such as -lc.
@@ -920,22 +995,88 @@ func joinDir(dir, path string) string {
 // gitValueOptions are the global git options that take the next word as their value.
 var gitValueOptions = map[string]bool{"-C": true, "-c": true, "--git-dir": true, "--work-tree": true, "--namespace": true, "--config-env": true, "--exec-path": true}
 
-// gitSubcommand skips git's global options, returning the subcommand, its arguments and the directory -C
-// leaves it in.
-func gitSubcommand(args []string, dir string) (string, []string, string) {
+// gitInvocation is a git command split into its global options and its subcommand.
+type gitInvocation struct {
+	sub  string
+	args []string
+	// dir is the directory -C leaves the command in.
+	dir string
+	// config holds the name=value of each -c, and configEnv the name=variable of each --config-env.
+	config, configEnv []string
+	// gitDir is --git-dir.
+	gitDir bool
+}
+
+func parseGit(args []string, dir string) gitInvocation {
+	g := gitInvocation{dir: dir}
 	i := 0
 	for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
-		if gitValueOptions[args[i]] && i+1 < len(args) {
-			if args[i] == "-C" {
-				dir = joinDir(dir, args[i+1])
+		a := args[i]
+		if v, ok := strings.CutPrefix(a, "--config-env="); ok {
+			g.configEnv = append(g.configEnv, v)
+		}
+		g.gitDir = g.gitDir || a == "--git-dir" || strings.HasPrefix(a, "--git-dir=")
+		if gitValueOptions[a] && i+1 < len(args) {
+			switch a {
+			case "-C":
+				g.dir = joinDir(g.dir, args[i+1])
+			case "-c":
+				g.config = append(g.config, args[i+1])
+			case "--config-env":
+				g.configEnv = append(g.configEnv, args[i+1])
 			}
 			i++
 		}
 	}
-	if i >= len(args) {
-		return "", nil, dir
+	if i < len(args) {
+		g.sub, g.args = args[i], args[i+1:]
 	}
-	return args[i], args[i+1:], dir
+	return g
+}
+
+// gitSubcommand skips git's global options, returning the subcommand, its arguments and the directory -C
+// leaves it in.
+func gitSubcommand(args []string, dir string) (string, []string, string) {
+	g := parseGit(args, dir)
+	return g.sub, g.args, g.dir
+}
+
+// authorEmails lists what the command sets the author email to, through -c, --config-env, GIT_AUTHOR_EMAIL
+// and GIT_CONFIG_KEY_n with its GIT_CONFIG_VALUE_n. A name or value the hook cannot read, as a missing
+// GIT_CONFIG_VALUE_n or the variable --config-env names, is listed with a value it never accepts.
+func authorEmails(g gitInvocation, env map[string]string) []emailOverride {
+	var out []emailOverride
+	for _, kv := range g.config {
+		if name, value, _ := strings.Cut(kv, "="); authorEmailKey(name) {
+			out = append(out, emailOverride{"-c " + name, value})
+		}
+	}
+	for _, kv := range g.configEnv {
+		if name, variable, _ := strings.Cut(kv, "="); authorEmailKey(name) {
+			out = append(out, emailOverride{"--config-env " + name, "$" + variable})
+		}
+	}
+	if value, ok := env["GIT_AUTHOR_EMAIL"]; ok {
+		out = append(out, emailOverride{"GIT_AUTHOR_EMAIL", value})
+	}
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		n, ok := strings.CutPrefix(key, "GIT_CONFIG_KEY_")
+		if !ok || !authorEmailKey(env[key]) {
+			continue
+		}
+		value, ok := env["GIT_CONFIG_VALUE_"+n]
+		if !ok {
+			value = "$GIT_CONFIG_VALUE_" + n
+		}
+		out = append(out, emailOverride{key + "=" + env[key], value})
+	}
+	return out
+}
+
+// authorEmailKey reports whether a git config name sets the author email; git reads names case-insensitively.
+func authorEmailKey(name string) bool {
+	name = strings.ToLower(name)
+	return name == "user.email" || name == "author.email"
 }
 
 func changesIndex(sub string, args []string) bool {
@@ -952,12 +1093,14 @@ func changesIndex(sub string, args []string) bool {
 	return false
 }
 
-func parseCommit(args []string, dir string) (commitCall, bool) {
-	sub, rest, dir := gitSubcommand(args, dir)
-	if sub != "commit" {
+func parseCommit(args []string, dir string, env map[string]string) (commitCall, bool) {
+	g := parseGit(args, dir)
+	if g.sub != "commit" {
 		return commitCall{}, false
 	}
-	c := commitCall{dir: dir}
+	rest := g.args
+	_, envGitDir := env["GIT_DIR"]
+	c := commitCall{dir: g.dir, gitDir: g.gitDir || envGitDir, emails: authorEmails(g, env)}
 	message, other := "", false
 	var paragraphs []string
 	setMessage := func(m string) {
