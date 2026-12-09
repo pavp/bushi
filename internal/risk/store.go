@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func Load(path string) ([]Declaration, error) {
 	if err := dec.Decode(&s); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if s.Declarations == nil || dec.More() {
+	if _, err := dec.Token(); s.Declarations == nil || err != io.EOF {
 		return nil, fmt.Errorf("%s: not a risk declaration store", path)
 	}
 	return *s.Declarations, nil

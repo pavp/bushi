@@ -7,6 +7,9 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/pavp/bushi/internal/atomicfile"
 )
 
 func storePath(t *testing.T) string {
@@ -135,7 +138,7 @@ func TestAnAmendReplacesTheDeclarationOfTheCommitItRewrites(t *testing.T) {
 }
 
 func TestAStoreOfAnotherShapeIsReportedAndLeftAlone(t *testing.T) {
-	for _, c := range []string{"null", "{}", `{"decls":[{"email":"a","time":1,"sha":"z","items":[2]}]}`} {
+	for _, c := range []string{"null", "{}", `{"declarations":[]}}`, `{"declarations":[]}]`, `{"decls":[{"email":"a","time":1,"sha":"z","items":[2]}]}`} {
 		path := storePath(t)
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
 		_ = os.WriteFile(path, []byte(c), 0o644)
@@ -158,5 +161,54 @@ func TestADeclarationWithoutACommitIsRefused(t *testing.T) {
 	}
 	if err := Amend(path, "", Declaration{Email: "me@example.com", Time: 1, SHA: "b"}); err == nil {
 		t.Error("Amend without the rewritten sha returned no error")
+	}
+}
+
+func TestAnAmendOfAnAmendKeepsOnlyTheLatestDeclaration(t *testing.T) {
+	path := storePath(t)
+	_ = Record(path, Declaration{Email: "me@example.com", Time: 100, SHA: "a1", Items: []int{1, 2}})
+	_ = Record(path, Declaration{Email: "me@example.com", Time: 100, SHA: "c3", Items: []int{5}})
+	_ = Amend(path, "a1", Declaration{Email: "me@example.com", Time: 100, SHA: "b2", Items: []int{3}})
+	_ = Amend(path, "b2", Declaration{Email: "me@example.com", Time: 100, SHA: "d4"})
+	decls, _ := Load(path)
+	if items, ok := Lookup(decls, "me@example.com", 100); len(decls) != 2 || !ok || !slices.Equal(items, []int{5}) {
+		t.Errorf("entries %v, items %v %v", decls, items, ok)
+	}
+}
+
+func TestTheUnionIsSortedWithoutDuplicatesAcrossEmailCase(t *testing.T) {
+	path := storePath(t)
+	_ = Record(path, Declaration{Email: "me@x", Time: 7, SHA: "a", Items: []int{6, 2}})
+	_ = Record(path, Declaration{Email: "ME@x", Time: 7, SHA: "b", Items: []int{2, 1}})
+	_ = Record(path, Declaration{Email: "me@x", Time: 7, SHA: "c"})
+	decls, _ := Load(path)
+	if items, ok := Lookup(decls, "me@x", 7); !ok || !slices.Equal(items, []int{1, 2, 6}) {
+		t.Errorf("items = %v %v", items, ok)
+	}
+}
+
+func TestRecordWaitsForTheStoreLockAndLoadDoesNot(t *testing.T) {
+	path := storePath(t)
+	_ = Record(path, Declaration{Email: "me@example.com", Time: 1, SHA: "a"})
+	unlock, err := atomicfile.Lock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() { done <- Record(path, Declaration{Email: "me@example.com", Time: 2, SHA: "b"}) }()
+	select {
+	case <-done:
+		t.Fatal("Record wrote while the lock was held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if decls, _ := Load(path); len(decls) != 2 {
+		t.Errorf("entries = %v", decls)
 	}
 }
