@@ -28,6 +28,17 @@ func commitAt(t *testing.T, repo, subject string, amend bool) {
 
 func pend(t *testing.T, repo string, commits int, items ...int) risk.Pending {
 	t.Helper()
+	return addPending(t, repo, risk.Pending{Commits: commits, Items: items})
+}
+
+// pendUndeclared records the entry the hook leaves for a command that echoed no risk.
+func pendUndeclared(t *testing.T, repo string, commits int) risk.Pending {
+	t.Helper()
+	return addPending(t, repo, risk.Pending{Commits: commits, Undeclared: true})
+}
+
+func addPending(t *testing.T, repo string, p risk.Pending) risk.Pending {
+	t.Helper()
 	head, err := gitOutput(repo, "rev-parse", "--verify", "--quiet", "HEAD")
 	if err != nil {
 		head = unbornHead
@@ -36,7 +47,7 @@ func pend(t *testing.T, repo string, commits int, items ...int) risk.Pending {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := risk.Pending{Parent: head, Since: len(headReflog(gitDir)), Commits: commits, Items: items}
+	p.Parent, p.Since = head, len(headReflog(gitDir))
 	if err := risk.AddPending(risk.PendingPath(gitDir), p); err != nil {
 		t.Fatal(err)
 	}
@@ -298,14 +309,102 @@ func TestSettleRiskStaleNoneDoesNotDeclareAnUndeclaredCommit(t *testing.T) {
 		if decls := settled(t, repo); len(decls) != 0 {
 			t.Fatalf("store = %+v before any commit", decls)
 		}
-		if p := pendingIn(t, repo); len(p) != 1 || !slices.Equal(p[0].Items, c.newer) {
-			t.Fatalf("pending = %+v: the stale entry was kept", p)
-		}
 		gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
 		decls := settled(t, repo)
-		if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, c.newer) || len(decls) != 1 || len(pendingIn(t, repo)) != 0 {
-			t.Errorf("stale %v, newer %v: store %+v, pending %+v", c.stale, c.newer, decls, pendingIn(t, repo))
+		want := slices.Compact(slices.Sorted(slices.Values(slices.Concat(c.stale, c.newer))))
+		if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, want) || len(decls) != 1 {
+			t.Errorf("stale %v, newer %v: store %+v, want the union %v", c.stale, c.newer, decls, want)
 		}
+		pendUndeclared(t, repo, 1)
+		if settled(t, repo); len(pendingIn(t, repo)) != 1 {
+			t.Errorf("stale %v, newer %v: pending %+v: the stale entry was kept past the next command", c.stale, c.newer, pendingIn(t, repo))
+		}
+	}
+}
+
+func TestSettleDoesNotBindStaleDeclarationToUnmarkedCommit(t *testing.T) {
+	repo := identityRepo(t)
+	gitIn(t, repo, "commit", "-q", "-m", "feat: base")
+	pend(t, repo, 1)
+	pendUndeclared(t, repo, 1)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	if decls := settled(t, repo); len(decls) != 0 {
+		t.Errorf("store = %+v: the unmarked commit took a declaration", decls)
+	}
+}
+
+func TestSettleStaleDeclarationDoesNotReplaceOnAmend(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 2)
+	commitAt(t, repo, "feat: a", false)
+	if decls := settled(t, repo); len(decls) != 1 {
+		t.Fatalf("store = %+v", decls)
+	}
+	pend(t, repo, 1)
+	pendUndeclared(t, repo, 1)
+	commitAt(t, repo, "feat: a reworded", true)
+	decls := settled(t, repo)
+	if items, found := risk.Lookup(decls, "t@e", 1700000000); !found || !slices.Equal(items, []int{2}) || len(decls) != 1 {
+		t.Errorf("store = %+v, lookup = %v %v", decls, items, found)
+	}
+}
+
+func TestSettleConcurrentPendingKeepsUnion(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 2)
+	pend(t, repo, 1)
+	commitAt(t, repo, "feat: a", false)
+	a := headOf(t, repo)
+	commitAt(t, repo, "feat: b", false)
+	b := headOf(t, repo)
+	decls := settled(t, repo)
+	for _, sha := range []string{a, b} {
+		if d, ok := declOf(t, decls, sha); !ok || !slices.Equal(d.Items, []int{2}) {
+			t.Errorf("commit %s: %+v %v", sha, d, ok)
+		}
+	}
+	if len(decls) != 2 || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleSharedWindowBindsTheUnionEvenIfOneCommandNeverCommits(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 2)
+	pend(t, repo, 1)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	a := headOf(t, repo)
+	if d, ok := declOf(t, settled(t, repo), a); !ok || !slices.Equal(d.Items, []int{2}) {
+		t.Fatalf("before the window closed: %+v %v", d, ok)
+	}
+	pendUndeclared(t, repo, 1)
+	decls := settled(t, repo)
+	if d, ok := declOf(t, decls, a); !ok || !slices.Equal(d.Items, []int{2}) || len(decls) != 1 || len(pendingIn(t, repo)) != 1 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleUndeclaredEntryInASharedWindowAddsNothing(t *testing.T) {
+	repo := identityRepo(t)
+	pend(t, repo, 1, 2)
+	pendUndeclared(t, repo, 1)
+	commitAt(t, repo, "feat: a", false)
+	commitAt(t, repo, "feat: b", false)
+	decls := settled(t, repo)
+	if items, _ := risk.Lookup(decls, "t@e", 1700000000); !slices.Equal(items, []int{2}) || len(decls) != 2 || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleAnUndeclaredCommitEndsAtTheNextCommand(t *testing.T) {
+	repo := identityRepo(t)
+	pendUndeclared(t, repo, 1)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	pend(t, repo, 1, 3)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	decls := settled(t, repo)
+	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || !slices.Equal(d.Items, []int{3}) || len(decls) != 1 || len(pendingIn(t, repo)) != 0 {
+		t.Errorf("store %+v, pending %+v", decls, pendingIn(t, repo))
 	}
 }
 

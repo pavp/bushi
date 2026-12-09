@@ -48,6 +48,22 @@ func TestRemovedPendingDeclarationsLeaveTheOthers(t *testing.T) {
 	}
 }
 
+func TestRemovingAnUndeclaredPendingLeavesADeclaredOne(t *testing.T) {
+	path := PendingPath(filepath.Join(t.TempDir(), ".git"))
+	declared, undeclared := Pending{Parent: "a1", Commits: 1}, Pending{Parent: "a1", Commits: 1, Undeclared: true}
+	for _, p := range []Pending{declared, undeclared} {
+		if err := AddPending(path, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RemovePending(path, undeclared); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadPending(path); err != nil || len(got) != 1 || got[0].Undeclared {
+		t.Fatalf("pending = %+v, %v", got, err)
+	}
+}
+
 func TestAPendingFileOfAnotherShapeIsLeftAloneByARemoval(t *testing.T) {
 	path := PendingPath(filepath.Join(t.TempDir(), ".git"))
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)

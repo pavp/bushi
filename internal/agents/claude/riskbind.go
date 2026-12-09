@@ -17,10 +17,11 @@ type headMove struct {
 }
 
 // settleRisk binds the pending declarations of dir's worktree to the commits their commands landed, in the
-// store under the git common dir, and drops each pending entry once all its commits are bound. An entry whose
-// commits have not landed stays, unless a newer entry exists: commands run one after another, so the older one
+// store under the git common dir, and drops each pending entry once all its commits are bound. Entries
+// pre-checked at the same reflog position share a window and are settled together. A window whose commits
+// have not all landed stays, unless a newer window exists: commands run one after another, so the older one
 // is over, and the commits it made lie between its position in HEAD's reflog and the newer one's. Nothing is
-// bound for a commit no pending entry names, so a scratch commit records nothing.
+// bound for a commit no pending entry names, so a scratch commit records nothing, nor for an undeclared one.
 func settleRisk(dir string) error {
 	gitDir, err := gitOutput(dir, "rev-parse", "--absolute-git-dir")
 	if err != nil {
@@ -39,18 +40,20 @@ func settleRisk(dir string) error {
 
 	claims := map[int][]int{}
 	var done []risk.Pending
-	for k, p := range pending {
-		end := len(entries)
-		if k+1 < len(pending) {
-			end = pending[k+1].Since
+	for k := 0; k < len(pending); {
+		n := k + 1
+		for n < len(pending) && pending[n].Parent == pending[k].Parent && pending[n].Since == pending[k].Since {
+			n++
 		}
-		landed := landedCommits(entries, p, end)
-		for _, i := range landed {
-			claims[i] = p.Items
+		group, end := pending[k:n], len(entries)
+		if n < len(pending) {
+			end = pending[n].Since
 		}
-		if len(landed) >= p.Commits || k+1 < len(pending) {
-			done = append(done, p)
+		complete := bindWindow(claims, entries, group, end)
+		if complete || n < len(pending) {
+			done = append(done, group...)
 		}
+		k = n
 	}
 	if len(claims) == 0 && len(done) == 0 {
 		return nil
@@ -84,12 +87,44 @@ func settleRisk(dir string) error {
 	return risk.RemovePending(pendingPath, done...)
 }
 
-// landedCommits returns the indexes of the commit entries p's command made, among those from p.Since up to
-// end: the first whose previous HEAD is p's parent, then the one after it, up to p.Commits.
-func landedCommits(entries []headMove, p risk.Pending, end int) []int {
+// bindWindow claims the items of the commits that landed in one window, entries pre-checked together, and
+// reports whether all their commands' commits landed. The commands cannot be told apart, and an older one may
+// never commit, so every landed commit takes the union of the declared items, complete or not. An undeclared
+// entry adds nothing; a window whose declared entries all say none and that holds an undeclared one claims
+// nothing, since its commit may be the undeclared command's.
+func bindWindow(claims map[int][]int, entries []headMove, group []risk.Pending, end int) bool {
+	total := 0
+	var items []int
+	declared, undeclared := false, false
+	for _, p := range group {
+		total += p.Commits
+		if p.Undeclared {
+			undeclared = true
+			continue
+		}
+		declared = true
+		for _, i := range p.Items {
+			if !slices.Contains(items, i) {
+				items = append(items, i)
+			}
+		}
+	}
+	slices.Sort(items)
+	landed := landedCommits(entries, group[0].Parent, group[0].Since, total, end)
+	if declared && (len(items) > 0 || !undeclared) {
+		for _, i := range landed {
+			claims[i] = items
+		}
+	}
+	return len(landed) >= total
+}
+
+// landedCommits returns the indexes of the commit entries a command made, among those from since up to end:
+// the first whose previous HEAD is parent, then the one after it, up to count.
+func landedCommits(entries []headMove, parent string, since, count, end int) []int {
 	var landed []int
-	cur := p.Parent
-	for i := p.Since; i < min(end, len(entries)) && len(landed) < p.Commits; i++ {
+	cur := parent
+	for i := since; i < min(end, len(entries)) && len(landed) < count; i++ {
 		if e := entries[i]; e.prev == cur && strings.HasPrefix(e.subject, "commit") {
 			landed = append(landed, i)
 			cur = e.sha

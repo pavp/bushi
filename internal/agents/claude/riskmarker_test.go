@@ -88,15 +88,28 @@ func TestEveryCommitOfACommandCountsTowardsItsPendingRisk(t *testing.T) {
 
 func TestNothingIsPendingWithoutAMarkerOrACommitThatRuns(t *testing.T) {
 	for _, cmd := range []string{
-		markedCommit,
 		`echo "Risk: item 2 (guard)" && git status`,
 		`echo "Risk: item 2 (guard)" && git commit -m "bad subject" -m "Risk: item 2 (guard)"`,
-		`echo "deploying" && ` + markedCommit,
+		`git commit -m "bad subject"`,
+		`git status`,
 	} {
 		repo := identityRepo(t)
 		runPreToolUseBash(t, repo, cmd, "")
 		if _, err := os.Stat(risk.PendingPath(filepath.Join(repo, ".git"))); err == nil {
 			t.Errorf("%s: a pending file was written", cmd)
+		}
+	}
+}
+
+func TestACommitWithoutAMarkerIsPendingUndeclared(t *testing.T) {
+	for _, cmd := range []string{markedCommit, `echo "deploying" && ` + markedCommit} {
+		repo := identityRepo(t)
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Fatalf("%s: %q", cmd, got)
+		}
+		p := pendingIn(t, repo)
+		if len(p) != 1 || !p[0].Undeclared || len(p[0].Items) != 0 || p[0].Commits != 1 || p[0].Parent != headOf(t, repo) {
+			t.Errorf("%s: pending %+v", cmd, p)
 		}
 	}
 }

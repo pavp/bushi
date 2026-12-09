@@ -102,9 +102,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 			for _, c := range calls {
 				recordPreCheck(c.dir, !c.known)
 			}
-			if marked {
-				recordPending(calls, markers)
-			}
+			recordPending(calls, markers, marked)
 		}
 	}()
 	switch {

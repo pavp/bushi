@@ -91,8 +91,9 @@ func addProblem(problems []problem, text string) []problem {
 	return append(problems, problem{ruleCommitRiskTrailer, text})
 }
 
-// recordPending keeps the echoed risk of a command that runs commits, per worktree, until the commits land.
-func recordPending(calls []commitCall, items []int) {
+// recordPending keeps what the hook let through for a command that runs commits, per worktree, until the commits
+// land: its echoed risk, or, when it echoed none, a mark that its commits are nobody else's.
+func recordPending(calls []commitCall, items []int, marked bool) {
 	commits := map[string]int{}
 	var dirs []string
 	for _, c := range calls {
@@ -110,6 +111,6 @@ func recordPending(calls []commitCall, items []int) {
 		if err != nil {
 			head = unbornHead
 		}
-		_ = risk.AddPending(risk.PendingPath(gitDir), risk.Pending{Parent: head, Since: len(headReflog(gitDir)), Commits: commits[gitDir], Items: items})
+		_ = risk.AddPending(risk.PendingPath(gitDir), risk.Pending{Parent: head, Since: len(headReflog(gitDir)), Commits: commits[gitDir], Items: items, Undeclared: !marked})
 	}
 }
