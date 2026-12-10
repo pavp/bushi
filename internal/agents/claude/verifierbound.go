@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -309,13 +310,23 @@ func lastN[T any](s []T, n int) []T {
 type riskCommit struct {
 	short, subject string
 	items          []int
+	// unread is the store that could not be read, set when the commit names neither item 1 nor 2 by what could be
+	// read: the store may declare one for it, whatever its trailer says.
+	unread *storedRisk
+}
+
+// due reports whether the commit names item 1 or 2, or may in the store that could not be read.
+func (c riskCommit) due() bool {
+	return c.unread != nil || slices.Contains(c.items, content.RiskData) || slices.Contains(c.items, content.RiskSecurity)
 }
 
 // unverified returns the newest passing head in ref's history, else the risk base, and the branch's own
-// commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises or whose Risk trailer declares an item and
-// that no passing verdict's range holds, oldest first; blocker names a blocked verdict in ref's history with no
-// passing verdict at or above it within ref.
+// commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises
+// or whose Risk trailer or stored declaration names an item and that no passing verdict's range holds, oldest
+// first; with an unreadable store, every such commit counts as possibly declaring item 1 or 2 there.
+// blocker names a blocked verdict in ref's history with no passing verdict at or above it within ref.
 func unverified(root string, st verifierState, ref string) (boundary string, commits []riskCommit, blocker string) {
+	stored := loadStored(root)
 	all := st.verdicts()
 	for i := len(all) - 1; i >= 0 && boundary == ""; i-- {
 		if all[i].Pass && isAncestor(root, all[i].Head, ref) {
@@ -349,7 +360,7 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	}
 	blocker = openBlocker(root, all, ref)
 	own := ownEmail(root)
-	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
+	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
 	if err != nil {
 		return boundary, nil, blocker
 	}
@@ -358,7 +369,8 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		head, message, _ := strings.Cut(head, "\x1f")
 		full, head, _ := strings.Cut(head, "\t")
 		short, head, _ := strings.Cut(head, "\t")
-		author, subject, _ := strings.Cut(head, "\t")
+		author, head, _ := strings.Cut(head, "\t")
+		at, subject, _ := strings.Cut(head, "\t")
 		if covered[full] || foreignAuthor(own, author) {
 			continue
 		}
@@ -367,14 +379,30 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 			items[f.Item] = true
 		}
 		declared, _ := risk.Trailer(message)
-		for _, item := range declared {
+		when, _ := strconv.ParseInt(at, 10, 64)
+		storedItems, _ := stored.of(full, author, when)
+		for _, item := range slices.Concat(declared, storedItems) {
 			items[item] = true
 		}
-		if len(items) > 0 {
-			commits = append(commits, riskCommit{short, subject, slices.Sorted(maps.Keys(items))})
+		c := riskCommit{short, subject, slices.Sorted(maps.Keys(items)), nil}
+		if stored.err != nil && !c.due() {
+			c.unread = &stored
+		}
+		if len(items) > 0 || c.unread != nil {
+			commits = append(commits, c)
 		}
 	}
 	return boundary, commits, blocker
+}
+
+// unreadLine says that the stored or pending risk declarations could not be read when a commit's risk depends on them.
+func unreadLine(commits []riskCommit) string {
+	for _, c := range commits {
+		if c.unread != nil {
+			return fmt.Sprintf("the risk declarations in %s could not be read (%v); the commits marked above may declare item 1 or 2 there, whatever their Risk trailer says: repair or remove that file, or launch a bushi-verifier on them\n", c.unread.path, c.unread.err)
+		}
+	}
+	return ""
 }
 
 // ownEmail is the repository's user.email, the author of the user's own work.
@@ -436,9 +464,7 @@ func verifierReason(root string, background bool) string {
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	boundary, commits, _ := unverified(root, st, "HEAD")
-	early := slices.ContainsFunc(commits, func(c riskCommit) bool {
-		return slices.Contains(c.items, content.RiskData) || slices.Contains(c.items, content.RiskSecurity)
-	})
+	early := slices.ContainsFunc(commits, riskCommit.due)
 	if len(commits) < verifierBound && !early || st.Blocked[branch] == boundary {
 		return ""
 	}
@@ -453,14 +479,19 @@ func verifierReason(root string, background bool) string {
 	saveVerifier(file, st)
 	if len(commits) < verifierBound {
 		plural := map[bool]string{true: "s", false: ""}[len(commits) > 1]
-		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), plural, listCommits(commits, "- "), uncreditedHint(st))
+		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), plural, listCommits(commits, "- "), uncreditedHint(st)+unreadLine(commits))
 	}
-	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), listCommits(commits, "- "), uncreditedHint(st))
+	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), listCommits(commits, "- "), uncreditedHint(st)+unreadLine(commits))
 }
 
 // verifierDue says, when HEAD is an unverified commit naming item 1 or 2, that a bushi-verifier is due at
-// the slice's close and from which baseline; it only reads the state, so Stop keeps its one block.
+// the slice's close and from which baseline; it only reads the state, so Stop keeps its one block. It settles
+// the worktree's pending risk declarations first, and a settle that failed adds its warning.
 func verifierDue(cwd string) string {
+	return joinLines(settleWarning(cwd), verifierDueNow(cwd))
+}
+
+func verifierDueNow(cwd string) string {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	file, ok := verifierFile(cwd)
 	if err != nil || !ok {
@@ -470,6 +501,10 @@ func verifierDue(cwd string) string {
 	head, err := gitOutput(root, "rev-parse", "--short", "HEAD")
 	if err != nil || len(commits) == 0 || commits[len(commits)-1].short != head {
 		return ""
+	}
+	if u := commits[len(commits)-1].unread; u != nil {
+		base, _ := gitOutput(root, "rev-parse", "--short", boundary)
+		return stamp("Commit %s may declare item 1 or 2, so a bushi-verifier may be due at this slice's close: the risk declarations in %s could not be read (%v); repair or remove that file, or launch a bushi-verifier with baseline %s, HEAD %s; its launch prompt names no git command and no cleanup.", head, u.path, u.err, base, head)
 	}
 	for _, item := range []int{content.RiskData, content.RiskSecurity} {
 		if slices.Contains(commits[len(commits)-1].items, item) {
@@ -493,11 +528,14 @@ func unverifiedProblem(dir, ref string) string {
 	if len(commits) == 0 {
 		return blocker
 	}
-	plural := ""
-	if len(commits) > 1 {
-		plural = "s"
+	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
+}
+
+func pluralS(n int) string {
+	if n > 1 {
+		return "s"
 	}
-	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s%s", len(commits), plural, listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker), "\n"))
+	return ""
 }
 
 func blockerLine(blocker string) string {
@@ -534,7 +572,14 @@ func listCommits(commits []riskCommit, prefix string) string {
 		for i, item := range c.items {
 			words[i] = fmt.Sprint(item)
 		}
-		fmt.Fprintf(&b, "%s%s %s (item %s)\n", prefix, c.short, c.subject, strings.Join(words, ", "))
+		what := "item " + strings.Join(words, ", ")
+		switch {
+		case c.unread != nil && len(words) > 0:
+			what += ", and possibly item 1 or 2 in the risk declarations that could not be read"
+		case c.unread != nil:
+			what = "possibly item 1 or 2 in the risk declarations that could not be read"
+		}
+		fmt.Fprintf(&b, "%s%s %s (%s)\n", prefix, c.short, c.subject, what)
 	}
 	return b.String()
 }

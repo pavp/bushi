@@ -30,8 +30,9 @@ type Commit struct {
 	Conventional, Inspected, Measured bool
 	Subagent                          bool
 	Tokens                            int
-	// Risk holds the items of the Risk trailer of the git commit with this subject in the session
-	// repository, the one committed nearest to At; InGit reports whether git had such a commit.
+	// Risk holds the items of the Risk trailer and the stored declaration of the git commit with this
+	// subject in the session repository, the one committed nearest to At; InGit reports whether git had
+	// such a commit.
 	Risk  []int
 	InGit bool
 }
@@ -528,8 +529,9 @@ func (st *state) checkpoints(text string) int {
 }
 
 // commits keeps the commits made in the session repository on the task document's branch or one of
-// its slice branches (any branch while the document names none), then reads their Risk trailers from
-// git. An amend rewrites a commit already counted, so it adds none.
+// its slice branches (any branch while the document names none), then reads their risk from git: the Risk
+// trailer together with the declaration stored for the commit. A store that cannot be read leaves the
+// trailers, since the report guards nothing. An amend rewrites a commit already counted, so it adds none.
 func (st *state) commits() []Commit {
 	branch := taskdoc.FrontmatterValue([]byte(st.doc), "branch")
 	var out []Commit
@@ -539,6 +541,10 @@ func (st *state) commits() []Commit {
 		}
 	}
 	history := gitHistory(st.repo)
+	var stored []risk.Declaration
+	if st.repo != "" {
+		stored, _ = risk.LoadRepo(st.repo)
+	}
 	for i, c := range out {
 		var best *recorded
 		for j, r := range history[c.Subject] {
@@ -547,7 +553,11 @@ func (st *state) commits() []Commit {
 			}
 		}
 		if best != nil {
-			out[i].Risk, _ = risk.Trailer(best.body)
+			items, _ := risk.Trailer(best.body)
+			storedItems, _ := risk.LookupCommit(stored, best.sha, best.email, best.time)
+			items = append(items, storedItems...)
+			slices.Sort(items)
+			out[i].Risk = slices.Compact(items)
 			out[i].InGit = true
 		}
 	}
@@ -557,6 +567,9 @@ func (st *state) commits() []Commit {
 type recorded struct {
 	at   time.Time
 	body string
+	// sha, email and time name the commit as the risk store keys it.
+	sha, email string
+	time       int64
 }
 
 func (r recorded) distance(at string) time.Duration {
@@ -574,18 +587,19 @@ func gitHistory(repo string) map[string][]recorded {
 	if repo == "" {
 		return out
 	}
-	raw, err := exec.Command("git", "-C", repo, "log", "--all", "--format=%cI%x1f%B%x1e").Output()
+	raw, err := exec.Command("git", "-C", repo, "log", "--all", "--format=%cI%x1f%H%x1f%ae%x1f%at%x1f%B%x1e").Output()
 	if err != nil {
 		return out
 	}
 	for _, rec := range strings.Split(string(raw), "\x1e") {
-		date, body, ok := strings.Cut(strings.TrimLeft(rec, "\n"), "\x1f")
-		if !ok {
+		f := strings.SplitN(strings.TrimLeft(rec, "\n"), "\x1f", 5)
+		if len(f) != 5 {
 			continue
 		}
-		at, _ := time.Parse(time.RFC3339, date)
-		subject, _, _ := strings.Cut(body, "\n")
-		out[subject] = append(out[subject], recorded{at, body})
+		at, _ := time.Parse(time.RFC3339, f[0])
+		when, _ := strconv.ParseInt(f[3], 10, 64)
+		subject, _, _ := strings.Cut(f[4], "\n")
+		out[subject] = append(out[subject], recorded{at, f[4], f[1], f[2], when})
 	}
 	return out
 }
@@ -688,7 +702,7 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, "  staged diff inspected before: %d of %d\n", in, total)
 			fmt.Fprintf(w, "  size measured before: %d of %d\n", ms, total)
 		}
-		fmt.Fprintf(w, "  high-risk commits (Risk trailer in git): %d; not found in git: %d; bushi-verifier launches: %d\n", high, lost, s.Verifiers)
+		fmt.Fprintf(w, "  high-risk commits (echo declaration or Risk trailer): %d; not found in git: %d; bushi-verifier launches: %d\n", high, lost, s.Verifiers)
 		fmt.Fprintf(w, "  stops: %d; with open tasks in the task document: %d; before any task document: %d\n", s.Stops, s.Open, s.Unknown)
 		staged := 0
 		for _, b := range s.Blocks {

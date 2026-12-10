@@ -110,14 +110,14 @@ func TestCommitAsAnotherAuthorIsDenied(t *testing.T) {
 	repo := repoOnBranch(t, "feat/x")
 	stage(t, repo, "a.go", "package x\n")
 	for _, cmd := range []string{
-		`git commit --author "Bot <bot@example.com>" -m "feat: a" -m "Risk: none"`,
-		`git commit --author="Bot <bot@example.com>" -m "feat: a" -m "Risk: none"`,
+		`echo "Risk: none" && git commit --author "Bot <bot@example.com>" -m "feat: a"`,
+		`echo "Risk: none" && git commit --author="Bot <bot@example.com>" -m "feat: a"`,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "--author") {
 			t.Errorf("%s: %q", cmd, got)
 		}
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); strings.Contains(got, "author") {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); strings.Contains(got, "author") {
 		t.Errorf("a plain commit: %q", got)
 	}
 }
@@ -127,13 +127,13 @@ func TestAmendingAForeignCommitIsDenied(t *testing.T) {
 	repo := repoOnBranch(t, "feat/x")
 	commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
 	stage(t, repo, "a.go", "package x\n")
-	amend := `git commit --amend -m "chore(deps): bump left-pad" -m "Risk: item 5 (package.json)"`
+	amend := `echo "Risk: item 5 (package.json)" && git commit --amend -m "chore(deps): bump left-pad"`
 	if got := runPreToolUseBash(t, repo, amend, ""); !strings.Contains(got, "amend") || !strings.Contains(got, "dependabot") {
 		t.Errorf("amending a foreign HEAD: %q", got)
 	}
 	gitIn(t, repo, "commit", "-q", "-m", "feat: a", "-m", "Risk: none")
 	stage(t, repo, "b.go", "package x\n")
-	if got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: a" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit --amend -m "feat: a"`, ""); got != "" {
 		t.Errorf("amending an own HEAD: %q", got)
 	}
 	if out, err := exec.Command("git", "-C", repo, "log", "-1", "--format=%ae").Output(); err != nil || strings.TrimSpace(string(out)) != "t@e" {
@@ -146,8 +146,8 @@ func TestAbbreviatedAuthorAndAmendAreDenied(t *testing.T) {
 	repo := repoOnBranch(t, "feat/x")
 	stage(t, repo, "a.go", "package x\n")
 	for _, cmd := range []string{
-		`git commit --auth="Bot <b@e>" -m "feat: a" -m "Risk: none"`,
-		`git commit --autho "Bot <b@e>" -m "feat: a" -m "Risk: none"`,
+		`echo "Risk: none" && git commit --auth="Bot <b@e>" -m "feat: a"`,
+		`echo "Risk: none" && git commit --autho "Bot <b@e>" -m "feat: a"`,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "--author") {
 			t.Errorf("%s: %q", cmd, got)
@@ -155,7 +155,7 @@ func TestAbbreviatedAuthorAndAmendAreDenied(t *testing.T) {
 	}
 	commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
 	stage(t, repo, "b.go", "package x\n")
-	if got := runPreToolUseBash(t, repo, `git commit --amen -m "chore(deps): x" -m "Risk: item 5 (package.json)"`, ""); !strings.Contains(got, "amend") {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 5 (package.json)" && git commit --amen -m "chore(deps): x"`, ""); !strings.Contains(got, "amend") {
 		t.Errorf("--amen on a foreign HEAD: %q", got)
 	}
 }
@@ -174,7 +174,7 @@ func TestReusingAForeignCommitsMessageIsDenied(t *testing.T) {
 		"git commit --reuse-message=" + bump,
 		"git commit --reedit-message " + bump,
 		"git commit --reu=" + bump,
-		"git commit -C " + bump + ` -m "feat: z" -m "Risk: item 2 (auth)"`,
+		"git commit -C " + bump + ` -m "feat: z"; echo "Risk: item 2 (auth)"`,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "copy the author of") {
 			t.Errorf("%s: %q", cmd, got)
@@ -218,7 +218,7 @@ func TestIdentityDenialCoversEveryOptionSpelling(t *testing.T) {
 	mine := shortHead(t, repo)
 	bump := commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad\n\nRisk: item 5 (package.json)")
 	stage(t, repo, "z.go", "package x\n")
-	m := ` -m "fix(a): change" -m "Risk: none"`
+	m := ` -m "fix(a): change"; echo "Risk: none"`
 	for _, cmd := range []string{
 		"git commit --au=\"O <o@y>\"" + m, "git commit --am" + m,
 		"git commit -c" + bump, "git commit -aC" + bump, "git commit -vC " + bump, "git commit -qc" + bump,

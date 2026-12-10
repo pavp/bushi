@@ -21,7 +21,7 @@ func TestACommitWithoutACwdNeverTouchesThePlanState(t *testing.T) {
 	before := mustRead(t, file)
 	t.Chdir(repo)
 	raw, _ := json.Marshal(map[string]any{"session_id": "s1", "tool_name": "Bash",
-		"tool_input": map[string]any{"command": `git commit -m "feat: x" -m "Risk: none"`}})
+		"tool_input": map[string]any{"command": `echo "Risk: none" && git commit -m "feat: x"`}})
 	if err := PreToolUseBash(bytes.NewReader(raw), &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func grownApprovedRepo(t *testing.T) (repo, doc string) {
 }
 
 func TestACommitHookWithoutACwdNamingARelativeDirNeverTouchesThePlanState(t *testing.T) {
-	for _, command := range []string{`git -C . commit -m "feat: x" -m "Risk: none"`, `cd . && git commit -m "feat: x" -m "Risk: none"`} {
+	for _, command := range []string{`echo "Risk: none" && git -C . commit -m "feat: x"`, `echo "Risk: none" && cd . && git commit -m "feat: x"`} {
 		repo, doc := grownApprovedRepo(t)
 		if out, changed := commitHookRun(t, "", repo, command, repo, doc); changed || strings.Contains(out, "changed since the user approved it") {
 			t.Errorf("%s: state changed %v, output %q", command, changed, out)
@@ -73,14 +73,14 @@ func TestACommitHookWithoutACwdNamingARelativeDirNeverTouchesThePlanState(t *tes
 func TestACommitWithADirectoryStillGetsThePlanRefusal(t *testing.T) {
 	cases := map[string]func(repo string) (cwd, dir, command string){
 		"cwd": func(repo string) (string, string, string) {
-			return repo, repo, `git commit -m "feat: x" -m "Risk: none"`
+			return repo, repo, `echo "Risk: none" && git commit -m "feat: x"`
 		},
 		"git -C": func(repo string) (string, string, string) {
 			o := t.TempDir()
-			return o, o, "git -C " + repo + ` commit -m "feat: x" -m "Risk: none"`
+			return o, o, "git -C " + repo + ` commit -m "feat: x"; echo "Risk: none"`
 		},
 		"absolute no cwd": func(repo string) (string, string, string) {
-			return "", t.TempDir(), "git -C " + repo + ` commit -m "feat: x" -m "Risk: none"`
+			return "", t.TempDir(), "git -C " + repo + ` commit -m "feat: x"; echo "Risk: none"`
 		},
 	}
 	for name, c := range cases {

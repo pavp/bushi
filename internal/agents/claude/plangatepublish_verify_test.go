@@ -10,7 +10,7 @@ import (
 func vCommitRefusal(t *testing.T, repo string) string {
 	t.Helper()
 	stage(t, repo, "a.go", "package a\n")
-	return runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+	return runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, "")
 }
 
 // Commit backstop: publish: end while a substack waits.

@@ -43,8 +43,10 @@ type hookInput struct {
 		FilePath     string `json:"file_path"`
 		NotebookPath string `json:"notebook_path"`
 		Command      string `json:"command"`
-		SubagentType string `json:"subagent_type"`
-		Prompt       string `json:"prompt"`
+		// RunInBackground is Bash's run_in_background: the call returns before the command finishes.
+		RunInBackground bool   `json:"run_in_background"`
+		SubagentType    string `json:"subagent_type"`
+		Prompt          string `json:"prompt"`
 	} `json:"tool_input"`
 }
 
@@ -302,6 +304,9 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	var msgs []string
+	if warn := closeCommand(input.ToolInput.Command, input.Cwd, input.ToolUseID); warn != "" {
+		msgs = append(msgs, warn)
+	}
 	s, landed := postCheck(input.Cwd)
 	if s != "" {
 		msgs = append(msgs, s)
@@ -327,7 +332,7 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	if len(msgs) == 0 {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: zone, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(strings.Join(msgs, "\n"))}})
+	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: zone, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(onceWarned(msgs))}})
 }
 
 func sizeReport(input hookInput) (string, error) {

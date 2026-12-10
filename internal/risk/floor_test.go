@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -86,6 +87,100 @@ func TestItemSixWithOnlyTestSpecsWarns(t *testing.T) {
 	}
 	if got := FloorWarnings(root, floorDoc(base, openFloorTask, []string{"- S1 [test]: words", "- S2 [demo]: more"})); len(got) != 0 {
 		t.Errorf("a demo spec: warnings = %v", got)
+	}
+}
+
+// datedRepo returns a repository whose main holds a base commit and whose feat/x branch then commits
+// a.go ("feat: untested") and b.go ("feat: other"), each at its own author second, so the store's email and
+// time key names one commit; it returns the directory and the base, a.go and b.go commits.
+func datedRepo(t *testing.T) (string, [3]string) {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	commit := func(file, msg, date string) string {
+		if file != "" {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			git(t, dir, "add", file)
+		}
+		cmd := exec.Command("git", "-C", dir, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", msg)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git commit: %v %s", err, out)
+		}
+		out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	base := commit("", "base", "2026-01-01T09:00:00Z")
+	git(t, dir, "switch", "-q", "-c", "feat/x")
+	return dir, [3]string{base, commit("a.go", "feat: untested", "2026-01-01T09:00:05Z"), commit("b.go", "feat: other\n\nRisk: none", "2026-01-01T09:00:10Z")}
+}
+
+// storeFor records items as the stored declaration of the commit sha of the repository at dir.
+func storeFor(t *testing.T, dir, sha string, items []int) {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "log", "-1", "--format=%ae %at", sha).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := strings.Fields(string(out))
+	at, _ := strconv.ParseInt(f[1], 10, 64)
+	if err := Record(StorePath(filepath.Join(dir, ".git")), Declaration{Email: f[0], Time: at, SHA: sha, Items: items}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStoredItemSixWithOnlyTestSpecsWarns(t *testing.T) {
+	testSpecs := []string{"- S1 [test]: x.\n  User: \"x\""}
+	for name, c := range map[string]struct {
+		setup func(t *testing.T, dir string, shas [3]string) string
+		warns bool
+	}{
+		"none stored": {func(t *testing.T, dir string, _ [3]string) string { return dir }, false},
+		"item 6 on a commit in range": {func(t *testing.T, dir string, shas [3]string) string {
+			storeFor(t, dir, shas[1], []int{6})
+			return dir
+		}, true},
+		"item 6 under an unreadable store": {func(t *testing.T, dir string, shas [3]string) string {
+			storeFor(t, dir, shas[1], []int{6})
+			if err := os.WriteFile(StorePath(filepath.Join(dir, ".git")), []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}, false},
+		"item 6 on the base commit only": {func(t *testing.T, dir string, shas [3]string) string {
+			storeFor(t, dir, shas[0], []int{6})
+			return dir
+		}, false},
+		"item 2 stored": {func(t *testing.T, dir string, shas [3]string) string {
+			storeFor(t, dir, shas[1], []int{2})
+			return dir
+		}, false},
+		"item 6 read from a linked worktree": {func(t *testing.T, dir string, shas [3]string) string {
+			storeFor(t, dir, shas[1], []int{6})
+			wt := filepath.Join(t.TempDir(), "wt")
+			git(t, dir, "worktree", "add", "-q", "--detach", wt)
+			return wt
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, shas := datedRepo(t)
+			root := c.setup(t, dir, shas)
+			got := FloorWarnings(root, floorDoc(shas[0][:7], openFloorTask, testSpecs))
+			if !c.warns {
+				if len(got) != 0 {
+					t.Errorf("FloorWarnings = %v, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0].Text, "commit "+shas[1][:7]+" declares Risk: item 6") {
+				t.Errorf("FloorWarnings = %v, want the stored item 6 commit %s named", got, shas[1][:7])
+			}
+		})
 	}
 }
 

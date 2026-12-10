@@ -59,10 +59,10 @@ func unstagedTestsProblem(root string, c commitCall) string {
 }
 
 // weakenedTestsProblem refuses a commit that adds a skip marker to a test file or deletes a test file
-// whose own source (the file with exactly its stem) stays, unless its Risk trailer names item 6; a zero
-// call with only a message checks the landed HEAD.
-func weakenedTestsProblem(root string, c commitCall, added []addedLine) string {
-	if items, _ := risk.Trailer(c.message); slices.Contains(items, content.RiskUntested) {
+// whose own source (the file with exactly its stem) stays, unless its echo declaration or its Risk trailer
+// names item 6; a zero call with only a message checks the landed HEAD.
+func weakenedTestsProblem(root string, c commitCall, added []addedLine, stored []int) string {
+	if items, _ := risk.Trailer(c.message); slices.Contains(items, content.RiskUntested) || slices.Contains(stored, content.RiskUntested) {
 		return ""
 	}
 	var found []string
@@ -86,7 +86,7 @@ func weakenedTestsProblem(root string, c commitCall, added []addedLine) string {
 	if len(found) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("the commit %s: a test that no longer runs hides regressions, so restore it; when no test can cover the change, declare it with a trailer line \"Risk: item %d (reason)\"", strings.Join(found, "; "), content.RiskUntested)
+	return fmt.Sprintf("the commit %s: a test that no longer runs hides regressions, so restore it; when no test can cover the change, declare it with echo \"Risk: item %d (reason)\" in the commit's Bash command", strings.Join(found, "; "), content.RiskUntested)
 }
 
 // testSplitWarning warns when HEAD changes only tests whose code its parent changed alone.
