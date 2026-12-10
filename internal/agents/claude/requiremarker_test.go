@@ -6,8 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -196,6 +198,18 @@ func allowedRun(t *testing.T, repo, cmd, id string) {
 	shellIn(t, repo, cmd)
 }
 
+// commitAMinuteAgo commits in repo dated a minute back, recent enough for the post-check to take it as landed,
+// so an amend that changes nothing else still gets a new committer second and a new sha.
+func commitAMinuteAgo(t *testing.T, repo string, args ...string) {
+	t.Helper()
+	date := strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10) + " +0000"
+	cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE=@"+date, "GIT_COMMITTER_DATE=@"+date)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit %v: %v %s", args, err, out)
+	}
+}
+
 // amendRemovingRiskLine is the amend a report of an unread Risk line names, declaring declaration.
 func amendRemovingRiskLine(declaration string) string {
 	return "echo \"" + declaration + "\" && git log -1 --format=%B | grep -iv '^[[:space:]]*risk:' | git commit --amend -F -"
@@ -251,7 +265,7 @@ func TestARiskLineInAHeredocMessageOnStdinIsReportedOnceWithTheAmend(t *testing.
 func TestARiskLineCarriedFromATrailerCommitIsAllowedAndReportedOnceAfterItLands(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.go", "package a\n")
-	gitIn(t, repo, "commit", "-q", "-m", "feat: a", "-m", "Risk: none")
+	commitAMinuteAgo(t, repo, "-m", "feat: a", "-m", "Risk: none")
 	postReport(t, repo, "git status", "toolu_n0")
 	for i, c := range []struct{ file, cmd string }{
 		{"", echoForm + " && git commit --amend --no-edit"},
@@ -261,7 +275,11 @@ func TestARiskLineCarriedFromATrailerCommitIsAllowedAndReportedOnceAfterItLands(
 			stage(t, repo, c.file, "package b\n")
 		}
 		id := fmt.Sprintf("toolu_n%d", i+1)
+		before := headOf(t, repo)
 		allowedRun(t, repo, c.cmd, id)
+		if headOf(t, repo) == before {
+			t.Fatalf("%s: HEAD did not move", c.cmd)
+		}
 		if got := postReport(t, repo, c.cmd, id); !strings.Contains(got, riskLineInMessage) || !strings.Contains(got, amendRemovingRiskLine("Risk: none")) {
 			t.Errorf("%s: report: %q", c.cmd, got)
 		}
@@ -274,12 +292,16 @@ func TestARiskLineCarriedFromATrailerCommitIsAllowedAndReportedOnceAfterItLands(
 func TestTheEchoAmendTheReportNamesDeclaresACommitThatLandedWithoutOne(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.go", "package a\n")
-	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	commitAMinuteAgo(t, repo, "-m", "feat: a")
 	fix := echoForm + " && git commit --amend --no-edit"
 	if got := postReport(t, repo, "git ci -m x", "toolu_l0"); !strings.Contains(got, noDeclaration) || !strings.Contains(got, `echo "Risk: ..." && git commit --amend --no-edit`) {
 		t.Fatalf("report: %q", got)
 	}
+	before := headOf(t, repo)
 	allowedRun(t, repo, fix, "toolu_l1")
+	if headOf(t, repo) == before {
+		t.Fatalf("%s: HEAD did not move", fix)
+	}
 	if got := postReport(t, repo, fix, "toolu_l1"); got != "" {
 		t.Errorf("after the fix: %q", got)
 	}
