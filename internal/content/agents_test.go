@@ -50,6 +50,15 @@ func TestVerifierLeavesLaterSlicesNotYetDue(t *testing.T) {
 	}
 }
 
+func TestVerifierLeavesPublishStepsNotYetDue(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{"(push, pull request, merge, release) is outside the target", "report it as `not yet due`, never unverified or unmet", "Code in the range that publishes is still judged"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+}
+
 func TestWriterCannotDelegate(t *testing.T) {
 	if a := agentByName(t, "bushi-writer"); a.Access != AccessWrite {
 		t.Errorf("writer access = %q", a.Access)
