@@ -11,6 +11,30 @@ type rewrites struct {
 
 // find returns ref's own commit holding the change of the first of shas that one holds, or "" when none does.
 func (w *rewrites) find(shas ...string) string {
+	w.load()
+	ids := patchIDs(w.root, shas)
+	for _, sha := range shas {
+		if id, ok := ids[sha]; ok && w.own[id] != "" {
+			return w.own[id]
+		}
+	}
+	return ""
+}
+
+// holdsAll reports whether ref's own commits hold every one of shas, at least one; a commit without a patch-id
+// is not held.
+func (w *rewrites) holdsAll(shas []string) bool {
+	w.load()
+	ids := patchIDs(w.root, shas)
+	for _, sha := range shas {
+		if id, ok := ids[sha]; !ok || w.own[id] == "" {
+			return false
+		}
+	}
+	return len(shas) > 0
+}
+
+func (w *rewrites) load() {
 	if w.own == nil {
 		w.own = map[string]string{}
 		out, _ := gitOutput(w.root, append([]string{"rev-list"}, ownCommits(w.root, w.from, w.ref)...)...)
@@ -22,13 +46,6 @@ func (w *rewrites) find(shas ...string) string {
 			}
 		}
 	}
-	ids := patchIDs(w.root, shas)
-	for _, sha := range shas {
-		if id, ok := ids[sha]; ok && w.own[id] != "" {
-			return w.own[id]
-		}
-	}
-	return ""
 }
 
 // verdictCommits lists the non-merge commits of v's range, newest first; a verdict without a base names only its head.

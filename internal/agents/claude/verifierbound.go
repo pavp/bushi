@@ -441,13 +441,19 @@ func openBlocker(root string, all []verdict, ref, from string) string {
 		}
 		fix := ""
 		resolved := slices.ContainsFunc(all[i+1:], func(p verdict) bool {
-			if !p.Pass || !isAncestor(root, b.Head, p.Head) {
+			// The pass descends from the blocked commit, or from ref's commit holding it when the pass came after a rewrite.
+			start := b.Head
+			if !p.Pass || !isAncestor(root, start, p.Head) && (at == b.Head || !isAncestor(root, at, p.Head)) {
 				return false
+			}
+			if !isAncestor(root, start, p.Head) {
+				start = at
 			}
 			if fix == "" {
 				fix = p.Head
 			}
-			return isAncestor(root, p.Head, ref) || w.find(p.Head) != ""
+			// Every commit from the blocked one up to the pass, the fix among them, must still be in ref.
+			return isAncestor(root, p.Head, ref) || w.holdsAll(verdictCommits(root, verdict{Base: start, Head: p.Head}))
 		})
 		if resolved {
 			continue

@@ -80,3 +80,56 @@ func TestARebasedFixStillResolvesItsBlocker(t *testing.T) {
 		}
 	}
 }
+
+func TestAFixVerifiedAfterARebaseResolvesTheBlocker(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	gitIn(t, repo, "branch", "base-mark")
+	base := shortRef(t, repo, "base-mark")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	verifierReported(t, repo, "agent_1", "Verified: "+base+".."+shortHead(t, repo)+"\nVerdict: blocked")
+	rebaseOntoNewMain(t, repo)
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n// fixed\n", "fix(auth): check expiry\n\nRisk: item 2 (auth)")
+	verifierReported(t, repo, "agent_2", "Verified: "+shortRef(t, repo, "main")+".."+shortHead(t, repo)+"\nVerdict: pass")
+	if got := unverifiedProblem(repo, "HEAD"); got != "" {
+		t.Errorf("a fix verified after the rebase: problem = %q", got)
+	}
+}
+
+func TestDroppingTheFixCommitKeepsTheBlocker(t *testing.T) {
+	for _, blocked := range [][2]string{
+		{"docs/guide.md", "docs: add the guide"},
+		{"internal/evidence/prune.go", "feat(evidence): prune\n\nRisk: item 1 (deletes media)"},
+	} {
+		t.Run(blocked[0], func(t *testing.T) {
+			withBushiConfig(t)
+			repo := repoOnBranch(t, "feat/x")
+			gitIn(t, repo, "branch", "base-mark")
+			base := shortRef(t, repo, "base-mark")
+			commitFile(t, repo, blocked[0], "first\n", blocked[1])
+			old := shortHead(t, repo)
+			verifierReported(t, repo, "agent_1", "Verified: "+base+".."+old+"\nVerdict: blocked")
+			commitFile(t, repo, blocked[0], "fixed\n", "fix: the blocked change")
+			verifierReported(t, repo, "agent_2", "Verified: "+old+".."+shortHead(t, repo)+"\nVerdict: pass")
+			commitFile(t, repo, "go.sum", "x\n", "chore: add the sums")
+			verifierReported(t, repo, "agent_3", "Verified: "+base+".."+shortHead(t, repo)+"\nVerdict: pass")
+			gitIn(t, repo, "rebase", "-q", "--onto", "HEAD~2", "HEAD~1")
+			if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, "blocker found at "+shortRef(t, repo, "HEAD~1")) {
+				t.Errorf("after dropping the fix: problem = %q", got)
+			}
+		})
+	}
+}
+
+func TestARewordedBlockedCommitStaysBlocked(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	gitIn(t, repo, "branch", "base-mark")
+	base := shortRef(t, repo, "base-mark")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	verifierReported(t, repo, "agent_1", "Verified: "+base+".."+shortHead(t, repo)+"\nVerdict: blocked")
+	gitIn(t, repo, "commit", "-q", "--amend", "-m", "feat(auth): add tokens v2\n\nRisk: item 2 (auth)")
+	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, "blocker found at "+shortHead(t, repo)) {
+		t.Errorf("after rewording: problem = %q", got)
+	}
+}
