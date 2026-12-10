@@ -84,16 +84,21 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	if !gitDirRedirect.MatchString(input.ToolInput.Command) {
 		calls = slices.DeleteFunc(calls, func(c commitCall) bool { return scratchRepository(input.Cwd, c.dir) })
 	}
-	for _, c := range calls {
-		p, s := commitProblems(c, input.SessionID)
-		problems, secrets = append(problems, p...), append(secrets, s...)
-	}
 	var markers []int
 	var marked bool
+	var markerProblems []problem
 	if len(calls) > 0 {
-		var mp []problem
-		markers, marked, mp = riskMarkers(input.ToolInput.Command, input.Cwd)
-		problems = append(problems, mp...)
+		markers, marked, markerProblems = riskMarkers(input.ToolInput.Command, input.Cwd)
+	}
+	for _, c := range calls {
+		p, s := commitProblems(c, input.SessionID, markers, marked)
+		problems, secrets = append(problems, p...), append(secrets, s...)
+	}
+	if len(calls) > 0 {
+		problems = append(problems, markerProblems...)
+		if len(markers) > 0 && pushesIn(input.ToolInput.Command, input.Cwd) {
+			problems = addProblem(problems, "a git push in the same command as a commit whose risk declaration names an item would publish it unverified, since the push check reads only commits that already landed: run the commit alone, then the push as its own command")
+		}
 		if input.ToolInput.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
 			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without run_in_background or a trailing &")
 		}
@@ -188,7 +193,7 @@ func scratchRepository(cwd, dir string) bool {
 }
 
 // commitProblems returns the problems that deny the commit and its secret findings.
-func commitProblems(c commitCall, session string) ([]problem, []string) {
+func commitProblems(c commitCall, session string, markers []int, marked bool) ([]problem, []string) {
 	var problems []problem
 	// GIT_DIR and --git-dir name a repository other than the one c.dir resolves to, so no later check or
 	// the author lookup would read the repository the commit lands in.
@@ -216,7 +221,7 @@ func commitProblems(c commitCall, session string) ([]problem, []string) {
 		}
 		// A message the hook cannot read may name item 6, so the post-check checks it once it lands.
 		if c.known {
-			if p := weakenedTestsProblem(root, c, added, nil); p != "" {
+			if p := weakenedTestsProblem(root, c, added, markers); p != "" {
 				problems = append(problems, problem{ruleCommitTestWeakened, p})
 			}
 		}
@@ -230,7 +235,7 @@ func commitProblems(c commitCall, session string) ([]problem, []string) {
 		if !blind {
 			files = committedPaths(root, c)
 		}
-		if p := trailerProblem(c.message, files); p != "" && !rootExempt(root, c, files) {
+		if p := trailerProblem(c.message, files, markers, marked); p != "" && !rootExempt(root, c, files) {
 			problems = append(problems, problem{ruleCommitRiskTrailer, p})
 		}
 	}
@@ -241,7 +246,7 @@ func commitProblems(c commitCall, session string) ([]problem, []string) {
 		problems = append(problems, problem{ruleCommitDefaultBranch, p})
 	}
 	if !blind {
-		if p := defaultBranchRiskProblem(root, c); p != "" {
+		if p := defaultBranchRiskProblem(root, c, markers); p != "" {
 			problems = append(problems, problem{ruleCommitDefaultBranchRisk, p})
 		}
 	}
@@ -576,7 +581,7 @@ func defaultBranchProblem(root string) string {
 // its trailer declares it. An amend answers only for what it adds to HEAD, so a message-only amend of a
 // commit already there passes. A commit without a parent keeps the root commit rule (rootExempt), and the
 // commit concluding a merge passes, since the merged branch was measured where it was made.
-func defaultBranchRiskProblem(root string, c commitCall) string {
+func defaultBranchRiskProblem(root string, c commitCall, markers []int) string {
 	def := taskdoc.DefaultBranch(root)
 	if branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); err != nil || branch != def || rootCommit(root, c) {
 		return ""
@@ -590,7 +595,7 @@ func defaultBranchRiskProblem(root string, c commitCall) string {
 	if c.known && !c.amend {
 		declared, _ = risk.Trailer(c.message)
 	}
-	if items := verifierItems(changedBy(root, added, "--diff-filter=ACDMRT"), declared, nil); len(items) > 0 {
+	if items := verifierItems(changedBy(root, added, "--diff-filter=ACDMRT"), declared, markers); len(items) > 0 {
 		return fmt.Sprintf("the commit puts %s work on the default branch %s, where no bushi-verifier check counts it: create a feature branch from here (git switch -c <branch>) and commit there, or leave the commit to the user", strings.Join(items, " and "), def)
 	}
 	return ""
@@ -1537,11 +1542,13 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 	return segments
 }
 
-// trailerProblem names the fix for a message without a Risk trailer, or whose trailer omits an item
-// risk.Classify raises on the committed files.
-func trailerProblem(message string, files []string) string {
+// trailerProblem names the fix for a commit whose message has no Risk trailer and that has no other
+// declaration (echoed, or stored), or whose declarations together omit an item risk.Classify raises on
+// the committed files.
+func trailerProblem(message string, files []string, other []int, otherFound bool) string {
 	declared, found := risk.Trailer(message)
-	if !found {
+	declared = append(declared, other...)
+	if !found && !otherFound {
 		return `the message has no Risk trailer: end it with a line "Risk: none" or "Risk: item N (reason)", in English whatever the reply's language (a translated line or a code such as [R2] is not one), naming the high-risk items the commit touches, for example git commit -m "feat: x" -m "Risk: none"; before writing "Risk: none", check whether the diff changes code that existing behavior the request did not mention also uses (shared options, parsers, helpers): that is item 3`
 	}
 	raised := risk.Classify(files)
@@ -1560,6 +1567,17 @@ func trailerProblem(message string, files []string) string {
 		lines = append(lines, fmt.Sprintf("Risk: item %d (%s)", item, strings.Join(byItem[item], ", ")))
 	}
 	return "the Risk trailer omits items the committed paths raise; declare them: " + strings.Join(lines, "; ")
+}
+
+// pushesIn reports whether a Bash command runs a git push.
+func pushesIn(command, cwd string) bool {
+	return slices.ContainsFunc(shellCommands(command, cwd), func(sc shellCommand) bool {
+		if len(sc.words) == 0 || sc.words[0] != "git" {
+			return false
+		}
+		sub, _, _ := gitSubcommand(sc.words[1:], sc.dir)
+		return sub == "push"
+	})
 }
 
 // ghSubcommand skips gh's global options (-R/--repo takes a value) before the subcommand.

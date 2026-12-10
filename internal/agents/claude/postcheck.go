@@ -129,7 +129,8 @@ func checkLanded(cwd string) (report string, landed bool) {
 	message, _ := gitOutput(root, "log", "-1", "--format=%B")
 	var trailer string
 	if files := committedPaths(root, commitCall{}); !rootExempt(root, commitCall{amend: true}, files) {
-		trailer = trailerProblem(message, files)
+		stored, bound := loadStored(root).headDeclared(root)
+		trailer = trailerProblem(message, files, stored, bound)
 	}
 	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
 	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")

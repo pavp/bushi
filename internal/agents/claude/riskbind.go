@@ -78,6 +78,16 @@ func (s storedRisk) head(root string) []int {
 	return items
 }
 
+// headDeclared returns the items stored for root's HEAD and whether it has a declaration, read only from
+// a readable store.
+func (s storedRisk) headDeclared(root string) ([]int, bool) {
+	d, err := landedDeclaration(root, "HEAD")
+	if s.err != nil || err != nil {
+		return nil, false
+	}
+	return s.of(d.SHA, d.Email, d.Time)
+}
+
 // settleWarning settles dir's worktree and returns the warning line for a settle that failed, else "": a
 // reader of a commit's risk goes on whatever the settle did. A store that cannot be read is the readers'
 // to report, for each commit it may hide a declaration of (see unverified).
