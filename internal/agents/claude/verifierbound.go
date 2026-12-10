@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -320,7 +321,8 @@ func (c riskCommit) due() bool {
 	return c.unread != nil || slices.Contains(c.items, content.RiskData) || slices.Contains(c.items, content.RiskSecurity)
 }
 
-// unverified returns the newest passing head in ref's history, else the risk base, and the branch's own
+// unverified returns the newest passing head in ref's history or commit carried from a passing verdict (see carry
+// and carriedBoundary), else the risk base, and the branch's own
 // commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises
 // or whose Risk trailer or stored declaration names an item and that no passing verdict's range holds, oldest
 // first; with an unreadable store, every such commit counts as possibly declaring item 1 or 2 there.
@@ -344,6 +346,7 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		boundary = from
 	}
 	covered := map[string]bool{}
+	var moved []string
 	for _, v := range all {
 		if !v.Pass {
 			continue
@@ -356,10 +359,15 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 			for _, sha := range strings.Fields(out) {
 				covered[sha] = true
 			}
+			if !isAncestor(root, v.Head, ref) {
+				moved = append(moved, strings.Fields(out)...)
+			}
 		}
 	}
-	blocker = openBlocker(root, all, ref)
+	carried := carry(root, ownCommits(root, from, ref), moved, covered)
+	blocker = openBlocker(root, all, ref, from)
 	own := ownEmail(root)
+	counted := map[string]bool{}
 	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
 	if err != nil {
 		return boundary, nil, blocker
@@ -390,9 +398,28 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		}
 		if len(items) > 0 || c.unread != nil {
 			commits = append(commits, c)
+			counted[full] = true
 		}
 	}
-	return boundary, commits, blocker
+	return carriedBoundary(root, boundary, carried, counted), commits, blocker
+}
+
+// carriedBoundary returns the newest of carried (newest first) above boundary with no counted commit between
+// them, so the next verifier's range still holds every counted commit; else boundary.
+func carriedBoundary(root, boundary string, carried []string, counted map[string]bool) string {
+	for _, sha := range carried {
+		if !isAncestor(root, boundary, sha) {
+			continue
+		}
+		out, err := gitOutput(root, "rev-list", boundary+".."+sha)
+		if err != nil {
+			continue
+		}
+		if !slices.ContainsFunc(strings.Fields(out), func(c string) bool { return counted[c] }) {
+			return sha
+		}
+	}
+	return boundary
 }
 
 // unreadLine says that the stored or pending risk declarations could not be read when a commit's risk depends on them.
@@ -418,24 +445,41 @@ func foreignAuthor(own, email string) bool {
 	return own != "" && !strings.EqualFold(own, strings.TrimSpace(email))
 }
 
-// openBlocker names the first blocked verdict on the branch's own commits in ref's history that no passing
-// verdict at or above it, and within ref, follows, with the passing verdict above it that holds the fix, if
-// any. A blocked commit the default branch already holds is that branch's history, not this one's work.
-func openBlocker(root string, all []verdict, ref string) string {
+// openBlocker names the first blocked verdict on the branch's own commits in ref that no passing verdict at or
+// above it, and within ref, follows, with the passing verdict above it that holds the fix, if any. A verdict is in
+// ref when its head is in ref's history or, after a rebase or amend, when ref's own commits since from hold one of
+// its commits by patch-id; it is named by ref's commit. A blocked commit the default branch already holds is that
+// branch's history, not this one's work.
+func openBlocker(root string, all []verdict, ref, from string) string {
 	def := taskdoc.DefaultBranch(root)
+	w := rewrites{root: root, ref: ref, from: from}
 	for i, b := range all {
-		if b.Pass || !isAncestor(root, b.Head, ref) || onDefault(root, def, b.Head) {
+		if b.Pass {
+			continue
+		}
+		at := b.Head
+		if !isAncestor(root, b.Head, ref) {
+			if at = w.find(verdictCommits(root, b)...); at == "" {
+				continue
+			}
+		} else if onDefault(root, def, b.Head) {
 			continue
 		}
 		fix := ""
 		resolved := slices.ContainsFunc(all[i+1:], func(p verdict) bool {
-			if !p.Pass || !isAncestor(root, b.Head, p.Head) {
+			// The pass descends from the blocked commit, or from ref's commit holding it when the pass came after a rewrite.
+			start := b.Head
+			if !p.Pass || !isAncestor(root, start, p.Head) && (at == b.Head || !isAncestor(root, at, p.Head)) {
 				return false
+			}
+			if !isAncestor(root, start, p.Head) {
+				start = at
 			}
 			if fix == "" {
 				fix = p.Head
 			}
-			return isAncestor(root, p.Head, ref)
+			// Every commit from the blocked one up to the pass, the fix among them, must still be in ref.
+			return isAncestor(root, p.Head, ref) || w.holdsAll(verdictCommits(root, verdict{Base: start, Head: p.Head}))
 		})
 		if resolved {
 			continue
@@ -444,10 +488,14 @@ func openBlocker(root string, all []verdict, ref string) string {
 			s, _ := gitOutput(root, "rev-parse", "--short", sha)
 			return s
 		}
-		if fix == "" {
-			return fmt.Sprintf("bushi-verifier blocker found at %s and no passing verdict covers a fix yet: fix what it blocked, launch a bushi-verifier on the fix, then publish again", short(b.Head))
+		if fix != "" && !isAncestor(root, fix, "HEAD") {
+			// A rebase left the fix behind: name the checked-out branch's commit that holds it.
+			fix = cmp.Or((&rewrites{root: root, ref: "HEAD", from: from}).find(fix), fix)
 		}
-		return fmt.Sprintf("bushi-verifier blocker found at %s, fixed by %s: merge through the slice containing %s, whose verdict passed, instead of a slice below it", short(b.Head), short(fix), short(fix))
+		if fix == "" {
+			return fmt.Sprintf("bushi-verifier blocker found at %s and no passing verdict covers a fix yet: fix what it blocked, launch a bushi-verifier on the fix, then publish again", short(at))
+		}
+		return fmt.Sprintf("bushi-verifier blocker found at %s, fixed by %s: merge through the slice containing %s, whose verdict passed, instead of a slice below it", short(at), short(fix), short(fix))
 	}
 	return ""
 }
@@ -528,7 +576,7 @@ func unverifiedProblem(dir, ref string) string {
 	if len(commits) == 0 {
 		return blocker
 	}
-	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
+	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend keeps a verified commit covered only while its patch stays the same: a rewrite that changes a commit's patch makes it count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
 }
 
 func pluralS(n int) string {
