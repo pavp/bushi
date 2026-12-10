@@ -253,3 +253,35 @@ func TestCommitHookLetsANoCommitMergeConcludeOnTheDefaultBranch(t *testing.T) {
 		t.Errorf("concluding a --no-commit merge on main denied: %q", got)
 	}
 }
+
+func TestCommitHookTakesEchoedItemsOnADefaultBranchAmendOnlyForWhatItAdds(t *testing.T) {
+	repo := repoOnMain(t)
+	stage(t, repo, "auth.go", "package x\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: login", "-m", "Risk: item 2 (auth)")
+	for _, command := range []string{
+		`echo "Risk: item 2 (auth)" && git commit --amend --no-edit`,
+		`git commit --amend -m "feat: login page"; echo "Risk: item 2 (auth)"`,
+	} {
+		if got := runPreToolUseBash(t, repo, command, ""); got != "" {
+			t.Errorf("%s on main denied: %q", command, got)
+		}
+	}
+	chained := `echo "Risk: item 2 (t)" && git commit --amend -m "docs: b" && git commit --allow-empty -m "feat: s"`
+	if got := runPreToolUseBash(t, repo, chained, ""); !strings.Contains(got, "item 2 (declared in the stored risk declaration)") {
+		t.Errorf("a commit after an amend on main declaring item 2: %q", got)
+	}
+	stage(t, repo, "migrations/1.sql", "create table t;\n")
+	got := runPreToolUseBash(t, repo, `echo "Risk: item 1, item 2" && git commit --amend -m "feat: login"`, "")
+	if !strings.Contains(got, "item 1 (migration: migrations/1.sql)") || strings.Contains(got, "item 2 (declared") {
+		t.Errorf("amend adding a migration on main under echoed item 1 and 2: %q", got)
+	}
+}
+
+func TestCommitHookLetsAnAmendOnTheDefaultBranchAddUnclassedPathsUnderAnEchoedItem2(t *testing.T) {
+	repo := repoOnMain(t)
+	stage(t, repo, "session.go", "package x\n")
+	// An amend answers only for the paths it adds, as a Risk trailer did before the echo form.
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 2 (token)" && git commit --amend -m "feat: session"`, ""); got != "" {
+		t.Errorf("amend adding unclassed paths under echoed item 2 on main denied: %q", got)
+	}
+}
