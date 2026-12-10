@@ -61,7 +61,11 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) (map[string]
 		}
 		m := taskLine.FindStringSubmatch(l.text)
 		if m == nil {
-			r.errorf(l.n, "%q is not a task line; %s", l.text, taskForm)
+			hint := ""
+			if strings.HasPrefix(l.text, "- [x] T") {
+				hint = "; a done task keeps \"<name>: \" right after its specs and ends with \"Commit <sha>.\""
+			}
+			r.errorf(l.n, "%q is not a task line; %s%s", l.text, taskForm, hint)
 			continue
 		}
 		status, id, refs, rest := m[1], m[2], m[3], m[5]
@@ -153,6 +157,18 @@ func Tasks(src []byte) []Task {
 	for _, l := range strings.Split(string(src), "\n") {
 		if m := taskLine.FindStringSubmatch(l); m != nil {
 			out = append(out, Task{ID: m[2], Name: m[4], Done: m[1] == "x" || m[1] == "-", Parked: m[1] == "?", Dropped: m[1] == "-"})
+		}
+	}
+	return out
+}
+
+// UnreadTasks returns the lines shaped like a task, "- [x] T1 ...", that Tasks cannot read, in document order;
+// each drops its task from the plan until it is fixed.
+func UnreadTasks(src []byte) []string {
+	var out []string
+	for _, l := range strings.Split(string(src), "\n") {
+		if taskShaped.MatchString(l) && !taskLine.MatchString(l) {
+			out = append(out, l)
 		}
 	}
 	return out

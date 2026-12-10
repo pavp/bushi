@@ -44,6 +44,8 @@ type planApproval struct {
 	Skip string `json:"skip,omitempty"`
 	// Core is the fingerprint of the tasks and slices alone; a state saved before it existed has none.
 	Core string `json:"core,omitempty"`
+	// Accepted is the fingerprint the user approved last; the plan is approved again when it returns to it.
+	Accepted string `json:"accepted,omitempty"`
 	// Generation is the gateGeneration of the bushi that saved the entry last.
 	Generation int `json:"generation,omitempty"`
 	substackWait
@@ -190,6 +192,9 @@ func gateChanges(was, now planApproval) []string {
 	var c []string
 	if was.Approved != now.Approved {
 		c = append(c, fmt.Sprintf("approved %t -> %t", was.Approved, now.Approved))
+	}
+	if !was.Approved && now.Approved && was.Accepted == now.Fingerprint {
+		c = append(c, "restored: back to the plan the user approved last")
 	}
 	if was.Mark != now.Mark {
 		c = append(c, fmt.Sprintf("mark %d -> %d", was.Mark, now.Mark))
@@ -406,12 +411,21 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 		// Only how the plan publishes changed while it waits: the reply the user gives next approves it as written.
 		a.Fingerprint = fp
 	case a.Fingerprint != fp:
-		a = planApproval{Fingerprint: fp, Core: core, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
+		accepted := a.Accepted
+		if a.Approved {
+			accepted = a.Fingerprint
+		}
+		a = planApproval{Fingerprint: fp, Core: core, Delivery: a.Delivery, Mark: a.Seen, Accepted: accepted, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
+	}
+	// A plan written back to the one the user approved last, such as after a task line that briefly failed to
+	// parse or a reverted publish change, needs no new approval.
+	if !a.Approved && a.Accepted == fp && a.Delivery != "" {
+		a.Approved, a.Prompts, a.Mark = true, nil, last
 	}
 	a.Seen = last
 	a.substackWait = settleSubstack(a.substackWait, seen, src)
 	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
-		a.Approved, a.Delivery, a.Prompts, a.Mark = true, delivery, nil, last
+		a.Approved, a.Delivery, a.Prompts, a.Mark, a.Accepted = true, delivery, nil, last, a.Fingerprint
 	}
 	return a, true
 }
@@ -429,6 +443,9 @@ func adoptFingerprint(a planApproval, src []byte, core, fp string) planApproval 
 	}
 	if a.Skip == old {
 		a.Skip = fp
+	}
+	if a.Accepted == old {
+		a.Accepted = fp
 	}
 	a.Fingerprint, a.Core = fp, core
 	return a
@@ -449,7 +466,7 @@ func finished(src []byte) bool {
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
 		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
-		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core &&
+		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core && x.Accepted == y.Accepted &&
 		equalWait(x.substackWait, y.substackWait)
 }
 
@@ -717,6 +734,9 @@ func planWaits(cwd, session, again, event string) (string, error) {
 		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then %s again.%s", a.Delivery, name, a.Delivery, again, release), nil
 	case a.Approved:
 		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then %s again.%s", a.Delivery, name, delivery, a.Delivery, entry, again, release), nil
+	case a.Delivery != "" && a.Accepted != "" && len(taskdoc.UnreadTasks(src)) > 0:
+		// An unreadable task line drops its task from the plan; fixed, the plan may match the approved one again.
+		return fmt.Sprintf("%s has a task line bushi cannot read, so its plan no longer matches the one the user approved: %q. Fix it first (bushi task check %s names the form); once the plan matches the approved one again, the gate lets it through by itself, without asking the user. If the plan still differs after that, show the user what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, taskdoc.UnreadTasks(src)[0], name, entry, again, release), nil
 	case a.Delivery != "":
 		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, entry, again, release), nil
 	default:
