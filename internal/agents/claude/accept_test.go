@@ -103,6 +103,14 @@ func TestAPushInTheCommandOfAMarkedCommitIsRefused(t *testing.T) {
 		{`git commit -m "feat: a"; echo "Risk: item 5 (deps)"; git push origin HEAD`, true},
 		{`echo "Risk: none" && git commit -m "feat: a" && git push`, false},
 		{`echo "Risk: item 2 (guard)" && git commit -m "feat: a"`, false},
+		{`git push; echo "Risk: item 3 (g)" && git commit -m "feat: a"`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && git -C . push`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && sh -c "git push"`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && env git push`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && { git push; }`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && if true; then git push; fi`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && time git push`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && /usr/bin/git push`, true},
 	} {
 		repo := repoOnBranch(t, "feat/demo")
 		stage(t, repo, "a.go", "package x\n")

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1572,10 +1573,11 @@ func trailerProblem(message string, files []string, other []int, otherFound bool
 // pushesIn reports whether a Bash command runs a git push.
 func pushesIn(command, cwd string) bool {
 	return slices.ContainsFunc(shellCommands(command, cwd), func(sc shellCommand) bool {
-		if len(sc.words) == 0 || sc.words[0] != "git" {
+		words := withoutKeywords(sc.words)
+		if len(words) == 0 || path.Base(words[0]) != "git" {
 			return false
 		}
-		sub, _, _ := gitSubcommand(sc.words[1:], sc.dir)
+		sub, _, _ := gitSubcommand(words[1:], sc.dir)
 		return sub == "push"
 	})
 }
