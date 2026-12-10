@@ -23,7 +23,9 @@ import (
 // Raised by 123 for the UI reference rule and the line that hands a reference to a writer by path under its own heading (ui-reference-parity, 2026-12-08).
 // Raised by 55 for the echo risk declaration that replaces the commit trailer line (risk-declaration-store, 2026-12-10).
 // Raised by 20 for staging in its own command before the echo and commit, which agents chained otherwise (risk-declaration-store, 2026-12-10).
-const startupBudgetEstimate = 6555
+// Raised by 5 for the commit form a done task line ends with, after a task line with the commit after its name
+// briefly dropped its task from an approved plan (plan-gate-restore-approval, 2026-12-10).
+const startupBudgetEstimate = 6560
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
