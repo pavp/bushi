@@ -21,7 +21,8 @@ import (
 // Raised by 8 for the line that makes an approved plan's delta wait for the user (plan-gates, 2026-12-02).
 // Raised by 83 for the read-only rule's exception that creates an analysis document (analysis-document, 2026-12-02).
 // Raised by 123 for the UI reference rule and the line that hands a reference to a writer by path under its own heading (ui-reference-parity, 2026-12-08).
-const startupBudgetEstimate = 6480
+// Raised by 55 for the echo risk declaration that replaces the commit trailer line (risk-declaration-store, 2026-12-10).
+const startupBudgetEstimate = 6535
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -208,7 +209,7 @@ func TestOutputStyleTeachesTheTranslatedRiskLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Commit trailers stay `Risk: item N (reason)` or `Risk: none`, in English"}
+	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Declare each commit's risk with one plain echo of literal English text in the same Bash command as `git commit`, no variables or heredocs", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "never put a Risk line in the commit message"}
 	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("output style lacks %q", want)
