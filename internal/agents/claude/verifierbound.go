@@ -321,7 +321,8 @@ func (c riskCommit) due() bool {
 	return c.unread != nil || slices.Contains(c.items, content.RiskData) || slices.Contains(c.items, content.RiskSecurity)
 }
 
-// unverified returns the newest passing head in ref's history, else the risk base, and the branch's own
+// unverified returns the newest passing head in ref's history or commit carried from a passing verdict (see carry),
+// else the risk base, and the branch's own
 // commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises
 // or whose Risk trailer or stored declaration names an item and that no passing verdict's range holds, oldest
 // first; with an unreadable store, every such commit counts as possibly declaring item 1 or 2 there.
@@ -345,6 +346,7 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		boundary = from
 	}
 	covered := map[string]bool{}
+	var moved []string
 	for _, v := range all {
 		if !v.Pass {
 			continue
@@ -357,7 +359,13 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 			for _, sha := range strings.Fields(out) {
 				covered[sha] = true
 			}
+			if !isAncestor(root, v.Head, ref) {
+				moved = append(moved, strings.Fields(out)...)
+			}
 		}
+	}
+	if newest := carry(root, ownCommits(root, from, ref), moved, covered); newest != "" && isAncestor(root, boundary, newest) {
+		boundary = newest
 	}
 	blocker = openBlocker(root, all, ref, from)
 	own := ownEmail(root)
@@ -550,7 +558,7 @@ func unverifiedProblem(dir, ref string) string {
 	if len(commits) == 0 {
 		return blocker
 	}
-	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend since the verifier started rewrites the commits it covered, so they count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
+	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend keeps a verified commit covered only while its patch stays the same: a rewrite that changes a commit's patch makes it count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
 }
 
 func pluralS(n int) string {
