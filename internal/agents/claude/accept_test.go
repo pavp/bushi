@@ -54,6 +54,14 @@ func TestAnEchoedItemTwoIsRefusedOnTheDefaultBranch(t *testing.T) {
 	if !strings.Contains(got, onDefaultBranch) || !strings.Contains(got, "item 2") {
 		t.Errorf("echoed item 2 on main: %q", got)
 	}
+	for _, cmd := range []string{
+		`echo "Risk: item 2 (t)" && git commit -F /dev/null`,
+		`echo "Risk: item 1 (t)" && git commit -m "feat: session"`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, onDefaultBranch) {
+			t.Errorf("%s on main: %q", cmd, got)
+		}
+	}
 	if got := runPreToolUseBash(t, repo, `echo "Risk: item 3 (shared)" && git commit -m "feat: session"`, ""); strings.Contains(got, onDefaultBranch) {
 		t.Errorf("echoed item 3 on main: %q", got)
 	}
@@ -65,22 +73,26 @@ func TestASkipUnderAnEchoedItemSixPasses(t *testing.T) {
 	if got := runPreToolUseBash(t, repo, `echo "Risk: item 6 (needs a network)" && git commit -m "test: a"`, ""); got != "" {
 		t.Errorf("a skip under an echoed item 6: %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, `echo "Risk: item 5 (deps)" && git commit -m "test: a"`, ""); !strings.Contains(got, "a_test.go:1") {
-		t.Errorf("another echoed item does not cover the skip: %q", got)
+	for _, marker := range []string{`echo "Risk: item 5 (deps)"`, `echo "Risk: none"`} {
+		if got := runPreToolUseBash(t, repo, marker+` && git commit -m "test: a"`, ""); !strings.Contains(got, "a_test.go:1") {
+			t.Errorf("%s covers the skip: %q", marker, got)
+		}
 	}
 }
 
 func TestPostCheckTakesTheBoundDeclarationOfAnUnreadMessage(t *testing.T) {
-	for _, c := range []struct{ marker, want string }{
-		{`echo "Risk: item 5 (go.mod)"`, ""},
-		{`echo "Risk: none"`, "item 5 (dependency manifest: go.mod)"},
+	for _, c := range []struct{ marker, file, want string }{
+		{`echo "Risk: item 5 (go.mod)"`, "go.mod", ""},
+		{`echo "Risk: none"`, "go.mod", "item 5 (dependency manifest: go.mod)"},
+		{`echo "Risk: item 2 (x)"`, "go.mod", "item 5 (dependency manifest: go.mod)"},
+		{`echo "Risk: none"`, "a.go", ""},
 	} {
 		repo := repoOnBranch(t, "feat/demo")
 		msg := filepath.Join(t.TempDir(), "msg.txt")
 		if err := os.WriteFile(msg, []byte("feat: add the module\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		stage(t, repo, "go.mod", "module x\n")
+		stage(t, repo, c.file, "module x\n")
 		cmd := c.marker + " && git commit -F " + msg
 		if decision, reason := preBash(t, repo, cmd, "toolu_f", nil); decision != "" {
 			t.Fatalf("%s: %q", cmd, reason)
@@ -117,6 +129,24 @@ func TestAPushInTheCommandOfAMarkedCommitIsRefused(t *testing.T) {
 		got := runPreToolUseBash(t, repo, c.cmd, "")
 		if strings.Contains(got, sameCommand) != c.denied {
 			t.Errorf("%s: %q", c.cmd, got)
+		}
+	}
+}
+
+func TestAnEchoTheHookCannotReadDeclaresNothing(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "go.mod", "module x\n")
+	for _, marker := range []string{
+		`printf "Risk: item 5\n"`,
+		`echo "Risk: item $N"`,
+		`echo "Risk: item 7 (x)"`,
+		`echo "Risk: item 0"`,
+		`echo "Risk:"`,
+		`R="Risk: item 5"; echo $R`,
+		`echo "Riesgo: item 5"`,
+	} {
+		if decision, reason := preBash(t, repo, marker+` && git commit -m "feat: a"`, "toolu_u", nil); decision != "deny" {
+			t.Errorf("%s: %q %q", marker, decision, reason)
 		}
 	}
 }
