@@ -35,7 +35,7 @@ func TestCommitHookRefusesItem1Or2WorkOnTheDefaultBranch(t *testing.T) {
 	if got := runPreToolUseBash(t, repo, "git commit -F msg.txt", ""); !strings.Contains(got, onDefaultBranch) {
 		t.Errorf("risky paths with an unread message on main: %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, `git -C `+repo+` commit -m "feat: login" -m "Risk: item 1, item 2"`, ""); !strings.Contains(got, onDefaultBranch) {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 1, item 2" && git -C `+repo+` commit -m "feat: login"`, ""); !strings.Contains(got, onDefaultBranch) {
 		t.Errorf("git -C commit on main: %q", got)
 	}
 }
@@ -209,7 +209,7 @@ func TestCommitHookRefusesWrappedAndIndirectCommitsOnTheDefaultBranch(t *testing
 	if err := os.WriteFile(filepath.Join(repo, "migrations", "0.sql"), []byte("create table u;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	trailer := ` -m "fix: m" -m "Risk: item 1 (migration)"`
+	trailer := ` -m "fix: m"; echo "Risk: item 1 (migration)"`
 	for _, command := range []string{
 		"git commit -a" + trailer,
 		"git commit migrations/0.sql" + trailer,

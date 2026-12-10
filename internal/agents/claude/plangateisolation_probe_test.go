@@ -77,10 +77,10 @@ func TestACommitWithADirectoryStillGetsThePlanRefusal(t *testing.T) {
 		},
 		"git -C": func(repo string) (string, string, string) {
 			o := t.TempDir()
-			return o, o, "git -C " + repo + ` commit -m "feat: x" -m "Risk: none"`
+			return o, o, "git -C " + repo + ` commit -m "feat: x"; echo "Risk: none"`
 		},
 		"absolute no cwd": func(repo string) (string, string, string) {
-			return "", t.TempDir(), "git -C " + repo + ` commit -m "feat: x" -m "Risk: none"`
+			return "", t.TempDir(), "git -C " + repo + ` commit -m "feat: x"; echo "Risk: none"`
 		},
 	}
 	for name, c := range cases {

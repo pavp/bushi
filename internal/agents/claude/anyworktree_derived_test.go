@@ -73,7 +73,7 @@ func TestBornBranchCommitOverBudgetIsRefused(t *testing.T) {
 	approve(t, repo, doc, "stacked", approvedReply)
 	gitIn(t, repo, "switch", "-q", "-c", "other")
 	stage(t, repo, "a.go", strings.Repeat("x\n", 410))
-	got := runPreToolUseBash(t, repo, "git commit -m \"feat: a\" -m \"Risk: none\"", "")
+	got := runPreToolUseBash(t, repo, "echo \"Risk: none\" && git commit -m \"feat: a\"", "")
 	if !strings.Contains(got, "budget of 400") || !strings.Contains(got, realPath(doc)) {
 		t.Errorf("born branch over budget: %q", got)
 	}
@@ -116,7 +116,7 @@ func TestOwnCopyBudgetWinsInALinkedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
-	if got := runPreToolUseBash(t, wt, "git commit -m \"feat: a\" -m \"Risk: none\"", ""); strings.Contains(got, "budget of") {
+	if got := runPreToolUseBash(t, wt, "echo \"Risk: none\" && git commit -m \"feat: a\"", ""); strings.Contains(got, "budget of") {
 		t.Errorf("main checkout's budget applied over the worktree's own exception: %q", got)
 	}
 }
@@ -128,7 +128,7 @@ func TestDetachedLinkedWorktreeGetsNoBudget(t *testing.T) {
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "--detach", wt, "feat/x")
 	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
-	if got := runPreToolUseBash(t, wt, "git commit -m \"feat: a\" -m \"Risk: none\"", ""); strings.Contains(got, "budget of") {
+	if got := runPreToolUseBash(t, wt, "echo \"Risk: none\" && git commit -m \"feat: a\"", ""); strings.Contains(got, "budget of") {
 		t.Errorf("detached HEAD resolved a budget: %q", got)
 	}
 }

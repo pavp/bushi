@@ -174,7 +174,7 @@ func TestReusingAForeignCommitsMessageIsDenied(t *testing.T) {
 		"git commit --reuse-message=" + bump,
 		"git commit --reedit-message " + bump,
 		"git commit --reu=" + bump,
-		"git commit -C " + bump + ` -m "feat: z" -m "Risk: item 2 (auth)"`,
+		"git commit -C " + bump + ` -m "feat: z"; echo "Risk: item 2 (auth)"`,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "copy the author of") {
 			t.Errorf("%s: %q", cmd, got)
@@ -218,7 +218,7 @@ func TestIdentityDenialCoversEveryOptionSpelling(t *testing.T) {
 	mine := shortHead(t, repo)
 	bump := commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad\n\nRisk: item 5 (package.json)")
 	stage(t, repo, "z.go", "package x\n")
-	m := ` -m "fix(a): change" -m "Risk: none"`
+	m := ` -m "fix(a): change"; echo "Risk: none"`
 	for _, cmd := range []string{
 		"git commit --au=\"O <o@y>\"" + m, "git commit --am" + m,
 		"git commit -c" + bump, "git commit -aC" + bump, "git commit -vC " + bump, "git commit -qc" + bump,

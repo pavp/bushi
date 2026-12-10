@@ -12,7 +12,7 @@ func TestCommitFormsMatchThePlanStateRule(t *testing.T) {
 		mk     func(repo string) (cwd, dir, cmd string)
 		refuse bool
 	}
-	m := ` commit -m "feat: x" -m "Risk: none"`
+	m := ` commit -m "feat: x"; echo "Risk: none"`
 	cases := []tc{
 		{"nocwd cd abs", func(r string) (string, string, string) { return "", t.TempDir(), "cd " + r + " && git" + m }, true},
 		{"nocwd env -C abs", func(r string) (string, string, string) { return "", t.TempDir(), "env -C " + r + " git" + m }, true},

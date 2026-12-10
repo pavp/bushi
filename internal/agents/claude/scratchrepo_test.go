@@ -108,7 +108,7 @@ func TestCommitHookChecksACommitSentToTheSessionFromAScratchDirectory(t *testing
 func TestCommitHookSkipsSecretsAndConflictMarkersInAScratchRepository(t *testing.T) {
 	session, scratch := scratchPair(t)
 	stage(t, scratch, "k.go", "k = \""+"AKIA"+"IOSFODNN7ABCDEFG\"\n"+"<<<<<<"+"< HEAD\n")
-	if got := runPreToolUseBash(t, session, "git -C "+scratch+" commit -q -m 'feat: k' -m 'Risk: none'", ""); got != "" {
+	if got := runPreToolUseBash(t, session, "echo 'Risk: none' && git -C "+scratch+" commit -q -m 'feat: k'", ""); got != "" {
 		t.Errorf("secrets and conflict markers in a scratch repository: %q", got)
 	}
 }

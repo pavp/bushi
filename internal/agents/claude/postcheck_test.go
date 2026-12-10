@@ -60,7 +60,7 @@ func TestPostCheckSaysWhenTheLandedCommitIsClean(t *testing.T) {
 // commitChecked commits the staged files as the commit hook lets them run, then returns the post-check.
 func commitChecked(t *testing.T, repo, subject string) string {
 	t.Helper()
-	cmd := `git commit -m "` + subject + `" -m "Risk: none"`
+	cmd := `echo "Risk: none" && git commit -m "` + subject + `"`
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
@@ -271,7 +271,7 @@ func TestPreCheckRiskSeesAFileMovedOutOfARiskyDirectoryUnderAMessage(t *testing.
 			t.Errorf("%s moved to %s: pre-check = %q", c.from, c.to, got)
 		}
 		gitIn(t, repo, "switch", "-q", "main")
-		got = runPreToolUseBash(t, repo, `git commit -m "refactor: move" -m "Risk: `+c.item+` (x)"`, "")
+		got = runPreToolUseBash(t, repo, `echo "Risk: `+c.item+` (x)" && git commit -m "refactor: move"`, "")
 		if !strings.Contains(got, c.item) || !strings.Contains(got, c.from) || !strings.Contains(got, "default branch main") {
 			t.Errorf("%s moved to %s on main: pre-check = %q", c.from, c.to, got)
 		}

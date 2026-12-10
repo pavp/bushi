@@ -164,7 +164,7 @@ func TestPreToolUseBashChecksTheTrackedChangesOfACommitAll(t *testing.T) {
 func TestPreToolUseBashDeniesANonConventionalSubject(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
-	heredoc := "git commit -m \"$(cat <<'EOF'\n%s\n\nBody line.\n\nRisk: none\nEOF\n)\""
+	heredoc := "git commit -m \"$(cat <<'EOF'\n%s\n\nBody line.\nEOF\n)\"; echo \"Risk: none\""
 	for _, cmd := range []string{
 		`git commit -m "Update stuff"`,
 		`git -c user.name=x commit -am 'Update stuff'`,
@@ -276,7 +276,7 @@ func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) 
 		`MSG="feat: a"; git commit -m "$MSG"`,
 		`git commit -m "${MSG}"`,
 		"gh pr create --body-file - <<'EOF'\ngit commit -m \"wip\"\nEOF",
-		"cat <<-EOF > notes.txt\n\tgit commit -m wip\n\tEOF\ngit commit -m \"feat: a\" -m \"Risk: none\"",
+		"cat <<-EOF > notes.txt\n\tgit commit -m wip\n\tEOF\ngit commit -m \"feat: a\"; echo \"Risk: none\"",
 	} {
 		if got := runPreToolUseBash(t, clean, cmd, ""); got != "" {
 			t.Errorf("%s: denied: %q", cmd, got)

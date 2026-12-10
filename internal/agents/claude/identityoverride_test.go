@@ -15,7 +15,7 @@ func identityRepo(t *testing.T) string {
 	return repo
 }
 
-const identityMessage = `commit -m "feat: a" -m "Risk: none"`
+const identityMessage = `commit -m "feat: a"; echo "Risk: none"`
 
 func TestCommitHookRefusesAnAuthorEmailOtherThanUserEmail(t *testing.T) {
 	repo := identityRepo(t)
@@ -112,7 +112,7 @@ func TestCommitHookLetsTheRepositorysOwnEmailAndOtherOverridesThrough(t *testing
 		"GIT_COMMITTER_EMAIL=bot@example.com git " + identityMessage,
 		"env FOO=1 git " + identityMessage,
 		"bash -c 'FOO=1 git " + identityMessage + "'",
-		"git " + `commit -m "feat: a" -m "Risk: none" -m "set GIT_AUTHOR_EMAIL and GIT_DIR in the docs"`,
+		`echo "Risk: none" && git commit -m "feat: a" -m "set GIT_AUTHOR_EMAIL and GIT_DIR in the docs"`,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s: %q", cmd, got)

@@ -152,9 +152,9 @@ func TestAWaitingPlanRefusesCommitVariants(t *testing.T) {
 	stage(t, repo, "a.go", "package a\n")
 	elsewhere := t.TempDir()
 	for _, c := range []struct{ cwd, command string }{
-		{repo, `git -c core.editor=true commit -m "feat: a" -m "Risk: none"`},
+		{repo, `echo "Risk: none" && git -c core.editor=true commit -m "feat: a"`},
 		{repo, "env FOO=1 " + commitA},
-		{elsewhere, "git -C '" + repo + "'" + ` commit -m "feat: a" -m "Risk: none"`},
+		{elsewhere, "git -C '" + repo + "'" + ` commit -m "feat: a"; echo "Risk: none"`},
 		{repo, "git commit --amend --no-edit"},
 	} {
 		if got := runPreToolUseBash(t, c.cwd, c.command, ""); !strings.Contains(got, "then commit again") {
