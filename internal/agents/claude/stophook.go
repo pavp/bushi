@@ -183,11 +183,16 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 	}
 	var committed []string
 	if head == "HEAD" {
-		out, err := gitOutput(root, "diff", "--name-only", base, "HEAD")
+		// The same commits branchDeclarations reads: what the default branch already holds answers to no reply.
+		out, err := gitOutput(root, append([]string{"log", "--name-only", "--format="}, ownCommits(root, base, "HEAD")...)...)
 		if err != nil {
 			return "", "", err
 		}
-		committed = strings.Fields(out)
+		for _, p := range strings.Fields(out) {
+			if !slices.Contains(committed, p) {
+				committed = append(committed, p)
+			}
+		}
 	}
 	if len(uncommitted) == 0 && len(committed) == 0 {
 		return "", "", nil

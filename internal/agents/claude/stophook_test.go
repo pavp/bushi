@@ -265,3 +265,25 @@ func TestStopNeverAsksWithoutPublishBySubstackOrWithThePlanGateOptedOut(t *testi
 		})
 	}
 }
+
+// A slice branch started at the default branch's tip answers only for its own commits: what the default
+// branch already holds (a squash-merged earlier slice, a bot's bump) raises nothing the reply must declare.
+func TestStopIgnoresRaisedPathsTheDefaultBranchAlreadyHolds(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", approvedReply)
+	gitIn(t, repo, "switch", "-q", "main")
+	commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
+	commitFile(t, repo, ".github/workflows/deploy.yml", "on: push\n", "feat: slice 3 (#21)")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/x-4-next")
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+	if err := os.WriteFile(filepath.Join(repo, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Started slice 4.\n\nRisk: none"}); got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("commits the default branch holds raised items: %+v", got)
+	}
+	commitFile(t, repo, "go.mod", "module x\n", "feat: add the module")
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Added the module.\n\nRisk: none"}); got.Decision != "block" || !strings.Contains(got.Reason, "[R5]") || !strings.Contains(got.Reason, "go.mod") || strings.Contains(got.Reason, "package.json") || strings.Contains(got.Reason, "deploy.yml") {
+		t.Errorf("the branch's own go.mod commit must raise item 5, alone: %+v", got)
+	}
+}
