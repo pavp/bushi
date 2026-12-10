@@ -66,7 +66,7 @@ func quantile(sorted []float64, q float64) float64 {
 // ratio was read from.
 func (r Ratio) Line(ref string) string {
 	if !r.Measured() {
-		return fmt.Sprintf("Test:source ratio not measured (fewer than %d commits of %s with source changes); forecast tests as their own range anyway.", ratioMinUsable, ref)
+		return fmt.Sprintf("Test:source ratio not measured (fewer than %d commits of %s with source changes); forecast tests as their own range anyway, and passive docs as a docs range.", ratioMinUsable, ref)
 	}
-	return fmt.Sprintf("Forecast tests at %.1f-%.1f times the source lines (test:source ratio over the last %d commits of %s, median %.1f); give each item a source range and a test range.", r.Q1, r.Q3, ratioWindow, ref, r.Median)
+	return fmt.Sprintf("Forecast tests at %.1f-%.1f times the source lines (test:source ratio over the last %d commits of %s, median %.1f); give each item a source range and a test range, plus a docs range for passive docs, not multiplied by the ratio.", r.Q1, r.Q3, ratioWindow, ref, r.Median)
 }

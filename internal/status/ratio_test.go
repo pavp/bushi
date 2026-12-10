@@ -54,7 +54,7 @@ func TestWritePrintsTheRatioLineAfterTheSliceLine(t *testing.T) {
 	want := "x.md (branch feat/x-1-a)\n" +
 		"tasks: 0 of 1 done; next: T1 a\n" +
 		"slice: 1 a since " + base + ": 3 of 400 committed changed lines\n" +
-		"Forecast tests at 1.2-1.6 times the source lines (test:source ratio over the last 20 commits of main, median 1.4); give each item a source range and a test range.\n" +
+		"Forecast tests at 1.2-1.6 times the source lines (test:source ratio over the last 20 commits of main, median 1.4); give each item a source range and a test range, plus a docs range for passive docs, not multiplied by the ratio.\n" +
 		"backup: missing\n" +
 		"check: ok\n"
 	if out.String() != want {
@@ -66,7 +66,7 @@ func TestWriteSaysTheRatioIsNotMeasuredUnderFiveCommits(t *testing.T) {
 	dir, base := ratioRepo(t, 10, 12, 14, 16)
 	var out bytes.Buffer
 	Write(&out, Input{Repo: dir, Path: "x.md", Branch: "feat/x-1-a", Src: ratioSrc(base), Base: "main"})
-	want := "Test:source ratio not measured (fewer than 5 commits of main with source changes); forecast tests as their own range anyway.\n"
+	want := "Test:source ratio not measured (fewer than 5 commits of main with source changes); forecast tests as their own range anyway, and passive docs as a docs range.\n"
 	if !strings.Contains(out.String(), "\n"+want+"backup:") {
 		t.Errorf("status lacks the not-measured line before backup:\n%s", out.String())
 	}
@@ -76,7 +76,7 @@ func TestWriteSaysTheRatioIsNotMeasuredWhenTheBaseCannotBeRead(t *testing.T) {
 	dir, base := ratioRepo(t, 10, 12, 14, 16, 18)
 	var out bytes.Buffer
 	Write(&out, Input{Repo: dir, Path: "x.md", Branch: "feat/x-1-a", Src: ratioSrc(base), Base: "gone"})
-	want := "Test:source ratio not measured (fewer than 5 commits of gone with source changes); forecast tests as their own range anyway.\n"
+	want := "Test:source ratio not measured (fewer than 5 commits of gone with source changes); forecast tests as their own range anyway, and passive docs as a docs range.\n"
 	if !strings.Contains(out.String(), "\n"+want+"backup:") {
 		t.Errorf("status lacks the not-measured line for an unreadable base:\n%s", out.String())
 	}
