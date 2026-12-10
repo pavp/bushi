@@ -71,13 +71,14 @@ func patchIDs(root string, shas []string) map[string]string {
 
 // computePatchIDs runs git patch-id --verbatim over the diffs of shas, with the diff options pinned so a
 // user's configuration never changes an id: submodule ignore settings would hide a submodule pointer change and
-// replace refs would lend one commit another's diff, giving two different changes one id; it fails when git
+// replace refs or grafts would lend one commit another's diff, giving two different changes one id; it fails when git
 // cannot read one of them.
 func computePatchIDs(root string, shas []string) (map[string]string, error) {
 	log := exec.Command("git", "--no-replace-objects", "-C", root, "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
 		"-c", "log.showRoot=true", "log", "--stdin", "--no-walk=unsorted", "--no-merges", "-p", "--binary",
-		"--no-color", "--no-ext-diff", "--ignore-submodules=none", "--no-textconv", "--no-renames", "--diff-algorithm=myers", "-U3",
+		"--no-color", "--no-ext-diff", "--ignore-submodules=none", "--submodule=short", "--no-textconv", "--no-renames", "--diff-algorithm=myers", "-U3",
 		"--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H")
+	log.Env = append(os.Environ(), "GIT_GRAFT_FILE="+os.DevNull)
 	log.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
 	diffs, err := log.Output()
 	if err != nil {

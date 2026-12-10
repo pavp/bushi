@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -140,8 +141,10 @@ func TestSubmodulePointerChangesKeepDistinctPatchIDs(t *testing.T) {
 	one := gitlinkCommit(t, repo, "one", "line\n", "1111111111111111111111111111111111111111")
 	two := gitlinkCommit(t, repo, "two", "line\n", "2222222222222222222222222222222222222222")
 	pointer := gitlinkCommit(t, repo, "pointer", "", "3333333333333333333333333333333333333333")
-	for _, setting := range []string{"default", "diff.ignoreSubmodules", ".gitmodules"} {
+	for _, setting := range []string{"default", "diff.submodule=diff", "diff.submodule=log", "diff.ignoreSubmodules", ".gitmodules"} {
 		switch setting {
+		case "diff.submodule=diff", "diff.submodule=log":
+			gitIn(t, repo, "config", "diff.submodule", strings.TrimPrefix(setting, "diff.submodule="))
 		case "diff.ignoreSubmodules":
 			gitIn(t, repo, "config", "diff.ignoreSubmodules", "all")
 		case ".gitmodules":
@@ -190,5 +193,30 @@ func TestReplaceRefsDoNotLendAPatchID(t *testing.T) {
 	ids := patchIDs(repo, []string{a, b})
 	if ids[a] == "" || ids[a] == ids[b] {
 		t.Errorf("patch-ids %q and %q under a replace ref, want distinct ones", ids[a], ids[b])
+	}
+}
+
+func TestGraftsDoNotLendAPatchID(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "f.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n", "feat: add f")
+	gitIn(t, repo, "branch", "-q", "f-mark")
+	commitFile(t, repo, "f.txt", "1\nGOOD\n3\n4\n5\n6\n7\n8\n9\n", "feat: good")
+	y := fullHead(t, repo)
+	gitIn(t, repo, "switch", "-q", "-c", "g", "f-mark")
+	commitFile(t, repo, "f.txt", "1\n2\n3\n4\n5\n6\n7\n8\nEVIL\n", "feat: evil")
+	g := fullHead(t, repo)
+	gitIn(t, repo, "switch", "-q", "-c", "x", "f-mark")
+	commitFile(t, repo, "f.txt", "1\nGOOD\n3\n4\n5\n6\n7\n8\nEVIL\n", "feat: good and evil")
+	x := fullHead(t, repo)
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	want := patchIDs(repo, []string{x})[x]
+	dropPatchIDCache(t, repo)
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "grafts"), []byte(x+" "+g+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ids := patchIDs(repo, []string{x, y})
+	if ids[x] != want || ids[x] == ids[y] {
+		t.Errorf("under a graft: %q (want %q), the one-line commit %q", ids[x], want, ids[y])
 	}
 }
