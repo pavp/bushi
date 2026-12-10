@@ -689,7 +689,7 @@ func TestSettleAfterReflogExpiry(t *testing.T) {
 		t.Run(shrink[0], func(t *testing.T) {
 			repo := identityRepo(t)
 			commitAt(t, repo, "chore: init", false)
-			none := `echo "Risk: none" && git commit -m "feat: b" -m "Risk: none"`
+			none := `echo "Risk: none" && git commit -m "feat: b"`
 			runCommand(t, repo, "toolu_none", none, func() { commitAt(t, repo, "feat: b", false) })
 			if decls := storeOf(t, repo); len(decls) != 1 {
 				t.Fatalf("store = %+v", decls)
@@ -703,7 +703,7 @@ func TestSettleAfterReflogExpiry(t *testing.T) {
 			var shas []string
 			cmd := `echo "Risk: item 2"`
 			for i := range before {
-				cmd += fmt.Sprintf(` && git commit -m "feat: c%d" -m "Risk: item 2 (guard)"`, i)
+				cmd += fmt.Sprintf(` && git commit -m "feat: c%d"`, i)
 			}
 			runCommand(t, repo, "toolu_new", cmd, func() {
 				for i := range before {
@@ -729,17 +729,17 @@ const forcePush = " && git push --force origin HEAD:main"
 func TestDeniedCommandLeavesNoPending(t *testing.T) {
 	repo := identityRepo(t)
 	gitIn(t, repo, "config", "user.email", "t@e")
-	x := `echo "Risk: item 6" && git commit -m "feat: x" -m "Risk: item 6 (no test)"`
+	x := `echo "Risk: item 6" && git commit -m "feat: x"`
 	runCommand(t, repo, "toolu_x", x, func() { commitAt(t, repo, "feat: x", false) })
 	xSHA := headOf(t, repo)
-	denied := `echo "Risk: item 2" && git commit -m "feat: y" -m "Risk: item 2 (guard)"` + forcePush
+	denied := `echo "Risk: item 2" && git commit -m "feat: y"` + forcePush
 	if decision, _ := preBash(t, repo, denied, "toolu_denied", nil); decision != "deny" {
 		t.Fatalf("decision %q", decision)
 	}
 	if p := pendingIn(t, repo); len(p) != 0 {
 		t.Fatalf("a denied command left %+v", p)
 	}
-	amend := "git commit --amend --no-edit"
+	amend := `echo "Risk: item 6" && git commit --amend --no-edit`
 	runCommand(t, repo, "toolu_amend", amend, func() { gitIn(t, repo, "commit", "-q", "--allow-empty", "--amend", "-m", "feat: x reworded") })
 	decls := storeOf(t, repo)
 	if _, ok := declOf(t, decls, xSHA); ok || len(decls) != 1 || !slices.Equal(decls[0].Items, []int{6}) {
@@ -750,14 +750,15 @@ func TestDeniedCommandLeavesNoPending(t *testing.T) {
 func TestUnmarkedAmendUnderOneDeclaredWindowKeepsUnion(t *testing.T) {
 	repo := identityRepo(t)
 	gitIn(t, repo, "config", "user.email", "t@e")
-	x := `echo "Risk: item 6" && git commit -m "feat: x" -m "Risk: item 6 (no test)"`
+	x := `echo "Risk: item 6" && git commit -m "feat: x"`
 	runCommand(t, repo, "toolu_x", x, func() { commitAt(t, repo, "feat: x", false) })
-	a := `echo "Risk: item 2" && git commit -m "feat: a" -m "Risk: item 2 (guard)"`
+	a := `echo "Risk: item 2" && git commit -m "feat: a"`
 	if decision, reason := preBash(t, repo, a, "toolu_a", nil); decision != "" {
 		t.Fatalf("%s %s", decision, reason)
 	}
-	amend := "git commit --amend --no-edit"
-	runCommand(t, repo, "toolu_amend", amend, func() { gitIn(t, repo, "commit", "-q", "--allow-empty", "--amend", "-m", "feat: x reworded") })
+	// An amend without a marker is refused, so it runs outside the hook.
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "--amend", "-m", "feat: x reworded")
+	postBash(t, repo, "git status", "toolu_status")
 	if got := itemsAt(t, storeOf(t, repo), headOf(t, repo)); !slices.Equal(got, []int{2, 6}) {
 		t.Errorf("the amend's items = %v", got)
 	}
@@ -765,11 +766,11 @@ func TestUnmarkedAmendUnderOneDeclaredWindowKeepsUnion(t *testing.T) {
 
 func TestDeniedUnmarkedLeavesNoneBinding(t *testing.T) {
 	repo := identityRepo(t)
-	denied := `git commit -m "feat: x" -m "Risk: none"` + forcePush
+	denied := `git commit -m "feat: x"` + forcePush
 	if decision, _ := preBash(t, repo, denied, "toolu_denied", nil); decision != "deny" {
 		t.Fatalf("decision %q", decision)
 	}
-	none := `echo "Risk: none" && git commit -m "feat: y" -m "Risk: none"`
+	none := `echo "Risk: none" && git commit -m "feat: y"`
 	runCommand(t, repo, "toolu_none", none, func() { gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: y") })
 	if d, ok := declOf(t, storeOf(t, repo), headOf(t, repo)); !ok || len(d.Items) != 0 {
 		t.Errorf("the commit's declaration = %+v %v", d, ok)
@@ -864,7 +865,7 @@ func TestSettleAfterTheOldestReflogLinesAreDeleted(t *testing.T) {
 			for _, s := range []string{"c1", "c2", "c3"} {
 				commitAt(t, repo, "feat: "+s, false)
 			}
-			none := `echo "Risk: none" && git commit -m "feat: base" -m "Risk: none"`
+			none := `echo "Risk: none" && git commit -m "feat: base"`
 			runCommand(t, repo, "toolu_none", none, func() { commitAt(t, repo, "feat: base", false) })
 			gitDir := filepath.Join(repo, ".git")
 			for range k {
@@ -890,9 +891,9 @@ func TestSettleACommandThatExpiresTheReflogBetweenItsCommits(t *testing.T) {
 			}
 			cmd := `echo "Risk: item 2" && git reflog expire --expire=now --all`
 			for i := range j {
-				cmd += fmt.Sprintf(` && git commit --allow-empty -m "feat: e%d" -m "Risk: item 2 (guard)"`, i)
+				cmd += fmt.Sprintf(` && git commit --allow-empty -m "feat: e%d"`, i)
 			}
-			cmd += ` && git commit -a -m "feat: z" -m "Risk: item 2 (guard)"`
+			cmd += ` && git commit -a -m "feat: z"`
 			var shas []string
 			runCommand(t, repo, "toolu_expire", cmd, func() {
 				gitIn(t, repo, "reflog", "expire", "--expire=now", "--all")
@@ -914,9 +915,9 @@ func TestSettleACommandThatExpiresTheReflogBetweenItsCommits(t *testing.T) {
 func TestAnAmendAfterAPreCheckThatNeverRanKeepsTheStoredItemsAndTheNewOnes(t *testing.T) {
 	repo := identityRepo(t)
 	gitIn(t, repo, "config", "user.email", "t@e")
-	x := `echo "Risk: item 6" && git commit -m "feat: x" -m "Risk: item 6 (no test)"`
+	x := `echo "Risk: item 6" && git commit -m "feat: x"`
 	runCommand(t, repo, "toolu_x", x, func() { commitAt(t, repo, "feat: x", false) })
-	never := `git commit -m "feat: never" -m "Risk: none"`
+	never := `echo "Risk: none" && git commit -m "feat: never"`
 	if decision, reason := preBash(t, repo, never, "toolu_never", nil); decision != "" {
 		t.Fatalf("%s %s", decision, reason)
 	}
@@ -930,7 +931,7 @@ func TestAnAmendAfterAPreCheckThatNeverRanKeepsTheStoredItemsAndTheNewOnes(t *te
 func TestAnAmendOutsideTheHookUnderAStaleOpenEntryKeepsTheStoredItems(t *testing.T) {
 	repo := identityRepo(t)
 	runCommand(t, repo, "toolu_a", `echo "Risk: item 2" && `+markedCommit, func() { commitAt(t, repo, "feat: a", false) })
-	stale := `echo "Risk: none" && git commit -m "feat: b" -m "Risk: none"`
+	stale := `echo "Risk: none" && git commit -m "feat: b"`
 	if decision, reason := preBash(t, repo, stale, "toolu_stale", nil); decision != "" {
 		t.Fatalf("%s %s", decision, reason)
 	}
@@ -1335,7 +1336,7 @@ func TestACommitInALinkedWorktreeCreatedWithoutAReflogIsDenied(t *testing.T) {
 func TestACommitIntoADirectoryTheSameCommandCreatesIsDenied(t *testing.T) {
 	repo := identityRepo(t)
 	fresh := filepath.Join(t.TempDir(), "fresh")
-	cmd := "git init " + fresh + ` && cd ` + fresh + ` && echo "Risk: item 2" && git commit --allow-empty -m "feat: a" -m "Risk: item 2 (guard)"`
+	cmd := "git init " + fresh + ` && cd ` + fresh + ` && echo "Risk: item 2" && git commit --allow-empty -m "feat: a"`
 	decision, reason := preBash(t, repo, cmd, "toolu_init", nil)
 	if decision != "deny" || !strings.Contains(reason, "not a git repository") {
 		t.Errorf("%q %q", decision, reason)
@@ -1395,7 +1396,7 @@ func TestAMarkedCommitIntoANewRepositoryOrOutsideAnyIsDenied(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			repo := identityRepo(t)
 			cwd, cmd := build(repo)
-			cmd = strings.Replace(cmd, "%s", `echo "Risk: item 2" && git commit --allow-empty -m "feat: a" -m "Risk: item 2 (guard)"`, 1)
+			cmd = strings.Replace(cmd, "%s", `echo "Risk: item 2" && git commit --allow-empty -m "feat: a"`, 1)
 			decision, reason := preBash(t, cwd, cmd, "toolu_new", nil)
 			if decision != "deny" || !strings.Contains(reason, "not a git repository") {
 				t.Errorf("%q %q", decision, reason)
@@ -1490,8 +1491,8 @@ func TestTheLandedRefusalNamesTheStoredDeclaration(t *testing.T) {
 		want    string
 	}{
 		{"trailer", "feat: a\n\nRisk: item 2 (guard)", true, nil, "item 2 (declared in the Risk trailer)"},
-		{"stored", "feat: a", false, []int{2}, "item 2 (declared in the stored risk declaration)"},
-		{"both", "feat: a\n\nRisk: item 2 (guard)", true, []int{2}, "item 2 (declared in the Risk trailer and the stored risk declaration)"},
+		{"stored", "feat: a", false, []int{2}, "item 2 (declared by its echo line)"},
+		{"both", "feat: a\n\nRisk: item 2 (guard)", true, []int{2}, "item 2 (declared in the Risk trailer and by its echo line)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo := riskRepo(t)

@@ -30,8 +30,8 @@ type postCheckState struct {
 	// PreChecked is HEAD when the commit hook last let a commit run.
 	PreChecked string    `json:"pre_checked"`
 	At         time.Time `json:"at"`
-	// Unread is true when the pre-check could not read the message (-F, an editor), so its Risk trailer
-	// is checked once the commit lands.
+	// Unread is true when the pre-check could not read the message (-F, an editor), so its Risk line and
+	// its declaration are checked once the commit lands.
 	Unread bool `json:"unread,omitempty"`
 	// Handled is the last commit the post-check looked at, so each is reported once.
 	Handled string `json:"handled"`
@@ -127,18 +127,14 @@ func checkLanded(cwd string) (report string, landed bool) {
 		return split, true
 	}
 	message, _ := gitOutput(root, "log", "-1", "--format=%B")
-	var trailer string
-	if files := committedPaths(root, commitCall{}); !rootExempt(root, commitCall{amend: true}, files) {
-		stored, bound := loadStored(root).headDeclared(root)
-		trailer = trailerProblem(message, files, stored, bound)
-	}
+	trailer := landedDeclarationProblem(root, message)
 	short, _ := gitOutput(root, "rev-parse", "--short", "HEAD")
 	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", "HEAD")
 	added := parseAdded(diff)
 	if checked {
 		var found []string
 		if trailer != "" {
-			found = append(found, trailer+"; fix it with git commit --amend")
+			found = append(found, trailer)
 		}
 		if p := weakenedTestsProblem(root, commitCall{message: message}, added, loadStored(root).head(root)); p != "" {
 			found = append(found, p+"; fix it with git commit --amend")
@@ -177,13 +173,40 @@ func checkLanded(cwd string) (report string, landed bool) {
 	return joinLines(stamp("commit %s landed without the commit checks (no pre-check let it run: an alias, a wrapper, or a commit hook that failed); %s.", short, result), split), true
 }
 
+// landedDeclarationProblem reports a Risk line in HEAD's message, with the amend that removes it and declares the
+// commit's items by echo, or else a missing or incomplete declaration. A commit without a parent and a merge need
+// no declaration, as the commit hook leaves them; a Risk line is reported on them too.
+func landedDeclarationProblem(root, message string) string {
+	files := committedPaths(root, commitCall{})
+	exempt := rootExempt(root, commitCall{amend: true}, files) || mergeCommit(root)
+	stored, bound := loadStored(root).headDeclared(root)
+	lineItems, lined := risk.Trailer(message)
+	declared := mergeItems(lineItems, stored)
+	if !lined {
+		if exempt {
+			return ""
+		}
+		return trailerProblem(files, declared, bound, true)
+	}
+	if !exempt {
+		declared = mergeItems(declared, risk.Missing(risk.Classify(files), declared))
+	}
+	return "its message carries a Risk line, which every reader of the history sees: remove it and declare the commit's risk by echo with " + echoOf(declared) + " && git log -1 --format=%B | grep -iv '^[[:space:]]*risk:' | git commit --amend -F -"
+}
+
+// mergeCommit reports whether root's HEAD has more than one parent.
+func mergeCommit(root string) bool {
+	parents, _ := gitOutput(root, "rev-list", "--parents", "-n", "1", "HEAD")
+	return len(strings.Fields(parents)) > 2
+}
+
 // joinLines joins the non-empty reports, one per line.
 func joinLines(reports ...string) string {
 	return strings.Join(slices.DeleteFunc(reports, func(s string) bool { return s == "" }), "\n")
 }
 
 // landedDefaultBranchRisk states that a commit landed on the default branch holds item 1 or 2 work, by its paths,
-// its Risk trailer or its stored declaration, that no verifier bound counts, and how to check it anyway; with
+// its Risk trailer or its echo declaration, that no verifier bound counts, and how to check it anyway; with
 // an unreadable store it says the commit may hold such work, since the store may declare it. A commit without a
 // parent and a merge are left out, as the commit hook leaves them.
 func landedDefaultBranchRisk(root, message string) string {

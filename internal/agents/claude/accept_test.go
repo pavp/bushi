@@ -16,12 +16,12 @@ func TestAnEchoDeclarationTakesThePlaceOfTheTrailer(t *testing.T) {
 	for _, tt := range []struct{ name, cmd, want string }{
 		{"echo before", `echo "Risk: item 5 (go.mod)" && ` + commit, ""},
 		{"echo after", commit + `; echo "Risk: item 5"`, ""},
-		{"echo and trailer together", `echo "Risk: item 2 (guard)" && ` + commit + ` -m "Risk: item 5 (go.mod)"`, ""},
+		{"echo and trailer together", `echo "Risk: item 5 (go.mod)" && ` + commit + ` -m "Risk: item 5 (go.mod)"`, "message carries a Risk line"},
 		{"echo omits a raised item", `echo "Risk: none" && ` + commit, "Risk: item 5 (dependency manifest: go.mod)"},
 		{"echo and trailer both omit it", `echo "Risk: item 2 (guard)" && ` + commit + ` -m "Risk: none"`, "Risk: item 5 (dependency manifest: go.mod)"},
-		{"heredoc is not read", "cat <<EOF\nRisk: item 5 (go.mod)\nEOF\n" + commit, "no Risk trailer"},
-		{"here-string is not read", `cat <<< "Risk: item 5 (go.mod)" && ` + commit, "no Risk trailer"},
-		{"variable is not read", `R="Risk: item 5 (go.mod)"; echo "$R" && ` + commit, "no Risk trailer"},
+		{"heredoc is not read", "cat <<EOF\nRisk: item 5 (go.mod)\nEOF\n" + commit, "no risk declaration"},
+		{"here-string is not read", `cat <<< "Risk: item 5 (go.mod)" && ` + commit, "no risk declaration"},
+		{"variable is not read", `R="Risk: item 5 (go.mod)"; echo "$R" && ` + commit, "no risk declaration"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := runPreToolUseBash(t, repo, tt.cmd, "bushi-writer")
@@ -36,7 +36,7 @@ func TestAnEchoDeclarationTakesThePlaceOfTheTrailer(t *testing.T) {
 func TestARiskLineInAHeredocDeclaresNothing(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.go", "package x\n")
-	cmd := "cat <<EOF\nRisk: item 2 (guard)\nEOF\n" + `git commit -m "feat: a" -m "Risk: none"`
+	cmd := "cat <<EOF\nRisk: item 2 (guard)\nEOF\n" + `echo "Risk: none" && git commit -m "feat: a"`
 	if decision, reason := preBash(t, repo, cmd, "toolu_gap", nil); decision != "" {
 		t.Fatalf("%q", reason)
 	}

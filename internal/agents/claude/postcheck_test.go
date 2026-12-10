@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -50,7 +51,8 @@ func TestPostCheckStaysQuietAfterAPreCheckedCommitOrABranchSwitch(t *testing.T) 
 func TestPostCheckSaysWhenTheLandedCommitIsClean(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
-	gitIn(t, repo, "commit", "-q", "-m", "feat: a", "-m", "Risk: none")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	storeAtHead(t, repo, nil)
 	got := runSizeHook(t, map[string]any{"cwd": repo, "tool_input": map[string]any{"command": "git ci -m x"}})
 	if !strings.Contains(got, "landed without the commit checks") || !strings.Contains(got, "found nothing") {
 		t.Errorf("report: %q", got)
@@ -103,15 +105,15 @@ func TestPostCheckStaysQuietWhenTheSplitIsNotOnOneStem(t *testing.T) {
 	}
 }
 
-// commitFromFile commits what is staged with git commit -F as the commit hook lets it run, then returns
-// the post-check.
-func commitFromFile(t *testing.T, repo, message string) string {
+// commitFromFile commits what is staged with git commit -F, declaring its risk with echo marker, as the commit
+// hook lets it run, then returns the post-check.
+func commitFromFile(t *testing.T, repo, marker, message string) string {
 	t.Helper()
 	msg := filepath.Join(t.TempDir(), "msg.txt")
 	if err := os.WriteFile(msg, []byte(message), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := "git commit -F " + msg
+	cmd := "echo " + strconv.Quote(marker) + " && git commit -F " + msg
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
@@ -125,7 +127,7 @@ func TestPostCheckStaysQuietOnAMovedTestUnderAMessageItCouldNotRead(t *testing.T
 	stage(t, repo, "plangate_test.go", "package p\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: p")
 	gitIn(t, repo, "mv", "plangate_test.go", "plangate_more_test.go")
-	if got := commitFromFile(t, repo, "test: move p\n\nRisk: none\n"); got != "" {
+	if got := commitFromFile(t, repo, "Risk: none", "test: move p\n"); got != "" {
 		t.Errorf("a moved test was reported: %q", got)
 	}
 }
@@ -134,10 +136,10 @@ func TestPostCheckReportsATestWeakenedUnderAnEditorMessage(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
 	msg := filepath.Join(t.TempDir(), "msg.txt")
-	if err := os.WriteFile(msg, []byte("test: a\n\nRisk: none\n"), 0o644); err != nil {
+	if err := os.WriteFile(msg, []byte("test: a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := runPreToolUseBash(t, repo, "git commit", ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit`, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
 	cmd := exec.Command("git", "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q")
@@ -173,7 +175,7 @@ func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			repo := repoOnBranch(t, "feat/demo")
 			w.setup(t, repo)
-			got := commitFromFile(t, repo, "test: a\n\nRisk: none\n")
+			got := commitFromFile(t, repo, "Risk: none", "test: a\n")
 			for _, want := range []string{w.want, "Risk: item 6"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("report lacks %q: %q", want, got)
@@ -181,7 +183,7 @@ func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) 
 			}
 			repo = repoOnBranch(t, "feat/demo")
 			w.setup(t, repo)
-			if got := commitFromFile(t, repo, "test: a\n\nRisk: item 6 (x)\n"); got != "" {
+			if got := commitFromFile(t, repo, "Risk: item 6 (x)", "test: a\n"); got != "" {
 				t.Errorf("under item 6: %q", got)
 			}
 		})
@@ -194,7 +196,7 @@ func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
 		repo := repoOnBranch(t, "feat/demo")
 		stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
 		msg := filepath.Join(t.TempDir(), "msg.txt")
-		if err := os.WriteFile(msg, []byte("test: a\n\nRisk: none\n"), 0o644); err != nil {
+		if err := os.WriteFile(msg, []byte("test: a\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		cmd := marker + "git commit -F " + msg
@@ -205,7 +207,7 @@ func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
 		store(t, repo)
 		return runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": cmd}})
 	}
-	if got := land(t, "", func(t *testing.T, repo string) { storeAtHead(t, repo, []int{6}) }); got != "" {
+	if got := land(t, `echo "Risk: none" && `, func(t *testing.T, repo string) { storeAtHead(t, repo, []int{6}) }); got != "" {
 		t.Errorf("under a stored item 6: %q", got)
 	}
 	storePathOf := func(t *testing.T, repo string) string {
@@ -224,12 +226,12 @@ func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
 		marker string
 		store  func(t *testing.T, repo string)
 	}{
-		"corrupt": {"", func(t *testing.T, repo string) {
+		"corrupt": {`echo "Risk: none" && `, func(t *testing.T, repo string) {
 			if err := os.WriteFile(storePathOf(t, repo), []byte("{"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		"a directory": {"", func(t *testing.T, repo string) {
+		"a directory": {`echo "Risk: none" && `, func(t *testing.T, repo string) {
 			if err := os.MkdirAll(storePathOf(t, repo), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -344,10 +346,10 @@ func TestPostCheckRiskSeesAFileMovedOutOfARiskyDirectory(t *testing.T) {
 			if viaHook {
 				// The pre-check now sees the moved source and refuses before the commit lands.
 				msg := filepath.Join(t.TempDir(), "msg.txt")
-				if err := os.WriteFile(msg, []byte("refactor: move\n\nRisk: none\n"), 0o644); err != nil {
+				if err := os.WriteFile(msg, []byte("refactor: move\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				got = runPreToolUseBash(t, repo, "git commit -F "+msg, "")
+				got = runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -F `+msg, "")
 			} else {
 				gitIn(t, repo, "commit", "-q", "-m", "refactor: move", "-m", "Risk: none")
 				got = runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": "git ci -m x"}})

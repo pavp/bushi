@@ -26,7 +26,7 @@ type stopInput struct {
 	BackgroundTasks      []any  `json:"background_tasks"`
 }
 
-// Stop settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the Risk trailers of the branch's commits for committed
+// Stop settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the declarations (echo or Risk trailer) of the branch's commits for committed
 // work, when the work changed since the last check. It blocks when the changed paths raise an item nobody declares, and once
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
 // a bushi-verifier started on HEAD still runs in the background. It also blocks once per session when a
@@ -168,7 +168,7 @@ func planNotice(root, session string) (string, error) {
 }
 
 // riskLine returns the block reason for raised items nobody declares, or the notice when nothing declares the
-// work, when the work changed since the last check. A commit's Risk trailer declares committed work only, so
+// work, when the work changed since the last check. A commit's declaration declares committed work only, so
 // uncommitted paths answer to the reply's Risk line alone.
 func riskLine(root string, input stopInput) (block, notice string, err error) {
 	base := taskBase(root)
@@ -200,7 +200,7 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 	}
 	declared := append(slices.Clone(replyItems), trailerItems...)
 	if raised := risk.Classify(committed); len(risk.Missing(raised, declared)) > 0 {
-		reasons = append(reasons, missingReason("the branch's commits raise high-risk items neither the Risk line nor their trailers declare", raised, risk.Missing(raised, declared)))
+		reasons = append(reasons, missingReason("the branch's commits raise high-risk items neither the Risk line nor their declarations (echo or Risk trailer) name", raised, risk.Missing(raised, declared)))
 	}
 	switch {
 	case len(reasons) > 0:
@@ -210,13 +210,13 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 	case len(uncommitted) > 0:
 		return "", stamp("the branch has %d uncommitted paths; none raises a high-risk item, and the reply has no Risk line.", len(uncommitted)), nil
 	case !trailerFound:
-		return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply or the branch's commits.", len(committed), base), nil
+		return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply nor a risk declaration on the branch's commits.", len(committed), base), nil
 	}
 	return "", "", nil
 }
 
 // branchDeclarations returns the items the branch's own commits since base (see ownCommits) declare, by their
-// Risk trailers or by the declarations stored for them, and whether any commit has one.
+// Risk trailers or by the echo declarations stored for them, and whether any commit has one.
 func branchDeclarations(root, base string, stored storedRisk) ([]int, bool) {
 	out, err := gitOutput(root, append([]string{"log", "--format=%H%x1f%ae%x1f%at%x1f%B%x00"}, ownCommits(root, base, "HEAD")...)...)
 	if err != nil {

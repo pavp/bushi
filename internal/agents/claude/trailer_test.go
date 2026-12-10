@@ -7,20 +7,20 @@ import (
 	"testing"
 )
 
-func TestPreToolUseBashRequiresARiskTrailerNamingTheRaisedItems(t *testing.T) {
+func TestPreToolUseBashRequiresARiskDeclarationNamingTheRaisedItems(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "go.mod", "module x\n")
 	stage(t, repo, "a.go", "package x\n")
-	heredoc := "git commit -m \"$(cat <<'EOF'\nfeat: add the module\n\nBody.\n\n%s\nEOF\n)\""
+	heredoc := "git commit -m \"$(cat <<'EOF'\nfeat: add the module\n\nBody.\nEOF\n)\""
 	for _, tt := range []struct{ name, cmd, want string }{
-		{"no trailer", `git commit -m "feat: add the module"`, "no Risk trailer"},
-		{"no trailer names shared code as item 3", `git commit -m "feat: add the module"`, "that is item 3"},
-		{"risk in prose", `git commit -m "feat: add the module" -m "Lowers the risk: none of it."`, "no Risk trailer"},
-		{"omits a raised item", `git commit -m "feat: add the module" -m "Risk: none"`, "Risk: item 5 (dependency manifest: go.mod)"},
-		{"heredoc omits an item", strings.Replace(heredoc, "%s", "Risk: item 2 (auth)", 1), "item 5"},
-		{"declares the item", `git commit -m "feat: add the module" -m "Risk: item 5 (go.mod)"`, ""},
-		{"heredoc declares it", strings.Replace(heredoc, "%s", "Risk: item 5 (go.mod)", 1), ""},
-		{"message from a file", `git commit -F msg.txt`, ""},
+		{"no declaration", `git commit -m "feat: add the module"`, "no risk declaration"},
+		{"no declaration names shared code as item 3", `git commit -m "feat: add the module"`, "that is item 3"},
+		{"risk in prose", `git commit -m "feat: add the module" -m "Lowers the risk: none of it."`, "no risk declaration"},
+		{"omits a raised item", `echo "Risk: none" && git commit -m "feat: add the module"`, `echo "Risk: item 5 (dependency manifest: go.mod)"`},
+		{"heredoc message omits an item", `echo "Risk: item 2 (auth)" && ` + heredoc, "item 5"},
+		{"declares the item", `echo "Risk: item 5 (go.mod)" && git commit -m "feat: add the module"`, ""},
+		{"heredoc message declared by echo", `echo "Risk: item 5 (go.mod)" && ` + heredoc, ""},
+		{"message from a file", `echo "Risk: none" && git commit -F msg.txt`, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := runPreToolUseBash(t, repo, tt.cmd, "bushi-writer")
@@ -31,14 +31,14 @@ func TestPreToolUseBashRequiresARiskTrailerNamingTheRaisedItems(t *testing.T) {
 	}
 }
 
-func TestPostCheckReadsTheTrailerOfAMessageItCouldNotReadBefore(t *testing.T) {
+func TestPostCheckReadsTheDeclarationOfAMessageItCouldNotReadBefore(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	msg := filepath.Join(t.TempDir(), "msg.txt")
-	if err := os.WriteFile(msg, []byte("feat: add the module\n\nRisk: none\n"), 0o644); err != nil {
+	if err := os.WriteFile(msg, []byte("feat: add the module\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stage(t, repo, "go.mod", "module x\n")
-	cmd := "git commit -F " + msg
+	cmd := `echo "Risk: none" && git commit -F ` + msg
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
@@ -50,12 +50,13 @@ func TestPostCheckReadsTheTrailerOfAMessageItCouldNotReadBefore(t *testing.T) {
 		}
 	}
 	stage(t, repo, "a.go", "package x\n")
+	cmd = `echo "Risk: item 5 (go.mod)" && git commit -F ` + msg
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
 	gitIn(t, repo, "commit", "-q", "-F", msg)
 	if got := runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": cmd}}); got != "" {
-		t.Errorf("a file message with a complete trailer: %q", got)
+		t.Errorf("a file message with a complete declaration: %q", got)
 	}
 }
 
@@ -67,7 +68,7 @@ func TestCommitHookChecksTheAmendedCommitsPaths(t *testing.T) {
 	stage(t, repo, "migrations/1.sql", "create table t;\n")
 	stage(t, repo, "auth.go", "package x\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: m", "-m", "Risk: item 1, 2 (x)")
-	got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: m" -m "Risk: none"`, "")
+	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit --amend -m "feat: m"`, "")
 	if !strings.Contains(got, "Risk: item 1 (migration: migrations/1.sql)") || !strings.Contains(got, "Risk: item 2 (auth: auth.go)") {
 		t.Errorf("amend declaring none over raised paths: %q", got)
 	}
@@ -81,7 +82,7 @@ func TestCommitHookCountsADeletedMigration(t *testing.T) {
 	stage(t, repo, "migrations/1.sql", "create table t;\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: m", "-m", "Risk: item 1 (migration)")
 	gitIn(t, repo, "rm", "-q", "migrations/1.sql")
-	if got := runPreToolUseBash(t, repo, `git commit -m "fix: drop m" -m "Risk: none"`, ""); !strings.Contains(got, "item 1") {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "fix: drop m"`, ""); !strings.Contains(got, "item 1") {
 		t.Errorf("a deleted migration with Risk: none: %q", got)
 	}
 }
@@ -107,11 +108,11 @@ func TestCommitHookLetsACommitWithoutAParentGoWithoutARiskTrailer(t *testing.T) 
 		t.Errorf("amend of the root commit without a trailer denied: %q", got)
 	}
 	stage(t, repo, "a.go", "package x\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: add a"`, ""); !strings.Contains(got, "no Risk trailer") {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: add a"`, ""); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("second commit without a trailer: %q", got)
 	}
 	gitIn(t, repo, "commit", "-q", "-m", "feat: add a", "-m", "Risk: none")
-	if got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: add a"`, ""); !strings.Contains(got, "no Risk trailer") {
+	if got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: add a"`, ""); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("amend of the second commit without a trailer: %q", got)
 	}
 
@@ -121,7 +122,7 @@ func TestCommitHookLetsACommitWithoutAParentGoWithoutARiskTrailer(t *testing.T) 
 	}
 	gitIn(t, repo, "commit", "-q", "-m", "chore: start fresh")
 	stage(t, repo, "b.go", "package x\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: add b"`, ""); !strings.Contains(got, "no Risk trailer") {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: add b"`, ""); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("second commit of an orphan branch without a trailer: %q", got)
 	}
 }
@@ -135,8 +136,8 @@ func TestCommitHookKeepsItsOtherChecksOnARootCommit(t *testing.T) {
 			t.Errorf("root commit deny lacks %q: %q", want, got)
 		}
 	}
-	if strings.Contains(got, "Risk trailer") {
-		t.Errorf("root commit asked for a trailer: %q", got)
+	if strings.Contains(got, "risk declaration") {
+		t.Errorf("root commit asked for a declaration: %q", got)
 	}
 }
 
@@ -172,7 +173,7 @@ func TestPostCheckLetsARootCommitGoWithoutARiskTrailer(t *testing.T) {
 	}
 	stage(t, repo, "a.go", "package x\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: add a")
-	if got := runSizeHook(t, in); !strings.Contains(got, "no Risk trailer") {
+	if got := runSizeHook(t, in); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("post-check of a second commit without a trailer: %q", got)
 	}
 }

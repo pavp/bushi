@@ -185,9 +185,9 @@ func TestPreToolUseBashDeniesANonConventionalSubject(t *testing.T) {
 		`echo "Risk: none" && git commit -m "feat(hooks): add a"`,
 		`echo "Risk: none" && git commit -m 'fix!: drop it' -m "Update stuff"`,
 		strings.Replace(heredoc, "%s", "refactor(core): tidy", 1),
-		`git commit -F msg.txt`,
-		`git commit --amend --no-edit`,
-		`git commit --fixup HEAD`,
+		`echo "Risk: none" && git commit -F msg.txt`,
+		`echo "Risk: none" && git commit --amend --no-edit`,
+		`echo "Risk: none" && git commit --fixup HEAD`,
 		`git status && git log --grep commit`,
 		`git commit-tree HEAD^{tree} -m "Update stuff"`,
 		`echo git commit -m "Update stuff"`,
@@ -273,8 +273,8 @@ func TestPreToolUseBashReadsRedirectionsVariablesAndHeredocBodies(t *testing.T) 
 	clean := repoOnBranch(t, "feat/demo")
 	stage(t, clean, "a.txt", "a\n")
 	for _, cmd := range []string{
-		`MSG="feat: a"; git commit -m "$MSG"`,
-		`git commit -m "${MSG}"`,
+		`MSG="feat: a"; git commit -m "$MSG"; echo "Risk: none"`,
+		`git commit -m "${MSG}"; echo "Risk: none"`,
 		"gh pr create --body-file - <<'EOF'\ngit commit -m \"wip\"\nEOF",
 		"cat <<-EOF > notes.txt\n\tgit commit -m wip\n\tEOF\ngit commit -m \"feat: a\"; echo \"Risk: none\"",
 	} {

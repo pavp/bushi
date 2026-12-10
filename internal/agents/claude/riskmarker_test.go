@@ -13,7 +13,7 @@ import (
 	"github.com/pavp/bushi/internal/risk"
 )
 
-const markedCommit = `git commit -m "feat: a" -m "Risk: item 2 (guard)"`
+const markedCommit = `git commit -m "feat: a"`
 
 func pendingIn(t *testing.T, repo string) []risk.Pending {
 	t.Helper()
@@ -46,7 +46,7 @@ func TestTheEchoedRiskOfACommitIsKeptPending(t *testing.T) {
 		{`echo -en "Risk: item 5" && ` + markedCommit, []int{5}},
 		{`echo "Risk: none" && echo -ne "Risk: item 2 (guard)" && ` + markedCommit, []int{2}},
 		{`echo -e "Risk: item 5 (x)" && ` + markedCommit, []int{5}},
-		{`bash -c "echo 'Risk: item 2 (g)' && git commit -m 'feat: a' -m 'Risk: item 2 (g)'"`, []int{2}},
+		{`bash -c "echo 'Risk: item 2 (g)' && git commit -m 'feat: a'"`, []int{2}},
 		{`echo "Risk: none"; if true; then echo "Risk: item 2 (g)"; fi; ` + markedCommit, []int{2}},
 		{`{ echo "Risk: item 3 (g)"; }; ` + markedCommit, []int{3}},
 		{`builtin echo "Risk: item 4 (g)" && ` + markedCommit, []int{4}},
@@ -92,7 +92,7 @@ func TestACommandWithTwoCommitsIsOnePendingEntryPerGitDir(t *testing.T) {
 func TestNothingIsPendingWithoutAMarkerOrACommitThatRuns(t *testing.T) {
 	for _, cmd := range []string{
 		`echo "Risk: item 2 (guard)" && git status`,
-		`echo "Risk: item 2 (guard)" && git commit -m "bad subject" -m "Risk: item 2 (guard)"`,
+		`echo "Risk: item 2 (guard)" && git commit -m "bad subject"`,
 		`git commit -m "bad subject"`,
 		`git status`,
 	} {
@@ -104,9 +104,12 @@ func TestNothingIsPendingWithoutAMarkerOrACommitThatRuns(t *testing.T) {
 	}
 }
 
+// Only a commit that needs no declaration, a parentless one or one concluding a merge, runs without a marker.
 func TestACommitWithoutAMarkerIsPendingUndeclared(t *testing.T) {
 	for _, cmd := range []string{markedCommit, `echo "deploying" && ` + markedCommit} {
-		repo := identityRepo(t)
+		repo := t.TempDir()
+		gitIn(t, repo, "init", "-q", "-b", "feat/x")
+		stage(t, repo, "a.txt", "x\n")
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Fatalf("%s: %q", cmd, got)
 		}
@@ -198,7 +201,7 @@ func TestAFirstCommitIsPendingOnAnUnbornHead(t *testing.T) {
 	gitIn(t, repo, "init", "-q", "-b", "feat/x")
 	gitIn(t, repo, "config", "user.email", "me@example.com")
 	stage(t, repo, "a.txt", "x\n")
-	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); got != "" {
 		t.Fatalf("%q", got)
 	}
 	if p := pendingIn(t, repo); len(p) != 1 || p[0].Since != 0 {
@@ -219,7 +222,7 @@ func TestACommitMessageHoldingARiskLineIsNotAMarker(t *testing.T) {
 		markedCommit + ` && gh pr create --title x --body "Risk: none"`,
 	} {
 		repo := identityRepo(t)
-		if got := runPreToolUseBash(t, repo, cmd, ""); strings.Contains(got, "risk marker") || strings.Contains(got, "Risk line") {
+		if got := runPreToolUseBash(t, repo, cmd, ""); strings.Contains(got, "risk marker") || strings.Contains(got, "with echo or printf") {
 			t.Errorf("%s: %q", cmd, got)
 		}
 	}
@@ -340,7 +343,7 @@ func TestACommitInTheForegroundIsNotTakenForOneInTheBackground(t *testing.T) {
 		{"{ echo a & " + markedCommit + "; }", nil},
 	} {
 		repo := identityRepo(t)
-		if decision, reason := preBash(t, repo, c.cmd, "toolu_fg", c.extra); decision != "" {
+		if decision, reason := preBash(t, repo, `echo "Risk: none"; `+c.cmd, "toolu_fg", c.extra); decision != "" {
 			t.Errorf("%q %v: %q %q", c.cmd, c.extra, decision, reason)
 		}
 	}
@@ -370,7 +373,7 @@ func TestACommitIsDeniedWhenItsPendingEntryCannotBeRecorded(t *testing.T) {
 	if err := os.MkdirAll(risk.PendingPath(filepath.Join(repo, ".git")), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	decision, reason := preBash(t, repo, markedCommit, "toolu_x", nil)
+	decision, reason := preBash(t, repo, `echo "Risk: none" && `+markedCommit, "toolu_x", nil)
 	if decision != "deny" || !strings.Contains(reason, "could not be recorded") {
 		t.Errorf("%q %q", decision, reason)
 	}
@@ -426,10 +429,11 @@ func TestACommandWhosePostHookNeverRunsStaysOpenAndIsBoundByTheNextOne(t *testin
 
 func TestAPostHookWithoutAnIDClosesNothing(t *testing.T) {
 	repo := identityRepo(t)
-	if decision, reason := preBash(t, repo, markedCommit, "", nil); decision != "" {
+	cmd := `echo "Risk: none" && ` + markedCommit
+	if decision, reason := preBash(t, repo, cmd, "", nil); decision != "" {
 		t.Fatalf("%q", reason)
 	}
-	postBash(t, repo, markedCommit, "")
+	postBash(t, repo, cmd, "")
 	if p := pendingIn(t, repo); len(p) != 1 || p[0].Until != 0 {
 		t.Errorf("pending = %+v", p)
 	}

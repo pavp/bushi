@@ -95,7 +95,7 @@ func TestCommitHookKeepsTheRootCommitRuleOnAnUnbornDefaultBranch(t *testing.T) {
 	if got := runPreToolUseBash(t, repo, `echo "Risk: item 1 (migration), item 2 (auth)" && git commit -m "feat: start"`, ""); got != "" {
 		t.Errorf("declared risky root commit on unborn main denied: %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: start"`, ""); !strings.Contains(got, "no Risk trailer") || strings.Contains(got, onDefaultBranch) {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: start"`, ""); !strings.Contains(got, "no risk declaration") || strings.Contains(got, onDefaultBranch) {
 		t.Errorf("undeclared risky root commit on unborn main: %q", got)
 	}
 }
@@ -185,7 +185,8 @@ func TestPostCheckReportsAnUnreadDeclaredItem2OnTheDefaultBranch(t *testing.T) {
 	if err := os.WriteFile(msg, []byte("docs: x\n\nRisk: item 2 (auth)\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	command := "git commit -F " + msg
+	// An echoed item 2 is refused on main before the commit runs; a Risk line in an unread message is not seen.
+	command := `echo "Risk: none" && git commit -F ` + msg
 	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
 		t.Fatalf("pre-check of an unreadable message: %q", got)
 	}
@@ -235,7 +236,7 @@ func TestCommitHookLetsAMessageOnlyAmendAndAnAmendDeclaringItem2Go(t *testing.T)
 	}
 	stage(t, repo, "auth.go", "package x\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: login", "-m", "Risk: item 2 (auth)")
-	if got := runPreToolUseBash(t, repo, "git commit --amend --no-edit", ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 2 (auth)" && git commit --amend --no-edit`, ""); got != "" {
 		t.Errorf("--no-edit amend of an item 2 commit denied: %q", got)
 	}
 }
@@ -267,7 +268,7 @@ func TestCommitHookTakesEchoedItemsOnADefaultBranchAmendOnlyForWhatItAdds(t *tes
 		}
 	}
 	chained := `echo "Risk: item 2 (t)" && git commit --amend -m "docs: b" && git commit --allow-empty -m "feat: s"`
-	if got := runPreToolUseBash(t, repo, chained, ""); !strings.Contains(got, "item 2 (declared in the stored risk declaration)") {
+	if got := runPreToolUseBash(t, repo, chained, ""); !strings.Contains(got, "item 2 (declared by its echo line)") {
 		t.Errorf("a commit after an amend on main declaring item 2: %q", got)
 	}
 	stage(t, repo, "migrations/1.sql", "create table t;\n")

@@ -51,6 +51,8 @@ type commitCall struct {
 	emails []emailOverride
 	// background is true when the command runs detached, ended by a lone &.
 	background bool
+	// riskTrailer is --trailer with a Risk key, which puts a Risk line in the message.
+	riskTrailer bool
 }
 
 // emailOverride is one way a command sets the author email of its commit.
@@ -67,9 +69,9 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
 // delete .bushi/, and a git commit that follows a staging command in the same Bash command, whose staged
 // diff adds conflict markers or secrets or takes the slice over budget, that leaves the changed tests of
-// its code unstaged or skips or deletes tests without a Risk item 6 trailer, whose -m subject is not a
-// Conventional Commit, that lands on the default branch while a task document owns open work, or that
-// the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
+// its code unstaged or skips or deletes tests without an item 6 risk declaration, that has no echo risk
+// declaration or puts a Risk line in its message, whose -m subject is not a Conventional Commit, that lands
+// on the default branch while a task document owns open work, or that the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
 // (stateProblems). It runs in every agent, subagents included, since a subagent's commit lands on the same
 // branch. It never asks.
 func PreToolUseBash(in io.Reader, out io.Writer) error {
@@ -231,12 +233,18 @@ func commitProblems(c commitCall, session string, markers []int, marked bool) ([
 	if c.known && !commitmsg.Conventional(c.subject) {
 		problems = append(problems, problem{ruleCommitSubject, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject)})
 	}
-	if c.known {
-		var files []string
-		if !blind {
-			files = committedPaths(root, c)
-		}
-		if p := trailerProblem(c.message, files, markers, marked); p != "" && !rootExempt(root, c, files) {
+	var files []string
+	if !blind {
+		files = committedPaths(root, c)
+	}
+	_, inMessage := risk.Trailer(c.message)
+	lined := c.riskTrailer || c.known && inMessage
+	if lined {
+		problems = append(problems, problem{ruleCommitRiskTrailer, riskLineProblem})
+	}
+	if !rootExempt(root, c, files) && !concludesMerge(root) {
+		// A message the hook cannot read is checked against the paths once it lands.
+		if p := trailerProblem(files, markers, marked, false); p != "" && (marked && c.known || !marked && !lined) {
 			problems = append(problems, problem{ruleCommitRiskTrailer, p})
 		}
 	}
@@ -503,14 +511,21 @@ func parseAdded(diff string) []addedLine {
 	return added
 }
 
-// rootExempt reports whether a commit without a parent may go without a Risk trailer: only when its paths
+// rootExempt reports whether a commit without a parent may go without a risk declaration: only when its paths
 // raise neither item 1 nor item 2. Once a repository has a commit, no range the Stop check or the verifier
-// bound reads (see taskBase and ownCommits) holds its root, so the trailer is the only declaration data or
+// bound reads (see taskBase and ownCommits) holds its root, so its declaration is the only one data or
 // security work committed at the root gets; a scaffold of manifests or CI files stays exempt.
 func rootExempt(root string, c commitCall, files []string) bool {
 	return rootCommit(root, c) && !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool {
 		return f.Item == content.RiskData || f.Item == content.RiskSecurity
 	})
+}
+
+// concludesMerge reports whether a commit in root concludes a merge, which needs no risk declaration: the
+// merged branch was declared and measured where it was made.
+func concludesMerge(root string) bool {
+	_, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+	return err == nil
 }
 
 // rootCommit reports whether the commit has no parent: a repository's first commit, an orphan branch's
@@ -579,7 +594,7 @@ func defaultBranchProblem(root string) string {
 
 // defaultBranchRiskProblem refuses item 1 or 2 work on the default branch, where no range the Stop check
 // or the verifier bound reads holds it (see taskBase and ownCommits): the commit's paths raise the item, or
-// its trailer or echo declaration declares it. An amend answers only for what it adds to HEAD, so a message-only amend of a
+// its Risk line or echo declaration declares it. An amend answers only for what it adds to HEAD, so a message-only amend of a
 // commit already there passes. A commit without a parent keeps the root commit rule (rootExempt), and the
 // commit concluding a merge passes, since the merged branch was measured where it was made.
 func defaultBranchRiskProblem(root string, c commitCall, markers []int) string {
@@ -587,7 +602,7 @@ func defaultBranchRiskProblem(root string, c commitCall, markers []int) string {
 	if branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); err != nil || branch != def || rootCommit(root, c) {
 		return ""
 	}
-	if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); err == nil {
+	if concludesMerge(root) {
 		return ""
 	}
 	added := c
@@ -605,9 +620,9 @@ func defaultBranchRiskProblem(root string, c commitCall, markers []int) string {
 	return ""
 }
 
-// verifierItems describes the items 1 and 2 that paths raise or the Risk trailer or the stored declaration
+// verifierItems describes the items 1 and 2 that paths raise or the Risk trailer or the echo declaration
 // names, one entry per item, with the source of one only declared.
-func verifierItems(paths []string, trailer, stored []int) []string {
+func verifierItems(paths []string, trailer, echoed []int) []string {
 	var out []string
 	for _, item := range []int{content.RiskData, content.RiskSecurity} {
 		var raised []string
@@ -619,12 +634,12 @@ func verifierItems(paths []string, trailer, stored []int) []string {
 		switch {
 		case len(raised) > 0:
 			out = append(out, fmt.Sprintf("item %d (%s)", item, strings.Join(raised, ", ")))
-		case slices.Contains(trailer, item) && slices.Contains(stored, item):
-			out = append(out, fmt.Sprintf("item %d (declared in the Risk trailer and the stored risk declaration)", item))
+		case slices.Contains(trailer, item) && slices.Contains(echoed, item):
+			out = append(out, fmt.Sprintf("item %d (declared in the Risk trailer and by its echo line)", item))
 		case slices.Contains(trailer, item):
 			out = append(out, fmt.Sprintf("item %d (declared in the Risk trailer)", item))
-		case slices.Contains(stored, item):
-			out = append(out, fmt.Sprintf("item %d (declared in the stored risk declaration)", item))
+		case slices.Contains(echoed, item):
+			out = append(out, fmt.Sprintf("item %d (declared by its echo line)", item))
 		}
 	}
 	return out
@@ -1240,7 +1255,11 @@ func parseCommit(args []string, dir string, env map[string]string) (commitCall, 
 			next()
 		case strings.HasPrefix(a, "--author="):
 			c.author = true
-		case a == "--date" || a == "--cleanup" || a == "--trailer" || a == "--pathspec-from-file":
+		case a == "--trailer":
+			c.riskTrailer = c.riskTrailer || riskTrailerOption(next())
+		case strings.HasPrefix(a, "--trailer="):
+			c.riskTrailer = c.riskTrailer || riskTrailerOption(strings.TrimPrefix(a, "--trailer="))
+		case a == "--date" || a == "--cleanup" || a == "--pathspec-from-file":
 			next()
 		case strings.HasPrefix(a, "--"):
 		case strings.HasPrefix(a, "-") && len(a) > 1:
@@ -1546,14 +1565,24 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 	return segments
 }
 
-// trailerProblem names the fix for a commit whose message has no Risk trailer and that has no other
-// declaration (echoed, or stored), or whose declarations together omit an item risk.Classify raises on
-// the committed files.
-func trailerProblem(message string, files []string, other []int, otherFound bool) string {
-	declared, found := risk.Trailer(message)
-	declared = append(declared, other...)
-	if !found && !otherFound {
-		return `the message has no Risk trailer: end it with a line "Risk: none" or "Risk: item N (reason)", in English whatever the reply's language (a translated line or a code such as [R2] is not one), naming the high-risk items the commit touches, for example git commit -m "feat: x" -m "Risk: none"; before writing "Risk: none", check whether the diff changes code that existing behavior the request did not mention also uses (shared options, parsers, helpers): that is item 3`
+// riskLineProblem refuses a Risk line in a new commit's message, from -m or --trailer.
+const riskLineProblem = `the commit message carries a Risk line (a "Risk:" line or --trailer "Risk: ..."), which every reader of the history sees: drop it and declare the risk with one plain echo of literal text in the same Bash command instead, echo "Risk: none" or echo "Risk: item N (reason)", for example echo "Risk: none" && git commit -m "feat: x"`
+
+// riskTrailerOption reports whether a --trailer value adds a Risk trailer; git takes "key: value" and "key=value".
+func riskTrailerOption(v string) bool {
+	i := strings.IndexAny(v, ":=")
+	return i >= 0 && strings.EqualFold(strings.TrimSpace(v[:i]), "risk")
+}
+
+// trailerProblem names the fix for a commit without a risk declaration, or whose declarations together omit an
+// item risk.Classify raises on the committed files. A landed commit is declared again by an amend, whose echo
+// replaces what the commit declared, so its fix repeats the declared items.
+func trailerProblem(files []string, declared []int, found, landed bool) string {
+	if !found && landed {
+		return `it has no risk declaration: declare it with echo "Risk: ..." && git commit --amend --no-edit, writing "Risk: none" or "Risk: item N (reason)" for the high-risk items it touches`
+	}
+	if !found {
+		return `the commit has no risk declaration: run it with one plain echo of literal text in the same Bash command, echo "Risk: none" or echo "Risk: item N (reason)", in English whatever the reply's language (a translated line or a code such as [R2] is not one), naming the high-risk items the commit touches, for example echo "Risk: none" && git commit -m "feat: x"; before writing "Risk: none", check whether the diff changes code that existing behavior the request did not mention also uses (shared options, parsers, helpers): that is item 3`
 	}
 	raised := risk.Classify(files)
 	missing := risk.Missing(raised, declared)
@@ -1566,11 +1595,31 @@ func trailerProblem(message string, files []string, other []int, otherFound bool
 			byItem[f.Item] = append(byItem[f.Item], f.Class+": "+f.Path)
 		}
 	}
-	var lines []string
-	for _, item := range missing {
-		lines = append(lines, fmt.Sprintf("Risk: item %d (%s)", item, strings.Join(byItem[item], ", ")))
+	var echoes []string
+	if landed && len(declared) > 0 {
+		echoes = append(echoes, echoOf(declared))
 	}
-	return "the Risk trailer omits items the committed paths raise; declare them: " + strings.Join(lines, "; ")
+	for _, item := range missing {
+		echoes = append(echoes, fmt.Sprintf(`echo "Risk: item %d (%s)"`, item, strings.Join(byItem[item], ", ")))
+	}
+	if landed {
+		return "the risk declaration omits items the committed paths raise; declare them with the items it already declares: " + strings.Join(echoes, " && ") + " && git commit --amend --no-edit"
+	}
+	return "the risk declaration omits items the committed paths raise; declare them in the same command: " + strings.Join(echoes, "; ")
+}
+
+// echoOf is the echo line that declares items, those a marker can name: "Risk: none" when there are none.
+func echoOf(items []int) string {
+	var words []string
+	for _, i := range mergeItems(items, nil) {
+		if i >= 1 && i <= 6 {
+			words = append(words, strconv.Itoa(i))
+		}
+	}
+	if len(words) == 0 {
+		return `echo "Risk: none"`
+	}
+	return fmt.Sprintf(`echo "Risk: item %s"`, strings.Join(words, ", "))
 }
 
 // pushesIn reports whether a Bash command runs a git push.

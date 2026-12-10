@@ -20,7 +20,7 @@ func stageRiskyRoot(t *testing.T, repo string) {
 func TestCommitHookAsksARootCommitThatRaisesItem1Or2ForItsTrailer(t *testing.T) {
 	repo := newRepo(t)
 	stageRiskyRoot(t, repo)
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: start"`, ""); !strings.Contains(got, "no Risk trailer") {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: start"`, ""); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("risky root commit without a trailer: %q", got)
 	}
 	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: start"`, "")
@@ -34,12 +34,12 @@ func TestCommitHookAsksARootCommitThatRaisesItem1Or2ForItsTrailer(t *testing.T) 
 		t.Errorf("risky root commit declaring items 1 and 2 denied: %q", got)
 	}
 	gitIn(t, repo, "commit", "-q", "-m", "feat: start", "-m", "Risk: item 1 (migration), item 2 (auth)")
-	if got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: start"`, ""); !strings.Contains(got, "no Risk trailer") {
+	if got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: start"`, ""); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("amend of a risky root commit without a trailer: %q", got)
 	}
 
 	gitIn(t, repo, "checkout", "-q", "--orphan", "fresh")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: fresh"`, ""); !strings.Contains(got, "no Risk trailer") {
+	if got := runPreToolUseBash(t, repo, `git commit -m "feat: fresh"`, ""); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("risky first commit of an orphan branch without a trailer: %q", got)
 	}
 }
@@ -49,7 +49,7 @@ func TestPostCheckReportsARiskyRootCommitWithoutATrailer(t *testing.T) {
 	stageRiskyRoot(t, repo)
 	gitIn(t, repo, "commit", "-q", "-m", "feat: start")
 	in := map[string]any{"cwd": repo, "tool_input": map[string]any{"command": "git commit -m x"}}
-	if got := runSizeHook(t, in); !strings.Contains(got, "no Risk trailer") {
+	if got := runSizeHook(t, in); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("post-check of a risky root commit without a trailer: %q", got)
 	}
 }
@@ -80,7 +80,7 @@ func TestCommitHookAsksAnAmendThatAddsAuthToAScaffoldRoot(t *testing.T) {
 		t.Errorf("amend of a scaffold root without a trailer denied: %q", got)
 	}
 	stage(t, repo, "auth.go", "package x\n")
-	if got := runPreToolUseBash(t, repo, `git commit --amend -m "chore: start"`, ""); !strings.Contains(got, "no Risk trailer") {
+	if got := runPreToolUseBash(t, repo, `git commit --amend -m "chore: start"`, ""); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("amend adding auth to a scaffold root without a trailer: %q", got)
 	}
 }
@@ -98,7 +98,7 @@ func TestPostCheckReportsARiskyRootCreatedByTheSameCommand(t *testing.T) {
 	gitIn(t, dir, "add", "-A")
 	gitIn(t, dir, "commit", "-q", "-m", "feat: start")
 	in := map[string]any{"cwd": dir, "tool_input": map[string]any{"command": command}}
-	if got := runSizeHook(t, in); !strings.Contains(got, "no Risk trailer") {
+	if got := runSizeHook(t, in); !strings.Contains(got, "no risk declaration") {
 		t.Errorf("post-check of a risky root made by the same command: %q", got)
 	}
 }
@@ -110,13 +110,13 @@ func TestPostCheckReportsAnUnreadRootMessage(t *testing.T) {
 	if err := os.WriteFile(msg, []byte("feat: start\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	command := "git commit -F " + msg
+	command := `echo "Risk: none" && git commit -F ` + msg
 	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
 		t.Errorf("pre-check of an unreadable message: %q", got)
 	}
 	gitIn(t, repo, "commit", "-q", "-F", msg)
 	in := map[string]any{"cwd": repo, "tool_input": map[string]any{"command": command}}
-	if got := runSizeHook(t, in); !strings.Contains(got, "no Risk trailer") {
+	if got := runSizeHook(t, in); !strings.Contains(got, "risk declaration omits") {
 		t.Errorf("post-check of a risky root committed with -F: %q", got)
 	}
 }
@@ -148,8 +148,8 @@ func TestPostCheckKnowsACommitThePreCheckLetRunBeforeTheFirstCommit(t *testing.T
 	if err := os.WriteFile(msg, []byte("feat: start\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := commit(repo, "git commit -F "+msg, "-F", msg)
-	if !strings.Contains(got, "no Risk trailer") || !strings.Contains(got, "git commit --amend") {
+	got := commit(repo, `echo "Risk: none" && git commit -F `+msg, "-F", msg)
+	if !strings.Contains(got, "risk declaration omits") || !strings.Contains(got, "git commit --amend") {
 		t.Errorf("post-check of a pre-checked first commit with an unread message lacks the trailer fix: %q", got)
 	}
 	if strings.Contains(got, "landed without the commit checks") {
@@ -232,13 +232,13 @@ func TestPostCheckAsksForAmendOnAnAmendOfARootWithAnUnreadMessage(t *testing.T) 
 	if err := os.WriteFile(msg, []byte("feat: start\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	command := "git commit --amend -F " + msg
+	command := `echo "Risk: none" && git commit --amend -F ` + msg
 	if got := runPreToolUseBash(t, repo, command, ""); got != "" {
 		t.Fatalf("pre-check of a root amend with an unreadable message denied: %q", got)
 	}
 	gitIn(t, repo, "commit", "-q", "--amend", "-F", msg)
 	got := postCheckAfter(t, repo, command)
-	if !strings.Contains(got, "no Risk trailer") || !strings.Contains(got, "git commit --amend") {
+	if !strings.Contains(got, "risk declaration omits") || !strings.Contains(got, "git commit --amend") {
 		t.Errorf("post-check of a pre-checked root amend with an unread message lacks the trailer fix: %q", got)
 	}
 	if strings.Contains(got, "landed without") {
