@@ -35,16 +35,6 @@ type Report struct {
 	New       bool   // over the budget, and not reported yet for this slice start and budget
 }
 
-// OverForecast returns the measured lines over the high end of the row's forecast, when they pass it.
-func (r Report) OverForecast() (factor float64, over bool) {
-	_, high, ok := strings.Cut(r.Forecast, "-")
-	h, err := strconv.Atoi(high)
-	if !ok || err != nil || h < 1 || r.Lines <= h {
-		return 0, false
-	}
-	return float64(r.Lines) / float64(h), true
-}
-
 // Lines is the changed lines of a measurement: the total, and how many of them are tests.
 type Lines struct {
 	Total, Tests int
