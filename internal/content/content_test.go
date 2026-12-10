@@ -22,7 +22,8 @@ import (
 // Raised by 83 for the read-only rule's exception that creates an analysis document (analysis-document, 2026-12-02).
 // Raised by 123 for the UI reference rule and the line that hands a reference to a writer by path under its own heading (ui-reference-parity, 2026-12-08).
 // Raised by 55 for the echo risk declaration that replaces the commit trailer line (risk-declaration-store, 2026-12-10).
-const startupBudgetEstimate = 6535
+// Raised by 20 for staging in its own command before the echo and commit, which agents chained otherwise (risk-declaration-store, 2026-12-10).
+const startupBudgetEstimate = 6555
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -209,7 +210,7 @@ func TestOutputStyleTeachesTheTranslatedRiskLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Declare each commit's risk with one plain echo of literal English text in the same Bash command as `git commit`, no variables or heredocs", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "never put a Risk line in the commit message"}
+	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Declare each commit's risk with one plain echo of literal English text, no variables or heredocs in the echo", "stage the files in their own Bash command first, then run only the echo and `git commit` in one Bash command", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "never put a Risk line in the commit message"}
 	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("output style lacks %q", want)
