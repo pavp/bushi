@@ -196,6 +196,11 @@ func TestSlicePlanForecastsTestsApartFromSource(t *testing.T) {
 			t.Errorf("bushi-slice-plan lacks the %s rule %q", name, w)
 		}
 	}
+	for _, gone := range []string{"over its forecast", "by that factor"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("bushi-slice-plan still re-forecasts by an overrun factor: it holds %q", gone)
+		}
+	}
 	if strings.Contains(text, "bushi forecast") {
 		t.Error("bushi-slice-plan names a command to run for the forecast; it must name the printed line")
 	}

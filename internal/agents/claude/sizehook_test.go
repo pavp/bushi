@@ -177,15 +177,29 @@ func TestSizeHookOverBudgetIsOneMessageWithTheForecast(t *testing.T) {
 	if n := strings.Count(got, "changed lines"); n != 1 {
 		t.Errorf("%d measurements in one report, want 1: %q", n, got)
 	}
-	for _, want := range []string{"30 changed lines (10 of them tests)", "forecast 10-20", "over its budget of 25", "bushi-slice-diff plans the split"} {
+	for _, want := range []string{"30 changed lines (10 of them tests)", "forecast 10-20", "over its budget of 25", "bushi-slice-diff plans the split."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report lacks %q: %q", want, got)
 		}
+	}
+	if strings.Contains(got, "over its forecast") {
+		t.Errorf("the over-budget report carries an over-forecast ending: %q", got)
 	}
 	f.commit(21, 10)
 	got = f.hook("git commit -m b", "")
 	if !strings.Contains(got, "61 changed lines") || !strings.Contains(got, "budget 25, over it by 36") || strings.Contains(got, "bushi-slice-diff") {
 		t.Errorf("the next commit over the same budget repeats the split hint or hides the overrun: %q", got)
+	}
+}
+
+func TestSizeHookUnderBudgetExceptionPastItsForecastEndsAtTheException(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string {
+		return "budget: 400\nslices:\n  - 1 first T1 " + base + " 10-20 budget=exception\n"
+	})
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	if !strings.Contains(got, "forecast 10-20, budget exception.") || strings.Contains(got, "over its forecast") {
+		t.Errorf("line = %q", got)
 	}
 }
 
