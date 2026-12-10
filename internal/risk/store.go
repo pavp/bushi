@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,6 +26,10 @@ type Declaration struct {
 	Items []int  `json:"items"`
 }
 
+// MaxDeclarations is how many declarations a store keeps: recording one past it drops the oldest, so the
+// store stays small enough to read on every hook.
+const MaxDeclarations = 5000
+
 // StorePath is where a repository keeps its declarations: under the git common dir, so every worktree
 // shares them and nothing lands in the history others read.
 func StorePath(commonDir string) string {
@@ -34,6 +39,15 @@ func StorePath(commonDir string) string {
 // Load reads the declarations at path, oldest first; a missing store holds none.
 func Load(path string) ([]Declaration, error) {
 	return loadList[Declaration](path)
+}
+
+// LoadRepo reads the store of the repository at dir; a directory git cannot resolve holds none.
+func LoadRepo(dir string) ([]Declaration, error) {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return nil, nil
+	}
+	return Load(StorePath(strings.TrimSpace(string(out))))
 }
 
 // Record stores d, replacing an earlier declaration of the same commit. It holds the store's lock as a
@@ -57,7 +71,8 @@ func write(path, old string, d Declaration) error {
 	}
 	return updateList(path, func(decls []Declaration) []Declaration {
 		decls = slices.DeleteFunc(decls, func(o Declaration) bool { return o.SHA == d.SHA || o.SHA == old })
-		return append(decls, d)
+		decls = append(decls, d)
+		return decls[max(0, len(decls)-MaxDeclarations):]
 	})
 }
 

@@ -58,6 +58,36 @@ func TestRecordedDeclarationsAreFoundByAuthorEmailAndTime(t *testing.T) {
 	}
 }
 
+func TestRecordingPastTheCapDropsTheOldestDeclaration(t *testing.T) {
+	path := storePath(t)
+	full := make([]Declaration, MaxDeclarations)
+	for i := range full {
+		full[i] = Declaration{Email: "me@example.com", Time: int64(i), SHA: fmt.Sprintf("s%d", i), Items: []int{2}}
+	}
+	if err := updateList(path, func([]Declaration) []Declaration { return full }); err != nil {
+		t.Fatal(err)
+	}
+	if err := Record(path, Declaration{Email: "me@example.com", Time: 9999, SHA: "new", Items: []int{1}}); err != nil {
+		t.Fatal(err)
+	}
+	decls, err := Load(path)
+	if err != nil || len(decls) != MaxDeclarations {
+		t.Fatalf("Load = %d entries, %v; want %d", len(decls), err, MaxDeclarations)
+	}
+	if decls[0].SHA != "s1" || decls[len(decls)-1].SHA != "new" {
+		t.Errorf("first %q, last %q: want s1 and new, the oldest dropped", decls[0].SHA, decls[len(decls)-1].SHA)
+	}
+	if _, ok := Lookup(decls, "me@example.com", 0); ok {
+		t.Error("the oldest declaration is still found")
+	}
+	if err := Record(path, Declaration{Email: "me@example.com", Time: 1, SHA: "s1", Items: []int{3}}); err != nil {
+		t.Fatal(err)
+	}
+	if decls, _ = Load(path); len(decls) != MaxDeclarations || decls[0].SHA != "s2" {
+		t.Errorf("re-recording a kept commit: %d entries, first %q; want %d and s2", len(decls), decls[0].SHA, MaxDeclarations)
+	}
+}
+
 func TestRecordingTheSameCommitAgainReplacesItsItems(t *testing.T) {
 	path := storePath(t)
 	for _, items := range [][]int{{1, 2}, {3}} {

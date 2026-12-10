@@ -139,7 +139,7 @@ func checkLanded(cwd string) (report string, landed bool) {
 		if trailer != "" {
 			found = append(found, trailer+"; fix it with git commit --amend")
 		}
-		if p := weakenedTestsProblem(root, commitCall{message: message}, added); p != "" {
+		if p := weakenedTestsProblem(root, commitCall{message: message}, added, loadStored(root).head(root)); p != "" {
 			found = append(found, p+"; fix it with git commit --amend")
 		}
 		if p := landedDefaultBranchRisk(root, message); p != "" {
@@ -194,12 +194,8 @@ func landedDefaultBranchRisk(root, message string) string {
 		return ""
 	}
 	trailer, _ := risk.Trailer(message)
-	var stored []int
 	store := loadStored(root)
-	if d, err := landedDeclaration(root, "HEAD"); err == nil {
-		stored, _ = store.of(d.SHA, d.Email, d.Time)
-	}
-	items := verifierItems(committedPaths(root, commitCall{}), trailer, stored)
+	items := verifierItems(committedPaths(root, commitCall{}), trailer, store.head(root))
 	parent, _ := gitOutput(root, "rev-parse", "--short", "HEAD^")
 	def := taskdoc.DefaultBranch(root)
 	switch {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -86,6 +87,27 @@ func TestItemSixWithOnlyTestSpecsWarns(t *testing.T) {
 	}
 	if got := FloorWarnings(root, floorDoc(base, openFloorTask, []string{"- S1 [test]: words", "- S2 [demo]: more"})); len(got) != 0 {
 		t.Errorf("a demo spec: warnings = %v", got)
+	}
+}
+
+func TestStoredItemSixWithOnlyTestSpecsWarns(t *testing.T) {
+	root, base := floorRepo(t, [2]string{"a.go", "feat: untested"}, [2]string{"b.go", "feat: other\n\nRisk: none"})
+	src := floorDoc(base, openFloorTask, []string{"- S1 [test]: x.\n  User: \"x\""})
+	if got := FloorWarnings(root, src); len(got) != 0 {
+		t.Fatalf("before any declaration: %v", got)
+	}
+	out, err := exec.Command("git", "-C", root, "log", "-1", "--format=%H %h %ae %at", "HEAD^").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := strings.Fields(string(out))
+	at, _ := strconv.ParseInt(f[3], 10, 64)
+	if err := Record(StorePath(filepath.Join(root, ".git")), Declaration{Email: f[2], Time: at, SHA: f[0], Items: []int{6}}); err != nil {
+		t.Fatal(err)
+	}
+	got := FloorWarnings(root, src)
+	if len(got) != 1 || !strings.Contains(got[0].Text, "commit "+f[1]+" declares Risk: item 6") {
+		t.Errorf("FloorWarnings = %v, want the stored item 6 commit %s named", got, f[1])
 	}
 }
 

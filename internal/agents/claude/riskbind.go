@@ -59,6 +59,16 @@ func (s storedRisk) of(sha, email string, at int64) ([]int, bool) {
 	return risk.LookupCommit(s.decls, sha, email, at)
 }
 
+// head returns the items stored for root's HEAD.
+func (s storedRisk) head(root string) []int {
+	d, err := landedDeclaration(root, "HEAD")
+	if err != nil {
+		return nil
+	}
+	items, _ := s.of(d.SHA, d.Email, d.Time)
+	return items
+}
+
 // settleWarning settles dir's worktree and returns the warning line for a settle that failed, else "": a
 // reader of a commit's risk goes on whatever the settle did. A store that cannot be read is the readers'
 // to report, for each commit it may hide a declaration of (see unverified).

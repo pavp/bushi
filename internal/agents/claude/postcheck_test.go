@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/risk"
 )
 
 func TestPostCheckReportsACommitThatSkippedThePreCheckOnce(t *testing.T) {
@@ -183,6 +185,46 @@ func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) 
 				t.Errorf("under item 6: %q", got)
 			}
 		})
+	}
+}
+
+func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
+	land := func(t *testing.T, store func(t *testing.T, repo string)) string {
+		t.Helper()
+		repo := repoOnBranch(t, "feat/demo")
+		stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+		msg := filepath.Join(t.TempDir(), "msg.txt")
+		if err := os.WriteFile(msg, []byte("test: a\n\nRisk: none\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := "git commit -F " + msg
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Fatalf("pre-check denied: %q", got)
+		}
+		gitIn(t, repo, "commit", "-q", "-F", msg)
+		store(t, repo)
+		return runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": cmd}})
+	}
+	if got := land(t, func(t *testing.T, repo string) { storeAtHead(t, repo, []int{6}) }); got != "" {
+		t.Errorf("under a stored item 6: %q", got)
+	}
+	got := land(t, func(t *testing.T, repo string) {
+		common, err := commonDir(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := risk.StorePath(common)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, want := range []string{"a_test.go:1", "Risk: item 6"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("with an unreadable store the report lacks %q: %q", want, got)
+		}
 	}
 }
 

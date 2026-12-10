@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -81,15 +82,24 @@ func CheckDir(dir string, lim taskdoc.Limits) (map[string]taskdoc.Result, error)
 	return results, err
 }
 
+// itemSixCommit names the first commit of the range whose Risk trailer or stored declaration names item 6. A
+// store it cannot read leaves the trailers alone: the floor only warns.
 func itemSixCommit(root, base, branch string) string {
-	out, err := exec.Command("git", "-C", root, "log", "--format=%h%x00%B%x1e", base+".."+branch).Output()
+	out, err := exec.Command("git", "-C", root, "log", "--format=%h%x00%H%x00%ae%x00%at%x00%B%x1e", base+".."+branch).Output()
 	if err != nil {
 		return ""
 	}
+	stored, _ := LoadRepo(root)
 	for _, entry := range strings.Split(string(out), "\x1e") {
-		short, msg, ok := strings.Cut(strings.TrimSpace(entry), "\x00")
-		if items, _ := Trailer(msg); ok && slices.Contains(items, 6) {
-			return short
+		f := strings.SplitN(strings.TrimSpace(entry), "\x00", 5)
+		if len(f) != 5 {
+			continue
+		}
+		at, _ := strconv.ParseInt(f[3], 10, 64)
+		items, _ := Trailer(f[4])
+		storedItems, _ := LookupCommit(stored, f[1], f[2], at)
+		if slices.Contains(items, 6) || slices.Contains(storedItems, 6) {
+			return f[0]
 		}
 	}
 	return ""

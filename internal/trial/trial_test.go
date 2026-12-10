@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/pavp/bushi/internal/commitmsg"
+	"github.com/pavp/bushi/internal/risk"
 )
 
 func model(t *testing.T, sidechain bool, tokens int, cmds ...string) string {
@@ -342,7 +344,7 @@ func TestWrite(t *testing.T) {
   conventional subject: 1 of 2
   staged diff inspected before: 1 of 2
   size measured before: 0 of 2
-  high-risk commits (Risk trailer in git): 1; not found in git: 1; bushi-verifier launches: 1
+  high-risk commits (Risk trailer or stored declaration): 1; not found in git: 1; bushi-verifier launches: 1
   stops: 3; with open tasks in the task document: 1; before any task document: 1
   hook blocks: 1; of them commits denied for staging in the same command: 0
     PreToolUse, then Bash: git status
@@ -355,7 +357,7 @@ func TestWrite(t *testing.T) {
   2. feat/x: (no -m subject) (tokens 0K; staged diff no; size no; subagent; not found in git)
 
 session b: 0 commits
-  high-risk commits (Risk trailer in git): 0; not found in git: 0; bushi-verifier launches: 0
+  high-risk commits (Risk trailer or stored declaration): 0; not found in git: 0; bushi-verifier launches: 0
   stops: 0; with open tasks in the task document: 0; before any task document: 0
   hook blocks: 0; of them commits denied for staging in the same command: 0
   mem_save calls: 0
@@ -495,6 +497,47 @@ func TestRiskComesFromTheTrailerGitRecorded(t *testing.T) {
 	want := []string{"feat: a [2 5] true", "build: bump [] true", "feat: gone [] false"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("commits %q, want %q: the trailer of the nearest git commit with the subject, not the edited paths", got, want)
+	}
+}
+
+func TestRiskJoinsTheStoredDeclarationToTheTrailer(t *testing.T) {
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "-b", "feat/x", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	gitCommit(t, repo, "2026-01-01T09:00:00Z", "feat: a")
+	gitCommit(t, repo, "2026-01-01T10:00:00Z", "feat: b\n\nRisk: item 5")
+	gitCommit(t, repo, "2026-01-01T11:00:00Z", "feat: c")
+	for _, c := range []struct {
+		rev   string
+		items []int
+	}{{"HEAD~2", []int{2}}, {"HEAD~1", []int{1, 5}}} {
+		out, err := exec.Command("git", "-C", repo, "log", "-1", "--format=%H %ae %at", c.rev).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := strings.Fields(string(out))
+		at, _ := strconv.ParseInt(f[2], 10, 64)
+		if err := risk.Record(risk.StorePath(filepath.Join(repo, ".git")), risk.Declaration{Email: f[1], Time: at, SHA: f[0], Items: c.items}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(line string) string { return strings.ReplaceAll(line, `"/repo`, `"`+repo) }
+	lines := []string{at(tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/a.go"}))}
+	for _, c := range [][]string{
+		onBranch(t, false, "2026-01-01T09:00:02Z", "c1", "feat/x", "git commit -q -m 'feat: a'"),
+		onBranch(t, false, "2026-01-01T10:00:02Z", "c2", "feat/x", "git commit -q -m 'feat: b'"),
+		onBranch(t, false, "2026-01-01T11:00:02Z", "c3", "feat/x", "git commit -q -m 'feat: c'"),
+	} {
+		lines = append(lines, at(c[0]), at(c[1]))
+	}
+	var got []string
+	for _, c := range session(t, transcript(t, lines...)).Commits {
+		got = append(got, fmt.Sprintf("%s %v", c.Subject, c.Risk))
+	}
+	want := []string{"feat: a [2]", "feat: b [1 5]", "feat: c []"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("commits %q, want %q: the stored items joined to the trailer's", got, want)
 	}
 }
 
