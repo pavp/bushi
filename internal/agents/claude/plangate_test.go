@@ -628,3 +628,34 @@ func TestAPlanWithoutAThreadKeyGatesFromApprovalToAChangedPlan(t *testing.T) {
 		t.Errorf("after slice 2 changed its tasks: %q", got)
 	}
 }
+
+func TestAPlanBackToTheApprovedOneAfterATransientChangeIsApprovedAgain(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	approved := withLog("stacked", approval(2, "si, stacked"))
+	writeGateDoc(t, repo, doc, strings.Replace(approved, "- [ ] T1 S1 one: a.", "- [x] T1 S1 one (abc1234): a.", 1))
+	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("while T1 does not parse: %q", got)
+	}
+	writeGateDoc(t, repo, doc, strings.Replace(approved, "- [ ] T1 S1 one: a. Route: inline.", "- [x] T1 S1 one: a. Route: inline. Commit abc1234.", 1))
+	if got := refused(t, repo); got != "" {
+		t.Errorf("back to the approved plan, still refused: %q", got)
+	}
+}
+
+func TestAPlanBackToAnEarlierPlanThanTheLastApprovedOneWaits(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	first := withLog("stacked", approval(2, "si, stacked"))
+	grown := strings.Replace(addTask3(first), "  - 2 two T2\n", "  - 2 two T2,T3\n", 1)
+	writeGateDoc(t, repo, doc, grown)
+	userSays(t, repo, "va, con T3")
+	writeGateDoc(t, repo, doc, grown+approval(3, "va, con T3")+"\n")
+	if got := refused(t, repo); got != "" {
+		t.Fatalf("after approving the grown plan: %q", got)
+	}
+	writeGateDoc(t, repo, doc, first+approval(3, "va, con T3")+"\n")
+	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("back to a plan approved before the last approval: %q", got)
+	}
+}

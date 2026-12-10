@@ -44,6 +44,8 @@ type planApproval struct {
 	Skip string `json:"skip,omitempty"`
 	// Core is the fingerprint of the tasks and slices alone; a state saved before it existed has none.
 	Core string `json:"core,omitempty"`
+	// Accepted is the fingerprint the user approved last; the plan is approved again when it returns to it.
+	Accepted string `json:"accepted,omitempty"`
 	// Generation is the gateGeneration of the bushi that saved the entry last.
 	Generation int `json:"generation,omitempty"`
 	substackWait
@@ -406,12 +408,21 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 		// Only how the plan publishes changed while it waits: the reply the user gives next approves it as written.
 		a.Fingerprint = fp
 	case a.Fingerprint != fp:
-		a = planApproval{Fingerprint: fp, Core: core, Delivery: a.Delivery, Mark: a.Seen, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
+		accepted := a.Accepted
+		if a.Approved {
+			accepted = a.Fingerprint
+		}
+		a = planApproval{Fingerprint: fp, Core: core, Delivery: a.Delivery, Mark: a.Seen, Accepted: accepted, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
+		// A plan written back to the one the user approved, such as after a task line that briefly failed to
+		// parse, needs no new approval.
+		if accepted == fp && a.Delivery != "" {
+			a.Approved, a.Mark = true, last
+		}
 	}
 	a.Seen = last
 	a.substackWait = settleSubstack(a.substackWait, seen, src)
 	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
-		a.Approved, a.Delivery, a.Prompts, a.Mark = true, delivery, nil, last
+		a.Approved, a.Delivery, a.Prompts, a.Mark, a.Accepted = true, delivery, nil, last, a.Fingerprint
 	}
 	return a, true
 }
@@ -429,6 +440,9 @@ func adoptFingerprint(a planApproval, src []byte, core, fp string) planApproval 
 	}
 	if a.Skip == old {
 		a.Skip = fp
+	}
+	if a.Accepted == old {
+		a.Accepted = fp
 	}
 	a.Fingerprint, a.Core = fp, core
 	return a
@@ -449,7 +463,7 @@ func finished(src []byte) bool {
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
 		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
-		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core &&
+		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core && x.Accepted == y.Accepted &&
 		equalWait(x.substackWait, y.substackWait)
 }
 
