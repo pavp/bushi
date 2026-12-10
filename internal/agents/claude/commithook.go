@@ -579,7 +579,7 @@ func defaultBranchProblem(root string) string {
 
 // defaultBranchRiskProblem refuses item 1 or 2 work on the default branch, where no range the Stop check
 // or the verifier bound reads holds it (see taskBase and ownCommits): the commit's paths raise the item, or
-// its trailer declares it. An amend answers only for what it adds to HEAD, so a message-only amend of a
+// its trailer or echo declaration declares it. An amend answers only for what it adds to HEAD, so a message-only amend of a
 // commit already there passes. A commit without a parent keeps the root commit rule (rootExempt), and the
 // commit concluding a merge passes, since the merged branch was measured where it was made.
 func defaultBranchRiskProblem(root string, c commitCall, markers []int) string {
@@ -595,6 +595,9 @@ func defaultBranchRiskProblem(root string, c commitCall, markers []int) string {
 	var declared []int
 	if c.known && !c.amend {
 		declared, _ = risk.Trailer(c.message)
+	}
+	if c.amend {
+		markers = nil
 	}
 	if items := verifierItems(changedBy(root, added, "--diff-filter=ACDMRT"), declared, markers); len(items) > 0 {
 		return fmt.Sprintf("the commit puts %s work on the default branch %s, where no bushi-verifier check counts it: create a feature branch from here (git switch -c <branch>) and commit there, or leave the commit to the user", strings.Join(items, " and "), def)

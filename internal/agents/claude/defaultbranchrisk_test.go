@@ -26,7 +26,7 @@ func TestCommitHookRefusesItem1Or2WorkOnTheDefaultBranch(t *testing.T) {
 	repo := repoOnMain(t)
 	stage(t, repo, "auth.go", "package x\n")
 	stage(t, repo, "migrations/1.sql", "create table t;\n")
-	got := runPreToolUseBash(t, repo, `git commit -m "feat: login" -m "Risk: item 1 (migration), item 2 (auth)"`, "")
+	got := runPreToolUseBash(t, repo, `echo "Risk: item 1 (migration), item 2 (auth)" && git commit -m "feat: login"`, "")
 	for _, want := range []string{onDefaultBranch + " main", "item 1 (migration: migrations/1.sql)", "item 2 (auth: auth.go)", "git switch -c", "or leave the commit to the user"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("declared item 1 and 2 paths on main lack %q: %q", want, got)
@@ -43,7 +43,7 @@ func TestCommitHookRefusesItem1Or2WorkOnTheDefaultBranch(t *testing.T) {
 func TestCommitHookRefusesADeclaredItem2OnTheDefaultBranch(t *testing.T) {
 	repo := repoOnMain(t)
 	stage(t, repo, "session.go", "package x\n")
-	got := runPreToolUseBash(t, repo, `git commit -m "feat: session" -m "Risk: item 2 (token check)"`, "")
+	got := runPreToolUseBash(t, repo, `echo "Risk: item 2 (token check)" && git commit -m "feat: session"`, "")
 	if !strings.Contains(got, onDefaultBranch) || !strings.Contains(got, "item 2") {
 		t.Errorf("declared item 2 on main: %q", got)
 	}
@@ -57,7 +57,7 @@ func TestCommitHookRefusesRemovingAMigrationOnTheDefaultBranch(t *testing.T) {
 	gitIn(t, repo, "switch", "-q", "main")
 	gitIn(t, repo, "merge", "-q", "--ff-only", "feat/m")
 	gitIn(t, repo, "rm", "-q", "migrations/1.sql")
-	if got := runPreToolUseBash(t, repo, `git commit -m "chore: drop m" -m "Risk: item 1 (migration)"`, ""); !strings.Contains(got, onDefaultBranch) {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 1 (migration)" && git commit -m "chore: drop m"`, ""); !strings.Contains(got, onDefaultBranch) {
 		t.Errorf("removing a migration on main: %q", got)
 	}
 }
@@ -65,12 +65,12 @@ func TestCommitHookRefusesRemovingAMigrationOnTheDefaultBranch(t *testing.T) {
 func TestCommitHookLetsOtherWorkOnTheDefaultBranchGo(t *testing.T) {
 	repo := repoOnMain(t)
 	stage(t, repo, "go.mod", "module x\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "build: module" -m "Risk: item 5 (go.mod)"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 5 (go.mod)" && git commit -m "build: module"`, ""); got != "" {
 		t.Errorf("item 5 on main denied: %q", got)
 	}
 	gitIn(t, repo, "commit", "-q", "-m", "build: module", "-m", "Risk: item 5 (go.mod)")
 	stage(t, repo, "README.md", "# x\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "docs: readme" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "docs: readme"`, ""); got != "" {
 		t.Errorf("Risk: none on main denied: %q", got)
 	}
 }
@@ -79,7 +79,7 @@ func TestCommitHookLetsItem1Or2WorkOffTheDefaultBranchGo(t *testing.T) {
 	repo := repoOnMain(t)
 	gitIn(t, repo, "switch", "-q", "-c", "feat/login")
 	stage(t, repo, "auth.go", "package x\n")
-	declared := `git commit -m "feat: login" -m "Risk: item 2 (auth)"`
+	declared := `echo "Risk: item 2 (auth)" && git commit -m "feat: login"`
 	if got := runPreToolUseBash(t, repo, declared, ""); got != "" {
 		t.Errorf("item 2 on a feature branch denied: %q", got)
 	}
@@ -92,7 +92,7 @@ func TestCommitHookLetsItem1Or2WorkOffTheDefaultBranchGo(t *testing.T) {
 func TestCommitHookKeepsTheRootCommitRuleOnAnUnbornDefaultBranch(t *testing.T) {
 	repo := newRepo(t)
 	stageRiskyRoot(t, repo)
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: start" -m "Risk: item 1 (migration), item 2 (auth)"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 1 (migration), item 2 (auth)" && git commit -m "feat: start"`, ""); got != "" {
 		t.Errorf("declared risky root commit on unborn main denied: %q", got)
 	}
 	if got := runPreToolUseBash(t, repo, `git commit -m "feat: start"`, ""); !strings.Contains(got, "no Risk trailer") || strings.Contains(got, onDefaultBranch) {
@@ -104,11 +104,11 @@ func TestCommitHookJudgesAnAmendOnTheDefaultBranchByWhatItAdds(t *testing.T) {
 	repo := repoOnMain(t)
 	stage(t, repo, "auth.go", "package x\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: login", "-m", "Risk: item 2 (auth)")
-	if got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: login page" -m "Risk: item 2 (auth)"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 2 (auth)" && git commit --amend -m "feat: login page"`, ""); got != "" {
 		t.Errorf("message-only amend of an item 2 commit on main denied: %q", got)
 	}
 	stage(t, repo, "migrations/1.sql", "create table t;\n")
-	if got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: login" -m "Risk: item 1, item 2"`, ""); !strings.Contains(got, "item 1 (migration: migrations/1.sql)") {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 1, item 2" && git commit --amend -m "feat: login"`, ""); !strings.Contains(got, "item 1 (migration: migrations/1.sql)") {
 		t.Errorf("amend adding a migration on main: %q", got)
 	}
 }
@@ -132,12 +132,12 @@ func TestCommitHookOnTheDefaultBranchLetsAMergeConcludeAndRefusesASquash(t *test
 		t.Fatalf("merge left no MERGE_HEAD: %v %s", err, out)
 	}
 	stage(t, repo, "README.md", "bc\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "chore: merge login" -m "Risk: item 2 (auth)"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 2 (auth)" && git commit -m "chore: merge login"`, ""); got != "" {
 		t.Errorf("concluding a merge on main denied: %q", got)
 	}
 	gitIn(t, repo, "merge", "--abort")
 	gitIn(t, repo, "merge", "-q", "--squash", "-X", "theirs", "feat/login")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: login" -m "Risk: item 2 (auth)"`, ""); !strings.Contains(got, onDefaultBranch) {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 2 (auth)" && git commit -m "feat: login"`, ""); !strings.Contains(got, onDefaultBranch) {
 		t.Errorf("squash commit on main: %q", got)
 	}
 }
@@ -147,7 +147,7 @@ func TestCommitHookFindsTheDefaultBranchByMasterAndOriginHEAD(t *testing.T) {
 	gitIn(t, repo, "init", "-q", "-b", "master")
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "a")
 	stage(t, repo, "auth.go", "package x\n")
-	declared := `git commit -m "feat: login" -m "Risk: item 2 (auth)"`
+	declared := `echo "Risk: item 2 (auth)" && git commit -m "feat: login"`
 	if got := runPreToolUseBash(t, repo, declared, ""); !strings.Contains(got, onDefaultBranch+" master") {
 		t.Errorf("item 2 on master: %q", got)
 	}
@@ -214,7 +214,7 @@ func TestCommitHookRefusesWrappedAndIndirectCommitsOnTheDefaultBranch(t *testing
 		"git commit -a" + trailer,
 		"git commit migrations/0.sql" + trailer,
 		"git -C " + repo + " commit -a" + trailer,
-		`bash -c 'git commit -a -m "fix: m" -m "Risk: item 1 (migration)"'`,
+		`echo "Risk: item 1 (migration)" && bash -c 'git commit -a -m "fix: m"'`,
 	} {
 		cwd := repo
 		if strings.Contains(command, "-C ") {
@@ -230,7 +230,7 @@ func TestCommitHookLetsAMessageOnlyAmendAndAnAmendDeclaringItem2Go(t *testing.T)
 	repo := repoOnMain(t)
 	stage(t, repo, "README.md", "a\n")
 	gitIn(t, repo, "commit", "-q", "-m", "docs: a", "-m", "Risk: none")
-	if got := runPreToolUseBash(t, repo, `git commit --amend -m "docs: a" -m "Risk: item 2 (auth)"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 2 (auth)" && git commit --amend -m "docs: a"`, ""); got != "" {
 		t.Errorf("amend of a plain commit declaring item 2 denied: %q", got)
 	}
 	stage(t, repo, "auth.go", "package x\n")
@@ -249,7 +249,7 @@ func TestCommitHookLetsANoCommitMergeConcludeOnTheDefaultBranch(t *testing.T) {
 	stage(t, repo, "README.md", "a\n")
 	gitIn(t, repo, "commit", "-q", "-m", "docs: a", "-m", "Risk: none")
 	gitIn(t, repo, "merge", "-q", "--no-commit", "--no-ff", "feat/login")
-	if got := runPreToolUseBash(t, repo, `git commit -m "merge: login" -m "Risk: item 2 (auth)"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 2 (auth)" && git commit -m "merge: login"`, ""); got != "" {
 		t.Errorf("concluding a --no-commit merge on main denied: %q", got)
 	}
 }
