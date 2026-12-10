@@ -110,3 +110,85 @@ func TestPatchIDsAreCachedBesideTheVerdicts(t *testing.T) {
 		t.Errorf("patch-ids read through the cache: %v", got)
 	}
 }
+
+// gitlinkCommit commits f.txt and a submodule pointer sm at sub on a new branch from main and returns its SHA.
+func gitlinkCommit(t *testing.T, repo, branch, f, sub string) string {
+	t.Helper()
+	gitIn(t, repo, "switch", "-q", "-c", branch, "main")
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte(f), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "add", "f.txt")
+	gitIn(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+sub+",sm")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: "+branch)
+	sha := fullHead(t, repo)
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	return sha
+}
+
+func dropPatchIDCache(t *testing.T, repo string) {
+	t.Helper()
+	file, _ := patchIDFile(repo)
+	if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func TestSubmodulePointerChangesKeepDistinctPatchIDs(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	one := gitlinkCommit(t, repo, "one", "line\n", "1111111111111111111111111111111111111111")
+	two := gitlinkCommit(t, repo, "two", "line\n", "2222222222222222222222222222222222222222")
+	pointer := gitlinkCommit(t, repo, "pointer", "", "3333333333333333333333333333333333333333")
+	for _, setting := range []string{"default", "diff.ignoreSubmodules", ".gitmodules"} {
+		switch setting {
+		case "diff.ignoreSubmodules":
+			gitIn(t, repo, "config", "diff.ignoreSubmodules", "all")
+		case ".gitmodules":
+			commitFile(t, repo, ".gitmodules", "[submodule \"sm\"]\n\tpath = sm\n\turl = ./sm\n\tignore = all\n", "chore: ignore the submodule")
+		}
+		dropPatchIDCache(t, repo)
+		ids := patchIDs(repo, []string{one, two, pointer})
+		if ids[one] == "" || ids[one] == ids[two] || ids[pointer] == "" {
+			t.Errorf("%s: patch-ids %q, %q and pointer-only %q, want distinct ones", setting, ids[one], ids[two], ids[pointer])
+		}
+	}
+}
+
+func TestPatchIDsIgnoreQuotePathBlankContextAndRootConfig(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "née.txt", "a\n", "feat: add a non-ASCII path")
+	path := fullHead(t, repo)
+	commitFile(t, repo, "b.txt", "a\n\nb\n", "feat: add b")
+	commitFile(t, repo, "b.txt", "a\n\nc\n", "feat: change b next to a blank line")
+	blank := fullHead(t, repo)
+	gitIn(t, repo, "switch", "-q", "--orphan", "root")
+	commitFile(t, repo, "r.txt", "r\n", "feat: root")
+	root := fullHead(t, repo)
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	shas := []string{path, blank, root}
+	want := patchIDs(repo, shas)
+	dropPatchIDCache(t, repo)
+	for _, kv := range [][2]string{{"core.quotePath", "false"}, {"diff.suppressBlankEmpty", "true"}, {"log.showRoot", "false"}} {
+		gitIn(t, repo, "config", kv[0], kv[1])
+	}
+	got := patchIDs(repo, shas)
+	for _, sha := range shas {
+		if want[sha] == "" || got[sha] != want[sha] {
+			t.Errorf("%s: patch-id %q without the settings, %q with them", sha, want[sha], got[sha])
+		}
+	}
+}
+
+func TestReplaceRefsDoNotLendAPatchID(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	a := sideCommit(t, repo, "a", "internal/auth/a.go", "package auth\n")
+	b := sideCommit(t, repo, "b", "internal/auth/a.go", "package auth\n// other\n")
+	gitIn(t, repo, "replace", b, a)
+	ids := patchIDs(repo, []string{a, b})
+	if ids[a] == "" || ids[a] == ids[b] {
+		t.Errorf("patch-ids %q and %q under a replace ref, want distinct ones", ids[a], ids[b])
+	}
+}
