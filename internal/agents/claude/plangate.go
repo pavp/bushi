@@ -193,6 +193,9 @@ func gateChanges(was, now planApproval) []string {
 	if was.Approved != now.Approved {
 		c = append(c, fmt.Sprintf("approved %t -> %t", was.Approved, now.Approved))
 	}
+	if !was.Approved && now.Approved && was.Accepted == now.Fingerprint {
+		c = append(c, "restored: back to the plan the user approved last")
+	}
 	if was.Mark != now.Mark {
 		c = append(c, fmt.Sprintf("mark %d -> %d", was.Mark, now.Mark))
 	}
@@ -413,11 +416,11 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 			accepted = a.Fingerprint
 		}
 		a = planApproval{Fingerprint: fp, Core: core, Delivery: a.Delivery, Mark: a.Seen, Accepted: accepted, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
-		// A plan written back to the one the user approved, such as after a task line that briefly failed to
-		// parse, needs no new approval.
-		if accepted == fp && a.Delivery != "" {
-			a.Approved, a.Mark = true, last
-		}
+	}
+	// A plan written back to the one the user approved last, such as after a task line that briefly failed to
+	// parse or a reverted publish change, needs no new approval.
+	if !a.Approved && a.Accepted == fp && a.Delivery != "" {
+		a.Approved, a.Prompts, a.Mark = true, nil, last
 	}
 	a.Seen = last
 	a.substackWait = settleSubstack(a.substackWait, seen, src)
@@ -731,6 +734,9 @@ func planWaits(cwd, session, again, event string) (string, error) {
 		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then %s again.%s", a.Delivery, name, a.Delivery, again, release), nil
 	case a.Approved:
 		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then %s again.%s", a.Delivery, name, delivery, a.Delivery, entry, again, release), nil
+	case a.Delivery != "" && a.Accepted != "" && len(taskdoc.UnreadTasks(src)) > 0:
+		// An unreadable task line drops its task from the plan; fixed, the plan may match the approved one again.
+		return fmt.Sprintf("%s has a task line bushi cannot read, so its plan no longer matches the one the user approved: %q. Fix it first (bushi task check %s names the form); once the plan matches the approved one again, the gate lets it through by itself, without asking the user. If the plan still differs after that, show the user what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, taskdoc.UnreadTasks(src)[0], name, entry, again, release), nil
 	case a.Delivery != "":
 		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, entry, again, release), nil
 	default:

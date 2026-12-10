@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 const gateDoc = `---
@@ -634,12 +636,73 @@ func TestAPlanBackToTheApprovedOneAfterATransientChangeIsApprovedAgain(t *testin
 	approve(t, repo, doc, "stacked", "si, stacked")
 	approved := withLog("stacked", approval(2, "si, stacked"))
 	writeGateDoc(t, repo, doc, strings.Replace(approved, "- [ ] T1 S1 one: a.", "- [x] T1 S1 one (abc1234): a.", 1))
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+	if got := refused(t, repo); !strings.Contains(got, "has a task line bushi cannot read") || !strings.Contains(got, "(abc1234)") {
 		t.Errorf("while T1 does not parse: %q", got)
 	}
 	writeGateDoc(t, repo, doc, strings.Replace(approved, "- [ ] T1 S1 one: a. Route: inline.", "- [x] T1 S1 one: a. Route: inline. Commit abc1234.", 1))
 	if got := refused(t, repo); got != "" {
 		t.Errorf("back to the approved plan, still refused: %q", got)
+	}
+	file, _ := planGateFile(repo)
+	journal, err := os.ReadFile(filepath.Join(filepath.Dir(file), "plan-gate.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(journal), "approved false -> true, restored: back to the plan the user approved last") {
+		t.Errorf("journal does not mark the restore:\n%s", journal)
+	}
+}
+
+func TestAValidPlanThatDiffersFromTheApprovedOneStillAsksTheUser(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	writeGateDoc(t, repo, doc, addTask3(withLog("stacked", approval(2, "si, stacked"))))
+	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") || strings.Contains(got, "cannot read") {
+		t.Errorf("a valid changed plan: %q", got)
+	}
+}
+
+func TestAPlanRevertedByBashIsApprovedAgain(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	approved := withLog("stacked", approval(2, "si, stacked"))
+	bashWrite(t, repo, doc, strings.Replace(approved, "- [ ] T1 S1 one: a.", "- [x] T1 S1 one (abc1234): a.", 1), "sed -i '' s/x/y/ .bushi/tasks/x.md")
+	if a := docState(t, repo, doc); a.Approved {
+		t.Fatalf("still approved while T1 does not parse: %+v", a)
+	}
+	bashWrite(t, repo, doc, approved, "sed -i '' s/y/x/ .bushi/tasks/x.md")
+	if got := refused(t, repo); got != "" {
+		t.Errorf("back to the approved plan by Bash, still refused: %q", got)
+	}
+}
+
+func TestAnApprovalSavedWithoutAcceptedIsRestoredAfterARevert(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	file, _ := planGateFile(repo)
+	st := gateState(t, repo)
+	a := st[realPath(doc)]
+	a.Accepted = ""
+	st[realPath(doc)] = a
+	if err := savePlanGate(file, "test", st); err != nil {
+		t.Fatal(err)
+	}
+	approved := withLog("stacked", approval(2, "si, stacked"))
+	writeGateDoc(t, repo, doc, addTask3(approved))
+	writeGateDoc(t, repo, doc, approved)
+	if got := refused(t, repo); got != "" {
+		t.Errorf("an approval saved before accepted existed was not restored: %q", got)
+	}
+}
+
+func TestADoneTaskLineWithTheCommitAfterItsNameNamesTheCommitForm(t *testing.T) {
+	src := strings.Replace(withLog("stacked"), "- [ ] T1 S1 one: a.", "- [x] T1 S1 one (abc1234): a.", 1)
+	var found bool
+	for _, e := range taskdoc.Check("x.md", []byte(src)).Errors {
+		found = found || strings.Contains(e.Text, "is not a task line") && strings.Contains(e.Text, "ends with \"Commit <sha>.\"")
+	}
+	if !found {
+		t.Errorf("no commit-form hint in %+v", taskdoc.Check("x.md", []byte(src)).Errors)
 	}
 }
 
@@ -657,5 +720,85 @@ func TestAPlanBackToAnEarlierPlanThanTheLastApprovedOneWaits(t *testing.T) {
 	writeGateDoc(t, repo, doc, first+approval(3, "va, con T3")+"\n")
 	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
 		t.Errorf("back to a plan approved before the last approval: %q", got)
+	}
+	writeGateDoc(t, repo, doc, grown+approval(3, "va, con T3")+"\n")
+	if got := refused(t, repo); got != "" {
+		t.Errorf("back to the plan approved last: %q", got)
+	}
+}
+
+func TestAPublishOnlyChangeRevertedIsApprovedAgain(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	approved := withLog("stacked", approval(2, "si, stacked"))
+	writeGateDoc(t, repo, doc, withPublish(approved, "slice"))
+	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+		t.Fatalf("publish: slice: %q", got)
+	}
+	writeGateDoc(t, repo, doc, approved)
+	if got := refused(t, repo); got != "" {
+		t.Errorf("publish reverted, still refused: %q", got)
+	}
+}
+
+func TestADocumentRevertedWithoutAWriteEventIsApprovedAgainAtTheGate(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	approved := strings.Replace(withLog("stacked", approval(2, "si, stacked")), "BASE", shortRef(t, repo, "main"), 1)
+	if err := os.WriteFile(doc, []byte(strings.Replace(approved, "- [ ] T1 S1 one: a.", "- [x] T1 S1 one (abc1234): a.", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(t, repo); got == "" {
+		t.Fatal("an unreadable task line passed")
+	}
+	if err := os.WriteFile(doc, []byte(approved), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(t, repo); got != "" {
+		t.Errorf("back to the approved plan, still refused: %q", got)
+	}
+}
+
+func TestASkippedPlanChangedAndRevertedIsNotApproved(t *testing.T) {
+	repo, doc := gateRepo(t, "stacked")
+	userSays(t, repo, skipWords)
+	src := withLog("stacked")
+	writeGateDoc(t, repo, doc, addTask3(src))
+	writeGateDoc(t, repo, doc, src)
+	if a := docState(t, repo, doc); a.Approved || a.Accepted != "" {
+		t.Errorf("skip turned into an approval: %+v", a)
+	}
+}
+
+func TestARevertedPlanWithAnotherDeliveryIsStillRefused(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	writeGateDoc(t, repo, doc, addTask3(withLog("stacked", approval(2, "si, stacked"))))
+	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked")))
+	if got := refused(t, repo); !strings.Contains(got, "says delivery: chain") {
+		t.Errorf("reverted with delivery chain: %q", got)
+	}
+	writeGateDoc(t, repo, doc, withLog("", approval(2, "si, stacked")))
+	if got := refused(t, repo); !strings.Contains(got, "has no delivery line") {
+		t.Errorf("reverted without delivery: %q", got)
+	}
+}
+
+func TestAWaitingStateWithoutAcceptedStaysRefusedAfterARevert(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	approved := withLog("stacked", approval(2, "si, stacked"))
+	writeGateDoc(t, repo, doc, addTask3(approved))
+	file, _ := planGateFile(repo)
+	st := gateState(t, repo)
+	a := st[realPath(doc)]
+	a.Accepted = ""
+	st[realPath(doc)] = a
+	if err := savePlanGate(file, "test", st); err != nil {
+		t.Fatal(err)
+	}
+	writeGateDoc(t, repo, doc, approved)
+	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("a waiting state without accepted was restored: %q", got)
 	}
 }

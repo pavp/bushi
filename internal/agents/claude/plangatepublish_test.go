@@ -67,7 +67,12 @@ func TestRevertingPublishRestoresTheApprovedPlan(t *testing.T) {
 	lines := finishSubstack(t, repo, doc)
 	writeGateDoc(t, repo, doc, withPublish(substackGateDoc(true, lines...), "end"))
 	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, "- L4 2026-12-02 note: publish reverted")...))
-	refusedAsChanged(t, repo, "reverted publish")
+	if a := docState(t, repo, doc); !a.Approved {
+		t.Errorf("reverted publish is not approved: %+v", a)
+	}
+	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("reverted publish still refused as changed: %q", got)
+	}
 }
 
 func TestSkippedPlanStillRefusesAPublishChange(t *testing.T) {
