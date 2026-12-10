@@ -54,7 +54,7 @@ func TestSkillsAreBushiPrefixedAndModelInvocable(t *testing.T) {
 }
 
 // notSkillNames are backticked kebab-case words in the skills that name no skill; task-document keys are added in the test.
-var notSkillNames = map[string]bool{"linguist-generated": true, "cherry-pick": true, "side-by-side": true}
+var notSkillNames = map[string]bool{"linguist-generated": true, "linguist-documentation": true, "cherry-pick": true, "side-by-side": true}
 
 func TestSkillsReferenceOnlyBushiSkills(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
@@ -189,7 +189,10 @@ func TestSlicePlanForecastsTestsApartFromSource(t *testing.T) {
 		"quartile rule":     "the test range runs from the source low times the first quartile to the source high times the third quartile",
 		"own ratio":         "A refactor or deletion item states its own test ratio and the basis for it",
 		"unmeasured":        "When the line says the ratio is not measured, state your own ratio and mark the item `unmeasured`",
-		"forecast on a row": "Write each slice's forecast on its row as `<low>-<high>`, the sum of its items' source and test ranges",
+		"forecast on a row": "Write each slice's forecast on its row as `<low>-<high>`, the sum of its items' source, test and docs ranges",
+		"docs range":        "An item that changes passive docs (paths marked `linguist-documentation` in `.gitattributes`, such as a guide or a README) also takes a docs range with its own basis, never multiplied by the ratio",
+		"docs stay source":  "Help text, skills and prompts are behaviour: they stay in the source range",
+		"docs pointer":      "plus a docs range for an item that changes passive docs",
 		"table pointers":    "a source range and a test range for an item that changes behaviour",
 	} {
 		if !strings.Contains(text, w) {

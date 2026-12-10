@@ -25,7 +25,7 @@ func (r Ratio) Measured() bool { return r.Usable >= ratioMinUsable }
 // TestRatio reads the last 20 first-parent commits of ref except the root, counts each one's lines
 // against its first parent as MeasureLines does (a merge commit is the whole merged branch as one
 // unit), and returns the quartiles, with linear interpolation, of tests over source across the
-// commits that changed source lines.
+// commits that changed source lines. Documentation lines are not source: tests are not written for them.
 func TestRatio(repo, ref string) (Ratio, error) {
 	commits, err := git(repo, "rev-list", "--first-parent", "--parents", fmt.Sprintf("--max-count=%d", ratioWindow), "--end-of-options", ref, "--")
 	if err != nil {
@@ -41,7 +41,7 @@ func TestRatio(repo, ref string) (Ratio, error) {
 		if err != nil {
 			return Ratio{}, err
 		}
-		if src := n.Total - n.Tests; src > 0 {
+		if src := n.Total - n.Tests - n.Docs; src > 0 {
 			ratios = append(ratios, float64(n.Tests)/float64(src))
 		}
 	}
