@@ -189,7 +189,7 @@ func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) 
 }
 
 func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
-	land := func(t *testing.T, store func(t *testing.T, repo string)) string {
+	land := func(t *testing.T, marker string, store func(t *testing.T, repo string)) string {
 		t.Helper()
 		repo := repoOnBranch(t, "feat/demo")
 		stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
@@ -197,7 +197,7 @@ func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
 		if err := os.WriteFile(msg, []byte("test: a\n\nRisk: none\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		cmd := "git commit -F " + msg
+		cmd := marker + "git commit -F " + msg
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Fatalf("pre-check denied: %q", got)
 		}
@@ -205,10 +205,11 @@ func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
 		store(t, repo)
 		return runSizeHook(t, map[string]any{"cwd": repo, "agent_type": "bushi-writer", "tool_input": map[string]any{"command": cmd}})
 	}
-	if got := land(t, func(t *testing.T, repo string) { storeAtHead(t, repo, []int{6}) }); got != "" {
+	if got := land(t, "", func(t *testing.T, repo string) { storeAtHead(t, repo, []int{6}) }); got != "" {
 		t.Errorf("under a stored item 6: %q", got)
 	}
-	got := land(t, func(t *testing.T, repo string) {
+	storePathOf := func(t *testing.T, repo string) string {
+		t.Helper()
 		common, err := commonDir(repo)
 		if err != nil {
 			t.Fatal(err)
@@ -217,14 +218,37 @@ func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	})
-	for _, want := range []string{"a_test.go:1", "Risk: item 6"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("with an unreadable store the report lacks %q: %q", want, got)
-		}
+		return path
+	}
+	unreadable := map[string]struct {
+		marker string
+		store  func(t *testing.T, repo string)
+	}{
+		"corrupt": {"", func(t *testing.T, repo string) {
+			if err := os.WriteFile(storePathOf(t, repo), []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a directory": {"", func(t *testing.T, repo string) {
+			if err := os.MkdirAll(storePathOf(t, repo), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"corrupted before an echoed item 6 settles": {`echo "Risk: item 6 (x)" && `, func(t *testing.T, repo string) {
+			if err := os.WriteFile(storePathOf(t, repo), []byte(`{"declarations":[`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for name, u := range unreadable {
+		t.Run(name, func(t *testing.T) {
+			got := land(t, u.marker, u.store)
+			for _, want := range []string{"a_test.go:1", "Risk: item 6"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("with an unreadable store the report lacks %q: %q", want, got)
+				}
+			}
+		})
 	}
 }
 

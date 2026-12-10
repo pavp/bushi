@@ -88,6 +88,24 @@ func TestRecordingPastTheCapDropsTheOldestDeclaration(t *testing.T) {
 	}
 }
 
+func TestRecordingPastACapExceededByHandDropsToTheCap(t *testing.T) {
+	path := storePath(t)
+	over := make([]Declaration, 6000)
+	for i := range over {
+		over[i] = Declaration{Email: "me@example.com", Time: int64(i), SHA: fmt.Sprintf("s%d", i)}
+	}
+	if err := updateList(path, func([]Declaration) []Declaration { return over }); err != nil {
+		t.Fatal(err)
+	}
+	if err := Record(path, Declaration{Email: "me@example.com", Time: 9999, SHA: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	decls, err := Load(path)
+	if err != nil || len(decls) != MaxDeclarations || decls[0].SHA != "s1001" || decls[len(decls)-1].SHA != "new" {
+		t.Fatalf("Load = %d entries, first %q, last %q, %v; want %d, s1001, new", len(decls), decls[0].SHA, decls[len(decls)-1].SHA, err, MaxDeclarations)
+	}
+}
+
 func TestRecordingTheSameCommitAgainReplacesItsItems(t *testing.T) {
 	path := storePath(t)
 	for _, items := range [][]int{{1, 2}, {3}} {

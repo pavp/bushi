@@ -501,43 +501,61 @@ func TestRiskComesFromTheTrailerGitRecorded(t *testing.T) {
 }
 
 func TestRiskJoinsTheStoredDeclarationToTheTrailer(t *testing.T) {
-	repo := t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", "-b", "feat/x", repo).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v %s", err, out)
-	}
-	gitCommit(t, repo, "2026-01-01T09:00:00Z", "feat: a")
-	gitCommit(t, repo, "2026-01-01T10:00:00Z", "feat: b\n\nRisk: item 5")
-	gitCommit(t, repo, "2026-01-01T11:00:00Z", "feat: c")
-	for _, c := range []struct {
+	type stored struct {
 		rev   string
 		items []int
-	}{{"HEAD~2", []int{2}}, {"HEAD~1", []int{1, 5}}} {
-		out, err := exec.Command("git", "-C", repo, "log", "-1", "--format=%H %ae %at", c.rev).Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := strings.Fields(string(out))
-		at, _ := strconv.ParseInt(f[2], 10, 64)
-		if err := risk.Record(risk.StorePath(filepath.Join(repo, ".git")), risk.Declaration{Email: f[1], Time: at, SHA: f[0], Items: c.items}); err != nil {
-			t.Fatal(err)
-		}
 	}
-	at := func(line string) string { return strings.ReplaceAll(line, `"/repo`, `"`+repo) }
-	lines := []string{at(tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/a.go"}))}
-	for _, c := range [][]string{
-		onBranch(t, false, "2026-01-01T09:00:02Z", "c1", "feat/x", "git commit -q -m 'feat: a'"),
-		onBranch(t, false, "2026-01-01T10:00:02Z", "c2", "feat/x", "git commit -q -m 'feat: b'"),
-		onBranch(t, false, "2026-01-01T11:00:02Z", "c3", "feat/x", "git commit -q -m 'feat: c'"),
+	for name, c := range map[string]struct {
+		stored  []stored
+		corrupt bool
+		want    []string
+	}{
+		"stored items":     {[]stored{{"HEAD~2", []int{2}}, {"HEAD~1", []int{1, 5}}}, false, []string{"feat: a [2]", "feat: b [1 5]", "feat: c []"}},
+		"unreadable store": {[]stored{{"HEAD~2", []int{2}}}, true, []string{"feat: a []", "feat: b [5]", "feat: c []"}},
+		"stored none":      {[]stored{{"HEAD~1", []int{}}}, false, []string{"feat: a []", "feat: b [5]", "feat: c []"}},
 	} {
-		lines = append(lines, at(c[0]), at(c[1]))
-	}
-	var got []string
-	for _, c := range session(t, transcript(t, lines...)).Commits {
-		got = append(got, fmt.Sprintf("%s %v", c.Subject, c.Risk))
-	}
-	want := []string{"feat: a [2]", "feat: b [1 5]", "feat: c []"}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("commits %q, want %q: the stored items joined to the trailer's", got, want)
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			if out, err := exec.Command("git", "init", "-q", "-b", "feat/x", repo).CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v %s", err, out)
+			}
+			gitCommit(t, repo, "2026-01-01T09:00:00Z", "feat: a")
+			gitCommit(t, repo, "2026-01-01T10:00:00Z", "feat: b\n\nRisk: item 5")
+			gitCommit(t, repo, "2026-01-01T11:00:00Z", "feat: c")
+			path := risk.StorePath(filepath.Join(repo, ".git"))
+			for _, s := range c.stored {
+				out, err := exec.Command("git", "-C", repo, "log", "-1", "--format=%H %ae %at", s.rev).Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				f := strings.Fields(string(out))
+				at, _ := strconv.ParseInt(f[2], 10, 64)
+				if err := risk.Record(path, risk.Declaration{Email: f[1], Time: at, SHA: f[0], Items: s.items}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.corrupt {
+				if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := func(line string) string { return strings.ReplaceAll(line, `"/repo`, `"`+repo) }
+			lines := []string{at(tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/a.go"}))}
+			for _, cm := range [][]string{
+				onBranch(t, false, "2026-01-01T09:00:02Z", "c1", "feat/x", "git commit -q -m 'feat: a'"),
+				onBranch(t, false, "2026-01-01T10:00:02Z", "c2", "feat/x", "git commit -q -m 'feat: b'"),
+				onBranch(t, false, "2026-01-01T11:00:02Z", "c3", "feat/x", "git commit -q -m 'feat: c'"),
+			} {
+				lines = append(lines, at(cm[0]), at(cm[1]))
+			}
+			var got []string
+			for _, cm := range session(t, transcript(t, lines...)).Commits {
+				got = append(got, fmt.Sprintf("%s %v", cm.Subject, cm.Risk))
+			}
+			if fmt.Sprint(got) != fmt.Sprint(c.want) {
+				t.Errorf("commits %q, want %q: the stored items joined to the trailer's, none of them removed", got, c.want)
+			}
+		})
 	}
 }
 
