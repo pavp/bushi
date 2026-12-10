@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 )
@@ -54,18 +53,18 @@ func (w *rewrites) load() {
 
 // carry marks as covered each of ref's own commits (own: their git log arguments) not covered yet whose patch-id is
 // that of one of moved, the commits of passing verdicts whose head ref's history no longer holds, after a rebase or
-// amend; it returns the newest commit it marks, or "" when it marks none. A commit without a patch-id never matches.
-func carry(root string, own, moved []string, covered map[string]bool) string {
+// amend; it returns the commits it marks, newest first. A commit without a patch-id never matches.
+func carry(root string, own, moved []string, covered map[string]bool) []string {
 	if len(moved) == 0 {
-		return ""
+		return nil
 	}
 	out, err := gitOutput(root, append([]string{"rev-list", "--topo-order"}, own...)...)
 	if err != nil {
-		return ""
+		return nil
 	}
 	commits := slices.DeleteFunc(strings.Fields(out), func(sha string) bool { return covered[sha] })
 	if len(commits) == 0 {
-		return ""
+		return nil
 	}
 	ids := patchIDs(root, slices.Concat(moved, commits))
 	verified := map[string]bool{}
@@ -74,14 +73,14 @@ func carry(root string, own, moved []string, covered map[string]bool) string {
 			verified[id] = true
 		}
 	}
-	newest := ""
+	var carried []string
 	for _, sha := range commits {
 		if id, ok := ids[sha]; ok && verified[id] {
 			covered[sha] = true
-			newest = cmp.Or(newest, sha)
+			carried = append(carried, sha)
 		}
 	}
-	return newest
+	return carried
 }
 
 // verdictCommits lists the non-merge commits of v's range, newest first; a verdict without a base names only its head.

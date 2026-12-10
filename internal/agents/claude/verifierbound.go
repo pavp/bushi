@@ -321,8 +321,8 @@ func (c riskCommit) due() bool {
 	return c.unread != nil || slices.Contains(c.items, content.RiskData) || slices.Contains(c.items, content.RiskSecurity)
 }
 
-// unverified returns the newest passing head in ref's history or commit carried from a passing verdict (see carry),
-// else the risk base, and the branch's own
+// unverified returns the newest passing head in ref's history or commit carried from a passing verdict (see carry
+// and carriedBoundary), else the risk base, and the branch's own
 // commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises
 // or whose Risk trailer or stored declaration names an item and that no passing verdict's range holds, oldest
 // first; with an unreadable store, every such commit counts as possibly declaring item 1 or 2 there.
@@ -364,11 +364,10 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 			}
 		}
 	}
-	if newest := carry(root, ownCommits(root, from, ref), moved, covered); newest != "" && isAncestor(root, boundary, newest) {
-		boundary = newest
-	}
+	carried := carry(root, ownCommits(root, from, ref), moved, covered)
 	blocker = openBlocker(root, all, ref, from)
 	own := ownEmail(root)
+	counted := map[string]bool{}
 	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
 	if err != nil {
 		return boundary, nil, blocker
@@ -399,9 +398,28 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		}
 		if len(items) > 0 || c.unread != nil {
 			commits = append(commits, c)
+			counted[full] = true
 		}
 	}
-	return boundary, commits, blocker
+	return carriedBoundary(root, boundary, carried, counted), commits, blocker
+}
+
+// carriedBoundary returns the newest of carried (newest first) above boundary with no counted commit between
+// them, so the next verifier's range still holds every counted commit; else boundary.
+func carriedBoundary(root, boundary string, carried []string, counted map[string]bool) string {
+	for _, sha := range carried {
+		if !isAncestor(root, boundary, sha) {
+			continue
+		}
+		out, err := gitOutput(root, "rev-list", boundary+".."+sha)
+		if err != nil {
+			continue
+		}
+		if !slices.ContainsFunc(strings.Fields(out), func(c string) bool { return counted[c] }) {
+			return sha
+		}
+	}
+	return boundary
 }
 
 // unreadLine says that the stored or pending risk declarations could not be read when a commit's risk depends on them.
