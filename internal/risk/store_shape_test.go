@@ -24,6 +24,8 @@ func TestStoresOfAnotherShapeAreRefusedAndKept(t *testing.T) {
 		"{\"declarations\":[{\"email\":\"a\",\"bogus\":1}]}", "{\"declarations\":[],\"extra\":1}",
 		"{\"declarations\":[]}{\"declarations\":[]}", "{\"declarations\":[]} junk",
 		"{\"declarations\":[]}}", "{\"declarations\":[]}]",
+		"{\"declarations\":[]} ,", "{\"declarations\":[]}[", "{\"declarations\":[]} null",
+		"{\"declarations\":[]} 1", "{\"declarations\":[]}\n}\n", "{\"declarations\":[]}\"x\"",
 	} {
 		path := scratchStorePath(t)
 		if err := os.WriteFile(path, []byte(c), 0o644); err != nil {
@@ -39,6 +41,28 @@ func TestStoresOfAnotherShapeAreRefusedAndKept(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(path); string(b) != c {
 			t.Errorf("%q: store rewritten to %q", c, b)
+		}
+	}
+}
+
+// S3 (store): an empty store, bare or wrapped in whitespace, loads and takes a new declaration.
+func TestEmptyStoresLoadAndRecord(t *testing.T) {
+	for _, c := range []string{
+		"{\"declarations\":[]}", "{\"declarations\":[]}\n", "  {\"declarations\":[]}  \n\t\r\n",
+	} {
+		path := scratchStorePath(t)
+		if err := os.WriteFile(path, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if decls, err := Load(path); err != nil || len(decls) != 0 {
+			t.Errorf("%q: Load = %v, %v", c, decls, err)
+		}
+		if err := Record(path, Declaration{Email: "me@example.com", Time: 1, SHA: "a", Items: []int{2}}); err != nil {
+			t.Errorf("%q: Record err %v", c, err)
+		}
+		decls, err := Load(path)
+		if err != nil || len(decls) != 1 || decls[0].SHA != "a" || !slices.Equal(decls[0].Items, []int{2}) {
+			t.Errorf("%q: reload = %v, %v", c, decls, err)
 		}
 	}
 }
