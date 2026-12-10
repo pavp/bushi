@@ -60,7 +60,7 @@
 ### Verification
 
 - Before delivery, re-run one command a worker reported.
-- The verifier checks only the committed range. Run it at the close of a slice naming item 1 or 2; other high-risk deliveries share one, at the feature's end or when the hook asks.
+- The verifier checks only the committed range. Run it at the close of a slice naming item 1 or 2; other high-risk deliveries share one, before the evidence pass or when the hook asks.
 - The verifier prompt names the task document, the baseline commit, the command forms it may run, the change kind, the high-risk item it was launched for, and the user's failing command verbatim when the change fixes a reported failure.
 - Only findings the change caused block; pre-existing ones are follow-ups. Settle unknown causality with the check the verifier names, and run yourself the commands it reports unverified; only what stays open goes to the user.
 - For every failure you report, say where it originated: the change, the base, or the environment.

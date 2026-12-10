@@ -135,9 +135,12 @@ Commands:
                                 install; a model that supports effort needs --effort
   config reset <agent> [--dry-run]
                                 Remove an agent's override so it inherits the session model again
-  risk [--base <ref>]           Name the high-risk items the changed paths raise (migrations, auth,
+  risk [--base <ref>] [--unverified]
+                                Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the base-commit of the branch's task
-                                document, found in any worktree, or the merge-base with the default branch
+                                document, found in any worktree, or the merge-base with the default branch;
+                                --unverified prints instead the baseline a bushi-verifier takes and the
+                                high-risk commits since it that no passing verdict covers, then any open verifier blocker
   trial analyze <transcript.jsonl>
                                 Experimental: report, per session of a Claude Code transcript and its
                                 subagent transcripts, each commit's branch, subject, context tokens
@@ -922,8 +925,20 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 2 && args[0] == "--base":
 		base = args[1]
+	case len(args) == 1 && args[0] == "--unverified":
+		report, err := claude.UnverifiedReport(repoRoot())
+		if err != nil {
+			fmt.Fprintf(stderr, "bushi risk: %v\n", err)
+			return 2
+		}
+		fmt.Fprint(stdout, report)
+		return 0
 	case len(args) != 0:
-		fmt.Fprintf(stderr, "bushi risk: unknown flag %q; use risk [--base <ref>]\n", args[0])
+		bad := args[0]
+		if bad == "--unverified" {
+			bad = args[1]
+		}
+		fmt.Fprintf(stderr, "bushi risk: unknown flag %q; use risk [--base <ref>] [--unverified]\n", bad)
 		return 2
 	}
 	root := repoRoot()
