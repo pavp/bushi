@@ -1,9 +1,11 @@
 package claude
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -135,5 +137,181 @@ func TestAPostCheckReportsACommitThatLandedWithoutADeclaration(t *testing.T) {
 	got := runSizeHook(t, map[string]any{"cwd": repo, "tool_input": map[string]any{"command": "git ci -m x"}})
 	if !strings.Contains(got, noDeclaration) || !strings.Contains(got, `echo "Risk: ..." && git commit --amend --no-edit`) {
 		t.Errorf("report: %q", got)
+	}
+}
+
+// shellIn runs cmd in repo as the Bash tool would, failing the test when it exits non-zero.
+func shellIn(t *testing.T, repo, cmd string) {
+	t.Helper()
+	run := exec.Command("sh", "-c", cmd)
+	run.Dir = repo
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v %s", cmd, err, out)
+	}
+}
+
+// postReport runs the post-check of the Bash call id that ran cmd and returns what it reports.
+func postReport(t *testing.T, repo, cmd, id string) string {
+	t.Helper()
+	return runSizeHook(t, map[string]any{"cwd": repo, "tool_use_id": id, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
+}
+
+// allowedRun runs cmd through the pre-check, which must allow it, and then in repo.
+func allowedRun(t *testing.T, repo, cmd, id string) {
+	t.Helper()
+	if decision, reason := preBash(t, repo, cmd, id, nil); decision != "" {
+		t.Fatalf("%s: pre-check %s: %q", cmd, decision, reason)
+	}
+	shellIn(t, repo, cmd)
+}
+
+// amendRemovingRiskLine is the amend a report of an unread Risk line names, declaring declaration.
+func amendRemovingRiskLine(declaration string) string {
+	return "echo \"" + declaration + "\" && git log -1 --format=%B | grep -iv '^[[:space:]]*risk:' | git commit --amend -F -"
+}
+
+func TestAnUnreadRiskLineOnAnAuthCommitIsReportedWithAnAmendThatStoresItem2(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	msg := filepath.Join(t.TempDir(), "msg.txt")
+	if err := os.WriteFile(msg, []byte("feat: auth\n\nBody line.\nRiskless words stay.\n\nRisk: none\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "auth"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stage(t, repo, "auth/a.go", "package a\n")
+	cmd := echoForm + " && git commit -F " + msg
+	allowedRun(t, repo, cmd, "toolu_u1")
+	amend := amendRemovingRiskLine("Risk: item 2")
+	if got := postReport(t, repo, cmd, "toolu_u1"); !strings.Contains(got, riskLineInMessage) || !strings.Contains(got, amend) {
+		t.Fatalf("report: %q", got)
+	}
+	if again := postReport(t, repo, cmd, "toolu_u1"); again != "" {
+		t.Errorf("reported twice: %q", again)
+	}
+	allowedRun(t, repo, amend, "toolu_u2")
+	if message, _ := gitOutput(repo, "log", "-1", "--format=%B"); strings.Contains(message, "Risk:") || !strings.Contains(message, "Riskless words stay.") {
+		t.Errorf("amended message: %q", message)
+	}
+	if got := postReport(t, repo, amend, "toolu_u2"); strings.Contains(got, riskLineInMessage) || strings.Contains(got, noDeclaration) {
+		t.Errorf("after the amend: %q", got)
+	}
+	if d, found := declOf(t, storeOf(t, repo), headOf(t, repo)); !found || !slices.Equal(d.Items, []int{2}) {
+		t.Errorf("stored for the amended commit: %+v, %v", d, found)
+	}
+	if again := postReport(t, repo, amend, "toolu_u2"); again != "" {
+		t.Errorf("a further post-check: %q", again)
+	}
+}
+
+func TestARiskLineInAHeredocMessageOnStdinIsReportedOnceWithTheAmend(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.go", "package a\n")
+	cmd := echoForm + " && git commit -F - <<'EOF'\nfeat: a\n\nRisk: none\nEOF"
+	allowedRun(t, repo, cmd, "toolu_h1")
+	if got := postReport(t, repo, cmd, "toolu_h1"); !strings.Contains(got, riskLineInMessage) || !strings.Contains(got, amendRemovingRiskLine("Risk: none")) {
+		t.Errorf("report: %q", got)
+	}
+	if again := postReport(t, repo, cmd, "toolu_h1"); again != "" {
+		t.Errorf("reported twice: %q", again)
+	}
+}
+
+func TestARiskLineCarriedFromATrailerCommitIsAllowedAndReportedOnceAfterItLands(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.go", "package a\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a", "-m", "Risk: none")
+	postReport(t, repo, "git status", "toolu_n0")
+	for i, c := range []struct{ file, cmd string }{
+		{"", echoForm + " && git commit --amend --no-edit"},
+		{"b.go", echoForm + " && git commit -C HEAD"},
+	} {
+		if c.file != "" {
+			stage(t, repo, c.file, "package b\n")
+		}
+		id := fmt.Sprintf("toolu_n%d", i+1)
+		allowedRun(t, repo, c.cmd, id)
+		if got := postReport(t, repo, c.cmd, id); !strings.Contains(got, riskLineInMessage) || !strings.Contains(got, amendRemovingRiskLine("Risk: none")) {
+			t.Errorf("%s: report: %q", c.cmd, got)
+		}
+		if again := postReport(t, repo, c.cmd, id); again != "" {
+			t.Errorf("%s: reported twice: %q", c.cmd, again)
+		}
+	}
+}
+
+func TestTheEchoAmendTheReportNamesDeclaresACommitThatLandedWithoutOne(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.go", "package a\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	fix := echoForm + " && git commit --amend --no-edit"
+	if got := postReport(t, repo, "git ci -m x", "toolu_l0"); !strings.Contains(got, noDeclaration) || !strings.Contains(got, `echo "Risk: ..." && git commit --amend --no-edit`) {
+		t.Fatalf("report: %q", got)
+	}
+	allowedRun(t, repo, fix, "toolu_l1")
+	if got := postReport(t, repo, fix, "toolu_l1"); got != "" {
+		t.Errorf("after the fix: %q", got)
+	}
+	if d, found := declOf(t, storeOf(t, repo), headOf(t, repo)); !found || len(d.Items) != 0 {
+		t.Errorf("stored for the amended commit: %+v, %v", d, found)
+	}
+}
+
+func TestALandedRootCommitIsReportedOnlyWithAHighRiskPathAndAMergeNever(t *testing.T) {
+	readme := newRepo(t)
+	stage(t, readme, "README.md", "# d\n")
+	gitIn(t, readme, "commit", "-q", "-m", "chore: init")
+	if got := postReport(t, readme, "git ci", "toolu_r1"); strings.Contains(got, noDeclaration) {
+		t.Errorf("root README commit: %q", got)
+	}
+	auth := newRepo(t)
+	if err := os.MkdirAll(filepath.Join(auth, "auth"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stage(t, auth, "auth/a.go", "package a\n")
+	gitIn(t, auth, "commit", "-q", "-m", "feat: init")
+	if got := postReport(t, auth, "git ci", "toolu_r2"); !strings.Contains(got, noDeclaration) {
+		t.Errorf("root auth commit: %q", got)
+	}
+	merged := repoOnBranch(t, "feat/demo")
+	gitIn(t, merged, "switch", "-q", "-c", "side")
+	stage(t, merged, "b.go", "package b\n")
+	gitIn(t, merged, "commit", "-q", "-m", "feat: b")
+	gitIn(t, merged, "switch", "-q", "feat/demo")
+	stage(t, merged, "a.go", "package a\n")
+	gitIn(t, merged, "commit", "-q", "-m", "feat: a")
+	gitIn(t, merged, "merge", "-q", "--no-ff", "-m", "chore: merge side", "side")
+	if got := postReport(t, merged, "git merge side", "toolu_m1"); strings.Contains(got, noDeclaration) {
+		t.Errorf("merge commit: %q", got)
+	}
+}
+
+func TestRiskLineFormsAndAWrappedCommitAreRefusedAndAMergeConclusionIsNot(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.go", "package a\n")
+	for _, cmd := range []string{
+		echoForm + ` && git commit -m "feat: a" --trailer "risk : none"`,
+		echoForm + ` && git commit -m "feat: a" --trailer "Risk:"`,
+		echoForm + ` && git commit -m "feat: a" -m "  risk: none"`,
+		echoForm + ` && git -c x=y commit -m "feat: a" --trailer "Risk: none"`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, riskLineInMessage) || !strings.Contains(got, echoForm) {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	wrapped := `bash -c 'git commit -m "feat: a"'`
+	if got := runPreToolUseBash(t, repo, wrapped, ""); !strings.Contains(got, noDeclaration) || !strings.Contains(got, echoForm) {
+		t.Errorf("%s: %q", wrapped, got)
+	}
+	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
+	gitIn(t, repo, "switch", "-q", "-c", "side")
+	stage(t, repo, "b.go", "package b\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: b")
+	gitIn(t, repo, "switch", "-q", "feat/demo")
+	stage(t, repo, "c.go", "package c\n")
+	gitIn(t, repo, "commit", "-q", "-m", "feat: c")
+	gitIn(t, repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+	if got := runPreToolUseBash(t, repo, "git commit --no-edit", ""); got != "" {
+		t.Errorf("merge conclusion with --no-edit: %q", got)
 	}
 }
