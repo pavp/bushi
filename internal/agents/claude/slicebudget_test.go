@@ -23,18 +23,18 @@ func TestTheCommitHookMeasuresTheSliceAgainstItsRowBudget(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	rowBudgetDoc(t, repo, " budget=10")
 	stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); got != "" {
 		t.Errorf("6 lines against the row's budget of 10: %q", got)
 	}
 	stage(t, repo, "b.txt", "1\n2\n3\n4\n5\n")
-	got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, "")
 	for _, want := range []string{"11 changed lines", "budget of 10", "budget=exception", "slices"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason lacks %q: %q", want, got)
 		}
 	}
 	rowBudgetDoc(t, repo, " budget=exception")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); got != "" {
 		t.Errorf("under the row's budget=exception: %q", got)
 	}
 }
@@ -43,7 +43,7 @@ func TestTheCommitHookUsesTheDocumentBudgetForARowWithout(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	rowBudgetDoc(t, repo, "")
 	stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "budget of 5") {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); !strings.Contains(got, "budget of 5") {
 		t.Errorf("6 lines against the document's budget of 5: %q", got)
 	}
 }
@@ -53,7 +53,7 @@ func TestTheCommitHookRefusesAnInvalidSliceBudget(t *testing.T) {
 	stage(t, repo, "a.txt", "1\n")
 	for _, row := range []string{" budget=0", " budget=abc", " budget=-4"} {
 		rowBudgetDoc(t, repo, row)
-		got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+		got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, "")
 		for _, want := range []string{strings.TrimSpace(row), "is invalid", "budget=exception"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("row%s: reason lacks %q: %q", row, want, got)
@@ -68,7 +68,7 @@ func TestTheCommitHookRefusesAnInvalidSliceBudget(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(string(src), "budget: 5", "budget: abc", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, "")
 	for _, want := range []string{"budget: abc", "is invalid"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("document budget abc: reason lacks %q: %q", want, got)
@@ -88,11 +88,11 @@ func TestTheCommitHookMeasuresADocumentWithoutABudgetAgainstTheDefault(t *testin
 			t.Fatal(err)
 		}
 		stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n")
-		if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+		if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); got != "" {
 			t.Errorf("%s budget, 6 lines: %q", name, got)
 		}
 		stage(t, repo, "b.txt", strings.Repeat("x\n", 400))
-		if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "budget of 400") {
+		if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); !strings.Contains(got, "budget of 400") {
 			t.Errorf("%s budget, 406 lines: %q", name, got)
 		}
 	}
@@ -121,11 +121,11 @@ func TestTheCommitHookMeasuresADocumentWithoutABudgetAgainstTheConfigBudget(t *t
 		t.Fatal(err)
 	}
 	stage(t, repo, "a.txt", strings.Repeat("x\n", 10))
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); got != "" {
 		t.Errorf("10 lines against the config's budget of 10: %q", got)
 	}
 	stage(t, repo, "b.txt", "x\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "budget of 10") {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); !strings.Contains(got, "budget of 10") {
 		t.Errorf("11 lines against the config's budget of 10: %q", got)
 	}
 }

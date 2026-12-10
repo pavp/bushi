@@ -120,7 +120,7 @@ func TestPostToolUseBashDeliversAZoneOnlyOnTheCallWhereTheCommitLanded(t *testin
 		return map[string]any{"cwd": repo, "session_id": "s1", "tool_input": map[string]any{"command": cmd}}
 	}
 	stage(t, repo, "a.txt", "a\n")
-	cmd := `git commit -m "feat: a" -m "Risk: none"`
+	cmd := `echo "Risk: none" && git commit -m "feat: a"`
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}

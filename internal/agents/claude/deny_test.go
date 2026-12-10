@@ -50,7 +50,7 @@ var denyCases = []denyCase{
 			in := func(cmd string) map[string]any {
 				return map[string]any{"cwd": repo, "session_id": "s1", "agent_type": "bushi-writer", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
 			}
-			return config, in(`git commit -m "Update stuff"`), in(`git commit -m "feat: add a" -m "Risk: none"`)
+			return config, in(`git commit -m "Update stuff"`), in(`echo "Risk: none" && git commit -m "feat: add a"`)
 		},
 	},
 	{
@@ -67,7 +67,7 @@ var denyCases = []denyCase{
 			in := func(cmd string) map[string]any {
 				return map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
 			}
-			return config, in(`git commit -m "feat: a" -m "Risk: none"`), in(`git commit -a -m "feat: a" -m "Risk: none"`)
+			return config, in(`echo "Risk: none" && git commit -m "feat: a"`), in(`echo "Risk: none" && git commit -a -m "feat: a"`)
 		},
 	},
 	{
@@ -80,7 +80,7 @@ var denyCases = []denyCase{
 			in := func(cmd string) map[string]any {
 				return map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
 			}
-			return config, in(`git commit -m "test: a" -m "Risk: none"`), in(`git commit -m "test: a" -m "Risk: item 6 (needs a network)"`)
+			return config, in(`echo "Risk: none" && git commit -m "test: a"`), in(`echo "Risk: item 6 (needs a network)" && git commit -m "test: a"`)
 		},
 	},
 	{
@@ -237,7 +237,7 @@ func TestTheLedgerNeverHoldsTheReasonText(t *testing.T) {
 	config := withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "creds.txt", "key = "+"AKIA"+"IOSFODNN7ABCDEFG\n")
-	out := hookText(t, PreToolUseBash, map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": `git commit -m "feat: add creds" -m "Risk: none"`}})
+	out := hookText(t, PreToolUseBash, map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": `echo "Risk: none" && git commit -m "feat: add creds"`}})
 	if !strings.Contains(out, "AWS access key at creds.txt:1") {
 		t.Fatalf("the secret was not refused: %s", out)
 	}
@@ -257,7 +257,7 @@ func TestAnUnwritableLedgerKeepsTheRefusal(t *testing.T) {
 	config := withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
-	in := map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": `git commit -m "Update stuff" -m "Risk: none"`}}
+	in := map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": `echo "Risk: none" && git commit -m "Update stuff"`}}
 	want := hookText(t, PreToolUseBash, in)
 	if err := os.Remove(hooklog.DenialsPath(config)); err != nil {
 		t.Fatal(err)

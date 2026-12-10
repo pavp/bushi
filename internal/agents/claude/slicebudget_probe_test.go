@@ -14,7 +14,7 @@ func budgetDoc(t *testing.T, repo, budget, delivery, rows string) {
 
 func commitRefusal(t *testing.T, repo string) string {
 	t.Helper()
-	return runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+	return runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, "")
 }
 
 func wantBudgetRefusal(t *testing.T, name, got, budget string) {

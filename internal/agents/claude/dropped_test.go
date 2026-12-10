@@ -24,7 +24,7 @@ func TestACommitOnTheDefaultBranchIgnoresOnlyDroppedTasks(t *testing.T) {
 		putDoc(t, repo, "demo", strings.TrimRight(doc, "\n")+"\n"+c.log)
 		gitIn(t, repo, "switch", "-q", "main")
 		stage(t, repo, "a.txt", "a\n")
-		got := runPreToolUseBash(t, repo, `git commit -m "feat: a" -m "Risk: none"`, "")
+		got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, "")
 		if refused := strings.Contains(got, "default branch"); refused != c.refused {
 			t.Errorf("%s: refused = %v, want %v: %q", c.name, refused, c.refused, got)
 		}

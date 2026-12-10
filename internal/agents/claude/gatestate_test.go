@@ -131,7 +131,7 @@ func TestBashCommandsThatDoNotWriteBushisStatePass(t *testing.T) {
 		"cp .git/bushi/verifier.json saved.json",
 		"sed -n 1p .git/bushi/verifier.json",
 		"cat .git/bushi/verifier.json 2>&1 | tee out.log",
-		`git commit -m "fix: stop writing .git/bushi/plan-gate.json" -m "Risk: none"`,
+		`echo "Risk: none" && git commit -m "fix: stop writing .git/bushi/plan-gate.json"`,
 		"bushi release",
 		"bushi task status > status.txt",
 		"cp report.md .git/bushi/evidence/T1.md",
@@ -168,10 +168,10 @@ func TestACommitWithARedirectStillHasItsMessageChecked(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
-	if out := bashDecision(t, repo, `git commit -m "Update stuff" -m "Risk: none" > commit.log 2>&1`); !strings.Contains(out, "Conventional Commit") {
+	if out := bashDecision(t, repo, `echo "Risk: none" && git commit -m "Update stuff" > commit.log 2>&1`); !strings.Contains(out, "Conventional Commit") {
 		t.Errorf("a redirected commit lost its subject check: %s", out)
 	}
-	if out := bashDecision(t, repo, `git commit -m "feat: add a" -m "Risk: none" > commit.log 2>&1`); out != "" {
+	if out := bashDecision(t, repo, `echo "Risk: none" && git commit -m "feat: add a" > commit.log 2>&1`); out != "" {
 		t.Errorf("a redirected valid commit was refused: %s", out)
 	}
 }

@@ -136,7 +136,7 @@ func TestASlicelessDocumentInAnotherWorktreeGivesTheBranchItsBaseAndBudget(t *te
 		t.Errorf("base %q, want the document's base-commit %q", got, base)
 	}
 	stage(t, wt, "a.go", strings.Repeat("x\n", 10))
-	if got := runPreToolUseBash(t, wt, `git commit -m "feat: a" -m "Risk: none"`, ""); !strings.Contains(got, "budget of 5") {
+	if got := runPreToolUseBash(t, wt, `echo "Risk: none" && git commit -m "feat: a"`, ""); !strings.Contains(got, "budget of 5") {
 		t.Errorf("commit over the document's budget: %q", got)
 	}
 }

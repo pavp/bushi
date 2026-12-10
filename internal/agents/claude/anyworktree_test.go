@@ -76,7 +76,7 @@ func TestPreCompactInALinkedWorktreeKeepsTheMainCheckoutsDocument(t *testing.T) 
 func TestTheCommitHookMeasuresASliceInALinkedWorktreeAgainstTheMainCheckoutsDocument(t *testing.T) {
 	_, doc, wt := linkedWorktreeWithoutDocument(t)
 	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
-	got := runPreToolUseBash(t, wt, `git commit -m "feat: a" -m "Risk: none"`, "")
+	got := runPreToolUseBash(t, wt, `echo "Risk: none" && git commit -m "feat: a"`, "")
 	for _, want := range []string{"410 changed lines", "budget of 400", realPath(doc), "bushi-slice-diff"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason lacks %q: %q", want, got)
@@ -115,7 +115,7 @@ func TestACommitOnTheDefaultBranchIgnoresOpenWorkInAnotherWorktree(t *testing.T)
 	}
 	gitIn(t, repo, "switch", "-q", "main")
 	stage(t, repo, "b.go", "x\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: b" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: b"`, ""); got != "" {
 		t.Errorf("commit on main refused for another worktree's work: %q", got)
 	}
 }

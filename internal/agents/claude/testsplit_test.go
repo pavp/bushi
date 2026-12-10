@@ -21,7 +21,7 @@ func writeFile(t *testing.T, repo, name, content string) {
 	}
 }
 
-const riskNone = `git commit -m "feat: p" -m "Risk: none"`
+const riskNone = `echo "Risk: none" && git commit -m "feat: p"`
 
 func TestCommitLeavingItsTestsUnstagedIsDenied(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
@@ -41,7 +41,7 @@ func TestCommitLeavingItsTestsUnstagedIsDenied(t *testing.T) {
 	if got := runPreToolUseBash(t, repo, riskNone, ""); !strings.Contains(got, "plangatebash_test.go") {
 		t.Errorf("a modified test: %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -a -m "feat: p" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -a -m "feat: p"`, ""); got != "" {
 		t.Errorf("a commit -a takes the test along: %q", got)
 	}
 }
@@ -86,10 +86,10 @@ func TestSkipAddedUnderRiskNoneIsDenied(t *testing.T) {
 func TestSkipUnderARiskItemSixTrailerPasses(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
-	if got := runPreToolUseBash(t, repo, `git commit -m "test: a" -m "Risk: item 6 (the fixture needs a network)"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 6 (the fixture needs a network)" && git commit -m "test: a"`, ""); got != "" {
 		t.Errorf("a skip under item 6: %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -m "test: a" -m "Risk: item 5 (dependencies)"`, ""); !strings.Contains(got, "a_test.go:1") {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 5 (dependencies)" && git commit -m "test: a"`, ""); !strings.Contains(got, "a_test.go:1") {
 		t.Errorf("another item does not cover the skip: %q", got)
 	}
 	stage(t, repo, "a_test.go", "os.Exit(1)\nprocess.exit(1)\n")
@@ -104,17 +104,17 @@ func TestDeletedTestWhoseSourceStaysIsDenied(t *testing.T) {
 	stage(t, repo, "plangate_test.go", "package p\n")
 	gitIn(t, repo, "commit", "-q", "-m", "feat: p")
 	gitIn(t, repo, "rm", "-q", "plangate_test.go")
-	got := runPreToolUseBash(t, repo, `git commit -m "test: drop p" -m "Risk: none"`, "")
+	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "test: drop p"`, "")
 	for _, want := range []string{"deletes plangate_test.go", "plangate.go", "Risk: item 6"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason lacks %q: %q", want, got)
 		}
 	}
-	if got := runPreToolUseBash(t, repo, `git commit -m "test: drop p" -m "Risk: item 6 (covered end to end)"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: item 6 (covered end to end)" && git commit -m "test: drop p"`, ""); got != "" {
 		t.Errorf("under item 6: %q", got)
 	}
 	gitIn(t, repo, "rm", "-q", "plangate.go")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: drop p" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: drop p"`, ""); got != "" {
 		t.Errorf("a deleted test with its source deleted: %q", got)
 	}
 }
@@ -126,12 +126,12 @@ func TestDeletedTestWithItsOwnSourceDeletedPassesBesideAShorterStem(t *testing.T
 	}
 	gitIn(t, repo, "commit", "-q", "-m", "feat: p")
 	gitIn(t, repo, "rm", "-q", "plangatebash_test.go")
-	got := runPreToolUseBash(t, repo, `git commit -m "test: drop pb" -m "Risk: none"`, "")
+	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "test: drop pb"`, "")
 	if !strings.Contains(got, "deletes plangatebash_test.go while its source plangatebash.go stays") {
 		t.Errorf("deleting only the test: %q", got)
 	}
 	gitIn(t, repo, "rm", "-q", "plangatebash.go")
-	if got := runPreToolUseBash(t, repo, `git commit -m "feat: drop pb" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: drop pb"`, ""); got != "" {
 		t.Errorf("a test deleted with its own source beside a shorter stem: %q", got)
 	}
 }
@@ -150,15 +150,15 @@ func TestOrdinaryCommitsStayAllowed(t *testing.T) {
 	gitIn(t, repo, "commit", "-q", "-m", "feat: p")
 	writeFile(t, repo, "plangate.go", "package p\n\nvar x = 1\n")
 	writeFile(t, repo, "plangate_test.go", "package p\n\nvar y = 1\n")
-	allowed("commit -a with both modified", `git commit -a -m "feat: p" -m "Risk: none"`)
-	allowed("a pathspec naming both", `git commit plangate.go plangate_test.go -m "feat: p" -m "Risk: none"`)
+	allowed("commit -a with both modified", `echo "Risk: none" && git commit -a -m "feat: p"`)
+	allowed("a pathspec naming both", `echo "Risk: none" && git commit plangate.go plangate_test.go -m "feat: p"`)
 	gitIn(t, repo, "commit", "-q", "-a", "-m", "feat: p")
 	writeFile(t, repo, "plangate_test.go", "package p\n\nvar z = 1\n")
 	writeFile(t, repo, "notes.txt", "n\n")
 	stage(t, repo, "README.md", "r\n")
-	allowed("a docs-only commit beside a dirty test and an untracked file", `git commit -m "docs: r" -m "Risk: none"`)
+	allowed("a docs-only commit beside a dirty test and an untracked file", `echo "Risk: none" && git commit -m "docs: r"`)
 	gitIn(t, repo, "commit", "-q", "-m", "docs: r")
 	gitIn(t, repo, "checkout", "--", "plangate_test.go")
 	gitIn(t, repo, "mv", "plangate_test.go", "plangate_more_test.go")
-	allowed("a moved test", `git commit -m "test: move p" -m "Risk: none"`)
+	allowed("a moved test", `echo "Risk: none" && git commit -m "test: move p"`)
 }

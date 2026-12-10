@@ -162,7 +162,7 @@ func TestCommitHookKeepsRefusingAnotherAuthorsIdentity(t *testing.T) {
 	repo := identityRepo(t)
 	commitAuthoredBy(t, repo, "Teammate <mate@example.com>", "b.txt", "y\n", "feat: b")
 	t.Run("--author", func(t *testing.T) {
-		got := runPreToolUseBash(t, repo, `git commit --author "Bot <bot@example.com>" -m "feat: a" -m "Risk: none"`, "")
+		got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit --author "Bot <bot@example.com>" -m "feat: a"`, "")
 		if !strings.Contains(got, "--author records the commit as someone else's work") {
 			t.Errorf("%q", got)
 		}
@@ -174,7 +174,7 @@ func TestCommitHookKeepsRefusingAnotherAuthorsIdentity(t *testing.T) {
 		}
 	})
 	t.Run("amend", func(t *testing.T) {
-		got := runPreToolUseBash(t, repo, `git commit --amend -m "feat: a" -m "Risk: none"`, "")
+		got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit --amend -m "feat: a"`, "")
 		if !strings.Contains(got, "--amend keeps HEAD's author, mate@example.com") {
 			t.Errorf("%q", got)
 		}

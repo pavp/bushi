@@ -33,7 +33,7 @@ func TestPostCheckReportsACommitThatSkippedThePreCheckOnce(t *testing.T) {
 func TestPostCheckStaysQuietAfterAPreCheckedCommitOrABranchSwitch(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.txt", "a\n")
-	cmd := `git commit -m "feat: a" -m "Risk: none"`
+	cmd := `echo "Risk: none" && git commit -m "feat: a"`
 	if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 		t.Fatalf("pre-check denied: %q", got)
 	}
@@ -266,7 +266,7 @@ func TestPreCheckRiskSeesAFileMovedOutOfARiskyDirectoryUnderAMessage(t *testing.
 			t.Fatal(err)
 		}
 		gitIn(t, repo, "mv", c.from, c.to)
-		got := runPreToolUseBash(t, repo, `git commit -m "refactor: move" -m "Risk: none"`, "")
+		got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "refactor: move"`, "")
 		if !strings.Contains(got, c.item) || !strings.Contains(got, c.from) {
 			t.Errorf("%s moved to %s: pre-check = %q", c.from, c.to, got)
 		}
@@ -286,10 +286,10 @@ func TestPreCheckRiskSeesAMoveUnderAPathspecOrWithAnEditedDestination(t *testing
 			t.Fatal(err)
 		}
 		gitIn(t, repo, "mv", "internal/auth/token.go", "internal/tok/token.go")
-		cmd := `git commit -m "refactor: move" -m "Risk: none" internal/auth/token.go internal/tok/token.go`
+		cmd := `echo "Risk: none" && git commit -m "refactor: move" internal/auth/token.go internal/tok/token.go`
 		if edited {
 			stage(t, repo, "internal/tok/token.go", "y\n")
-			cmd = `git commit -m "refactor: move" -m "Risk: none"`
+			cmd = `echo "Risk: none" && git commit -m "refactor: move"`
 		}
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "item 2") || !strings.Contains(got, "internal/auth/token.go") {
 			t.Errorf("edited %v: pre-check = %q", edited, got)
@@ -302,7 +302,7 @@ func TestPreCheckStillReadsAMovedTestAsMovedNotDeleted(t *testing.T) {
 	commitFile(t, repo, "pkg/a.go", "package p\n", "feat: p")
 	commitFile(t, repo, "pkg/a_test.go", "package p\n", "test: p")
 	gitIn(t, repo, "mv", "pkg/a_test.go", "pkg/ab_test.go")
-	if got := runPreToolUseBash(t, repo, `git commit -m "refactor: move test" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "refactor: move test"`, ""); got != "" {
 		t.Errorf("a moved test was refused: %q", got)
 	}
 }

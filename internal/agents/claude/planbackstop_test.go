@@ -13,7 +13,7 @@ import (
 const (
 	skipPhrase   = "bushi skip plan"
 	writerPrompt = "Spec: .bushi/tasks/x.md, T1, S1. Read it until ## Log.\n\n## Edit surfaces\na.go\n"
-	commitA      = `git commit -m "feat: a" -m "Risk: none"`
+	commitA      = `echo "Risk: none" && git commit -m "feat: a"`
 )
 
 func TestAWriterLaunchWaitsWithThePlan(t *testing.T) {
@@ -44,7 +44,7 @@ func TestACommitWaitsWithThePlanButTaskDocumentsMayBeCommitted(t *testing.T) {
 	}
 	gitIn(t, repo, "reset", "-q", "a.go")
 	gitIn(t, repo, "add", "-f", doc)
-	if got := runPreToolUseBash(t, repo, `git commit -m "docs: plan" -m "Risk: none"`, ""); got != "" {
+	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "docs: plan"`, ""); got != "" {
 		t.Errorf("a commit of the task document alone: %q", got)
 	}
 	gitIn(t, repo, "add", "a.go")

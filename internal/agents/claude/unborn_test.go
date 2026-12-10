@@ -23,13 +23,13 @@ func TestCommitHookAsksARootCommitThatRaisesItem1Or2ForItsTrailer(t *testing.T) 
 	if got := runPreToolUseBash(t, repo, `git commit -m "feat: start"`, ""); !strings.Contains(got, "no Risk trailer") {
 		t.Errorf("risky root commit without a trailer: %q", got)
 	}
-	got := runPreToolUseBash(t, repo, `git commit -m "feat: start" -m "Risk: none"`, "")
+	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: start"`, "")
 	for _, want := range []string{"Risk: item 1 (migration: migrations/1.sql)", "Risk: item 2 (auth: auth.go)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("risky root commit with Risk: none lacks %q: %q", want, got)
 		}
 	}
-	declared := `git commit -m "feat: start" -m "Risk: item 1 (migration), item 2 (auth)"`
+	declared := `echo "Risk: item 1 (migration), item 2 (auth)" && git commit -m "feat: start"`
 	if got := runPreToolUseBash(t, repo, declared, ""); got != "" {
 		t.Errorf("risky root commit declaring items 1 and 2 denied: %q", got)
 	}
