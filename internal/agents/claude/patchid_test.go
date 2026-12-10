@@ -141,12 +141,14 @@ func TestSubmodulePointerChangesKeepDistinctPatchIDs(t *testing.T) {
 	one := gitlinkCommit(t, repo, "one", "line\n", "1111111111111111111111111111111111111111")
 	two := gitlinkCommit(t, repo, "two", "line\n", "2222222222222222222222222222222222222222")
 	pointer := gitlinkCommit(t, repo, "pointer", "", "3333333333333333333333333333333333333333")
-	for _, setting := range []string{"default", "diff.submodule=diff", "diff.submodule=log", "diff.ignoreSubmodules", ".gitmodules"} {
+	for _, setting := range []string{"default", "diff.submodule=diff", "diff.submodule=log", "diff.ignoreSubmodules", "submodule.sm.ignore", ".gitmodules"} {
 		switch setting {
 		case "diff.submodule=diff", "diff.submodule=log":
 			gitIn(t, repo, "config", "diff.submodule", strings.TrimPrefix(setting, "diff.submodule="))
 		case "diff.ignoreSubmodules":
 			gitIn(t, repo, "config", "diff.ignoreSubmodules", "all")
+		case "submodule.sm.ignore":
+			gitIn(t, repo, "config", "submodule.sm.ignore", "all")
 		case ".gitmodules":
 			commitFile(t, repo, ".gitmodules", "[submodule \"sm\"]\n\tpath = sm\n\turl = ./sm\n\tignore = all\n", "chore: ignore the submodule")
 		}
@@ -218,5 +220,26 @@ func TestGraftsDoNotLendAPatchID(t *testing.T) {
 	ids := patchIDs(repo, []string{x, y})
 	if ids[x] != want || ids[x] == ids[y] {
 		t.Errorf("under a graft: %q (want %q), the one-line commit %q", ids[x], want, ids[y])
+	}
+}
+
+func TestSubmoduleCommitsWithOneTreeKeepDistinctPatchIDs(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	sm := filepath.Join(repo, "sm")
+	gitIn(t, repo, "init", "-q", sm)
+	commitFile(t, sm, "f", "x\n", "feat: sub")
+	a := fullHead(t, sm)
+	gitIn(t, sm, "commit", "-q", "--allow-empty", "-m", "chore: same tree")
+	b := fullHead(t, sm)
+	one := gitlinkCommit(t, repo, "one", "", a)
+	two := gitlinkCommit(t, repo, "two", "", b)
+	commitFile(t, repo, ".gitmodules", "[submodule \"sm\"]\n\tpath = sm\n\turl = ./sm\n\tignore = all\n", "chore: ignore the submodule")
+	for _, kv := range [][2]string{{"diff.submodule", "log"}, {"diff.ignoreSubmodules", "all"}, {"submodule.sm.ignore", "all"}} {
+		gitIn(t, repo, "config", kv[0], kv[1])
+	}
+	ids := patchIDs(repo, []string{one, two})
+	if ids[one] == "" || ids[one] == ids[two] {
+		t.Errorf("pointers at two commits with one tree: patch-ids %q and %q, want distinct ones", ids[one], ids[two])
 	}
 }
