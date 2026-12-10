@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -358,7 +359,7 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 			}
 		}
 	}
-	blocker = openBlocker(root, all, ref)
+	blocker = openBlocker(root, all, ref, from)
 	own := ownEmail(root)
 	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
 	if err != nil {
@@ -418,13 +419,24 @@ func foreignAuthor(own, email string) bool {
 	return own != "" && !strings.EqualFold(own, strings.TrimSpace(email))
 }
 
-// openBlocker names the first blocked verdict on the branch's own commits in ref's history that no passing
-// verdict at or above it, and within ref, follows, with the passing verdict above it that holds the fix, if
-// any. A blocked commit the default branch already holds is that branch's history, not this one's work.
-func openBlocker(root string, all []verdict, ref string) string {
+// openBlocker names the first blocked verdict on the branch's own commits in ref that no passing verdict at or
+// above it, and within ref, follows, with the passing verdict above it that holds the fix, if any. A verdict is in
+// ref when its head is in ref's history or, after a rebase or amend, when ref's own commits since from hold one of
+// its commits by patch-id; it is named by ref's commit. A blocked commit the default branch already holds is that
+// branch's history, not this one's work.
+func openBlocker(root string, all []verdict, ref, from string) string {
 	def := taskdoc.DefaultBranch(root)
+	w := rewrites{root: root, ref: ref, from: from}
 	for i, b := range all {
-		if b.Pass || !isAncestor(root, b.Head, ref) || onDefault(root, def, b.Head) {
+		if b.Pass {
+			continue
+		}
+		at := b.Head
+		if !isAncestor(root, b.Head, ref) {
+			if at = w.find(verdictCommits(root, b)...); at == "" {
+				continue
+			}
+		} else if onDefault(root, def, b.Head) {
 			continue
 		}
 		fix := ""
@@ -435,7 +447,7 @@ func openBlocker(root string, all []verdict, ref string) string {
 			if fix == "" {
 				fix = p.Head
 			}
-			return isAncestor(root, p.Head, ref)
+			return isAncestor(root, p.Head, ref) || w.find(p.Head) != ""
 		})
 		if resolved {
 			continue
@@ -444,10 +456,14 @@ func openBlocker(root string, all []verdict, ref string) string {
 			s, _ := gitOutput(root, "rev-parse", "--short", sha)
 			return s
 		}
-		if fix == "" {
-			return fmt.Sprintf("bushi-verifier blocker found at %s and no passing verdict covers a fix yet: fix what it blocked, launch a bushi-verifier on the fix, then publish again", short(b.Head))
+		if fix != "" && !isAncestor(root, fix, "HEAD") {
+			// A rebase left the fix behind: name the checked-out branch's commit that holds it.
+			fix = cmp.Or((&rewrites{root: root, ref: "HEAD", from: from}).find(fix), fix)
 		}
-		return fmt.Sprintf("bushi-verifier blocker found at %s, fixed by %s: merge through the slice containing %s, whose verdict passed, instead of a slice below it", short(b.Head), short(fix), short(fix))
+		if fix == "" {
+			return fmt.Sprintf("bushi-verifier blocker found at %s and no passing verdict covers a fix yet: fix what it blocked, launch a bushi-verifier on the fix, then publish again", short(at))
+		}
+		return fmt.Sprintf("bushi-verifier blocker found at %s, fixed by %s: merge through the slice containing %s, whose verdict passed, instead of a slice below it", short(at), short(fix), short(fix))
 	}
 	return ""
 }
