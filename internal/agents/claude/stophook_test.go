@@ -287,3 +287,59 @@ func TestStopIgnoresRaisedPathsTheDefaultBranchAlreadyHolds(t *testing.T) {
 		t.Errorf("the branch's own go.mod commit must raise item 5, alone: %+v", got)
 	}
 }
+
+// Own high-risk work made only inside a merge commit still raises its item.
+func TestStopRaisesPathsAnOwnMergeCommitChanges(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", approvedReply)
+	commitFile(t, repo, "a.go", "package a\n", "feat: a")
+	gitIn(t, repo, "switch", "-q", "-c", "side", "main")
+	commitFile(t, repo, "b.go", "package a\n", "feat: b")
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+	gitIn(t, repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "add", "go.mod")
+	gitIn(t, repo, "commit", "-q", "-m", "Merge branch side")
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Merged.\n\nRisk: none"}); got.Decision != "block" || !strings.Contains(got.Reason, "[R5]") || !strings.Contains(got.Reason, "go.mod") {
+		t.Errorf("a merge commit's own go.mod escaped: %+v", got)
+	}
+}
+
+// Merging the default branch in brings its raised paths without raising them on the branch.
+func TestStopIgnoresRaisedPathsAMergeOfTheDefaultBranchBringsIn(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", approvedReply)
+	commitFile(t, repo, "a.go", "package a\n", "feat: a")
+	gitIn(t, repo, "switch", "-q", "main")
+	commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+	gitIn(t, repo, "merge", "-q", "--no-ff", "-m", "Merge branch main", "main")
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Merged main.\n\nRisk: none"}); got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("the default branch's bump raised items through the merge: %+v", got)
+	}
+}
+
+// The default branch held only by origin (local main stale) raises nothing on a slice branch at its tip.
+func TestStopIgnoresPathsOnlyOriginsDefaultBranchHolds(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", approvedReply)
+	gitIn(t, repo, "switch", "-q", "main")
+	old := shortRef(t, repo, "HEAD")
+	commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
+	commitFile(t, repo, ".github/workflows/deploy.yml", "on: push\n", "feat: slice 3 (#21)")
+	gitIn(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+	gitIn(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/x-4-next")
+	gitIn(t, repo, "branch", "-f", "main", old)
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+	if err := os.WriteFile(filepath.Join(repo, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Started.\n\nRisk: none"}); got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("origin's default branch commits raised items: %+v", got)
+	}
+}

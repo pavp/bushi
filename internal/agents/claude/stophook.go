@@ -183,8 +183,10 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 	}
 	var committed []string
 	if head == "HEAD" {
-		// The same commits branchDeclarations reads: what the default branch already holds answers to no reply.
-		out, err := gitOutput(root, append([]string{"log", "--name-only", "--format="}, ownCommits(root, base, "HEAD")...)...)
+		// The same commits branchDeclarations reads, what the default branch already holds answering to no reply,
+		// plus merges: --cc lists only the paths a merge changed beyond what either side brought.
+		own := slices.DeleteFunc(ownCommits(root, base, "HEAD"), func(arg string) bool { return arg == "--no-merges" })
+		out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=", "--cc"}, own...)...)
 		if err != nil {
 			return "", "", err
 		}
