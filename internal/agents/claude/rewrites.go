@@ -53,7 +53,8 @@ func (w *rewrites) load() {
 
 // carry marks as covered each of ref's own commits (own: their git log arguments) not covered yet whose patch-id is
 // that of one of moved, the commits of passing verdicts whose head ref's history no longer holds, after a rebase or
-// amend; it returns the commits it marks, newest first. A commit without a patch-id never matches.
+// amend; it returns the commits it marks and ref's own commits among moved, newest first. A commit without a
+// patch-id never matches.
 func carry(root string, own, moved []string, covered map[string]bool) []string {
 	if len(moved) == 0 {
 		return nil
@@ -62,20 +63,26 @@ func carry(root string, own, moved []string, covered map[string]bool) []string {
 	if err != nil {
 		return nil
 	}
-	commits := slices.DeleteFunc(strings.Fields(out), func(sha string) bool { return covered[sha] })
-	if len(commits) == 0 {
-		return nil
+	commits := strings.Fields(out)
+	uncovered := slices.DeleteFunc(slices.Clone(commits), func(sha string) bool { return covered[sha] })
+	var ids map[string]string
+	if len(uncovered) > 0 {
+		ids = patchIDs(root, slices.Concat(moved, uncovered))
 	}
-	ids := patchIDs(root, slices.Concat(moved, commits))
-	verified := map[string]bool{}
+	verified, moving := map[string]bool{}, map[string]bool{}
 	for _, sha := range moved {
+		moving[sha] = true
 		if id, ok := ids[sha]; ok {
 			verified[id] = true
 		}
 	}
 	var carried []string
 	for _, sha := range commits {
-		if id, ok := ids[sha]; ok && verified[id] {
+		// A cherry-pick onto the original's parent within the same second is the original commit, so ref holds a
+		// moved commit itself, already covered, while the head of its verdict stays off ref.
+		if moving[sha] {
+			carried = append(carried, sha)
+		} else if id, ok := ids[sha]; ok && !covered[sha] && verified[id] {
 			covered[sha] = true
 			carried = append(carried, sha)
 		}
