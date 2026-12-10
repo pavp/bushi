@@ -382,9 +382,6 @@ func sizeLine(path string, r size.Report) string {
 	default:
 		fmt.Fprintf(&b, ", budget %d, %d lines left", r.Budget, r.Budget-r.Lines)
 	}
-	if factor, over := r.OverForecast(); over {
-		fmt.Fprintf(&b, "; over its forecast (x%.1f): before the next slice starts, re-forecast the unstarted slices by that factor", factor)
-	}
 	b.WriteString(".")
 	return b.String()
 }

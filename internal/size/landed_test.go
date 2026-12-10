@@ -33,9 +33,6 @@ func TestObserveSaysWhenACommitLandedAndWhenHeadMovedOtherwise(t *testing.T) {
 	if !ok || !r.Landed || r.New || r.Slice != 1 || r.Name != "a" || r.Lines != 35 || r.Forecast != "10-20" || r.Budget != 400 {
 		t.Errorf("after a commit: %+v, %v", r, ok)
 	}
-	if f, over := r.OverForecast(); !over || f < 1.74 || f > 1.76 {
-		t.Errorf("OverForecast = %v, %v; want 1.75", f, over)
-	}
 	git("commit", "-q", "--amend", "-m", "again")
 	if r, ok := observe(); ok {
 		t.Errorf("an amend reported: %+v", r)
@@ -74,18 +71,6 @@ func TestObserveReportsTheFirstCommitOnABranchCreatedAtTheSameTip(t *testing.T) 
 	git("commit", "-q", "-m", "a")
 	if !observe("feat/y") {
 		t.Error("the first commit on the new branch was not reported")
-	}
-}
-
-func TestOverForecastNeedsAForecastAndMeasuresPastItsHighEnd(t *testing.T) {
-	for _, tt := range []struct {
-		forecast string
-		lines    int
-		want     bool
-	}{{"", 99, false}, {"10-20", 20, false}, {"10-20", 21, true}, {"bad", 99, false}} {
-		if _, got := (Report{Forecast: tt.forecast, Lines: tt.lines}).OverForecast(); got != tt.want {
-			t.Errorf("OverForecast(%q, %d) = %v, want %v", tt.forecast, tt.lines, got, tt.want)
-		}
 	}
 }
 
