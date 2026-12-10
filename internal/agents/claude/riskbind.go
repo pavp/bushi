@@ -35,15 +35,16 @@ func riskWarning(err error) string {
 }
 
 // storedRisk is the declarations stored for a repository, as a reader of commits' risk sees them. When the
-// store cannot be read it holds none and err says why, and the reader must treat every commit as one the
-// store may declare item 1 or 2 for.
+// store, or the pending declarations of the worktree not yet bound into it, cannot be read, err says why and
+// path names the file, and the reader must treat every commit as one they may declare item 1 or 2 for.
 type storedRisk struct {
 	path  string
 	decls []risk.Declaration
 	err   error
 }
 
-// loadStored reads the store of dir's repository; a directory outside one has none.
+// loadStored reads the store of dir's repository and checks the pending file of dir's worktree; a directory
+// outside a repository has none.
 func loadStored(dir string) storedRisk {
 	common, err := commonDir(dir)
 	if err != nil {
@@ -51,7 +52,15 @@ func loadStored(dir string) storedRisk {
 	}
 	path := risk.StorePath(common)
 	decls, err := risk.Load(path)
-	return storedRisk{path, decls, err}
+	if err != nil {
+		return storedRisk{path, decls, err}
+	}
+	if gitDir, gerr := gitOutput(dir, "rev-parse", "--absolute-git-dir"); gerr == nil {
+		if bad, perr := risk.CheckPending(risk.PendingPath(gitDir)); perr != nil {
+			return storedRisk{bad, decls, perr}
+		}
+	}
+	return storedRisk{path, decls, nil}
 }
 
 // of returns the items stored for the commit sha, authored by email at time, and whether it has a declaration.

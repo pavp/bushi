@@ -202,7 +202,7 @@ func landedDefaultBranchRisk(root, message string) string {
 	case len(items) > 0:
 		return fmt.Sprintf("it puts %s work on the default branch %s, where no bushi-verifier check counts it: launch a bushi-verifier on it with %s as baseline", strings.Join(items, " and "), def, parent)
 	case store.err != nil:
-		return fmt.Sprintf("it may put item 1 or 2 work on the default branch %s, where no bushi-verifier check counts it: the stored risk declarations in %s could not be read (%v), so one it declares is unknown; launch a bushi-verifier on it with %s as baseline", def, store.path, store.err, parent)
+		return fmt.Sprintf("it may put item 1 or 2 work on the default branch %s, where no bushi-verifier check counts it: the risk declarations in %s could not be read (%v), so one it declares is unknown; launch a bushi-verifier on it with %s as baseline", def, store.path, store.err, parent)
 	}
 	return ""
 }

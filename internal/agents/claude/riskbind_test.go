@@ -1511,6 +1511,96 @@ func TestTheLandedRefusalNamesTheStoredDeclaration(t *testing.T) {
 	}
 }
 
+// pendingBreakers leave a worktree's pending declarations unreadable, each returning the file it broke.
+func pendingBreakers() map[string]func(t *testing.T, repo string) string {
+	pendingOf := func(t *testing.T, repo string) string {
+		t.Helper()
+		gitDir, err := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := risk.PendingPath(gitDir)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write := func(t *testing.T, path, content string) string {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	return map[string]func(t *testing.T, repo string) string{
+		"corrupt pending file": func(t *testing.T, repo string) string {
+			return write(t, pendingOf(t, repo), `{"declarations":[`)
+		},
+		"pending file is a directory": func(t *testing.T, repo string) string {
+			path := pendingOf(t, repo)
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		},
+		"corrupt watermark": func(t *testing.T, repo string) string {
+			return write(t, filepath.Join(filepath.Dir(pendingOf(t, repo)), "risk-bound.json"), "{")
+		},
+	}
+}
+
+func TestAnUnreadablePendingFileFailsClosedLikeTheStore(t *testing.T) {
+	for name, breakIt := range pendingBreakers() {
+		t.Run(name, func(t *testing.T) {
+			for _, cmd := range []string{"git push", "gh pr create --fill"} {
+				repo := riskRepo(t)
+				commitEmpty(t, repo, "feat: a", "Risk: none")
+				path := breakIt(t, repo)
+				decision, reason := preBash(t, repo, cmd, "toolu_pub", nil)
+				if decision != "deny" || !strings.Contains(reason, path) || !strings.Contains(reason, "could not be read") {
+					t.Errorf("%s: %q %q", cmd, decision, reason)
+				}
+			}
+
+			withBushiConfig(t)
+			repo := riskRepo(t)
+			commitEmpty(t, repo, "feat: a", "Risk: none")
+			path := breakIt(t, repo)
+			runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+			got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."})
+			if got.Decision != "block" || !strings.Contains(got.Reason, path) || !strings.Contains(got.Reason, "could not be read") {
+				t.Errorf("stop = %+v", got)
+			}
+			if got := verifierDue(repo); !strings.Contains(got, path) || !strings.Contains(got, "could not be read") {
+				t.Errorf("verifierDue = %q", got)
+			}
+
+			repo = riskRepo(t)
+			gitIn(t, repo, "switch", "-q", "main")
+			commitEmpty(t, repo, "feat: a", "Risk: none")
+			path = breakIt(t, repo)
+			if got := landedDefaultBranchRisk(repo, "feat: a\n\nRisk: none"); !strings.Contains(got, path) || !strings.Contains(got, "could not be read") {
+				t.Errorf("landed report = %q", got)
+			}
+		})
+	}
+}
+
+func TestAReadablePendingFileLeavesATrailerNonePushAlone(t *testing.T) {
+	repo := riskRepo(t)
+	commitEmpty(t, repo, "feat: a", "Risk: none")
+	gitDir, err := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := risk.AddPending(risk.PendingPath(gitDir), risk.Pending{ID: "toolu_old", Since: 99, Until: 100, Items: []int{}}); err != nil {
+		t.Fatal(err)
+	}
+	if decision, reason := preBash(t, repo, "git push", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "could not be read") {
+		t.Errorf("%q %q", decision, reason)
+	}
+}
+
 func TestACorruptStoreLeavesAPushWithoutOwnCommitsToDeclareAlone(t *testing.T) {
 	t.Run("no commit on the branch", func(t *testing.T) {
 		repo := riskRepo(t)

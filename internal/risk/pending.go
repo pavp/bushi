@@ -3,6 +3,7 @@ package risk
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -128,6 +129,18 @@ func MarkBound(path string, bound Bound, reset bool, settled []Pending) error {
 		return kept
 	})
 	return errors.Join(err, failed)
+}
+
+// CheckPending reads the pending file at path and its watermark without taking their lock, which would
+// create a lock file where nothing is pending, and returns the file that cannot be read and why.
+func CheckPending(path string) (string, error) {
+	if _, err := LoadPending(path); err != nil {
+		return path, err
+	}
+	if _, err := loadBound(path); err != nil {
+		return boundPath(path), fmt.Errorf("%s: %w", boundPath(path), err)
+	}
+	return "", nil
 }
 
 func loadBound(pendingPath string) (Bound, error) {

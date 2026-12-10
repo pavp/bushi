@@ -395,11 +395,11 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	return boundary, commits, blocker
 }
 
-// unreadLine says that the stored risk declarations could not be read when a commit's risk depends on them.
+// unreadLine says that the stored or pending risk declarations could not be read when a commit's risk depends on them.
 func unreadLine(commits []riskCommit) string {
 	for _, c := range commits {
 		if c.unread != nil {
-			return fmt.Sprintf("the stored risk declarations in %s could not be read (%v); the commits marked above may declare item 1 or 2 there, whatever their Risk trailer says: repair or remove that file, or launch a bushi-verifier on them\n", c.unread.path, c.unread.err)
+			return fmt.Sprintf("the risk declarations in %s could not be read (%v); the commits marked above may declare item 1 or 2 there, whatever their Risk trailer says: repair or remove that file, or launch a bushi-verifier on them\n", c.unread.path, c.unread.err)
 		}
 	}
 	return ""
@@ -504,7 +504,7 @@ func verifierDueNow(cwd string) string {
 	}
 	if u := commits[len(commits)-1].unread; u != nil {
 		base, _ := gitOutput(root, "rev-parse", "--short", boundary)
-		return stamp("Commit %s may declare item 1 or 2, so a bushi-verifier may be due at this slice's close: the stored risk declarations in %s could not be read (%v); repair or remove that file, or launch a bushi-verifier with baseline %s, HEAD %s; its launch prompt names no git command and no cleanup.", head, u.path, u.err, base, head)
+		return stamp("Commit %s may declare item 1 or 2, so a bushi-verifier may be due at this slice's close: the risk declarations in %s could not be read (%v); repair or remove that file, or launch a bushi-verifier with baseline %s, HEAD %s; its launch prompt names no git command and no cleanup.", head, u.path, u.err, base, head)
 	}
 	for _, item := range []int{content.RiskData, content.RiskSecurity} {
 		if slices.Contains(commits[len(commits)-1].items, item) {
