@@ -123,6 +123,19 @@ func TestAPushInTheCommandOfAMarkedCommitIsRefused(t *testing.T) {
 		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && if true; then git push; fi`, true},
 		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && time git push`, true},
 		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && /usr/bin/git push`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && ! git push`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && nohup git push`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && while false; do git push; done`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && time -p git push`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && builtin git push`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && /opt/homebrew/bin/git push origin HEAD`, true},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && echo push`, false},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && git log --grep push`, false},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && git -c alias.p=log p push`, false},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && { echo push; }`, false},
+		{`echo "Risk: item 3 (g)" && git commit -m "feat: a" && /usr/bin/gitk push`, false},
+		{`echo "Risk: none" && git commit -m "feat: a" && { git push; }`, false},
+		{`echo "Risk: none" && git commit -m "feat: a" && /usr/bin/git push`, false},
 	} {
 		repo := repoOnBranch(t, "feat/demo")
 		stage(t, repo, "a.go", "package x\n")
