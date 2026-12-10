@@ -225,3 +225,83 @@ func TestCarriedBoundaryGitErrors(t *testing.T) {
 		t.Errorf("bad boundary: %q", got)
 	}
 }
+
+// other builds branch other from at with v1, v2, records a pass over base..v2, and returns to feat/x.
+func other(t *testing.T, repo, at, base string) (v1, v2 string) {
+	t.Helper()
+	gitIn(t, repo, "switch", "-q", "-c", "other", at)
+	commitFile(t, repo, "internal/auth/v1.go", "package auth\n", "feat(auth): add v1"+authRisk)
+	v1 = fullRef(t, repo, "HEAD")
+	commitFile(t, repo, "internal/auth/v2.go", "package auth\n", "feat(auth): add v2"+authRisk)
+	v2 = fullRef(t, repo, "HEAD")
+	verifierReported(t, repo, "agent_1", "Verified: "+base+".."+shortHead(t, repo)+"\nVerdict: pass")
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	return
+}
+
+// An uncovered own commit on the first-parent line, then a merge bringing in literal v1 (verdict head v2 off ref).
+func TestMergeLiteralBesideUncovered(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	fbase := fullRef(t, repo, "HEAD")
+	v1, _ := other(t, repo, fbase, shortHead(t, repo))
+	commitFile(t, repo, "internal/auth/u.go", "package auth\n", "feat(auth): add u"+authRisk)
+	u := shortHead(t, repo)
+	gitIn(t, repo, "merge", "-q", "--no-ff", "-m", "merge v1", v1)
+	commitFile(t, repo, "internal/auth/d.go", "package auth\n", "feat(auth): add d"+authRisk)
+	b := noteBaseline(t, repo)
+	t.Logf("baseline %s v1 %s u %s", b, v1[:7], u)
+	if isAncestor(repo, u, b) {
+		t.Errorf("baseline %s at or above uncovered %s", b, u)
+	}
+	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, u) {
+		t.Errorf("guard does not list u: %q", got)
+	}
+	passClears(t, repo, b)
+}
+
+// other branches from the uncovered u and its verdict starts above u; ref takes literal v1 (ff and merge).
+func TestLiteralAboveUncovered(t *testing.T) {
+	for _, how := range []string{"ff", "merge"} {
+		t.Run(how, func(t *testing.T) {
+			withBushiConfig(t)
+			repo := repoOnBranch(t, "feat/x")
+			commitFile(t, repo, "internal/auth/u.go", "package auth\n", "feat(auth): add u"+authRisk)
+			u := shortHead(t, repo)
+			v1, _ := other(t, repo, fullRef(t, repo, "HEAD"), u)
+			if how == "ff" {
+				gitIn(t, repo, "merge", "-q", "--ff-only", v1)
+			} else {
+				commitFile(t, repo, "internal/auth/w.go", "package auth\n", "feat(auth): add w"+authRisk)
+				gitIn(t, repo, "merge", "-q", "--no-ff", "-m", "merge v1", v1)
+			}
+			commitFile(t, repo, "internal/auth/d.go", "package auth\n", "feat(auth): add d"+authRisk)
+			b := noteBaseline(t, repo)
+			t.Logf("baseline %s v1 %s u %s", b, v1[:7], u)
+			if isAncestor(repo, u, b) {
+				t.Errorf("baseline %s at or above uncovered %s", b, u)
+			}
+			if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, u) {
+				t.Errorf("guard does not list u: %q", got)
+			}
+			passClears(t, repo, b)
+		})
+	}
+}
+
+// Literal v1 then v2 both in ref via ff (pass head v2 in ref): boundary is v2, plain passing head.
+// Then literal v1 only, nothing uncovered below: boundary v1.
+func TestLiteralCleanBelow(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	fbase := fullRef(t, repo, "HEAD")
+	v1, _ := other(t, repo, fbase, shortHead(t, repo))
+	gitIn(t, repo, "merge", "-q", "--ff-only", v1)
+	commitFile(t, repo, "internal/auth/d.go", "package auth\n", "feat(auth): add d"+authRisk)
+	if b := noteBaseline(t, repo); !strings.HasPrefix(v1, b) {
+		t.Errorf("baseline %s, want v1 %s", b, v1)
+	}
+	if got := unverifiedProblem(repo, "HEAD"); strings.Contains(got, "add v1") {
+		t.Errorf("v1 counted: %q", got)
+	}
+}
