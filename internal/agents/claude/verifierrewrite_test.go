@@ -9,7 +9,7 @@ import (
 func rebaseOntoNewMain(t *testing.T, repo string) {
 	t.Helper()
 	gitIn(t, repo, "switch", "-q", "main")
-	commitFile(t, repo, "README.md", "x\n", "docs: add the readme")
+	commitFile(t, repo, "README.md", shortHead(t, repo)+"\n", "docs: update the readme")
 	gitIn(t, repo, "switch", "-q", "feat/x")
 	gitIn(t, repo, "rebase", "-q", "main")
 }
@@ -131,5 +131,78 @@ func TestARewordedBlockedCommitStaysBlocked(t *testing.T) {
 	gitIn(t, repo, "commit", "-q", "--amend", "-m", "feat(auth): add tokens v2\n\nRisk: item 2 (auth)")
 	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, "blocker found at "+shortHead(t, repo)) {
 		t.Errorf("after rewording: problem = %q", got)
+	}
+}
+
+// rewriteKinds are a low-risk and a high-risk blocked commit.
+var rewriteKinds = [][2]string{
+	{"docs/guide.md", "docs: add the guide"},
+	{"internal/auth/a.go", "feat(auth): add tokens\n\nRisk: item 2 (auth)"},
+}
+
+// blockedOnBase commits kind and records a blocked verdict on it.
+func blockedOnBase(t *testing.T, repo string, kind [2]string) {
+	t.Helper()
+	gitIn(t, repo, "branch", "base-mark")
+	commitFile(t, repo, kind[0], "first\n", kind[1])
+	verifierReported(t, repo, "agent_1", "Verified: "+shortRef(t, repo, "base-mark")+".."+shortHead(t, repo)+"\nVerdict: blocked")
+}
+
+// fixVerifiedAfterRebase rebases the blocked commit, then commits a fix that a verifier passes over main..fix.
+func fixVerifiedAfterRebase(t *testing.T, repo string, kind [2]string) {
+	t.Helper()
+	rebaseOntoNewMain(t, repo)
+	commitFile(t, repo, kind[0], "fixed\n", "fix: the blocked change")
+	verifierReported(t, repo, "agent_2", "Verified: "+shortRef(t, repo, "main")+".."+shortHead(t, repo)+"\nVerdict: pass")
+}
+
+func TestRewrittenBlockersAcrossHistories(t *testing.T) {
+	for name, c := range map[string]struct {
+		rewrite func(t *testing.T, repo string, kind [2]string)
+		blocked bool
+	}{
+		"fix dropped, then rebased": {func(t *testing.T, repo string, kind [2]string) {
+			commitFile(t, repo, kind[0], "fixed\n", "fix: the blocked change")
+			verifierReported(t, repo, "agent_2", "Verified: "+shortRef(t, repo, "HEAD~1")+".."+shortHead(t, repo)+"\nVerdict: pass")
+			commitFile(t, repo, "go.sum", "x\n", "chore: add the sums")
+			verifierReported(t, repo, "agent_3", "Verified: "+shortRef(t, repo, "base-mark")+".."+shortHead(t, repo)+"\nVerdict: pass")
+			gitIn(t, repo, "rebase", "-q", "--onto", "HEAD~2", "HEAD~1")
+			rebaseOntoNewMain(t, repo)
+		}, true},
+		"fix squashed into another commit": {func(t *testing.T, repo string, kind [2]string) {
+			commitFile(t, repo, kind[0], "fixed\n", "fix: the blocked change")
+			verifierReported(t, repo, "agent_2", "Verified: "+shortRef(t, repo, "HEAD~1")+".."+shortHead(t, repo)+"\nVerdict: pass")
+			commitFile(t, repo, "go.sum", "x\n", "chore: add the sums")
+			gitIn(t, repo, "reset", "-q", "--soft", "HEAD~2")
+			gitIn(t, repo, "commit", "-q", "-m", "chore: fix and sums")
+			rebaseOntoNewMain(t, repo)
+		}, true},
+		"fix verified after a rebase, then dropped": {func(t *testing.T, repo string, kind [2]string) {
+			fixVerifiedAfterRebase(t, repo, kind)
+			gitIn(t, repo, "reset", "-q", "--hard", "HEAD~1")
+			rebaseOntoNewMain(t, repo)
+		}, true},
+		"fix verified after a rebase": {fixVerifiedAfterRebase, false},
+		"fix verified after a rebase, then rebased again": {func(t *testing.T, repo string, kind [2]string) {
+			fixVerifiedAfterRebase(t, repo, kind)
+			rebaseOntoNewMain(t, repo)
+		}, false},
+	} {
+		for _, kind := range rewriteKinds {
+			t.Run(name+"/"+kind[0], func(t *testing.T) {
+				withBushiConfig(t)
+				repo := repoOnBranch(t, "feat/x")
+				blockedOnBase(t, repo, kind)
+				c.rewrite(t, repo, kind)
+				blocked := shortRef(t, repo, "base-mark")
+				if out, err := gitOutput(repo, "rev-list", "--reverse", "main..HEAD"); err == nil && out != "" {
+					blocked = shortRef(t, repo, strings.Fields(out)[0])
+				}
+				got := unverifiedProblem(repo, "HEAD")
+				if found := strings.Contains(got, "blocker found at "+blocked); found != c.blocked {
+					t.Errorf("blocker at %s reported %v, want %v: problem = %q", blocked, found, c.blocked, got)
+				}
+			})
+		}
 	}
 }

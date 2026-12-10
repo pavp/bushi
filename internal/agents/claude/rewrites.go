@@ -56,3 +56,14 @@ func verdictCommits(root string, v verdict) []string {
 	out, _ := gitOutput(root, "rev-list", "--no-merges", v.Base+".."+v.Head)
 	return strings.Fields(out)
 }
+
+// samePatch returns the first of among with sha's patch-id, or "" when sha has none or none matches.
+func samePatch(root, sha string, among []string) string {
+	ids := patchIDs(root, append([]string{sha}, among...))
+	for _, c := range among {
+		if id := ids[sha]; id != "" && c != sha && ids[c] == id {
+			return c
+		}
+	}
+	return ""
+}
