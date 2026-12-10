@@ -344,7 +344,7 @@ func TestWrite(t *testing.T) {
   conventional subject: 1 of 2
   staged diff inspected before: 1 of 2
   size measured before: 0 of 2
-  high-risk commits (Risk trailer or stored declaration): 1; not found in git: 1; bushi-verifier launches: 1
+  high-risk commits (echo declaration or Risk trailer): 1; not found in git: 1; bushi-verifier launches: 1
   stops: 3; with open tasks in the task document: 1; before any task document: 1
   hook blocks: 1; of them commits denied for staging in the same command: 0
     PreToolUse, then Bash: git status
@@ -357,7 +357,7 @@ func TestWrite(t *testing.T) {
   2. feat/x: (no -m subject) (tokens 0K; staged diff no; size no; subagent; not found in git)
 
 session b: 0 commits
-  high-risk commits (Risk trailer or stored declaration): 0; not found in git: 0; bushi-verifier launches: 0
+  high-risk commits (echo declaration or Risk trailer): 0; not found in git: 0; bushi-verifier launches: 0
   stops: 0; with open tasks in the task document: 0; before any task document: 0
   hook blocks: 0; of them commits denied for staging in the same command: 0
   mem_save calls: 0

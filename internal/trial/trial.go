@@ -702,7 +702,7 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, "  staged diff inspected before: %d of %d\n", in, total)
 			fmt.Fprintf(w, "  size measured before: %d of %d\n", ms, total)
 		}
-		fmt.Fprintf(w, "  high-risk commits (Risk trailer or stored declaration): %d; not found in git: %d; bushi-verifier launches: %d\n", high, lost, s.Verifiers)
+		fmt.Fprintf(w, "  high-risk commits (echo declaration or Risk trailer): %d; not found in git: %d; bushi-verifier launches: %d\n", high, lost, s.Verifiers)
 		fmt.Fprintf(w, "  stops: %d; with open tasks in the task document: %d; before any task document: %d\n", s.Stops, s.Open, s.Unknown)
 		staged := 0
 		for _, b := range s.Blocks {
