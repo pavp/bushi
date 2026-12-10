@@ -48,7 +48,7 @@ func TestRun(t *testing.T) {
 		{"usage documents the archive folder of compact", []string{"help"}, 0, ".bushi/tasks/archive/<name>/log.md", ""},
 		{"usage documents the archived name refusal of task new", []string{"help"}, 0, "archived under .bushi/tasks/archive/<name>/ (pick another", ""},
 		{"usage documents the menu", []string{"help"}, 0, "Run bushi with no command in a terminal to open the menu.", ""},
-		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>]", ""},
+		{"usage documents risk", []string{"help"}, 0, "risk [--base <ref>] [--unverified]", ""},
 		{"usage documents task status", []string{"help"}, 0, "task status [<path>]", ""},
 		{"usage documents task compact", []string{"help"}, 0, "task compact [<name> | <path>]", ""},
 		{"task compact of a missing name fails", []string{"task", "compact", "nope"}, 2, "", "nope.md"},
@@ -597,6 +597,51 @@ func TestRisk(t *testing.T) {
 	stdout.Reset()
 	if code := run([]string{"risk", "--base", "HEAD"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "item 1") {
 		t.Fatalf("--base: exit %d, stdout %q", code, stdout.String())
+	}
+}
+
+func TestRiskUnverifiedListsTheCommitsAndBaselineAVerifierTakes(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.email", "t@e")
+	git("config", "user.name", "t")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	base := git("rev-parse", "--short", "HEAD")
+	git("switch", "-q", "-c", "feat/x")
+	if err := os.WriteFile(filepath.Join(dir, "auth.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "auth.go")
+	git("commit", "-q", "-m", "feat: check the token")
+	head := git("rev-parse", "--short", "HEAD")
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"risk", "--unverified"}, &stdout, &stderr); code != 0 || stdout.String() != "baseline "+base+"\n"+head+" feat: check the token (item 2)\n" {
+		t.Fatalf("unverified commit: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	full := git("rev-parse", "HEAD")
+	state := filepath.Join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "bushi", "verifier.json")
+	if err := os.MkdirAll(filepath.Dir(state), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, []byte(`{"verdicts":[{"head":"`+full+`","pass":true}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := run([]string{"risk", "--unverified"}, &stdout, &stderr); code != 0 || stdout.String() != "no unverified high-risk commits since "+head+"\n" {
+		t.Fatalf("after a pass: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"risk", "--unverified", "x"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("extra argument: exit %d, stdout %q", code, stdout.String())
 	}
 }
 

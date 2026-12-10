@@ -579,6 +579,29 @@ func unverifiedProblem(dir, ref string) string {
 	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend keeps a verified commit covered only while its patch stays the same: a rewrite that changes a commit's patch makes it count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
 }
 
+// UnverifiedReport describes, for HEAD of dir's repository and without writing any state, the baseline a
+// bushi-verifier takes, the unverified high-risk commits since it and the open blocker, as bushi risk
+// --unverified prints them.
+func UnverifiedReport(dir string) (string, error) {
+	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", fmt.Errorf("not in a git repository: %w", err)
+	}
+	file, ok := verifierFile(root)
+	if !ok {
+		return "", fmt.Errorf("cannot find the git directory of %s", root)
+	}
+	boundary, commits, blocker := unverified(root, loadVerifier(file), "HEAD")
+	short, err := gitOutput(root, "rev-parse", "--short", boundary)
+	if err != nil {
+		short = boundary
+	}
+	if len(commits) == 0 && blocker == "" {
+		return "no unverified high-risk commits since " + short + "\n", nil
+	}
+	return "baseline " + short + "\n" + listCommits(commits, "") + blockerLine(blocker), nil
+}
+
 func pluralS(n int) string {
 	if n > 1 {
 		return "s"
