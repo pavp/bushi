@@ -46,6 +46,37 @@ func TestACommitWithoutAnEchoDeclarationIsRefused(t *testing.T) {
 	}
 }
 
+func TestTheStagedFirstDenialNamesTheEchoDeclarationToRunWithTheCommit(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	for _, name := range []string{"calc.go", "calc_test.go"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("package calc\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cmd := range []string{
+		"git add calc.go calc_test.go && git status --short | echo \"Risk: none\" && git commit -F - <<'EOF'\nfeat: add calc\n\nBody.\nEOF",
+		"git add calc.go calc_test.go && echo \"Risk: none\" && git commit -m \"feat: add calc\"",
+	} {
+		got := runPreToolUseBash(t, repo, cmd, "bushi-writer")
+		if !strings.Contains(got, "run the git add (or other staging command) as its own Bash command, then run only the echo declaration and git commit") || !strings.Contains(got, echoForm) || strings.Contains(got, noDeclaration) {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+}
+
+func TestThePushDenialNamesTheEchoDeclarationToRunWithTheCommit(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.go", "package x\n")
+	for _, cmd := range []string{
+		`echo "Risk: item 2 (guard)" && git commit -m "feat: a" && git push`,
+		`git commit -m "feat: a"; echo "Risk: item 5 (deps)"; git push origin HEAD`,
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "run the commit with its echo declaration alone, then the push as its own command") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+}
+
 func TestAMessageRiskLineOrRiskTrailerOptionIsRefused(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.go", "package x\n")

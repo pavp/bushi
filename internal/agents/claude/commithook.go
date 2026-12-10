@@ -100,7 +100,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	if len(calls) > 0 {
 		problems = append(problems, markerProblems...)
 		if len(markers) > 0 && pushesIn(input.ToolInput.Command, input.Cwd) {
-			problems = addProblem(problems, "a git push in the same command as a commit whose risk declaration names an item would publish it unverified, since the push check reads only commits that already landed: run the commit alone, then the push as its own command")
+			problems = addProblem(problems, "a git push in the same command as a commit whose risk declaration names an item would publish it unverified, since the push check reads only commits that already landed: run the commit with its echo declaration alone, then the push as its own command")
 		}
 		if input.ToolInput.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
 			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without run_in_background or a trailing &")
@@ -210,7 +210,7 @@ func commitProblems(c commitCall, session string, markers []int, marked bool) ([
 	var secrets []string
 	blind := stagesFirst(root, c)
 	if blind {
-		problems = append(problems, problem{ruleCommitStagedFirst, commitmsg.StagedFirst + ", so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run git commit alone"})
+		problems = append(problems, problem{ruleCommitStagedFirst, commitmsg.StagedFirst + ", so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run only the echo declaration and git commit, as in echo \"Risk: none\" && git commit -m \"feat: x\""})
 	} else {
 		added := addedLines(root, c)
 		if markers := conflictMarkers(added); len(markers) > 0 {
