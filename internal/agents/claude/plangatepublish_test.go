@@ -162,3 +162,56 @@ func TestALegacyStateWhoseDocumentChangedIsNotAdopted(t *testing.T) {
 		t.Errorf("a legacy state for another plan was adopted: %+v", got)
 	}
 }
+
+func TestAPublishAndTaskChangeRevertedIsApprovedAgain(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	approved := withLog("stacked", approval(2, "si, stacked"))
+	writeGateDoc(t, repo, doc, withPublish(approved, "slice"))
+	writeGateDoc(t, repo, doc, addTask3(withPublish(approved, "slice")))
+	writeGateDoc(t, repo, doc, approved)
+	if got := refused(t, repo); got != "" {
+		t.Errorf("reverted after a publish and a task change: %q", got)
+	}
+}
+
+func TestANeverApprovedPlanWithAPublishToggleStaysRefused(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	src := withLog("stacked")
+	writeGateDoc(t, repo, doc, src)
+	writeGateDoc(t, repo, doc, withPublish(src, "slice"))
+	writeGateDoc(t, repo, doc, src)
+	if got := refused(t, repo); got == "" {
+		t.Error("a plan the user never approved passed")
+	}
+	if a := docState(t, repo, doc); a.Approved || a.Accepted != "" {
+		t.Errorf("state %+v", a)
+	}
+}
+
+func TestAPublishRevertToAPlanApprovedBeforeTheLastApprovalWaits(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	approved := withLog("stacked", approval(2, "si, stacked"))
+	writeGateDoc(t, repo, doc, withPublish(approved, "slice"))
+	userSays(t, repo, "ok publica por slice entonces")
+	writeGateDoc(t, repo, doc, withPublish(approved, "slice")+approval(3, "ok publica por slice entonces")+"\n")
+	if got := refused(t, repo); got != "" {
+		t.Fatalf("second approval not taken: %q", got)
+	}
+	writeGateDoc(t, repo, doc, approved+approval(3, "ok publica por slice entonces")+"\n")
+	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("a plan approved before the last approval reopened: %q", got)
+	}
+}
+
+func TestASkippedPlanWithAPublishToggleIsNotApproved(t *testing.T) {
+	repo, doc := gateRepo(t, "stacked")
+	userSays(t, repo, skipWords)
+	src := withLog("stacked")
+	writeGateDoc(t, repo, doc, withPublish(src, "slice"))
+	writeGateDoc(t, repo, doc, src)
+	if a := docState(t, repo, doc); a.Approved || a.Accepted != "" {
+		t.Errorf("skip became an approval: %+v", a)
+	}
+}
