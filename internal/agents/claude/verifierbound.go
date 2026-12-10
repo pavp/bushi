@@ -575,9 +575,9 @@ func listCommits(commits []riskCommit, prefix string) string {
 		what := "item " + strings.Join(words, ", ")
 		switch {
 		case c.unread != nil && len(words) > 0:
-			what += ", and possibly item 1 or 2 in the stored declarations that could not be read"
+			what += ", and possibly item 1 or 2 in the risk declarations that could not be read"
 		case c.unread != nil:
-			what = "possibly item 1 or 2 in the stored declarations that could not be read"
+			what = "possibly item 1 or 2 in the risk declarations that could not be read"
 		}
 		fmt.Fprintf(&b, "%s%s %s (%s)\n", prefix, c.short, c.subject, what)
 	}

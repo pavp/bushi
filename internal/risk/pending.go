@@ -3,7 +3,6 @@ package risk
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -138,7 +137,7 @@ func CheckPending(path string) (string, error) {
 		return path, err
 	}
 	if _, err := loadBound(path); err != nil {
-		return boundPath(path), fmt.Errorf("%s: %w", boundPath(path), err)
+		return boundPath(path), err
 	}
 	return "", nil
 }

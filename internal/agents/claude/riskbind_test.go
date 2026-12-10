@@ -1586,6 +1586,89 @@ func TestAnUnreadablePendingFileFailsClosedLikeTheStore(t *testing.T) {
 	}
 }
 
+func TestAnUnreadablePendingFileDeniesEveryPublishForm(t *testing.T) {
+	for name, breakIt := range pendingBreakers() {
+		t.Run(name, func(t *testing.T) {
+			saved := prHead
+			t.Cleanup(func() { prHead = saved })
+			for _, form := range []struct {
+				command   string
+				elsewhere bool
+				onMain    bool
+			}{
+				{"git -C REPO push origin feat/x", true, false},
+				{"gh pr merge --squash", false, false},
+				{"gh pr merge feat/x --squash", false, true},
+			} {
+				repo := riskRepo(t)
+				commitEmpty(t, repo, "feat: a", "Risk: none")
+				path := breakIt(t, repo)
+				prHead = func(string, string, string) (string, error) { return headOf(t, repo), nil }
+				cwd := repo
+				if form.elsewhere {
+					cwd = riskRepo(t)
+				}
+				if form.onMain {
+					gitIn(t, repo, "switch", "-q", "main")
+				}
+				command := strings.ReplaceAll(form.command, "REPO", repo)
+				if decision, reason := preBash(t, cwd, command, "toolu_pub", nil); decision != "deny" || !strings.Contains(reason, path) || !strings.Contains(reason, "could not be read") {
+					t.Errorf("%s: %q %q", command, decision, reason)
+				}
+			}
+		})
+	}
+}
+
+func TestALinkedWorktreesUnreadablePendingFileDeniesItsOwnPushOnly(t *testing.T) {
+	repo := riskRepo(t)
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/y", wt)
+	commitEmpty(t, wt, "feat: y", "Risk: none")
+	gitDir, err := gitOutput(wt, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := risk.PendingPath(gitDir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if decision, reason := preBash(t, repo, "git -C "+wt+" push", "toolu_p", nil); decision != "deny" || !strings.Contains(reason, path) {
+		t.Errorf("the linked worktree's push = %q %q", decision, reason)
+	}
+	commitEmpty(t, repo, "feat: z", "Risk: none")
+	if _, reason := preBash(t, repo, "git push", "toolu_p", nil); strings.Contains(reason, path) {
+		t.Errorf("the main worktree's push read another worktree's pending file: %q", reason)
+	}
+}
+
+func TestCheckingThePendingFileCreatesNoLockFile(t *testing.T) {
+	for _, content := range []string{"", `{"declarations":[]}`, "{"} {
+		repo := riskRepo(t)
+		commitEmpty(t, repo, "feat: a", "Risk: none")
+		gitDir, err := gitOutput(repo, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(gitDir, "bushi")
+		if content != "" {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "risk-pending.json"), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		preBash(t, repo, "git push", "toolu_p", nil)
+		if locks, _ := filepath.Glob(filepath.Join(dir, "*.lock")); len(locks) != 0 {
+			t.Errorf("pending %q: lock files %v", content, locks)
+		}
+	}
+}
+
 func TestAReadablePendingFileLeavesATrailerNonePushAlone(t *testing.T) {
 	repo := riskRepo(t)
 	commitEmpty(t, repo, "feat: a", "Risk: none")
