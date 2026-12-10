@@ -43,7 +43,7 @@ func TestTaskNewPrintsTheTestToSourceRatio(t *testing.T) {
 		t.Fatalf("task new: exit %d, stderr %q", code, stderr.String())
 	}
 	out := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
-	want := "Forecast tests at 1.2-1.6 times the source lines (test:source ratio over the last 20 commits of main, median 1.4); give each item a source range and a test range."
+	want := "Forecast tests at 1.2-1.6 times the source lines (test:source ratio over the last 20 commits of main, median 1.4); give each item a source range and a test range, plus a docs range for passive docs, not multiplied by the ratio."
 	if len(out) != 2 || !strings.HasPrefix(out[0], "wrote ") || !strings.HasSuffix(out[0], filepath.Join(".bushi", "tasks", "x.md")) || out[1] != want {
 		t.Errorf("stdout = %q, want the written path and %q", stdout.String(), want)
 	}

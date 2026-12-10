@@ -35,12 +35,15 @@ type Report struct {
 	New       bool   // over the budget, and not reported yet for this slice start and budget
 }
 
-// Lines is the changed lines of a measurement: the total, and how many of them are tests.
+// Lines is the changed lines of a measurement: the total, how many of them are tests, and how many
+// are documentation that is not a test.
 type Lines struct {
-	Total, Tests int
+	Total, Tests, Docs int
 }
 
-func (l Lines) add(o Lines) Lines { return Lines{l.Total + o.Total, l.Tests + o.Tests} }
+func (l Lines) add(o Lines) Lines {
+	return Lines{l.Total + o.Total, l.Tests + o.Tests, l.Docs + o.Docs}
+}
 
 // Start returns the commit the current slice starts at: the slice branch's own row, else where it
 // forked from the previous slice branch (the feature branch for slice 1), else the last started
@@ -108,7 +111,8 @@ func Measure(repo, start string) (int, error) {
 
 // MeasureLines sums additions and deletions from start to HEAD, skipping binaries, lockfiles,
 // snapshots, linguist-generated paths and .bushi/, as the slicing skills count, and counts the
-// test lines among them apart (see IsTest).
+// test lines among them apart (see IsTest), and apart again the other lines of linguist-documentation
+// paths, which stay in the total since the budget counts what a reviewer reads.
 func MeasureLines(repo, start string) (Lines, error) {
 	return measure(repo, start+"..HEAD")
 }
@@ -224,18 +228,23 @@ func measure(repo string, rev ...string) (Lines, error) {
 	for i, r := range rows {
 		paths[i] = r.path
 	}
-	generated, err := linguistGenerated(repo, paths)
+	marked, err := linguistAttrs(repo, paths)
 	if err != nil {
 		return Lines{}, err
 	}
 	var total Lines
 	for _, r := range rows {
-		if generated[r.path] {
+		a := marked[r.path]
+		if a.generated {
 			continue
 		}
-		total.Total += r.add + r.del
-		if IsTest(r.path) {
-			total.Tests += r.add + r.del
+		n := r.add + r.del
+		total.Total += n
+		switch {
+		case IsTest(r.path):
+			total.Tests += n
+		case a.documentation:
+			total.Docs += n
 		}
 	}
 	return total, nil
@@ -246,19 +255,30 @@ func skipped(p string) bool {
 		slices.Contains(strings.Split(path.Dir(p), "/"), "__snapshots__")
 }
 
-func linguistGenerated(repo string, paths []string) (map[string]bool, error) {
-	out, err := git(repo, append([]string{"check-attr", "-z", "linguist-generated", "--"}, paths...)...)
+type linguist struct{ generated, documentation bool }
+
+// linguistAttrs reads which paths .gitattributes marks linguist-generated or linguist-documentation.
+func linguistAttrs(repo string, paths []string) (map[string]linguist, error) {
+	out, err := git(repo, append([]string{"check-attr", "-z", "linguist-generated", "linguist-documentation", "--"}, paths...)...)
 	if err != nil {
 		return nil, err
 	}
 	tok := strings.Split(out, "\x00")
-	gen := map[string]bool{}
+	marked := map[string]linguist{}
 	for i := 0; i+2 < len(tok); i += 3 {
-		if v := tok[i+2]; v == "set" || v == "true" {
-			gen[tok[i]] = true
+		if v := tok[i+2]; v != "set" && v != "true" {
+			continue
 		}
+		a := marked[tok[i]]
+		switch tok[i+1] {
+		case "linguist-generated":
+			a.generated = true
+		case "linguist-documentation":
+			a.documentation = true
+		}
+		marked[tok[i]] = a
 	}
-	return gen, nil
+	return marked, nil
 }
 
 type warned struct {

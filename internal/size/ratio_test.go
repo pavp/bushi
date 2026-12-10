@@ -96,6 +96,27 @@ func TestTestRatioExcludedPathsDoNotCountAsSource(t *testing.T) {
 	}
 }
 
+func TestTestRatioDocumentationPathsDoNotCountAsSource(t *testing.T) {
+	dir, git := repo(t)
+	writeFile(t, dir, ".gitattributes", "docs/** linguist-documentation\n")
+	writeFile(t, dir, "src/a.go", lines(10))
+	writeFile(t, dir, "src/a_test.go", lines(10))
+	writeFile(t, dir, "docs/guide.md", lines(90))
+	writeFile(t, dir, "docs/testdata/case.md", lines(5))
+	git("add", "-A")
+	git("commit", "-q", "-m", "code and docs")
+	writeFile(t, dir, "docs/other.md", lines(40))
+	git("add", "-A")
+	git("commit", "-q", "-m", "docs only")
+	got, err := TestRatio(dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Usable != 1 || !near(got.Median, 15.0/11.0) {
+		t.Errorf("TestRatio = %+v, want one usable commit at 15 test lines over 11 source lines (docs left out, the docs-only commit dropped)", got)
+	}
+}
+
 func TestTestRatioNeedsFiveUsableCommits(t *testing.T) {
 	dir, git := repo(t)
 	ratioCommits(t, dir, git, [2]int{10, 10}, [2]int{10, 12}, [2]int{0, 9}, [2]int{10, 14}, [2]int{10, 16})
@@ -230,7 +251,7 @@ func TestTestRatioSkipsTheRootCommit(t *testing.T) {
 
 func TestRatioLineIsOneInstructionWithTheQuartiles(t *testing.T) {
 	line := Ratio{Q1: 1.14, Median: 1.5, Q3: 2.06, Usable: 12}.Line("main")
-	want := "Forecast tests at 1.1-2.1 times the source lines (test:source ratio over the last 20 commits of main, median 1.5); give each item a source range and a test range."
+	want := "Forecast tests at 1.1-2.1 times the source lines (test:source ratio over the last 20 commits of main, median 1.5); give each item a source range and a test range, plus a docs range for passive docs, not multiplied by the ratio."
 	if line != want {
 		t.Errorf("Line = %q, want %q", line, want)
 	}

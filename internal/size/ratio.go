@@ -25,7 +25,7 @@ func (r Ratio) Measured() bool { return r.Usable >= ratioMinUsable }
 // TestRatio reads the last 20 first-parent commits of ref except the root, counts each one's lines
 // against its first parent as MeasureLines does (a merge commit is the whole merged branch as one
 // unit), and returns the quartiles, with linear interpolation, of tests over source across the
-// commits that changed source lines.
+// commits that changed source lines. Documentation lines are not source: tests are not written for them.
 func TestRatio(repo, ref string) (Ratio, error) {
 	commits, err := git(repo, "rev-list", "--first-parent", "--parents", fmt.Sprintf("--max-count=%d", ratioWindow), "--end-of-options", ref, "--")
 	if err != nil {
@@ -41,7 +41,7 @@ func TestRatio(repo, ref string) (Ratio, error) {
 		if err != nil {
 			return Ratio{}, err
 		}
-		if src := n.Total - n.Tests; src > 0 {
+		if src := n.Total - n.Tests - n.Docs; src > 0 {
 			ratios = append(ratios, float64(n.Tests)/float64(src))
 		}
 	}
@@ -66,7 +66,7 @@ func quantile(sorted []float64, q float64) float64 {
 // ratio was read from.
 func (r Ratio) Line(ref string) string {
 	if !r.Measured() {
-		return fmt.Sprintf("Test:source ratio not measured (fewer than %d commits of %s with source changes); forecast tests as their own range anyway.", ratioMinUsable, ref)
+		return fmt.Sprintf("Test:source ratio not measured (fewer than %d commits of %s with source changes); forecast tests as their own range anyway, and passive docs as a docs range.", ratioMinUsable, ref)
 	}
-	return fmt.Sprintf("Forecast tests at %.1f-%.1f times the source lines (test:source ratio over the last %d commits of %s, median %.1f); give each item a source range and a test range.", r.Q1, r.Q3, ratioWindow, ref, r.Median)
+	return fmt.Sprintf("Forecast tests at %.1f-%.1f times the source lines (test:source ratio over the last %d commits of %s, median %.1f); give each item a source range and a test range, plus a docs range for passive docs, not multiplied by the ratio.", r.Q1, r.Q3, ratioWindow, ref, r.Median)
 }

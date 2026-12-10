@@ -72,6 +72,37 @@ func TestMeasureSkipsWhatTheSkillsSkip(t *testing.T) {
 	}
 }
 
+func TestMeasureCountsDocumentationInTheTotalAndApart(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "HEAD")
+	writeFile(t, dir, ".gitattributes", "docs/** linguist-documentation\nREADME.md linguist-documentation\n")
+	writeFile(t, dir, "main.go", lines(10))
+	writeFile(t, dir, "README.md", lines(20))
+	writeFile(t, dir, "docs/a.md", lines(30))
+	writeFile(t, dir, "docs/testdata/x.md", lines(5))
+	git("add", "-A")
+	git("commit", "-q", "-m", "one")
+	got, err := MeasureLines(dir, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Lines{Total: 67, Tests: 5, Docs: 50}); got != want {
+		t.Errorf("MeasureLines = %+v, want %+v (docs in the total, the testdata file a test)", got, want)
+	}
+}
+
+func TestTheRepositoryMarksItsDocumentation(t *testing.T) {
+	src, err := os.ReadFile("../../.gitattributes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"docs/** linguist-documentation", "README.md linguist-documentation"} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf(".gitattributes lacks %q", want)
+		}
+	}
+}
+
 func TestLockfilesMatchTheSlicingSkill(t *testing.T) {
 	src, err := os.ReadFile("../content/skills/bushi-slice-diff/references/slicing-details.md")
 	if err != nil {
