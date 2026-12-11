@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -198,6 +200,9 @@ func TestCaptureUsageErrors(t *testing.T) {
 		{"capture", "diff", "--command", "c", "a", "b"},
 		{"capture", "diff", "--out", "x", "--command", "c", "a"},
 		{"capture", "film"},
+		{"capture", "check"},
+		{"capture", "check", "a.md", "b.md"},
+		{"capture", "check", "--out", "x.png"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "bushi capture term --out <file.png> -- <command>") {
@@ -247,7 +252,7 @@ func TestCaptureDiffWritesPairAndLayout(t *testing.T) {
 }
 
 // TestCaptureOldFormsUnchanged pins the images the command forms that predate --file and --title drew
-// before those flags existed.
+// before those flags existed, apart from the alt text chunk.
 func TestCaptureOldFormsUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	before, after := filepath.Join(dir, "before"), filepath.Join(dir, "after")
@@ -269,6 +274,11 @@ func TestCaptureOldFormsUnchanged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The alt text chunk after IHDR is the only addition: without it the bytes are the old ones.
+		if len(b) < 41 || string(b[37:41]) != "iTXt" || !bytes.HasPrefix(b[41:], []byte(altKeyword+"\x00")) {
+			t.Fatalf("%s has no alt text chunk after IHDR", name)
+		}
+		b = append(b[:33:33], b[33+12+int(binary.BigEndian.Uint32(b[33:37])):]...)
 		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != want {
 			t.Errorf("%s changed: sha256 %x, want %s", name, sum, want)
 		}
@@ -283,7 +293,7 @@ func TestCaptureDiffMissingFile(t *testing.T) {
 }
 
 func TestUsageListsCapture(t *testing.T) {
-	for _, want := range []string{"capture term --out <file.png> -- <command>", "capture term --out <file.png> --file <saved> (--command <text> | --title <text>)", "capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>"} {
+	for _, want := range []string{"capture term --out <file.png> -- <command>", "capture term --out <file.png> --file <saved> (--command <text> | --title <text>)", "capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>", "capture check <pr-block.md>"} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("usage lacks %q", want)
 		}
@@ -307,5 +317,89 @@ func TestEvidenceSkillNamesTheLayoutsCaptureDiffReports(t *testing.T) {
 		if !strings.Contains(text.String(), "`"+layout+"`") {
 			t.Errorf("bushi-evidence never names the layout %q that bushi capture diff reports", layout)
 		}
+	}
+}
+
+// captured draws a saved-output card and a titled pair in dir and returns the alt text bushi capture printed for
+// each file name.
+func captured(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	saved, after := filepath.Join(dir, "saved.txt"), filepath.Join(dir, "after.txt")
+	os.WriteFile(saved, []byte("ok\n"), 0o644)
+	os.WriteFile(after, []byte("ok\nmore\n"), 0o644)
+	alts := map[string]string{}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "term", "--out", filepath.Join(dir, "status.png"), "--file", saved, "--command", "make status"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("capture term: exit %d, %s", code, stderr.String())
+	}
+	var one captureFile
+	json.Unmarshal(stdout.Bytes(), &one)
+	alts["status.png"] = one.Alt
+	stdout.Reset()
+	if code := run([]string{"capture", "diff", "--out", filepath.Join(dir, "answer"), "--title", "Plan a | b", saved, after}, &stdout, &stderr); code != 0 {
+		t.Fatalf("capture diff: exit %d, %s", code, stderr.String())
+	}
+	var pair struct{ Before, After captureFile }
+	json.Unmarshal(stdout.Bytes(), &pair)
+	alts["answer-before.png"], alts["answer-after.png"] = pair.Before.Alt, pair.After.Alt
+	return alts
+}
+
+func writeBlock(t *testing.T, dir, statusAlt string, alts map[string]string) string {
+	t.Helper()
+	esc := func(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
+	block := "<!-- evidence:start -->\n### Status\n\n![" + statusAlt + "](./status.png)\n\n### Answer\n\n| Before | After |\n| --- | --- |\n| ![" +
+		esc(alts["answer-before.png"]) + "](./answer-before.png) | ![" + esc(alts["answer-after.png"]) + "](./answer-after.png) |\n<!-- evidence:end -->\n"
+	path := filepath.Join(dir, "pr-block.md")
+	if err := os.WriteFile(path, []byte(block), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCaptureCheckPassesWhenEveryAltIsTheOnePrinted(t *testing.T) {
+	dir := t.TempDir()
+	alts := captured(t, dir)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"capture", "check", writeBlock(t, dir, alts["status.png"], alts)}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 || stdout.String() != "alt text unchanged in 3 images bushi capture drew\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q, want 0 and the count of 3 images", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestCaptureCheckNamesAChangedAlt(t *testing.T) {
+	dir := t.TempDir()
+	alts := captured(t, dir)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"capture", "check", writeBlock(t, dir, "The status after the fix", alts)}, &stdout, &stderr)
+	want := "status.png: alt text \"The status after the fix\" is not the one bushi capture printed: \"" + alts["status.png"] + "\"\n"
+	if code != 1 || stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q, want 1 and %q", code, stdout.String(), stderr.String(), want)
+	}
+}
+
+func TestCaptureCheckSkipsImagesBushiDidNotDraw(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "screen.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	png.Encode(f, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	f.Close()
+	block := filepath.Join(dir, "pr-block.md")
+	os.WriteFile(block, []byte("![After: the settings screen](./screen.png)\n"), 0o644)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "check", block}, &stdout, &stderr); code != 0 || stdout.String() != "alt text unchanged in 0 images bushi capture drew\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q, want 0 and 0 images", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestCaptureCheckFailsOnAMissingImage(t *testing.T) {
+	dir := t.TempDir()
+	block := filepath.Join(dir, "pr-block.md")
+	os.WriteFile(block, []byte("![After: x](./gone.png)\n"), 0o644)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "check", block}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "gone.png") {
+		t.Errorf("exit %d, stderr %q, want 1 naming gone.png", code, stderr.String())
 	}
 }

@@ -68,7 +68,7 @@ Publish:
 ## Execution Steps
 
 1. Find the template per the gate; read the title convention (template comments, CONTRIBUTING, recent merged PR titles); none → a Conventional Commit title.
-2. Resolve the evidence per the gate; read the PR's target branch from the block (`against <target>`), else the user, else the default branch.
+2. Resolve the evidence per the gate; read the PR's target branch from the block (`against <target>`), else the user, else the default branch. Run `bushi capture check pr-block.md` in the evidence folder; exit 1 → write back the alt text it prints for each image it names, in `pr-block.md`, before anything is published.
 3. Gather facts from the user's ask, the ticket, the diff (`git diff <target>...HEAD --stat`, then the diff), and the evidence package: problem, changes by area, type, what the change leaves out of scope.
 4. Fill each template section where it stands, top to bottom, never reordering: the problem in its summary, the evidence block with its markers in its evidence section, the changes, the checklist ticked only where true. Details (trade-offs, migrations, what did not work, what is left) only when a reviewer needs them; nothing to say → delete that section, never fill it with `None`. ELI5 goes in when the template has a slot for it, or with the own template.
 5. A slice of a stack: the summary names the PR it builds on (`Builds on #<n>`) when that PR exists, and the PR targets that slice's branch. Opening a PR that carries the evidence other open PRs point to → update each of those lines to `Evidence in #<N>.`
