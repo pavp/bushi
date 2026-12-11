@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -672,5 +673,68 @@ func TestAgentLaunchesCountByTypeAndModel(t *testing.T) {
 	Write(&out, []Session{s})
 	if line := "  agent launches: general-purpose 2 (fable 1), bushi-writer 1, unspecified 1\n"; !strings.Contains(out.String(), line) {
 		t.Errorf("output lacks %q:\n%s", line, out.String())
+	}
+}
+
+// asked is one API message of a subagent written the way Claude Code writes it: one entry per tool_use
+// block, each repeating the message's id and usage.
+func asked(t *testing.T, msg, model string, context int, tools ...string) []string {
+	t.Helper()
+	usage := map[string]any{"input_tokens": 1, "cache_creation_input_tokens": context - 101, "cache_read_input_tokens": 100, "output_tokens": 5}
+	var out []string
+	for _, id := range tools {
+		out = append(out, rec(t, map[string]any{"type": "assistant", "isSidechain": true, "madeBy": "model", "message": map[string]any{"id": msg, "model": model, "usage": usage,
+			"content": []map[string]any{{"type": "tool_use", "id": id, "name": "Read", "input": map[string]any{"file_path": "/repo/" + id}}}}}))
+	}
+	return out
+}
+
+func TestExplorerLaunchesReportRequestsPeakSpendPromptAndOutput(t *testing.T) {
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "model": "sonnet", "prompt": "map the parser"}),
+		toolResult(t, false, "a1", "Async agent launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x1", "isAsync": true}}),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map the cli"}),
+		toolResult(t, false, "a2", "Async agent launched", map[string]any{"toolUseResult": []any{"not", "an", "object"}}),
+		tool(t, false, "", "a3", "Agent", map[string]any{"subagent_type": "bushi-writer", "prompt": "write"}),
+		tool(t, false, "", "a4", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "never ran"}),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	x1 := append(asked(t, "m1", "claude-sonnet", 5000, "r1", "r2"), asked(t, "m2", "claude-sonnet", 9000, "r3")...)
+	x1 = append(x1,
+		toolResult(t, true, "r1", strings.Repeat("a", 400), nil),
+		toolResult(t, true, "r2", []map[string]any{{"type": "text", "text": strings.Repeat("b", 80)}}, nil),
+		tool(t, true, "", "inner", "Read", map[string]any{"file_path": "/repo/inner"}),
+		toolResult(t, true, "inner", strings.Repeat("c", 4000), nil))
+	write(t, filepath.Join(dir, "agent-x1.jsonl"), x1...)
+	write(t, filepath.Join(dir, "agent-x2.jsonl"), asked(t, "m3", "claude-opus", 3000, "r4")...)
+	write(t, filepath.Join(dir, "agent-x2.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"a2"}`)
+	write(t, filepath.Join(dir, "agent-x3.jsonl"), asked(t, "m4", "claude-opus", 3000, "r5")...)
+	write(t, filepath.Join(dir, "agent-x3.meta.json"), `{"agentType":"bushi-writer","toolUseId":"a3"}`)
+	write(t, filepath.Join(dir, "agent-x9.jsonl"), asked(t, "m5", "claude-opus", 3000, "r6")...)
+	write(t, filepath.Join(dir, "agent-x9.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"gone"}`)
+	s := session(t, path)
+	want := []Launch{
+		{ID: "a1", Agent: "x1", Model: "sonnet", Requests: 2, MultiCall: 1, PeakContext: 9000, PromptChars: 14, OutputTokens: 120,
+			ByModel: map[string]Spend{"claude-sonnet": {Calls: 2, Input: 2, CacheWrite: 4899 + 8899, CacheRead: 200, Output: 10}}},
+		{ID: "a2", Agent: "x2", Requests: 1, PeakContext: 3000, PromptChars: 11,
+			ByModel: map[string]Spend{"claude-opus": {Calls: 1, Input: 1, CacheWrite: 2899, CacheRead: 100, Output: 5}}},
+	}
+	if !reflect.DeepEqual(s.Explorers, want) {
+		t.Errorf("explorers\n%+v\nwant\n%+v", s.Explorers, want)
+	}
+	if s.Untied != 1 {
+		t.Errorf("untied explorer transcripts %d, want 1", s.Untied)
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	for _, line := range []string{
+		"  bushi-explorer launch a1 (sonnet): 2 requests, 1 with several tool calls; peak context 9000 tokens; prompt 14 chars; tool output 120 tokens\n",
+		"    spend, model claude-sonnet: 2 API calls; input 2, cache write 13798, cache read 200, output 10 tokens\n",
+		"  bushi-explorer launch a2: 1 requests, 0 with several tool calls; peak context 3000 tokens; prompt 11 chars; tool output 0 tokens\n",
+		"  bushi-explorer transcripts tied to no Agent call: 1\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("output lacks %q:\n%s", line, out.String())
+		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pavp/bushi/internal/commitmsg"
 	"github.com/pavp/bushi/internal/risk"
@@ -74,6 +75,21 @@ type Session struct {
 	// ByModel splits all of it by message.model; ActiveMs sums the main thread's turn durations.
 	ByModel  map[string]Spend
 	ActiveMs int64
+	// Explorers lists the bushi-explorer launches, Agent calls with a subagent transcript, in call order;
+	// Untied counts bushi-explorer transcripts tied to no Agent call of the session.
+	Explorers []Launch
+	Untied    int
+}
+
+// Launch is one subagent launch measured over its transcript, resumes included. ID is the Agent call's
+// tool_use id, Agent the subagent's id and Model the call's model override. Requests counts API messages
+// the model made, MultiCall those holding more than one tool_use block; PeakContext is the largest input
+// plus cache read plus cache write of one of them. OutputTokens is the characters of the results of the
+// model's own tool calls divided by 4; calls a REPL makes inside one of them are not the model's.
+type Launch struct {
+	ID, Agent, Model                                            string
+	Requests, MultiCall, PeakContext, PromptChars, OutputTokens int
+	ByModel                                                     map[string]Spend
 }
 
 // Spend is API usage in tokens. Claude Code writes one entry per content block, each repeating its
@@ -105,7 +121,9 @@ type entry struct {
 	GitBranch        *string         `json:"gitBranch"`
 	MadeBy           string          `json:"madeBy"`
 	Message          json.RawMessage `json:"message"`
-	Permission       *struct {
+	// ToolUseResult is an object on Agent results, naming the subagent, and other shapes elsewhere.
+	ToolUseResult json.RawMessage `json:"toolUseResult"`
+	Permission    *struct {
 		Decision, Source, ReasonCode string
 	} `json:"permissionDecision"`
 	Attachment *struct {
@@ -143,6 +161,7 @@ type block struct {
 		NewString    string  `json:"new_string"`
 		Content      string  `json:"content"`
 		SubagentType string  `json:"subagent_type"`
+		Prompt       string  `json:"prompt"`
 		Model        string  `json:"model"`
 		Type         string  `json:"type"`
 	} `json:"input"`
@@ -190,6 +209,35 @@ type analyzer struct {
 	pending  map[string]pending
 	state    map[string]*state
 	spent    map[string]bool
+	// agent is the id of the subagent whose transcript is being read, "" for the main one.
+	agent string
+	calls map[string]*call
+	order []string
+	// agentOf maps a subagent id to the Agent call whose result named it; meta holds each subagent's
+	// meta.json, which names its type and call.
+	agentOf map[string]string
+	meta    map[string]meta
+	runs    map[string]*run
+}
+
+type call struct {
+	session, agentType string
+	tied               bool
+	l                  Launch
+}
+
+type meta struct {
+	AgentType string `json:"agentType"`
+	ToolUseID string `json:"toolUseId"`
+}
+
+// run is what one subagent transcript adds to its launch while it is read.
+type run struct {
+	session string
+	l       Launch
+	chars   int
+	blocks  map[string]int
+	tools   map[string]bool
 }
 
 var (
@@ -213,9 +261,18 @@ var (
 // <session>/subagents/. A model entry without token counts, or a Bash call without a command, fails
 // naming the field: a format change must not read as zero.
 func Analyze(path string) ([]Session, error) {
-	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}, state: map[string]*state{}, spent: map[string]bool{}}
+	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}, state: map[string]*state{}, spent: map[string]bool{},
+		calls: map[string]*call{}, agentOf: map[string]string{}, meta: map[string]meta{}, runs: map[string]*run{}}
 	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
 	for _, p := range append([]string{path}, subs...) {
+		a.agent = ""
+		if p != path {
+			a.agent = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
+			var m meta
+			if raw, err := os.ReadFile(strings.TrimSuffix(p, ".jsonl") + ".meta.json"); err == nil && json.Unmarshal(raw, &m) == nil {
+				a.meta[a.agent] = m
+			}
+		}
 		f, err := os.Open(p)
 		if err != nil {
 			return nil, err
@@ -237,10 +294,47 @@ func Analyze(path string) ([]Session, error) {
 			a.index[t.session].Blocks = append(a.index[t.session].Blocks, Block{h, "nothing"})
 		}
 	}
+	a.explorers()
 	for i, s := range a.sessions {
 		out[i] = *s
 	}
 	return out, nil
+}
+
+// explorers ties each bushi-explorer transcript to its Agent call, by the call meta.json names or else
+// the call whose result named the subagent, and lists the launches in call order.
+func (a *analyzer) explorers() {
+	for _, id := range slices.Sorted(maps.Keys(a.runs)) {
+		r, m := a.runs[id], a.meta[id]
+		c := a.calls[cmp(m.ToolUseID, a.agentOf[id])]
+		kind := m.AgentType
+		if kind == "" && c != nil {
+			kind = c.agentType
+		}
+		switch {
+		case kind != "bushi-explorer":
+		case c == nil:
+			a.index[r.session].Untied++
+		default:
+			l := r.l
+			l.ID, l.Agent, l.Model, l.PromptChars, l.OutputTokens = c.l.ID, id, c.l.Model, c.l.PromptChars, r.chars/4
+			c.l, c.tied = l, true
+		}
+	}
+	for _, id := range a.order {
+		if c := a.calls[id]; c.tied {
+			a.index[c.session].Explorers = append(a.index[c.session].Explorers, c.l)
+		}
+	}
+}
+
+func (a *analyzer) run(session string) *run {
+	r := a.runs[a.agent]
+	if r == nil {
+		r = &run{session: session, l: Launch{ByModel: map[string]Spend{}}, blocks: map[string]int{}, tools: map[string]bool{}}
+		a.runs[a.agent] = r
+	}
+	return r
 }
 
 func (a *analyzer) read(r io.Reader) error {
@@ -369,6 +463,25 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 			return errors.New("model entry has no message.usage.cache_read_input_tokens")
 		}
 		t.tokens = *u.Input + *u.Creation + *u.Read
+		var r *run
+		if a.agent != "" {
+			r = a.run(s.ID)
+			r.l.PeakContext = max(r.l.PeakContext, t.tokens)
+			n := 0
+			for _, b := range blocks {
+				if b.Type == "tool_use" {
+					r.tools[b.ID] = true
+					n++
+				}
+			}
+			before, seen := r.blocks[m.ID]
+			if m.ID == "" {
+				before, seen = 0, false
+			}
+			r.l.Requests += b2i(!seen)
+			r.blocks[m.ID] = before + n
+			r.l.MultiCall += b2i(before < 2 && before+n >= 2)
+		}
 		if m.ID == "" || !a.spent[m.ID] {
 			a.spent[m.ID] = true
 			one := Spend{Calls: 1, Input: *u.Input, CacheWrite: *u.Creation, CacheRead: *u.Read}
@@ -385,6 +498,11 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 			byModel := s.ByModel[m.Model]
 			byModel.add(one)
 			s.ByModel[m.Model] = byModel
+			if r != nil {
+				sp := r.l.ByModel[m.Model]
+				sp.add(one)
+				r.l.ByModel[m.Model] = sp
+			}
 		}
 	}
 	for _, b := range blocks {
@@ -418,6 +536,8 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		case b.Name == "Agent":
 			s.Verifiers += b2i(b.Input.SubagentType == "bushi-verifier")
 			s.launch(cmp(b.Input.SubagentType, "unspecified"), b.Input.Model)
+			a.calls[b.ID] = &call{session: s.ID, agentType: b.Input.SubagentType, l: Launch{ID: b.ID, Model: b.Input.Model, PromptChars: utf8.RuneCountInString(b.Input.Prompt)}}
+			a.order = append(a.order, b.ID)
 		case strings.HasSuffix(b.Name, "mem_save"):
 			s.Memory[cmp(b.Input.Type, "untyped")]++
 		}
@@ -474,6 +594,17 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 			_ = json.Unmarshal(b.Content, &parts)
 			for _, p := range parts {
 				out += p.Text
+			}
+		}
+		if r := a.runs[a.agent]; a.agent != "" && r != nil && r.tools[b.ToolUseID] {
+			r.chars += utf8.RuneCountInString(out)
+		}
+		if _, ok := a.calls[b.ToolUseID]; ok && a.agent == "" {
+			var named struct {
+				AgentID string `json:"agentId"`
+			}
+			if json.Unmarshal(e.ToolUseResult, &named) == nil && named.AgentID != "" {
+				a.agentOf[named.AgentID] = b.ToolUseID
 			}
 		}
 		if hookBlock && strings.Contains(out, commitmsg.StagedFirst) {
@@ -779,6 +910,20 @@ func Write(w io.Writer, sessions []Session) {
 			}
 			fmt.Fprintf(w, "  agent launches: %s\n", strings.Join(parts, ", "))
 		}
+		for _, l := range s.Explorers {
+			model := ""
+			if l.Model != "" {
+				model = " (" + l.Model + ")"
+			}
+			fmt.Fprintf(w, "  bushi-explorer launch %s%s: %d requests, %d with several tool calls; peak context %d tokens; prompt %d chars; tool output %d tokens\n",
+				l.ID, model, l.Requests, l.MultiCall, l.PeakContext, l.PromptChars, l.OutputTokens)
+			for _, m := range slices.Sorted(maps.Keys(l.ByModel)) {
+				writeSpend(w, "    ", "model "+m, l.ByModel[m])
+			}
+		}
+		if s.Untied > 0 {
+			fmt.Fprintf(w, "  bushi-explorer transcripts tied to no Agent call: %d\n", s.Untied)
+		}
 		if n := firings(s); n > 0 {
 			hooks := slices.SortedFunc(maps.Keys(s.Firings), func(a, b string) int {
 				return cmpInt(s.Firings[b], s.Firings[a], a, b)
@@ -839,14 +984,18 @@ func Write(w io.Writer, sessions []Session) {
 			}{"model " + m, s.ByModel[m]})
 		}
 		for _, sp := range lines {
-			fmt.Fprintf(w, "  spend, %s: %d API calls; input %d, cache write %d, cache read %d, output %d tokens", sp.who, sp.s.Calls, sp.s.Input, sp.s.CacheWrite, sp.s.CacheRead, sp.s.Output)
-			if sp.s.NoOutput > 0 {
-				fmt.Fprintf(w, "; output missing on %d calls", sp.s.NoOutput)
-			}
-			fmt.Fprintln(w)
+			writeSpend(w, "  ", sp.who, sp.s)
 		}
 		fmt.Fprintf(w, "  active time: %s\n", (time.Duration(s.ActiveMs) * time.Millisecond).Round(time.Second))
 	}
+}
+
+func writeSpend(w io.Writer, indent, who string, s Spend) {
+	fmt.Fprintf(w, "%sspend, %s: %d API calls; input %d, cache write %d, cache read %d, output %d tokens", indent, who, s.Calls, s.Input, s.CacheWrite, s.CacheRead, s.Output)
+	if s.NoOutput > 0 {
+		fmt.Fprintf(w, "; output missing on %d calls", s.NoOutput)
+	}
+	fmt.Fprintln(w)
 }
 
 func b2i(b bool) int {
