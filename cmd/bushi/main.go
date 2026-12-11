@@ -150,7 +150,10 @@ Commands:
                                 model, API spend in tokens of the main thread, of the subagents and by model,
                                 the main thread's active time,
                                 mem_save calls, compactions and instructions from another instance;
-                                exits 1, naming it, when an expected field is missing
+                                exits 1, naming it, when an expected field is missing; beside a
+                                run.json (trial driver), says on stderr when the run was not
+                                isolated from memory files above its work copy, or that an
+                                unreadable run.json leaves it unjudged
   trial compare <a.jsonl> <b.jsonl>
                                 Experimental: print each analyze number summed over a transcript's
                                 sessions, for a and b, and the change from a to b (shares of
@@ -172,7 +175,11 @@ Commands:
                                 feature tests passed (%), regressions escaped, complete and comment
                                 density (%), leaving out runs without a value (ungradable, no added
                                 lines) and printing n/a for a side with none; when only some runs
-                                hold it, says on stderr how many lack it and prints no outcome rows
+                                hold it, says on stderr how many lack it and prints no outcome rows.
+                                Names on stderr the runs whose run.json shows them not isolated from
+                                memory files above the work copy (memory_excludes absent,
+                                ancestor_memory not empty or memory_scan_unparsed above 0); runs without run.json are not judged,
+                                and an unreadable run.json is named on stderr and not judged
   trial grade <scenario-dir> <runs-dir>
                                 Experimental: grade trial runs on a scenario's hidden tests; each run
                                 directory under <runs-dir> holding transcript.jsonl and run.json has
@@ -521,6 +528,8 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 		var sides, outcomes [2][][]trial.Metric
 		var noOutput [2]int
 		lacking, total := 0, 0
+		var notIsolated []string
+		judged := 0
 		for i, dir := range args[2:] {
 			sessions, runDirs, skipped, err := trial.LoadRuns(dir)
 			if errors.Is(err, os.ErrNotExist) {
@@ -540,6 +549,14 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 			}
 			for j, s := range sessions {
 				total++
+				if info, err := trial.ReadRunInfo(runDirs[j]); err == nil {
+					judged++
+					if !info.Isolated() {
+						notIsolated = append(notIsolated, runDirs[j])
+					}
+				} else if !errors.Is(err, os.ErrNotExist) {
+					fmt.Fprintf(stderr, "bushi trial compare: %v; isolation not judged\n", err)
+				}
 				g, err := trial.ReadGrade(runDirs[j])
 				if errors.Is(err, os.ErrNotExist) {
 					lacking++
@@ -573,6 +590,9 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 		} else if lacking < total {
 			fmt.Fprintf(stderr, "bushi trial compare: %d of %d runs lack grade.json; outcome rows left out\n", lacking, total)
 		}
+		if len(notIsolated) > 0 {
+			fmt.Fprintf(stderr, "bushi trial compare: %d of %d runs not isolated from memory files above the work copy: %s\n", len(notIsolated), judged, strings.Join(notIsolated, ", "))
+		}
 		trial.CompareRuns(stdout, sides[0], sides[1])
 		return 0
 	}
@@ -591,6 +611,12 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 	}
 	if args[0] == "analyze" {
 		trial.Write(stdout, all[0])
+		dir := filepath.Dir(args[1])
+		if info, err := trial.ReadRunInfo(dir); err == nil && !info.Isolated() {
+			fmt.Fprintf(stderr, "bushi trial analyze: %s: not isolated from memory files above the work copy\n", filepath.Join(dir, "run.json"))
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(stderr, "bushi trial analyze: %v; isolation not judged\n", err)
+		}
 	} else {
 		trial.Compare(stdout, trial.Metrics(all[0]), trial.Metrics(all[1]))
 	}
