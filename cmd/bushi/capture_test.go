@@ -102,6 +102,48 @@ func TestCaptureTermFromSavedFile(t *testing.T) {
 	}
 }
 
+func TestCaptureRefusesSavedOutputStartingWithACommandLine(t *testing.T) {
+	dir := t.TempDir()
+	echoed := filepath.Join(dir, "echoed.txt")
+	plain := filepath.Join(dir, "plain.txt")
+	os.WriteFile(echoed, []byte("$ curl -i -X POST /invites/OLDCODE9/accept\nHTTP/1.1 410 Gone\n"), 0o644)
+	os.WriteFile(plain, []byte("HTTP/1.1 200 OK\n"), 0o644)
+	for _, tc := range []struct {
+		name string
+		args []string
+		bad  string
+	}{
+		{"term", []string{"term", "--out", filepath.Join(dir, "t.png"), "--file", echoed, "--command", "curl -i -X POST /invites/OLDCODE9/accept"}, echoed},
+		{"diff before", []string{"diff", "--out", filepath.Join(dir, "b"), "--command", "curl -i", echoed, plain}, echoed},
+		{"diff after", []string{"diff", "--out", filepath.Join(dir, "a"), "--command", "curl -i", plain, echoed}, echoed},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(append([]string{"capture"}, tc.args...), &stdout, &stderr)
+		want := "bushi capture " + tc.args[0] + ": " + tc.bad + " starts with a command line; save only the output of one request or command, --command draws the command\n"
+		if code != 1 || stdout.Len() != 0 || stderr.String() != want {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q, want 1, nothing and %q", tc.name, code, stdout.String(), stderr.String(), want)
+		}
+		if pngs, _ := filepath.Glob(filepath.Join(dir, "*.png")); len(pngs) != 0 {
+			t.Errorf("%s: wrote %v for a refused file", tc.name, pngs)
+		}
+	}
+}
+
+func TestCaptureTitleKeepsSavedOutputStartingWithADollar(t *testing.T) {
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "answer.txt")
+	os.WriteFile(saved, []byte("$ git status\nnothing to commit\n"), 0o644)
+	for _, args := range [][]string{
+		{"term", "--out", filepath.Join(dir, "t.png"), "--file", saved, "--title", "Show the status"},
+		{"diff", "--out", filepath.Join(dir, "d"), "--title", "Show the status", saved, saved},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(append([]string{"capture"}, args...), &stdout, &stderr); code != 0 || stderr.Len() != 0 || stdout.Len() == 0 {
+			t.Errorf("%s --title: exit %d, stderr %q, stdout %q, want 0, nothing and the JSON", args[0], code, stderr.String(), stdout.String())
+		}
+	}
+}
+
 func TestCaptureTermMissingFile(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "x.png")
 	var stdout, stderr bytes.Buffer

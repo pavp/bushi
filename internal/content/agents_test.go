@@ -59,6 +59,15 @@ func TestVerifierLeavesPublishStepsNotYetDue(t *testing.T) {
 	}
 }
 
+func TestWriterReachesOldCodeThroughABaseCopy(t *testing.T) {
+	body := agentByName(t, "bushi-writer").Body
+	for _, want := range []string{"an assertion and never a build error", "reach the old code through a copy of the base commit, never by stashing or reverting the checkout"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("writer body lacks %q", want)
+		}
+	}
+}
+
 func TestWriterCannotDelegate(t *testing.T) {
 	if a := agentByName(t, "bushi-writer"); a.Access != AccessWrite {
 		t.Errorf("writer access = %q", a.Access)
