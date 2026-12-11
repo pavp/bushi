@@ -177,8 +177,8 @@ Commands:
                                 lines) and printing n/a for a side with none; when only some runs
                                 hold it, says on stderr how many lack it and prints no outcome rows.
                                 Names on stderr the runs whose run.json shows them not isolated from
-                                memory files above the work copy (memory_excludes absent or
-                                ancestor_memory not empty); runs without run.json are not judged,
+                                memory files above the work copy (memory_excludes absent,
+                                ancestor_memory not empty or memory_scan_unparsed above 0); runs without run.json are not judged,
                                 and an unreadable run.json is named on stderr and not judged
   trial grade <scenario-dir> <runs-dir>
                                 Experimental: grade trial runs on a scenario's hidden tests; each run

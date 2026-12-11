@@ -376,7 +376,7 @@ func TestRunShCheckExternalScenarios(t *testing.T) {
 		t.Errorf("missing TRIAL_SCENARIOS: exit %d, output %q; want exit 1 naming it", code, out)
 	}
 	out, code := run(first, "--check", "ext", "BAD", "0", "claude-haiku-5-5")
-	if code != 2 || !strings.HasPrefix(out, "# Usage: run.sh") || !strings.Contains(out, "TRIAL_SCENARIOS (scenarios directory") || !strings.HasSuffix(out, "loaded as\n# ancestor_memory.\n") {
+	if code != 2 || !strings.HasPrefix(out, "# Usage: run.sh") || !strings.Contains(out, "TRIAL_SCENARIOS (scenarios directory") || !strings.HasSuffix(out, "could not parse as memory_scan_unparsed.\n") {
 		t.Errorf("bad arguments: exit %d, want 2 and the whole usage text:\n%s", code, out)
 	}
 }
@@ -436,5 +436,41 @@ func TestRunShCheckExcludesAncestorMemory(t *testing.T) {
 	}
 	if !slices.Equal(settings.ClaudeMdExcludes, want) {
 		t.Errorf("claudeMdExcludes %q, want %q", settings.ClaudeMdExcludes, want)
+	}
+}
+
+// The driver reads every transcript as lines; one claude left unfinished must neither swallow the next file's
+// first line nor pass for proof that nothing above the work copy loaded.
+func TestRunShScanMemory(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not found")
+	}
+	dir := t.TempDir()
+	work, config := filepath.Join(dir, "work"), filepath.Join(dir, "config")
+	instructions := func(paths ...string) string {
+		var files []string
+		for _, p := range paths {
+			files = append(files, `{"path":"`+p+`","type":"Project"}`)
+		}
+		return `{"type":"attachment","attachment":{"type":"instructions","files":[` + strings.Join(files, ",") + `]}}`
+	}
+	fragment := `{"type":"user","message":{"cont`
+	for _, c := range []struct {
+		name, main, sub, want string
+	}{
+		{"fragment before another file", instructions(work+"/CLAUDE.md") + "\n" + fragment, instructions("/h/.claude/CLAUDE.md", config+"/CLAUDE.md") + "\n", `{"files":["/h/.claude/CLAUDE.md"],"unparsed":1}`},
+		{"fragment in the last file", instructions("/h/AGENTS.md") + "\n", fragment, `{"files":["/h/AGENTS.md"],"unparsed":1}`},
+		{"clean", instructions(work+"/CLAUDE.md") + "\n\n", instructions(config+"/CLAUDE.md") + "\n", `{"files":[],"unparsed":0}`},
+	} {
+		main, sub := filepath.Join(dir, "main.jsonl"), filepath.Join(dir, "sub.jsonl")
+		for f, body := range map[string]string{main: c.main, sub: c.sub} {
+			if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := exec.Command("bash", "../../trial/lib/run.sh", "--scan-memory", work, config, main, sub).CombinedOutput()
+		if err != nil || string(out) != c.want+"\n" {
+			t.Errorf("%s: err %v, output %q, want %q", c.name, err, out, c.want)
+		}
 	}
 }

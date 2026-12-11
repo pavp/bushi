@@ -125,6 +125,7 @@ func TestTrialAnalyzeNotIsolated(t *testing.T) {
 		{"isolated", `{"memory_excludes": ["/h/CLAUDE.md"], "ancestor_memory": []}`, ""},
 		{"before isolation", `{"scenario": "s"}`, "not isolated"},
 		{"memory loaded", `{"memory_excludes": [], "ancestor_memory": ["/h/CLAUDE.md"]}`, "not isolated"},
+		{"unparsed transcript lines", `{"memory_excludes": [], "ancestor_memory": [], "memory_scan_unparsed": 2}`, "not isolated"},
 		{"unreadable", "{", "not judged"},
 	} {
 		dir := t.TempDir()

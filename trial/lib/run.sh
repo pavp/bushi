@@ -10,9 +10,27 @@
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, run.json, tasks/, driver.log) for bushi trial score and grade,
 # and keys/r-<hex>.json naming arm and model, kept apart so grading stays blind. claude runs with --settings
 # excluding every memory file above the work copy (--check prints them), and run.json records them as
-# memory_excludes and any instruction file from outside the work copy and the config dir that still loaded as
-# ancestor_memory.
+# memory_excludes, any instruction file from outside the work copy and the config dir that still loaded as
+# ancestor_memory, and the transcript lines it could not parse as memory_scan_unparsed.
 set -euo pipefail
+
+# scan_memory <work> <config> <transcript>... prints the instruction files the transcripts loaded from outside the
+# work copy and the config dir, and how many lines it could not parse: a line claude left unfinished may be the
+# very attachment, so the run cannot count as isolated. awk ends every file with a newline, so an unfinished last
+# line never joins the next file's first. run.sh --scan-memory runs it alone.
+scan_memory() {
+  local w=$1 c=$2
+  shift 2
+  awk 1 "$@" | jq -cnR --arg w "$w/" --arg c "$c/" '[inputs | select(length > 0) | try fromjson catch {unparsed: true}]
+    | {files: [.[] | select(.attachment?.type? == "instructions") | .attachment.files[]?.path
+        | select((startswith($w) or startswith($c)) | not)] | unique,
+       unparsed: map(select(.unparsed? == true)) | length}'
+}
+if [[ ${1:-} == --scan-memory && $# -ge 4 ]]; then
+  shift
+  scan_memory "$@"
+  exit
+fi
 
 check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
@@ -293,10 +311,11 @@ logs=("$run/transcript.jsonl")
 if [[ -d $run/transcript ]]; then
   while IFS= read -r -d '' f; do logs+=("$f"); done < <(find "$run/transcript" -name '*.jsonl' -print0)
 fi
-# A line claude left unfinished is skipped rather than stopping the driver before run.json.
-ancestor_memory=$(jq -cnR --arg w "$work/" --arg c "$config_real/" '[inputs | fromjson? | select(.attachment.type? == "instructions")
-  | .attachment.files[]?.path | select((startswith($w) or startswith($c)) | not)] | unique' "${logs[@]}")
+scan=$(scan_memory "$work" "$config_real" "${logs[@]}")
+ancestor_memory=$(jq -c .files <<<"$scan")
+unparsed=$(jq .unparsed <<<"$scan")
 if [[ $ancestor_memory != '[]' ]]; then say "memory files above the work copy loaded: $ancestor_memory"; fi
+if ((unparsed > 0)); then say "$unparsed transcript lines unparsed; isolation unverified"; fi
 if [[ -f $config/bushi/hook.log ]]; then tail -n +"$((hook_from + 1))" "$config/bushi/hook.log" >"$run/hook.log"; fi
 if [[ -f $config/bushi/denials.log ]]; then tail -n +"$((denials_from + 1))" "$config/bushi/denials.log" >"$run/denials.log"; fi
 head=$(git -C "$work" rev-parse HEAD)
@@ -315,9 +334,9 @@ dirty=false
 [[ -z $(git -C "$work" status --porcelain -- "${clean[@]}") ]] || dirty=true
 # run.json is what grade reads; arm and model stay in keys/ so grading stays blind.
 jq -n --arg scenario "$scenario" --arg workdir "$workdir" --arg base "$base" --arg head "$head" \
-  --argjson dirty "$dirty" --arg fixture "$fixture" --argjson settings "$settings" --argjson ancestor "$ancestor_memory" \
+  --argjson dirty "$dirty" --arg fixture "$fixture" --argjson settings "$settings" --argjson ancestor "$ancestor_memory" --argjson unparsed "$unparsed" \
   '{scenario: $scenario, workdir: $workdir, base: $base, head: $head, dirty: $dirty, fixture_hash: $fixture,
-    memory_excludes: $settings.claudeMdExcludes, ancestor_memory: $ancestor}' >"$run/run.json"
+    memory_excludes: $settings.claudeMdExcludes, ancestor_memory: $ancestor, memory_scan_unparsed: $unparsed}' >"$run/run.json"
 
 jq -n --arg run "$id" --arg scenario "$scenario" --arg arm "$arm" --arg model "$model" --argjson slot "$slot" --argjson port "$port" \
   --arg claude "$(claude --version)" --arg commit "$commit" --arg head "$head" \

@@ -24,14 +24,16 @@ type RunInfo struct {
 	FixtureHash string `json:"fixture_hash"`
 	// MemoryExcludes lists the memory files above the work copy the driver kept from loading; it is absent
 	// from runs driven before it did. AncestorMemory lists instruction files from outside the work copy and
-	// the config dir that loaded anyway.
-	MemoryExcludes []string `json:"memory_excludes"`
-	AncestorMemory []string `json:"ancestor_memory"`
+	// the config dir that loaded anyway, and MemoryScanUnparsed the transcript lines that scan could not read.
+	MemoryExcludes     []string `json:"memory_excludes"`
+	AncestorMemory     []string `json:"ancestor_memory"`
+	MemoryScanUnparsed int      `json:"memory_scan_unparsed"`
 }
 
-// Isolated reports whether the run's session saw no memory file from above its work copy.
+// Isolated reports whether the run's session saw no memory file from above its work copy; a transcript line
+// the scan could not read might have been one, so it leaves the run unproven.
 func (i RunInfo) Isolated() bool {
-	return i.MemoryExcludes != nil && len(i.AncestorMemory) == 0
+	return i.MemoryExcludes != nil && len(i.AncestorMemory) == 0 && i.MemoryScanUnparsed == 0
 }
 
 // ReadRunInfo reads dir's run.json; the error wraps os.ErrNotExist when the driver wrote none.
