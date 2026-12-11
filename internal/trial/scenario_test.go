@@ -476,39 +476,68 @@ func TestRunShScanMemory(t *testing.T) {
 }
 
 // hc can leave the status working after a turn ends, as when a Bash call moved to the background; the driver
-// then reads the turn's end from the session transcript, and only from the main transcript of that work copy.
+// then reads the turn's end from the session transcript, and only from the main transcript of that work copy. A turn
+// claude starts itself when a background task finishes writes its own turn_duration, so only one after the user
+// record of the prompt the driver sent, past the lines the transcript held before the send, ends that turn.
 func TestRunShTurnEnds(t *testing.T) {
 	dir := t.TempDir()
 	work, config := filepath.Join(dir, "work"), filepath.Join(dir, "config")
-	turnEnds := func() string {
+	turnEnds := func(from int, text string) string {
 		t.Helper()
-		out, err := exec.Command("bash", "../../trial/lib/run.sh", "--turn-ends", work, config).CombinedOutput()
-		if err != nil {
-			t.Fatalf("--turn-ends: %v\n%s", err, out)
-		}
+		out, _ := exec.Command("bash", "../../trial/lib/run.sh", "--turn-ends", work, config, strconv.Itoa(from), text).CombinedOutput()
 		return string(out)
 	}
-	if got := turnEnds(); got != "0\n" {
+	if got := turnEnds(0, "turn one"); got != "0\n" {
 		t.Errorf("no transcript yet: %q, want 0", got)
 	}
+	user := func(content string) string {
+		return `{"type":"user","cwd":"` + work + `","message":{"role":"user","content":` + content + `}}`
+	}
 	end := `{"type":"system","subtype":"turn_duration","durationMs":1200,"cwd":"` + work + `"}`
-	user := `{"type":"user","cwd":"` + work + `","message":{"role":"user","content":"say {\"subtype\":\"turn_duration\"}"}}`
-	nested := `{"type":"attachment","cwd":"` + work + `","attachment":{"subtype":"turn_duration"}}`
-	other := `{"type":"system","subtype":"turn_duration","cwd":"` + work + `-other"}`
-	for f, body := range map[string]string{
-		"projects/p/s.jsonl":                   user + "\n" + end + "\n" + nested + "\n" + user + "\n" + end + "\n" + `{"type":"system","subt`,
-		"projects/p/s/subagents/agent-1.jsonl": end + "\n" + end + "\n",
-		"projects/q/o.jsonl":                   other + "\n" + other + "\n" + other + "\n",
-	} {
-		p := filepath.Join(config, f)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	attachment := `{"type":"attachment","cwd":"` + work + `","attachment":{"subtype":"turn_duration"}}`
+	notification := user(`"<task-notification><task-id>b1</task-id><status>completed</status></task-notification>"`)
+	main := filepath.Join(config, "projects", "p", "s.jsonl")
+	write := func(f, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := turnEnds(); got != "2\n" {
-		t.Errorf("two ended turns: %q, want 2", got)
+	// Five lines precede the second prompt: its turn has not ended though the transcript holds two turn ends.
+	sent := user(`"turn one"`) + "\n" + attachment + "\n" + end + "\n" + notification + "\n" + end + "\n"
+	write(main, sent+user(`"turn two"`)+"\n"+`{"type":"system","subt`)
+	write(filepath.Join(config, "projects", "p", "s", "subagents", "agent-1.jsonl"), user(`"turn two"`)+"\n"+end+"\n")
+	other := strings.ReplaceAll(user(`"turn two"`)+"\n"+end+"\n", work, work+"-other")
+	write(filepath.Join(config, "projects", "q", "o.jsonl"), other)
+	for _, c := range []struct {
+		name string
+		from int
+		text string
+		want string
+	}{
+		{"after a self-started turn", 5, "turn two", "0\n"},
+		{"first turn", 0, "turn one", "2\n"},
+		{"prompt not in the transcript yet", 5, "turn three", "0\n"},
+	} {
+		if got := turnEnds(c.from, c.text); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	write(main, sent+user(`"turn two"`)+"\n"+end+"\n"+user(`[{"type":"text","text":"turn three"}]`)+"\n"+notification+"\n"+end+"\n")
+	for _, c := range []struct {
+		from int
+		text string
+		want string
+	}{
+		{5, "turn two", "2\n"},
+		{7, "turn three", "1\n"},
+		{9, "turn three", "0\n"},
+	} {
+		if got := turnEnds(c.from, c.text); got != c.want {
+			t.Errorf("--turn-ends from %d %q: %q, want %q", c.from, c.text, got, c.want)
+		}
 	}
 }

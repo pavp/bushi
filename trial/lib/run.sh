@@ -10,7 +10,8 @@
 # claude's Bash runs /bin/bash with the driver's PATH (--check prints shell), so the user's ~/.zshrc aliases (ls=eza,
 # which waits on stdin) stay out of the session: Claude Code sources ~/.zshrc for zsh whatever ZDOTDIR says, and only
 # ~/.bashrc for bash. A turn ends when the terminal status leaves working or, since a Bash call moved to the
-# background keeps it working, once the session transcript records that turn's end (--turn-ends prints the count).
+# background keeps it working, once the session transcript records a turn end after that turn's prompt
+# (run.sh --turn-ends <work> <config> <from line> <prompt> prints how many).
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, run.json, tasks/, driver.log) for bushi trial score and grade,
 # and keys/r-<hex>.json naming arm and model, kept apart so grading stays blind. claude runs with --settings
 # excluding every memory file above the work copy (--check prints them), and run.json records them as
@@ -32,23 +33,30 @@ scan_memory() {
 }
 # session_transcripts <work> <config> prints the main transcripts of the claude sessions started in the work copy.
 session_transcripts() { grep -lF "\"cwd\":\"$1\"" "$2"/projects/*/*.jsonl 2>/dev/null || true; }
-# turn_ends <work> <config> prints how many turns the work copy's session transcript records as ended.
-turn_ends() {
+# session_lines <work> <config> prints the lines of the work copy's session transcripts, each file ended with a newline.
+session_lines() {
   local f files=()
   while IFS= read -r f; do files+=("$f"); done < <(session_transcripts "$1" "$2")
-  if ((${#files[@]} == 0)); then
-    echo 0
-    return
-  fi
-  awk 1 "${files[@]}" | jq -nR '[inputs | try fromjson catch empty | select(.subtype? == "turn_duration")] | length'
+  if ((${#files[@]} > 0)); then awk 1 "${files[@]}"; fi
+}
+# turn_ends <work> <config> <from> <text> prints how many turn ends the session transcript holds after the first user
+# record of <text> past line <from>. claude starts a turn of its own when a background task or agent finishes, and
+# that turn's end must not count for a prompt sent after it.
+turn_ends() {
+  session_lines "$1" "$2" | jq -nR --argjson from "$3" --arg text "$4" '
+    def prompt: .message.content | if type == "string" then . else map(select(.type? == "text") | .text) | join("") end;
+    def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+    [inputs] | .[$from:] | map(try fromjson catch null)
+    | (map(.type? == "user" and ((try prompt catch null) | strings | trim) == ($text | trim)) | index(true)) as $u
+    | if $u == null then 0 else .[$u + 1:] | map(select(.subtype? == "turn_duration")) | length end'
 }
 if [[ ${1:-} == --scan-memory && $# -ge 4 ]]; then
   shift
   scan_memory "$@"
   exit
 fi
-if [[ ${1:-} == --turn-ends && $# -eq 3 ]]; then
-  turn_ends "$2" "$3"
+if [[ ${1:-} == --turn-ends && $# -eq 5 && $4 =~ ^[0-9]+$ ]]; then
+  turn_ends "$2" "$3" "$4" "$5"
   exit
 fi
 
@@ -56,7 +64,7 @@ check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,18p' "$0" >&2
+  sed -n '3,19p' "$0" >&2
   exit 2
 fi
 
@@ -265,6 +273,7 @@ while IFS= read -r text || [[ -n $text ]]; do
     if [[ $text == *"$f"* && ! -e $work/$f ]]; then cp "$drop" "$work/$f" && say "turn $turn: dropped $f"; fi
   done
   before=$(turn_no)
+  from=$(session_lines "$work" "$config" | wc -l | tr -d ' ')
   hcx send "$name" "$text" >/dev/null
   deadline=$((SECONDS + turn_timeout))
   while :; do
@@ -278,7 +287,7 @@ while IFS= read -r text || [[ -n $text ]]; do
     fi
     case $(status) in
       working)
-        if (($(turn_ends "$work" "$config") >= turn)); then
+        if (($(turn_ends "$work" "$config" "$from" "$text") > 0)); then
           say "turn $turn: the transcript records its end while the status stays working"
           break
         fi
