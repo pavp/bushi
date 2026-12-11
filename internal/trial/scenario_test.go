@@ -274,8 +274,16 @@ func TestRunShCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A config dir serves one trial root, so two arms never install into the same one.
+	bound := filepath.Join(resolved, "config-x")
+	if err := os.MkdirAll(bound, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bound, "bushi-trial-root"), []byte(filepath.Join(resolved, "root-x")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	out, code := run(nil, "good", "a", "3", "claude-haiku-5-5")
-	for _, want := range []string{"scenarios=" + resolved + "\n", "workdir=work\n", "prefix=ok\n", "tools=Bash Edit\n", "answers=^x$ ^y$\n", "compaction=optional\n", "turns=2\n", "shell=/bin/bash\n", "effort=medium\n", "port=7503\n", "root="} {
+	for _, want := range []string{"scenarios=" + resolved + "\n", "config=", "workdir=work\n", "prefix=ok\n", "tools=Bash Edit\n", "answers=^x$ ^y$\n", "compaction=optional\n", "turns=2\n", "shell=/bin/bash\n", "effort=medium\n", "port=7503\n", "root="} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check output lacks %q:\n%s", want, out)
 		}
@@ -306,6 +314,9 @@ func TestRunShCheck(t *testing.T) {
 		{"drop named by a turn", nil, []string{"drops", "a", "0", "claude-haiku-5-5"}, 0, "drops=in.csv\n"},
 		{"drop named by no turn", nil, []string{"orphan", "a", "0", "claude-haiku-5-5"}, 1, "drop in.csv is named by no turn"},
 		{"drops not a directory", nil, []string{"dropsfile", "a", "0", "claude-haiku-5-5"}, 1, "drops is not a directory"},
+		{"config dir bound to another root", []string{"TRIAL_CONFIG_DIR=" + bound, "TRIAL_ROOT=" + filepath.Join(resolved, "root-y")}, []string{"good", "a", "0", "claude-haiku-5-5"}, 1, "config dir " + bound + " serves trial root " + filepath.Join(resolved, "root-x") + "; use another TRIAL_CONFIG_DIR, or TRIAL_CONFIG_REBIND=1"},
+		{"config dir rebound by override", []string{"TRIAL_CONFIG_DIR=" + bound, "TRIAL_ROOT=" + filepath.Join(resolved, "root-y"), "TRIAL_CONFIG_REBIND=1"}, []string{"good", "a", "0", "claude-haiku-5-5"}, 0, "config=" + bound + "\n"},
+		{"config dir bound to this root", []string{"TRIAL_CONFIG_DIR=" + bound, "TRIAL_ROOT=" + filepath.Join(resolved, "root-x")}, []string{"good", "a", "0", "claude-haiku-5-5"}, 0, "config=" + bound + "\n"},
 	} {
 		out, code := run(c.env, c.args...)
 		if code != c.code || !strings.Contains(out, c.want) {
