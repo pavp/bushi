@@ -152,7 +152,8 @@ Commands:
                                 mem_save calls, compactions and instructions from another instance;
                                 exits 1, naming it, when an expected field is missing; beside a
                                 run.json (trial driver), says on stderr when the run was not
-                                isolated from memory files above its work copy
+                                isolated from memory files above its work copy, or that an
+                                unreadable run.json leaves it unjudged
   trial compare <a.jsonl> <b.jsonl>
                                 Experimental: print each analyze number summed over a transcript's
                                 sessions, for a and b, and the change from a to b (shares of
@@ -177,7 +178,8 @@ Commands:
                                 hold it, says on stderr how many lack it and prints no outcome rows.
                                 Names on stderr the runs whose run.json shows them not isolated from
                                 memory files above the work copy (memory_excludes absent or
-                                ancestor_memory not empty); runs without run.json are not judged
+                                ancestor_memory not empty); runs without run.json are not judged,
+                                and an unreadable run.json is named on stderr and not judged
   trial grade <scenario-dir> <runs-dir>
                                 Experimental: grade trial runs on a scenario's hidden tests; each run
                                 directory under <runs-dir> holding transcript.jsonl and run.json has
@@ -553,8 +555,7 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 						notIsolated = append(notIsolated, runDirs[j])
 					}
 				} else if !errors.Is(err, os.ErrNotExist) {
-					fmt.Fprintf(stderr, "bushi trial compare: %v\n", err)
-					return 1
+					fmt.Fprintf(stderr, "bushi trial compare: %v; isolation not judged\n", err)
 				}
 				g, err := trial.ReadGrade(runDirs[j])
 				if errors.Is(err, os.ErrNotExist) {
@@ -613,6 +614,8 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 		dir := filepath.Dir(args[1])
 		if info, err := trial.ReadRunInfo(dir); err == nil && !info.Isolated() {
 			fmt.Fprintf(stderr, "bushi trial analyze: %s: not isolated from memory files above the work copy\n", filepath.Join(dir, "run.json"))
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(stderr, "bushi trial analyze: %v; isolation not judged\n", err)
 		}
 	} else {
 		trial.Compare(stdout, trial.Metrics(all[0]), trial.Metrics(all[1]))

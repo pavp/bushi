@@ -293,7 +293,8 @@ logs=("$run/transcript.jsonl")
 if [[ -d $run/transcript ]]; then
   while IFS= read -r -d '' f; do logs+=("$f"); done < <(find "$run/transcript" -name '*.jsonl' -print0)
 fi
-ancestor_memory=$(jq -cn --arg w "$work/" --arg c "$config_real/" '[inputs | select(.attachment.type? == "instructions")
+# A line claude left unfinished is skipped rather than stopping the driver before run.json.
+ancestor_memory=$(jq -cnR --arg w "$work/" --arg c "$config_real/" '[inputs | fromjson? | select(.attachment.type? == "instructions")
   | .attachment.files[]?.path | select((startswith($w) or startswith($c)) | not)] | unique' "${logs[@]}")
 if [[ $ancestor_memory != '[]' ]]; then say "memory files above the work copy loaded: $ancestor_memory"; fi
 if [[ -f $config/bushi/hook.log ]]; then tail -n +"$((hook_from + 1))" "$config/bushi/hook.log" >"$run/hook.log"; fi

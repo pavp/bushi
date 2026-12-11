@@ -125,6 +125,7 @@ func TestTrialAnalyzeNotIsolated(t *testing.T) {
 		{"isolated", `{"memory_excludes": ["/h/CLAUDE.md"], "ancestor_memory": []}`, ""},
 		{"before isolation", `{"scenario": "s"}`, "not isolated"},
 		{"memory loaded", `{"memory_excludes": [], "ancestor_memory": ["/h/CLAUDE.md"]}`, "not isolated"},
+		{"unreadable", "{", "not judged"},
 	} {
 		dir := t.TempDir()
 		transcript := filepath.Join(dir, "transcript.jsonl")
@@ -137,12 +138,27 @@ func TestTrialAnalyzeNotIsolated(t *testing.T) {
 			}
 		}
 		want := ""
-		if c.stderr != "" {
+		switch c.stderr {
+		case "not isolated":
 			want = "bushi trial analyze: " + filepath.Join(dir, "run.json") + ": not isolated from memory files above the work copy\n"
+		case "not judged":
+			want = "bushi trial analyze: " + filepath.Join(dir, "run.json") + ": unexpected end of JSON input; isolation not judged\n"
 		}
 		var stdout, stderr bytes.Buffer
 		if code := run([]string{"trial", "analyze", transcript}, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "session s1: 0 commits\n") || stderr.String() != want {
 			t.Errorf("%s: exit %d, stderr %q, want %q", c.name, code, stderr.String(), want)
 		}
+	}
+}
+
+func TestTrialCompareRunsUnreadableRunJSON(t *testing.T) {
+	a, b := outcomeRuns(t, nil)
+	if err := os.WriteFile(filepath.Join(a, "r1", "run.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "compare", "--runs", a, b}, &stdout, &stderr); code != 0 || stdout.String() != compareRunsNoGrade ||
+		!strings.HasPrefix(stderr.String(), "bushi trial compare: "+filepath.Join(a, "r1", "run.json")+": ") || !strings.HasSuffix(stderr.String(), "; isolation not judged\n") {
+		t.Errorf("exit %d, stderr %q, stdout:\n%s", code, stderr.String(), stdout.String())
 	}
 }
