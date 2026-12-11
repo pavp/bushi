@@ -275,7 +275,7 @@ func TestRunShCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, code := run(nil, "good", "a", "3", "claude-haiku-5-5")
-	for _, want := range []string{"scenarios=" + resolved + "\n", "workdir=work\n", "prefix=ok\n", "tools=Bash Edit\n", "answers=^x$ ^y$\n", "compaction=optional\n", "turns=2\n", "effort=medium\n", "port=7503\n", "root="} {
+	for _, want := range []string{"scenarios=" + resolved + "\n", "workdir=work\n", "prefix=ok\n", "tools=Bash Edit\n", "answers=^x$ ^y$\n", "compaction=optional\n", "turns=2\n", "shell=/bin/bash\n", "effort=medium\n", "port=7503\n", "root="} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check output lacks %q:\n%s", want, out)
 		}
@@ -471,6 +471,73 @@ func TestRunShScanMemory(t *testing.T) {
 		out, err := exec.Command("bash", "../../trial/lib/run.sh", "--scan-memory", work, config, main, sub).CombinedOutput()
 		if err != nil || string(out) != c.want+"\n" {
 			t.Errorf("%s: err %v, output %q, want %q", c.name, err, out, c.want)
+		}
+	}
+}
+
+// hc can leave the status working after a turn ends, as when a Bash call moved to the background; the driver
+// then reads the turn's end from the session transcript, and only from the main transcript of that work copy. A turn
+// claude starts itself when a background task finishes writes its own turn_duration, so only one after the user
+// record of the prompt the driver sent, past the lines the transcript held before the send, ends that turn.
+func TestRunShTurnEnds(t *testing.T) {
+	dir := t.TempDir()
+	work, config := filepath.Join(dir, "work"), filepath.Join(dir, "config")
+	turnEnds := func(from int, text string) string {
+		t.Helper()
+		out, _ := exec.Command("bash", "../../trial/lib/run.sh", "--turn-ends", work, config, strconv.Itoa(from), text).CombinedOutput()
+		return string(out)
+	}
+	if got := turnEnds(0, "turn one"); got != "0\n" {
+		t.Errorf("no transcript yet: %q, want 0", got)
+	}
+	user := func(content string) string {
+		return `{"type":"user","cwd":"` + work + `","message":{"role":"user","content":` + content + `}}`
+	}
+	end := `{"type":"system","subtype":"turn_duration","durationMs":1200,"cwd":"` + work + `"}`
+	attachment := `{"type":"attachment","cwd":"` + work + `","attachment":{"subtype":"turn_duration"}}`
+	notification := user(`"<task-notification><task-id>b1</task-id><status>completed</status></task-notification>"`)
+	main := filepath.Join(config, "projects", "p", "s.jsonl")
+	write := func(f, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Five lines precede the second prompt: its turn has not ended though the transcript holds two turn ends.
+	sent := user(`"turn one"`) + "\n" + attachment + "\n" + end + "\n" + notification + "\n" + end + "\n"
+	write(main, sent+user(`"turn two"`)+"\n"+`{"type":"system","subt`)
+	write(filepath.Join(config, "projects", "p", "s", "subagents", "agent-1.jsonl"), user(`"turn two"`)+"\n"+end+"\n")
+	other := strings.ReplaceAll(user(`"turn two"`)+"\n"+end+"\n", work, work+"-other")
+	write(filepath.Join(config, "projects", "q", "o.jsonl"), other)
+	for _, c := range []struct {
+		name string
+		from int
+		text string
+		want string
+	}{
+		{"after a self-started turn", 5, "turn two", "0\n"},
+		{"first turn", 0, "turn one", "2\n"},
+		{"prompt not in the transcript yet", 5, "turn three", "0\n"},
+	} {
+		if got := turnEnds(c.from, c.text); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	write(main, sent+user(`"turn two"`)+"\n"+end+"\n"+user(`[{"type":"text","text":"turn three"}]`)+"\n"+notification+"\n"+end+"\n")
+	for _, c := range []struct {
+		from int
+		text string
+		want string
+	}{
+		{5, "turn two", "2\n"},
+		{7, "turn three", "1\n"},
+		{9, "turn three", "0\n"},
+	} {
+		if got := turnEnds(c.from, c.text); got != c.want {
+			t.Errorf("--turn-ends from %d %q: %q, want %q", c.from, c.text, got, c.want)
 		}
 	}
 }

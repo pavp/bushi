@@ -1,0 +1,95 @@
+# A/A trial and decision rule
+
+Fixed before any pilot or counted run of the `locate` and `deliver` scenarios (bushi-scenarios). The commit that adds this file is the baseline every run is built from; each run's key names it as `bushi_commit`, which proves the rule predates the data. Changing anything below after the first counted run voids the runs it would judge.
+
+## Setup
+
+- Model `claude-sonnet-5-5` for every run, Bushi's agents overridden to it at effort medium; one `TRIAL_CONFIG_DIR`.
+- Driver `trial/lib/run.sh` with `TRIAL_SCENARIOS` naming bushi-scenarios, run from a checkout pinned at the baseline commit.
+- Cost is priced with bushi-scenarios `prices.json` (USD per million tokens: input 2, cache write 4, cache read 0.10, output 10); its sha is logged with the results.
+
+## Pilot
+
+Two runs per scenario, arm `pilot`, roots `~/bushi-trials/pilot-locate` and `~/bushi-trials/pilot-deliver`. The fixture is frozen only when every pilot run shows:
+
+- `run.json`: `memory_excludes` equal to what `run.sh --check` prints, `ancestor_memory` empty, `memory_scan_unparsed` 0, and `fixture_hash` equal to `run.sh --check`;
+- `bushi trial grade` grades it, and `bushi trial analyze` shows spend from one model only;
+- no unscripted question, and no turn longer than half of `TURN_TIMEOUT` (600 s);
+- for `locate`, at least 6 lookups before the first edit.
+
+A pilot that fails changes the fixture or the driver, and both pilot runs of that scenario are repeated. Pilot transcripts may be read; after the freeze, no transcript is read until the A/A table is logged.
+
+## A/A protocol
+
+- Arms `x` and `y`, built from the same commit, in roots `~/bushi-trials/aa-<scenario>-<arm>`.
+- 10 valid runs per arm per scenario. Runs go in batches of 3 concurrent runs of one arm (slots 0-2), arms alternating, batch sizes 3, 3, 3, 3, 4, 4 per scenario; a recorded coin flip picks the first arm. Batches of two arms never overlap in time.
+- Invalid runs, decided by these rules alone:
+  - no `transcript.jsonl` (turn timeout, claude exit, unknown dialog, transcript count): rerun in the same arm;
+  - not isolated (`memory_excludes` absent, `ancestor_memory` not empty or `memory_scan_unparsed` above 0): excluded and replaced, and the batch stops until the cause is found;
+  - ungradable because the hidden runner timed out: valid, counted as an escape and incomplete; ungradable for any other cause: infrastructure, rerun;
+  - incomplete, dirty or with an unscripted question: valid;
+  - more than 3 replacements in one arm: stop, no verdict.
+- Invalid run directories move to `<root>/invalid/` with their reason logged before grading.
+- `bushi trial grade` and `bushi trial compare --runs <x> <y> --prices prices.json` run once per scenario, after both arms hold 10 valid runs.
+
+## A/A pass criteria
+
+- Validity: all 40 runs isolated, one fixture hash per scenario, one Bushi commit and Claude Code version across all roots.
+- Primary: the `cost (USD)` ratio y/x has a 95% interval containing 1 on both scenarios. A scenario that misses gets 10 more runs per arm, once; still missing at 20 per arm, an arm-dependent bias is looked for before any A/B run.
+- Other rows: at most 3 of them with p < 0.05.
+- Outcome: runs with an escaped regression, complete runs and runs passing every feature test each differ by at most 2 of 10 between arms.
+- Effect size: per scenario, CV = IQR / (1.349 x median) of cost; detectable effect = 2.8 x CV x sqrt(2/n). When it exceeds 20% at n=10, later A/B runs of that scenario use n=15 or 20; above 20% even at n=20, that scenario gives no cost verdict.
+- Sensitivity: a scenario with 18 or more of 20 runs escaping, or 2 or fewer complete, cannot carry the quality veto: its fixture changes, is piloted and frozen again, and its A/A is repeated. A scenario with 0 of 20 escapes keeps the veto, and every verdict on it says the veto's sensitivity is unproven.
+
+## Decision rule for the five points
+
+Each point is one A/B run with a concurrent control: arm `a` the current text, arm `b` the change, the same protocol, invalid-run rules and n as the A/A of its scenario. Point 1 (mapping trigger) runs on `locate`; points 2-5 (stacked verification, prescriptive rules, comment rule, rituals) on `deliver`.
+
+- Primary metric: the `cost (USD)` ratio b/a and its 95% interval.
+- Quality veto: `b` fails when it is worse than `a` by 3 or more of 10 runs on any of: runs with an escaped regression, complete runs, runs passing every feature test. Worse by exactly 2 extends both arms to 20 runs, once, with the veto at 4 or more of 20. Point 5 also fails the veto when the memory-modes scenario shows a capture loss under the rule in `memory-modes.md`. The veto sees only losses of about 30 points.
+- Verdict:
+  - adopt: the veto passes and the interval lies entirely below 1;
+  - reject: the veto fails, or the interval lies entirely above 1;
+  - tie (the interval contains 1, the veto passes): the current text stays for points 1 and 2, which change behaviour; the simpler text wins for points 3 to 5, which delete text.
+- Comment density and every other row are reported, never deciding.
+- Five primary tests are declared here and each is read alone; the A/A's false-positive count is quoted beside each verdict.
+- Fixed n, no interim look at results, at most the one extension above.
+
+## Amendment 1, before any counted run
+
+Written after the pilots and before the freeze; pilot transcripts were read, as the Pilot section allows. The commit that adds this amendment replaces the commit that added this file as the baseline of every counted run.
+
+- Pilot finding: four `locate` pilot runs (fixture hashes b54868bd and 62a355e6, which differ only in `.gitignore`) made 6, 6, 4 and 4 lookup calls before the first change to a tracked file, each call reading several files (9 to 12 files, about 3K tokens of tool output), and none launched `bushi-explorer`. Counted by calls, the gate "at least 6 lookups before the first edit" fails on the current hash.
+- The `locate` lookup gate is withdrawn. `locate` is frozen at 62a355e6 as a short fault-fixing scenario and its A/A measures noise only. Every other pilot gate line stands.
+- Point 1 is not judged on `locate` as frozen. Before its A/B, a changed or new scenario must pass this gate in two pilot runs per arm: every arm `a` run makes at least 8 read-only tool calls, or takes in at least 10K tokens of tool output, before the first change to a tracked file by any tool; and `bushi-explorer` is launched in at least one of the four runs. That scenario is then frozen and given its own A/A under this document. A scenario that misses the gate after one redesign leaves point 1 reported as untested, not as a tie.
+- `deliver`: its visible tests assert both trap behaviours and turn 3 asks to run them, so an escape needs a commit on a failing suite; 0 of 4 pilot runs escaped. The Sensitivity criterion is unchanged and decides after the A/A.
+
+## Amendment 2, before the deliver redo
+
+Written after the deliver A/A stopped without a verdict and before any deliver run of the redo.
+
+- Finding: 6 deliver runs timed out at turn 4. The host's shell aliases `ls` to eza, which waits on stdin after a heredoc; the Bash call went to the background at 120 s and the session status stayed working until the 600 s turn timeout. No deliver run was graded or compared.
+- The deliver A/A at 28fb2ab is void. The locate A/A at 28fb2ab stands; the same alias was present in its runs, and none of them had a Bash call time out.
+- Driver: the session's Bash runs `/bin/bash` (`CLAUDE_CODE_SHELL`), since Claude Code ignores `ZDOTDIR` and always sources `~/.zshrc` for zsh, so the user's aliases stay out; a turn ends once the session transcript records its end. Earlier runs, the locate A/A included, ran in the user's zsh. The commit adding this amendment and that driver change is the baseline of the deliver redo.
+- Fixture: deliver turn 4 ends with "There is no ticket."; deliver gets a new hash, a 2-run pilot and a freeze. Replacement counts restart.
+- Pilot gate, added: no Bash call moved to the background, and a bare `ls` in the session lists files.
+- Invalid-run rules, added: a turn that ended with a background task still running is valid. "Unscripted question" means a dialog question recorded in the key.
+- Setup unchanged: one `TRIAL_CONFIG_DIR` for both arms, arms alternating as in the A/A protocol, a new coin flip.
+
+## A/A result, 2026-12-11
+
+Model `claude-sonnet-5-5`, one `TRIAL_CONFIG_DIR`, arms alternating in batches of 3, 3, 3, 3, 4, 4; cost priced with bushi-scenarios `prices.json` (sha256 6340152ebf47).
+
+| | locate (28fb2ab, fixture 62a355e6) | deliver (a52af31, fixture 39c91e92) |
+|---|---|---|
+| Valid runs x / y | 10 / 10, no replacement | 10 / 10, no replacement |
+| Cost per run, median x / y | $0.31 / $0.32 | $0.68 / $0.70 |
+| Cost ratio y/x, 95% interval | 1.01 [0.89, 1.06] | 1.02 [0.91, 1.10] |
+| Other rows with p < 0.05 | 0 | 0 |
+| Feature tests passed | 40/40 each | 30/30 each |
+| Runs with an escaped regression | 0/10 each | 0/10 each |
+| Complete | 10/10 each | 10/10 each |
+| Cost CV, x / y | 9.6% / 4.6% | 4.4% / 10.6% |
+| Detectable effect at n=10 (larger CV) | about 12% | about 13% |
+
+Verdict: both scenarios pass; A/B runs keep n=10 per arm. Neither scenario had an escape in 20 runs, so every verdict on them says the quality veto's sensitivity is unproven; locate does not judge point 1 (Amendment 1). The deliver A/A at 28fb2ab was void (Amendment 2); its redo took 17 minutes for 20 runs, the void attempt about 70. The locate runs ran in the user's zsh, the deliver redo in `/bin/bash`.
