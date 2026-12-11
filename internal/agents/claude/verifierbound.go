@@ -268,6 +268,49 @@ func isAncestor(dir, a, b string) bool {
 	return err == nil
 }
 
+// history answers whether commits are in the history of refs from one rev-list, since a merge-base per stored
+// verdict pushed the publish check past its hook timeout. A sha shorter or longer than the listed ones, or a
+// failed listing, asks git instead.
+type history struct {
+	root string
+	refs []string
+	set  map[string]bool
+	n    int
+}
+
+func historyOf(root string, refs ...string) *history {
+	h := &history{root: root, refs: refs}
+	if len(refs) == 0 {
+		return h
+	}
+	out, err := gitOutput(root, append([]string{"rev-list"}, refs...)...)
+	if shas := strings.Fields(out); err == nil && len(shas) > 0 {
+		h.set, h.n = map[string]bool{}, len(shas[0])
+		for _, sha := range shas {
+			h.set[sha] = true
+		}
+	}
+	return h
+}
+
+func (h *history) holds(sha string) bool {
+	if h.set != nil && len(sha) == h.n {
+		return h.set[sha]
+	}
+	return slices.ContainsFunc(h.refs, func(r string) bool { return isAncestor(h.root, sha, r) })
+}
+
+// defaultHistory is the history of the default branch def, local and on origin, as onDefault reads it.
+func defaultHistory(root, def string) *history {
+	var refs []string
+	for _, r := range []string{"refs/heads/" + def, "refs/remotes/origin/" + def} {
+		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", r); err == nil {
+			refs = append(refs, r)
+		}
+	}
+	return historyOf(root, refs...)
+}
+
 // keepVerdicts applies the per-branch and overall verdict caps to vs, oldest first; open names the branches
 // checked out in some worktree.
 func keepVerdicts(vs []verdict, open map[string]bool) []verdict {
@@ -330,14 +373,16 @@ func (c riskCommit) due() bool {
 func unverified(root string, st verifierState, ref string) (boundary string, commits []riskCommit, blocker string) {
 	stored := loadStored(root)
 	all := st.verdicts()
+	inRef := historyOf(root, ref)
 	for i := len(all) - 1; i >= 0 && boundary == ""; i-- {
-		if all[i].Pass && isAncestor(root, all[i].Head, ref) {
+		if all[i].Pass && inRef.holds(all[i].Head) {
 			boundary = all[i].Head
 		}
 	}
+	def := taskdoc.DefaultBranch(root)
 	from := ""
 	if ref != "HEAD" {
-		from, _ = gitOutput(root, "merge-base", ref, taskdoc.DefaultBranch(root))
+		from, _ = gitOutput(root, "merge-base", ref, def)
 	}
 	if from == "" {
 		from = taskBase(root)
@@ -345,10 +390,13 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	if boundary == "" {
 		boundary = from
 	}
+	inFrom := historyOf(root, from)
 	covered := map[string]bool{}
 	var moved []string
 	for _, v := range all {
-		if !v.Pass {
+		// A head in both histories has every commit of its range at or below from, outside ref's own commits,
+		// and is not moved; from need not be in ref's history (taskBase), hence both.
+		if !v.Pass || inRef.holds(v.Head) && inFrom.holds(v.Head) {
 			continue
 		}
 		span := []string{"rev-list", v.Head, "^" + from}
@@ -359,16 +407,17 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 			for _, sha := range strings.Fields(out) {
 				covered[sha] = true
 			}
-			if !isAncestor(root, v.Head, ref) {
+			if !inRef.holds(v.Head) {
 				moved = append(moved, strings.Fields(out)...)
 			}
 		}
 	}
-	carried := carry(root, ownCommits(root, from, ref), moved, covered)
-	blocker = openBlocker(root, all, ref, from)
+	ownArgs := ownCommits(root, from, ref)
+	carried := carry(root, ownArgs, moved, covered)
+	blocker = openBlocker(root, all, ref, from, def, inRef)
 	own := ownEmail(root)
 	counted := map[string]bool{}
-	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownCommits(root, from, ref)...)...)
+	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownArgs...)...)
 	if err != nil {
 		return boundary, nil, blocker
 	}
@@ -450,20 +499,25 @@ func foreignAuthor(own, email string) bool {
 // ref when its head is in ref's history or, after a rebase or amend, when ref's own commits since from hold one of
 // its commits by patch-id; it is named by ref's commit. A blocked commit the default branch already holds is that
 // branch's history, not this one's work.
-func openBlocker(root string, all []verdict, ref, from string) string {
-	def := taskdoc.DefaultBranch(root)
+func openBlocker(root string, all []verdict, ref, from, def string, inRef *history) string {
 	w := rewrites{root: root, ref: ref, from: from}
+	var inDefault *history
 	for i, b := range all {
 		if b.Pass {
 			continue
 		}
 		at := b.Head
-		if !isAncestor(root, b.Head, ref) {
+		if !inRef.holds(b.Head) {
 			if at = w.find(verdictCommits(root, b)...); at == "" {
 				continue
 			}
-		} else if onDefault(root, def, b.Head) {
-			continue
+		} else {
+			if inDefault == nil {
+				inDefault = defaultHistory(root, def)
+			}
+			if inDefault.holds(b.Head) {
+				continue
+			}
 		}
 		fix := ""
 		resolved := slices.ContainsFunc(all[i+1:], func(p verdict) bool {
@@ -479,7 +533,7 @@ func openBlocker(root string, all []verdict, ref, from string) string {
 				fix = p.Head
 			}
 			// Every commit from the blocked one up to the pass, the fix among them, must still be in ref.
-			return isAncestor(root, p.Head, ref) || w.holdsAll(verdictCommits(root, verdict{Base: start, Head: p.Head}))
+			return inRef.holds(p.Head) || w.holdsAll(verdictCommits(root, verdict{Base: start, Head: p.Head}))
 		})
 		if resolved {
 			continue
