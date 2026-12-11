@@ -216,6 +216,11 @@ Commands:
                                 red; prints one JSON line with both files, their changed line
                                 counts and the layout: side-by-side when both fit in 48 columns,
                                 else stacked
+  capture check <pr-block.md>   Compare the alt text of each ![<alt>](./<file>.png) in an evidence
+                                block with the one bushi capture printed for that image, which it
+                                keeps in the PNG; images it did not draw are skipped. Prints each
+                                changed one with the printed text and exits 1, or the count of
+                                images checked and exits 0; exits 1 when an image is missing
   evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]
                                 List the evidence folders under <git common dir>/bushi/evidence
                                 that may be pruned, each with its reason and what would go, and

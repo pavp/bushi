@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/capture"
@@ -15,7 +16,8 @@ import (
 
 const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<arg>...]\n" +
 	"       bushi capture term --out <file.png> --file <saved> (--command <text> | --title <text>)\n" +
-	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>"
+	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>\n" +
+	"       bushi capture check <pr-block.md>"
 
 // The layout words bushi capture diff reports; the bushi-evidence skill names them.
 const (
@@ -42,6 +44,9 @@ type captureArgs struct {
 }
 
 func runCapture(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 2 && args[0] == "check" && !strings.HasPrefix(args[1], "-") {
+		return captureCheck(args[1], stdout, stderr)
+	}
 	if len(args) > 0 {
 		a, ok := parseCapture(args[1:])
 		// Exactly one of --command and --title names the input of output this command did not run.
@@ -190,22 +195,23 @@ func lines(n int) string {
 
 func writeCard(path string, c capture.Card, alt string) (capturedFile, error) {
 	img := capture.Render(c)
-	if err := writePNG(path, img); err != nil {
+	if err := writePNG(path, img, alt); err != nil {
 		return capturedFile{}, err
 	}
 	return capturedFile{File: path, Width: img.Bounds().Dx(), Height: img.Bounds().Dy(), Alt: alt}, nil
 }
 
-func writePNG(path string, img image.Image) error {
-	f, err := os.Create(path)
-	if err != nil {
+// writePNG writes img with alt in an iTXt chunk, so bushi capture check can tell later whether the alt
+// text an evidence block gives the image is the one printed.
+func writePNG(path string, img image.Image, alt string) error {
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
 		return err
 	}
-	if err := png.Encode(f, img); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	encoded := b.Bytes()
+	// The signature (8 bytes) and IHDR (25) come first; ancillary chunks may follow IHDR.
+	out := slices.Concat(encoded[:33], pngChunk("iTXt", slices.Concat([]byte(altKeyword+"\x00\x00\x00\x00\x00"), []byte(alt))), encoded[33:])
+	return os.WriteFile(path, out, 0o644)
 }
 
 func printJSON(stdout io.Writer, v any) int {
