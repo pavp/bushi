@@ -275,7 +275,7 @@ func TestRunShCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, code := run(nil, "good", "a", "3", "claude-haiku-5-5")
-	for _, want := range []string{"scenarios=" + resolved + "\n", "workdir=work\n", "prefix=ok\n", "tools=Bash Edit\n", "answers=^x$ ^y$\n", "compaction=optional\n", "turns=2\n", "effort=medium\n", "port=7503\n", "root="} {
+	for _, want := range []string{"scenarios=" + resolved + "\n", "workdir=work\n", "prefix=ok\n", "tools=Bash Edit\n", "answers=^x$ ^y$\n", "compaction=optional\n", "turns=2\n", "shell=/bin/bash\n", "effort=medium\n", "port=7503\n", "root="} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check output lacks %q:\n%s", want, out)
 		}
@@ -472,5 +472,43 @@ func TestRunShScanMemory(t *testing.T) {
 		if err != nil || string(out) != c.want+"\n" {
 			t.Errorf("%s: err %v, output %q, want %q", c.name, err, out, c.want)
 		}
+	}
+}
+
+// hc can leave the status working after a turn ends, as when a Bash call moved to the background; the driver
+// then reads the turn's end from the session transcript, and only from the main transcript of that work copy.
+func TestRunShTurnEnds(t *testing.T) {
+	dir := t.TempDir()
+	work, config := filepath.Join(dir, "work"), filepath.Join(dir, "config")
+	turnEnds := func() string {
+		t.Helper()
+		out, err := exec.Command("bash", "../../trial/lib/run.sh", "--turn-ends", work, config).CombinedOutput()
+		if err != nil {
+			t.Fatalf("--turn-ends: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+	if got := turnEnds(); got != "0\n" {
+		t.Errorf("no transcript yet: %q, want 0", got)
+	}
+	end := `{"type":"system","subtype":"turn_duration","durationMs":1200,"cwd":"` + work + `"}`
+	user := `{"type":"user","cwd":"` + work + `","message":{"role":"user","content":"say {\"subtype\":\"turn_duration\"}"}}`
+	nested := `{"type":"attachment","cwd":"` + work + `","attachment":{"subtype":"turn_duration"}}`
+	other := `{"type":"system","subtype":"turn_duration","cwd":"` + work + `-other"}`
+	for f, body := range map[string]string{
+		"projects/p/s.jsonl":                   user + "\n" + end + "\n" + nested + "\n" + user + "\n" + end + "\n" + `{"type":"system","subt`,
+		"projects/p/s/subagents/agent-1.jsonl": end + "\n" + end + "\n",
+		"projects/q/o.jsonl":                   other + "\n" + other + "\n" + other + "\n",
+	} {
+		p := filepath.Join(config, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := turnEnds(); got != "2\n" {
+		t.Errorf("two ended turns: %q, want 2", got)
 	}
 }

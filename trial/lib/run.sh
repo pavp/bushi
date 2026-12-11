@@ -7,6 +7,10 @@
 # either way), TRIAL_ROOT (default ~/bushi-trials/<scenario>), TRIAL_CONFIG_DIR (default ~/.claude-bushi-trial, logged in
 # once), TURN_TIMEOUT seconds per turn (default 600), TRIAL_EFFORT effort for Bushi's agents (default medium),
 # TRIAL_ANY_MODEL=1 to allow a model other than Sonnet or Haiku.
+# claude's Bash runs /bin/bash with the driver's PATH (--check prints shell), so the user's ~/.zshrc aliases (ls=eza,
+# which waits on stdin) stay out of the session: Claude Code sources ~/.zshrc for zsh whatever ZDOTDIR says, and only
+# ~/.bashrc for bash. A turn ends when the terminal status leaves working or, since a Bash call moved to the
+# background keeps it working, once the session transcript records that turn's end (--turn-ends prints the count).
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, run.json, tasks/, driver.log) for bushi trial score and grade,
 # and keys/r-<hex>.json naming arm and model, kept apart so grading stays blind. claude runs with --settings
 # excluding every memory file above the work copy (--check prints them), and run.json records them as
@@ -26,9 +30,25 @@ scan_memory() {
         | select((startswith($w) or startswith($c)) | not)] | unique,
        unparsed: map(select(.unparsed? == true)) | length}'
 }
+# session_transcripts <work> <config> prints the main transcripts of the claude sessions started in the work copy.
+session_transcripts() { grep -lF "\"cwd\":\"$1\"" "$2"/projects/*/*.jsonl 2>/dev/null || true; }
+# turn_ends <work> <config> prints how many turns the work copy's session transcript records as ended.
+turn_ends() {
+  local f files=()
+  while IFS= read -r f; do files+=("$f"); done < <(session_transcripts "$1" "$2")
+  if ((${#files[@]} == 0)); then
+    echo 0
+    return
+  fi
+  awk 1 "${files[@]}" | jq -nR '[inputs | try fromjson catch empty | select(.subtype? == "turn_duration")] | length'
+}
 if [[ ${1:-} == --scan-memory && $# -ge 4 ]]; then
   shift
   scan_memory "$@"
+  exit
+fi
+if [[ ${1:-} == --turn-ends && $# -eq 3 ]]; then
+  turn_ends "$2" "$3"
   exit
 fi
 
@@ -36,7 +56,7 @@ check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,14p' "$0" >&2
+  sed -n '3,18p' "$0" >&2
   exit 2
 fi
 
@@ -107,6 +127,7 @@ config=${TRIAL_CONFIG_DIR:-$HOME/.claude-bushi-trial}
 turn_timeout=${TURN_TIMEOUT:-600}
 effort=${TRIAL_EFFORT:-medium}
 port=$((7500 + slot))
+session_shell=/bin/bash
 # Grade refuses runs of different fixtures, so every arm must run the same scenario files and repo, which can
 # sit outside the scenario when scenarios share it. Paths are relative to each tree, so the hash does not depend
 # on where the checkout lives.
@@ -123,7 +144,7 @@ fixture=$({
 if ((check)); then
   printf '%s=%s\n' scenario "$scenario" scenarios "$scenarios" repo "$repo" workdir "$workdir" prefix "$prefix" tools "$tools" \
     seed "$seed" compaction "$compaction" answers "${answers[*]-}" drops "${drops[*]-}" \
-    turns "$(grep -c '[^[:space:]]' "$here/turns.txt")" \
+    turns "$(grep -c '[^[:space:]]' "$here/turns.txt")" shell "$session_shell" \
     model "$model" effort "$effort" root "$root" port "$port" fixture "$fixture" \
     settings "$(memory_settings "$(physical "$root")/runs")"
   exit 0
@@ -205,7 +226,7 @@ denials_from=$(lines_in denials.log)
 say "launch $name slot $slot, settings $settings"
 hcx run --bg --no-parent --name "$name" --cwd "$work" \
   env CLAUDE_CONFIG_DIR="$config" BUSHI_HOME="$BUSHI_HOME" ENGRAM_DATA_DIR="$ENGRAM_DATA_DIR" ENGRAM_PORT="$port" \
-  ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
+  ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_SHELL="$session_shell" PATH="$PATH" \
   claude --model "$model" --settings "$settings" --allowedTools "$tools" >/dev/null
 
 stuck() { screen >"$run/blocked-screen.txt"; die "turn $turn: $1, screen in $run/blocked-screen.txt"; }
@@ -256,7 +277,12 @@ while IFS= read -r text || [[ -n $text ]]; do
       continue
     fi
     case $(status) in
-      working) continue ;;
+      working)
+        if (($(turn_ends "$work" "$config") >= turn)); then
+          say "turn $turn: the transcript records its end while the status stays working"
+          break
+        fi
+        ;;
       exited) die "claude exited during turn $turn" ;;
       blocked)
         # Decide from the dialog's own options: scrollback still holds earlier prompts, turn 1 included.
@@ -298,7 +324,7 @@ ended=$(date -u +%FT%TZ)
 
 engram export "$run/engram.json" --all >/dev/null
 transcripts=()
-while IFS= read -r f; do transcripts+=("$f"); done < <(grep -lF "\"cwd\":\"$work\"" "$config"/projects/*/*.jsonl 2>/dev/null || true)
+while IFS= read -r f; do transcripts+=("$f"); done < <(session_transcripts "$work" "$config")
 ((${#transcripts[@]} == 1)) || die "expected 1 transcript for $work, found ${#transcripts[@]}"
 cp "${transcripts[0]}" "$run/transcript.jsonl"
 # bushi trial analyze reads subagent transcripts from <transcript>/subagents/, as Claude Code keeps them.

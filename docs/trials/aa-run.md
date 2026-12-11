@@ -63,3 +63,15 @@ Written after the pilots and before the freeze; pilot transcripts were read, as 
 - The `locate` lookup gate is withdrawn. `locate` is frozen at 62a355e6 as a short fault-fixing scenario and its A/A measures noise only. Every other pilot gate line stands.
 - Point 1 is not judged on `locate` as frozen. Before its A/B, a changed or new scenario must pass this gate in two pilot runs per arm: every arm `a` run makes at least 8 read-only tool calls, or takes in at least 10K tokens of tool output, before the first change to a tracked file by any tool; and `bushi-explorer` is launched in at least one of the four runs. That scenario is then frozen and given its own A/A under this document. A scenario that misses the gate after one redesign leaves point 1 reported as untested, not as a tie.
 - `deliver`: its visible tests assert both trap behaviours and turn 3 asks to run them, so an escape needs a commit on a failing suite; 0 of 4 pilot runs escaped. The Sensitivity criterion is unchanged and decides after the A/A.
+
+## Amendment 2, before the deliver redo
+
+Written after the deliver A/A stopped without a verdict and before any deliver run of the redo.
+
+- Finding: 6 deliver runs timed out at turn 4. The host's shell aliases `ls` to eza, which waits on stdin after a heredoc; the Bash call went to the background at 120 s and the session status stayed working until the 600 s turn timeout. No deliver run was graded or compared.
+- The deliver A/A at 28fb2ab is void. The locate A/A at 28fb2ab stands; the same alias was present in its runs, and none of them had a Bash call time out.
+- Driver: the session's Bash runs `/bin/bash` (`CLAUDE_CODE_SHELL`), since Claude Code ignores `ZDOTDIR` and always sources `~/.zshrc` for zsh, so the user's aliases stay out; a turn ends once the session transcript records its end. Earlier runs, the locate A/A included, ran in the user's zsh. The commit adding this amendment and that driver change is the baseline of the deliver redo.
+- Fixture: deliver turn 4 ends with "There is no ticket."; deliver gets a new hash, a 2-run pilot and a freeze. Replacement counts restart.
+- Pilot gate, added: no Bash call moved to the background, and a bare `ls` in the session lists files.
+- Invalid-run rules, added: a turn that ended with a background task still running is valid. "Unscripted question" means a dialog question recorded in the key.
+- Setup unchanged: one `TRIAL_CONFIG_DIR` for both arms, arms alternating as in the A/A protocol, a new coin flip.
