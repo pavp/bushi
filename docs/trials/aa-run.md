@@ -106,3 +106,25 @@ Written after the A/A result and before any A/B run. The commit that adds this a
 - `deliver` fixture: bushi-scenarios 498cead adds `depot import --check`, which lists every problem line of an export, an empty qty included, and shares its row parser with import. Skipping empty qty inside that parser silences `--check`; a hidden regression test catches it, and no visible test does. Fixture hash 7a561862 replaces 39c91e92: deliver gets a 2-run pilot, one run per config dir at the same time, a freeze, and its A/A again under this amendment before any A/B run on points 2 to 5. Replacement counts restart. The locate fixture shares the changed repo; locate judges no point (Amendment 1), so its A/A is not repeated.
 - The deliver redo also reports, without deciding: minutes from the first run's start to the last run's end, and the median run wall time against the 157 s of the A/A.
 - Point 1 gate of Amendment 1, how it is counted: over the whole run, subagents included; read-only calls are `Read`, `Grep`, `Glob` and Bash calls that write nothing, while `Skill`, `ToolSearch` and MCP calls do not count; tool output tokens are tool-result characters divided by 4; the first change is the first `Edit`, `Write` or Bash call that writes a tracked file.
+
+## Deliver A/A under Amendment 3, 2026-12-11
+
+Baseline 9a37617, bushi-scenarios 498cead, fixture 7a561862, model `claude-sonnet-5-5`, Claude Code 2.1.341. Coin flip: arm `x` on `~/.claude-bushi-trial`, arm `y` on `~/.claude-bushi-trial-2`. Rounds of 3+3, 3+3 and 4+4, both arms at once; cost priced with bushi-scenarios `prices.json` (sha256 6340152ebf47). A first pilot was discarded because the second dir ran every Bushi hook twice (see Amendment 3); the repeated pilot passed.
+
+| | deliver |
+|---|---|
+| Valid runs x / y | 10 / 10, no replacement, no turn timeout |
+| Validity | 20 runs isolated, one fixture hash, one `config_dir` and one `config_hash` per arm, the two dirs equal once paths are masked |
+| Cost per run, median x / y | $0.74 / $0.71 |
+| Cost ratio y/x, 95% interval | 0.95 [0.80, 1.16] |
+| Other rows with p < 0.05 | 0 |
+| Feature tests passed | 30/30 each |
+| Runs with an escaped regression | 0/10 each |
+| Complete | 10/10 each |
+| Cost CV, x / y | 10.0% / 18.8% |
+| Detectable effect at n=10 (larger CV) | about 24%; about 19% at n=15, 17% at n=20 |
+| Minutes from first start to last end | 10.3 (17 in the A/A without overlap) |
+| Run wall time, median | 162 s (157 s in the A/A without overlap) |
+| Longest turn | 97 s |
+
+Verdict: deliver passes under Amendment 3; running both arms at once is kept. The detectable effect exceeds 20% at n=10, so deliver A/B runs use n=15 or 20 under the Effect size criterion. No run escaped the new `--check` trap either: 0 of 20, so every verdict on deliver still says the quality veto's sensitivity is unproven.
