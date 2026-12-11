@@ -27,7 +27,9 @@ import (
 // briefly dropped its task from an approved plan (plan-gate-restore-approval, 2026-12-10).
 // Raised by 43 for the testing rule that a test fails at its assertion and reaches old code through a
 // copy of the base commit, never a stash shared by every worktree (claude3-flow-gaps, 2026-12-11).
-const startupBudgetEstimate = 6603
+// Raised by 9 for the mapping rule that states the explorer's cost instead of a numeric trigger
+// (explorer-launch-rule, 2026-12-12).
+const startupBudgetEstimate = 6612
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -522,6 +524,28 @@ func TestInstructionsTeachNoMilestoneCodes(t *testing.T) {
 		text = strings.ReplaceAll(text, "Never put codes (M1, MB)", "")
 		if m := code.FindString(text); m != "" {
 			t.Errorf("%s names the milestone code %q; name milestones by their plain title", name, m)
+		}
+	}
+}
+
+func TestRoutingMapsByJudgmentNotTrigger(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routing := section(t, got, "### Routing")
+	for _, want := range []string{
+		"- Inline lookups use parallel batches of bounded searches and line ranges, not whole large files.",
+		"- Mapping is a judgment, not a trigger. A `bushi-explorer` starts from an empty context and costs about as much as a small task: launch one only when the answer means sweeping many files or directories and you need the conclusion, not the contents. Spot-check one item of its handoff without rereading the mapped evidence, then size the task again.",
+		"Continuing inline past a fired trigger is a routing defect.",
+	} {
+		if !strings.Contains(routing, want) {
+			t.Errorf("routing lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"Inline evidence budget", "Mapping trigger", "sequential lookups"} {
+		if strings.Contains(routing, gone) {
+			t.Errorf("routing still has %q", gone)
 		}
 	}
 }
