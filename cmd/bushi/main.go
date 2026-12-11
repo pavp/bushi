@@ -155,7 +155,7 @@ Commands:
                                 Experimental: print each analyze number summed over a transcript's
                                 sessions, for a and b, and the change from a to b (shares of
                                 commits in percentage points)
-  trial compare --runs <dir-a> <dir-b>
+  trial compare --runs <dir-a> <dir-b> [--prices <file>]
                                 Experimental: compare two sets of trial runs; each dir holds run
                                 directories (a trial root's runs/), and a run directory without
                                 transcript.jsonl is skipped, named on stderr. Per run, sums API calls,
@@ -163,7 +163,12 @@ Commands:
                                 subagents), subagent API calls, active minutes, commits and hook
                                 blocks; prints per metric the median and interquartile range of a
                                 and of b, the ratio of medians b/a with a bootstrap 95% interval
-                                (n/a when a's median is 0) and the Mann-Whitney p-value
+                                (n/a when a's median is 0) and the Mann-Whitney p-value. --prices
+                                adds a cost (USD) row: <file> is JSON mapping each model id to its
+                                USD per million tokens, {"<model>": {"input": n, "cache_write": n,
+                                "cache_read": n, "output": n}}; a model missing from it exits 1, and
+                                calls without output tokens are priced without output, counted on
+                                stderr
   trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]
                                 Experimental: score memory capture in trial runs; each run-dir holds
                                 transcript.jsonl and engram.json (engram export at session end);
@@ -467,12 +472,25 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 		return runTrialScore(args[1:], stdout, stderr)
 	}
 	runs := len(args) > 1 && args[0] == "compare" && args[1] == "--runs"
+	pricesFile := ""
+	if runs && len(args) == 6 && args[4] == "--prices" {
+		pricesFile, args = args[5], args[:4]
+	}
 	if !(len(args) == 2 && args[0] == "analyze" || len(args) == 3 && args[0] == "compare" && !runs || len(args) == 4 && runs) {
-		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>, trial compare <a.jsonl> <b.jsonl>, trial compare --runs <dir-a> <dir-b> or trial score <items.json> <run-dir>... [--rubric <file>]")
+		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>, trial compare <a.jsonl> <b.jsonl>, trial compare --runs <dir-a> <dir-b> [--prices <file>] or trial score <items.json> <run-dir>... [--rubric <file>]")
 		return 2
 	}
 	if runs {
+		var prices trial.Prices
+		if pricesFile != "" {
+			var err error
+			if prices, err = trial.LoadPrices(pricesFile); err != nil {
+				fmt.Fprintf(stderr, "bushi trial compare: %v\n", err)
+				return 1
+			}
+		}
 		var sides [2][][]trial.Metric
+		var noOutput [2]int
 		for i, dir := range args[2:] {
 			sessions, skipped, err := trial.LoadRuns(dir)
 			if errors.Is(err, os.ErrNotExist) {
@@ -491,8 +509,21 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			for _, s := range sessions {
-				sides[i] = append(sides[i], trial.RunTotals(s))
+				totals := trial.RunTotals(s)
+				if pricesFile != "" {
+					cost, n, err := trial.RunCost(prices, s)
+					if err != nil {
+						fmt.Fprintf(stderr, "bushi trial compare: %s: %v\n", pricesFile, err)
+						return 1
+					}
+					totals = append(totals, cost)
+					noOutput[i] += n
+				}
+				sides[i] = append(sides[i], totals)
 			}
+		}
+		if noOutput[0]+noOutput[1] > 0 {
+			fmt.Fprintf(stderr, "bushi trial compare: output tokens missing on %d calls in a and %d in b; their cost counts no output\n", noOutput[0], noOutput[1])
 		}
 		trial.CompareRuns(stdout, sides[0], sides[1])
 		return 0

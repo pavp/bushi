@@ -182,7 +182,11 @@ func CompareRuns(w io.Writer, a, b [][]Metric) {
 			lo, hi := RatioInterval(xs, ys)
 			ratio, interval = fmt.Sprintf("%.2f", mb/ma), fmt.Sprintf("[%.2f, %.2f]", lo, hi)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.3f\n", m.Name, number(ma), number(q3a-q1a), number(mb), number(q3b-q1b), ratio, interval, MannWhitney(xs, ys))
+		format := number
+		if m.Name == costMetric {
+			format = cents
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.3f\n", m.Name, format(ma), format(q3a-q1a), format(mb), format(q3b-q1b), ratio, interval, MannWhitney(xs, ys))
 	}
 	tw.Flush()
 }
@@ -199,4 +203,9 @@ func column(runs [][]Metric, i int) []float64 {
 // would otherwise get from %g.
 func number(x float64) string {
 	return strconv.FormatFloat(math.Round(x*10)/10, 'f', -1, 64)
+}
+
+// cents shows a run's cost to the cent: runs cost about a dollar, so one decimal would hide their spread.
+func cents(x float64) string {
+	return strconv.FormatFloat(x, 'f', 2, 64)
 }

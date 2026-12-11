@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -69,6 +70,25 @@ hook blocks         1         0      1         0      1.00  [1.00, 1.00]  1.000
 `
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+func TestCompareRunsCost(t *testing.T) {
+	prices := Prices{"m": {Input: 2, Output: 10}}
+	run := func(in, out int) []Metric {
+		sessions := []Session{{Spend: Spend{Calls: 1, Input: in, Output: out}, ByModel: map[string]Spend{"m": {Calls: 1, Input: in, Output: out}}}}
+		cost, _, err := RunCost(prices, sessions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(RunTotals(sessions), cost)
+	}
+	var out bytes.Buffer
+	// a costs 2 + 10 = 12 per run, b 4 + 20 = 24.
+	CompareRuns(&out, [][]Metric{run(1000000, 1000000), run(1000000, 1000000)}, [][]Metric{run(2000000, 2000000), run(2000000, 2000000)})
+	lines := strings.Split(out.String(), "\n")
+	if got := lines[len(lines)-2]; got != "cost (USD)          12.00     0.00   24.00     0.00   2.00  [2.00, 2.00]  0.194" {
+		t.Errorf("cost row: %q", got)
 	}
 }
 

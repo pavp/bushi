@@ -786,6 +786,65 @@ func TestTrialCompareRuns(t *testing.T) {
 	}
 }
 
+func TestTrialCompareRunsPrices(t *testing.T) {
+	dir := t.TempDir()
+	// a's run costs 1 * 2 + 1 * 10 = 12 USD; b's 2 * 2 = 4 USD, its output tokens missing.
+	transcripts := map[string]string{
+		"a/r1": `{"type":"assistant","sessionId":"s1","message":{"id":"x1","model":"m1","usage":{"input_tokens":1000000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1000000},"content":[]}}`,
+		"b/r1": `{"type":"assistant","sessionId":"s1","message":{"id":"x1","model":"m1","usage":{"input_tokens":2000000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"content":[]}}`,
+	}
+	for run, line := range transcripts {
+		if err := os.MkdirAll(filepath.Join(dir, run), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, run, "transcript.jsonl"), []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		"prices.json":    `{"m1": {"input": 2, "cache_write": 2.5, "cache_read": 0.2, "output": 10}}`,
+		"other.json":     `{"m2": {"input": 2, "cache_write": 2.5, "cache_read": 0.2, "output": 10}}`,
+		"malformed.json": `{"m1": {"input": 2,`,
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	prices := filepath.Join(dir, "prices.json")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "compare", "--runs", a, b}, &stdout, &stderr); code != 0 || strings.Contains(stdout.String(), "cost") || stderr.Len() != 0 {
+		t.Errorf("without --prices: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	without := stdout.String()
+	stdout.Reset()
+	if code := run([]string{"trial", "compare", "--runs", a, b, "--prices", prices}, &stdout, &stderr); code != 0 ||
+		stdout.String() != without+"cost (USD)          12.00     0.00   4.00      0.00   0.33  [0.33, 0.33]  1.000\n" ||
+		stderr.String() != "bushi trial compare: output tokens missing on 0 calls in a and 1 in b; their cost counts no output\n" {
+		t.Errorf("with --prices: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	for _, c := range []struct{ name, file, want string }{
+		{"unknown model", filepath.Join(dir, "other.json"), "m1"},
+		{"malformed", filepath.Join(dir, "malformed.json"), ""},
+		{"missing", filepath.Join(dir, "missing.json"), ""},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"trial", "compare", "--runs", a, b, "--prices", c.file}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), c.file) || !strings.Contains(stderr.String(), c.want) {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", c.name, code, stdout.String(), stderr.String())
+		}
+	}
+	x := filepath.Join(a, "r1", "transcript.jsonl")
+	for _, args := range [][]string{{"trial", "compare", x, x, "--prices", prices}, {"trial", "analyze", x, "--prices", prices}, {"trial", "compare", "--runs", a, b, "--prices"}} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "trial compare --runs <dir-a> <dir-b> [--prices <file>]") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
 func TestAnalysisNew(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
