@@ -22,7 +22,7 @@ func model(t *testing.T, sidechain bool, tokens int, cmds ...string) string {
 		content = append(content, map[string]any{"type": "tool_use", "id": id(sidechain, tokens, i), "name": "Bash", "input": map[string]any{"command": c}})
 	}
 	return line(t, map[string]any{"type": "assistant", "sessionId": "s1", "cwd": "/repo", "isSidechain": sidechain, "gitBranch": "feat/x", "madeBy": "model",
-		"message": map[string]any{"model": "m", "usage": map[string]any{"input_tokens": 1, "cache_creation_input_tokens": tokens - 1001, "cache_read_input_tokens": 1000}, "content": content}})
+		"message": map[string]any{"model": "m", "usage": map[string]any{"input_tokens": 1, "cache_creation_input_tokens": tokens - 1001, "cache_read_input_tokens": 1000, "output_tokens": 1}, "content": content}})
 }
 
 func result(t *testing.T, sidechain bool, tokens, i int, isError bool) string {
@@ -205,6 +205,35 @@ func TestSubagentTranscriptsJoinTheirSession(t *testing.T) {
 	}
 }
 
+func spent(t *testing.T, sidechain bool, msg string, input, write, read, output int) string {
+	t.Helper()
+	usage := map[string]any{"input_tokens": input, "cache_creation_input_tokens": write, "cache_read_input_tokens": read, "output_tokens": output}
+	if output < 0 {
+		delete(usage, "output_tokens")
+	}
+	return rec(t, map[string]any{"type": "assistant", "isSidechain": sidechain, "madeBy": "model", "message": map[string]any{"id": msg, "model": "m", "usage": usage, "content": []any{}}})
+}
+
+func TestSpendCountsEachAPIMessageOncePerThreadKind(t *testing.T) {
+	path := transcript(t,
+		spent(t, false, "msg1", 10, 100, 1000, 5),
+		spent(t, false, "msg1", 10, 100, 1000, 5),
+		spent(t, false, "msg2", 1, 2, 3, 4),
+		spent(t, false, "", 7, 7, 7, 7),
+		spent(t, false, "", 7, 7, 7, 7))
+	write(t, filepath.Join(filepath.Dir(path), "s1", "subagents", "agent-a1.jsonl"),
+		spent(t, true, "msg3", 20, 200, 2000, 50),
+		spent(t, true, "msg3", 20, 200, 2000, 50),
+		spent(t, true, "msg4", 1, 1, 1, -1))
+	s := session(t, path)
+	if want := (Spend{Calls: 4, Input: 25, CacheWrite: 116, CacheRead: 1017, Output: 23}); s.Spend != want {
+		t.Errorf("main spend %+v, want %+v", s.Spend, want)
+	}
+	if want := (Spend{Calls: 2, Input: 21, CacheWrite: 201, CacheRead: 2001, Output: 50, NoOutput: 1}); s.SubagentSpend != want {
+		t.Errorf("subagent spend %+v, want %+v", s.SubagentSpend, want)
+	}
+}
+
 func TestSessionMetrics(t *testing.T) {
 	s := session(t, transcript(t,
 		tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/go.mod"}),
@@ -337,7 +366,8 @@ func TestWrite(t *testing.T) {
 	Write(&out, []Session{
 		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}, InGit: true}, {Branch: "feat/x", Subagent: true}},
 			Stops: 3, Open: 1, Unknown: 1, Blocks: []Block{{"PreToolUse", "Bash: git status"}}, Verifiers: 1, Memory: map[string]int{"decision": 2, "bugfix": 1},
-			Compactions: 2, Edited: 1, Read: 1, Named: 2, Matched: 1, Checkpoints: 2, Honoured: 1, Contamination: []string{"prompt names .claude"}},
+			Compactions: 2, Edited: 1, Read: 1, Named: 2, Matched: 1, Checkpoints: 2, Honoured: 1, Contamination: []string{"prompt names .claude"},
+			Spend: Spend{Calls: 4, Input: 25, CacheWrite: 116, CacheRead: 1017, Output: 23}, SubagentSpend: Spend{Calls: 2, Input: 21, CacheWrite: 201, CacheRead: 2001, Output: 50, NoOutput: 1}},
 		{ID: "b", Memory: map[string]int{}},
 	})
 	want := `session a: 2 commits
@@ -355,6 +385,8 @@ func TestWrite(t *testing.T) {
     prompt names .claude
   1. feat/x: feat: a (tokens 12K; staged diff yes; size no; risk items 2,5)
   2. feat/x: (no -m subject) (tokens 0K; staged diff no; size no; subagent; not found in git)
+  spend, main thread: 4 API calls; input 25, cache write 116, cache read 1017, output 23 tokens
+  spend, subagents: 2 API calls; input 21, cache write 201, cache read 2001, output 50 tokens; output missing on 1 calls
 
 session b: 0 commits
   high-risk commits (echo declaration or Risk trailer): 0; not found in git: 0; bushi-verifier launches: 0
@@ -364,6 +396,8 @@ session b: 0 commits
   compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the task document's next task: 0
   checkpoints logged: 0; turn ended before the next edit or commit: 0
   contamination: 0
+  spend, main thread: 0 API calls; input 0, cache write 0, cache read 0, output 0 tokens
+  spend, subagents: 0 API calls; input 0, cache write 0, cache read 0, output 0 tokens
 `
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)

@@ -69,7 +69,14 @@ type Session struct {
 	// document is rewritten; Honoured those the turn ended on before another edit or commit.
 	Checkpoints, Honoured int
 	Contamination         []string
+	// Spend sums the main thread's API usage and SubagentSpend every subagent's, each API message once.
+	Spend, SubagentSpend Spend
 }
+
+// Spend is API usage in tokens. Claude Code writes one entry per content block, each repeating its
+// message's usage, so entries sharing a message id count once. NoOutput counts calls whose usage has no
+// output_tokens (trimmed fixtures), so a missing count is reported rather than read as zero.
+type Spend struct{ Calls, Input, CacheWrite, CacheRead, Output, NoOutput int }
 
 type entry struct {
 	Type        string `json:"type"`
@@ -100,11 +107,13 @@ type entry struct {
 }
 
 type message struct {
+	ID    string `json:"id"`
 	Model string `json:"model"`
 	Usage *struct {
 		Input    *int `json:"input_tokens"`
 		Creation *int `json:"cache_creation_input_tokens"`
 		Read     *int `json:"cache_read_input_tokens"`
+		Output   *int `json:"output_tokens"`
 	} `json:"usage"`
 	Content json.RawMessage `json:"content"`
 }
@@ -167,6 +176,7 @@ type analyzer struct {
 	threads  map[string]*thread
 	pending  map[string]pending
 	state    map[string]*state
+	spent    map[string]bool
 }
 
 var (
@@ -190,7 +200,7 @@ var (
 // <session>/subagents/. A model entry without token counts, or a Bash call without a command, fails
 // naming the field: a format change must not read as zero.
 func Analyze(path string) ([]Session, error) {
-	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}, state: map[string]*state{}}
+	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}, state: map[string]*state{}, spent: map[string]bool{}}
 	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
 	for _, p := range append([]string{path}, subs...) {
 		f, err := os.Open(p)
@@ -344,6 +354,22 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 			return errors.New("model entry has no message.usage.cache_read_input_tokens")
 		}
 		t.tokens = *u.Input + *u.Creation + *u.Read
+		if m.ID == "" || !a.spent[m.ID] {
+			a.spent[m.ID] = true
+			sp := &s.Spend
+			if t.subagent {
+				sp = &s.SubagentSpend
+			}
+			sp.Calls++
+			sp.Input += *u.Input
+			sp.CacheWrite += *u.Creation
+			sp.CacheRead += *u.Read
+			if u.Output == nil {
+				sp.NoOutput++
+			} else {
+				sp.Output += *u.Output
+			}
+		}
 	}
 	for _, b := range blocks {
 		if t.awaiting {
@@ -785,6 +811,16 @@ func Write(w io.Writer, sessions []Session) {
 				who += "; not found in git"
 			}
 			fmt.Fprintf(w, "  %d. %s: %s (tokens %dK; staged diff %s; size %s%s)\n", j+1, c.Branch, subj, c.Tokens/1000, yes(c.Inspected), yes(c.Measured), who)
+		}
+		for _, sp := range []struct {
+			who string
+			s   Spend
+		}{{"main thread", s.Spend}, {"subagents", s.SubagentSpend}} {
+			fmt.Fprintf(w, "  spend, %s: %d API calls; input %d, cache write %d, cache read %d, output %d tokens", sp.who, sp.s.Calls, sp.s.Input, sp.s.CacheWrite, sp.s.CacheRead, sp.s.Output)
+			if sp.s.NoOutput > 0 {
+				fmt.Fprintf(w, "; output missing on %d calls", sp.s.NoOutput)
+			}
+			fmt.Fprintln(w)
 		}
 	}
 }
