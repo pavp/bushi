@@ -168,7 +168,11 @@ Commands:
                                 USD per million tokens, {"<model>": {"input": n, "cache_write": n,
                                 "cache_read": n, "output": n}}; a model missing from it exits 1, and
                                 calls without output tokens are priced without output, counted on
-                                stderr
+                                stderr. When every run holds grade.json (trial grade), adds rows for
+                                feature tests passed (%), regressions escaped, complete and comment
+                                density (%), leaving out runs without a value (ungradable, no added
+                                lines) and printing n/a for a side with none; when only some runs
+                                hold it, says on stderr how many lack it and prints no outcome rows
   trial grade <scenario-dir> <runs-dir>
                                 Experimental: grade trial runs on a scenario's hidden tests; each run
                                 directory under <runs-dir> holding transcript.jsonl and run.json has
@@ -179,10 +183,13 @@ Commands:
                                 class feature or regression. Writes grade.json per run and prints
                                 feature tests passed, regression tests failed (escapes) and whether
                                 the run completed (a commit after the base, no uncommitted work,
-                                visible tests passing); a run whose runner fails, times out or prints
-                                no report is ungradable; runs of another scenario or of different
-                                fixture files exit 1; a run directory without transcript.jsonl or
-                                run.json is skipped, named on stderr
+                                visible tests passing), and the comment density: added non-blank
+                                lines starting with # or // over all added non-blank lines from base
+                                to head outside .bushi/, n/a when none was added (comments column);
+                                a run whose runner fails, times out or prints no report is
+                                ungradable; runs of another scenario or of different fixture files
+                                exit 1; a run directory without transcript.jsonl or run.json is
+                                skipped, named on stderr
   trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]
                                 Experimental: score memory capture in trial runs; each run-dir holds
                                 transcript.jsonl and engram.json (engram export at session end);
@@ -506,10 +513,11 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 		}
-		var sides [2][][]trial.Metric
+		var sides, outcomes [2][][]trial.Metric
 		var noOutput [2]int
+		lacking, total := 0, 0
 		for i, dir := range args[2:] {
-			sessions, skipped, err := trial.LoadRuns(dir)
+			sessions, runDirs, skipped, err := trial.LoadRuns(dir)
 			if errors.Is(err, os.ErrNotExist) {
 				fmt.Fprintf(stderr, "bushi trial compare: %v\n", err)
 				return 2
@@ -525,7 +533,16 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "bushi trial compare: %s: no run directory holds transcript.jsonl\n", dir)
 				return 1
 			}
-			for _, s := range sessions {
+			for j, s := range sessions {
+				total++
+				g, err := trial.ReadGrade(runDirs[j])
+				if errors.Is(err, os.ErrNotExist) {
+					lacking++
+				} else if err != nil {
+					fmt.Fprintf(stderr, "bushi trial compare: %v\n", err)
+					return 1
+				}
+				outcomes[i] = append(outcomes[i], trial.GradeTotals(g))
 				totals := trial.RunTotals(s)
 				if pricesFile != "" {
 					cost, n, err := trial.RunCost(prices, s)
@@ -541,6 +558,15 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 		}
 		if noOutput[0]+noOutput[1] > 0 {
 			fmt.Fprintf(stderr, "bushi trial compare: output tokens missing on %d calls in a and %d in b; their cost counts no output\n", noOutput[0], noOutput[1])
+		}
+		if lacking == 0 {
+			for i := range sides {
+				for j := range sides[i] {
+					sides[i][j] = append(sides[i][j], outcomes[i][j]...)
+				}
+			}
+		} else if lacking < total {
+			fmt.Fprintf(stderr, "bushi trial compare: %d of %d runs lack grade.json; outcome rows left out\n", lacking, total)
 		}
 		trial.CompareRuns(stdout, sides[0], sides[1])
 		return 0

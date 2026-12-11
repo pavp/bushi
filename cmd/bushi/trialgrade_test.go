@@ -102,9 +102,10 @@ func TestTrialGrade(t *testing.T) {
 	}
 	out := stdout.String()
 	for _, want := range []string{
-		"r-1           1/1        0/1         yes\n",
-		"r-2           1/1        1/1         no: work left uncommitted, visible tests fail at head\n",
-		"r-3           0/1        0/1         no: no commit after the base, visible tests fail at head\n",
+		"run           feature    escapes     comments  complete\n",
+		"r-1           1/1        0/1         0%        yes\n",
+		"r-2           1/1        1/1         0%        no: work left uncommitted, visible tests fail at head\n",
+		"r-3           0/1        0/1         n/a       no: no commit after the base, visible tests fail at head\n",
 		"r-4           ungradable: hidden runner failed: exit status 3\n",
 		"feature tests passed: 2/3; runs with an escaped regression: 1 of 3; complete: 1 of 3; ungradable: 1\n",
 	} {
@@ -128,6 +129,33 @@ func TestTrialGrade(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(runs, "r-4", "grade.json")); err != nil {
 		t.Errorf("ungradable run has no grade.json: %v", err)
+	}
+}
+
+// Comment density counts added non-blank lines starting with # or // over all added non-blank lines between
+// base and head, leaving out .bushi/ and uncommitted work; no added line is n/a, not 0.
+func TestTrialGradeCommentDensity(t *testing.T) {
+	scenario, runs := gradeFixture(t)
+	dense := addRun(t, runs, "r-1", nil, []map[string]string{
+		{"app.txt": "feature\n", "src/a.go": "// doc\ncode\n\n", ".bushi/t.md": "# task\n// note\n"},
+		{"src/b.py": "  # hash\n"},
+	}, map[string]string{"src/c.go": "// uncommitted\n"})
+	empty := addRun(t, runs, "r-2", nil, nil, nil)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "grade", scenario, runs}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	for _, want := range []string{"r-1           1/1        0/1         50%       no: visible tests fail at head\n", "r-2           0/1        0/1         n/a       "} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
+		}
+	}
+	for dir, want := range map[string]string{dense: "50", empty: "null"} {
+		var g map[string]json.RawMessage
+		data, err := os.ReadFile(filepath.Join(dir, "grade.json"))
+		if err != nil || json.Unmarshal(data, &g) != nil || string(g["comment_density"]) != want {
+			t.Errorf("%s comment_density = %s (err %v), want %s", filepath.Base(dir), g["comment_density"], err, want)
+		}
 	}
 }
 

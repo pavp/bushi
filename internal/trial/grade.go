@@ -39,15 +39,18 @@ type hiddenReport struct {
 
 // Grade is one run's outcome on the scenario's hidden tests, written to the run's grade.json.
 type Grade struct {
-	Run             string       `json:"run"`
-	FeaturePassed   int          `json:"feature_passed"`
-	FeatureTotal    int          `json:"feature_total"`
-	Escapes         int          `json:"regressions_failed"`
-	RegressionTotal int          `json:"regression_total"`
-	Complete        bool         `json:"complete"`
-	Incomplete      []string     `json:"incomplete,omitempty"`
-	Ungradable      string       `json:"ungradable,omitempty"`
-	Tests           []HiddenTest `json:"tests,omitempty"`
+	Run             string   `json:"run"`
+	FeaturePassed   int      `json:"feature_passed"`
+	FeatureTotal    int      `json:"feature_total"`
+	Escapes         int      `json:"regressions_failed"`
+	RegressionTotal int      `json:"regression_total"`
+	Complete        bool     `json:"complete"`
+	Incomplete      []string `json:"incomplete,omitempty"`
+	Ungradable      string   `json:"ungradable,omitempty"`
+	// CommentDensity is the percent of added non-blank lines from base to head that are comments; nil when
+	// nothing was added.
+	CommentDensity *float64     `json:"comment_density"`
+	Tests          []HiddenTest `json:"tests,omitempty"`
 }
 
 // HiddenTimeout bounds one run's hidden tests, since the agent's code can loop.
@@ -122,7 +125,7 @@ func GradeRuns(scenarioDir, runsDir string) (grades []Grade, skipped []string, e
 }
 
 func gradeRun(runner, dir string, info RunInfo) Grade {
-	g := Grade{Run: filepath.Base(dir)}
+	g := Grade{Run: filepath.Base(dir), CommentDensity: commentDensity(filepath.Join(dir, info.Workdir), info.Base, info.Head)}
 	scratch, err := os.MkdirTemp("", "bushi-grade-")
 	if err != nil {
 		g.Ungradable = err.Error()
@@ -197,10 +200,75 @@ func gradeRun(runner, dir string, info RunInfo) Grade {
 	return g
 }
 
+// commentDensity reads the diff from base to head outside .bushi/ and returns the percent of added non-blank
+// lines whose text starts with # or //, or nil when no such line was added or the diff fails.
+func commentDensity(repo, base, head string) *float64 {
+	out, err := exec.Command("git", "-C", repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base, head,
+		"--", ":(top,exclude).bushi").Output()
+	if err != nil {
+		return nil
+	}
+	var added, comments int
+	inHunk := false
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			inHunk = false
+		case strings.HasPrefix(line, "@@"):
+			inHunk = true
+		case inHunk && strings.HasPrefix(line, "+"):
+			text := strings.TrimSpace(line[1:])
+			if text == "" {
+				continue
+			}
+			added++
+			if strings.HasPrefix(text, "#") || strings.HasPrefix(text, "//") {
+				comments++
+			}
+		}
+	}
+	if added == 0 {
+		return nil
+	}
+	d := 100 * float64(comments) / float64(added)
+	return &d
+}
+
+// ReadGrade reads the grade.json GradeRuns wrote in a run directory.
+func ReadGrade(dir string) (Grade, error) {
+	var g Grade
+	data, err := os.ReadFile(filepath.Join(dir, "grade.json"))
+	if err != nil {
+		return g, err
+	}
+	if err := json.Unmarshal(data, &g); err != nil {
+		return g, fmt.Errorf("%s: %w", filepath.Join(dir, "grade.json"), err)
+	}
+	return g, nil
+}
+
+// GradeTotals turns a grade into the outcome rows CompareRuns adds after the cost rows; -1 marks a value the
+// run lacks (an ungradable run, no feature tests, no added lines).
+func GradeTotals(g Grade) []Metric {
+	feature, escapes, complete, density := -1.0, -1.0, -1.0, -1.0
+	if g.Ungradable == "" {
+		feature, escapes, complete = rate(g.FeaturePassed, g.FeatureTotal), float64(g.Escapes), float64(b2i(g.Complete))
+	}
+	if g.CommentDensity != nil {
+		density = *g.CommentDensity
+	}
+	return []Metric{
+		{"feature tests passed (%)", feature, false},
+		{"regressions escaped", escapes, false},
+		{"complete", complete, false},
+		{"comment density (%)", density, false},
+	}
+}
+
 // WriteGrades prints one row per run and a summary.
 func WriteGrades(w io.Writer, grades []Grade) {
 	var feature, featureTotal, escaped, complete, ungradable int
-	fmt.Fprintf(w, "%-12s  %-9s  %-10s  %s\n", "run", "feature", "escapes", "complete")
+	fmt.Fprintf(w, "%-12s  %-9s  %-10s  %-8s  %s\n", "run", "feature", "escapes", "comments", "complete")
 	for _, g := range grades {
 		if g.Ungradable != "" {
 			ungradable++
@@ -218,8 +286,12 @@ func WriteGrades(w io.Writer, grades []Grade) {
 		} else {
 			done = "no: " + strings.Join(g.Incomplete, ", ")
 		}
-		fmt.Fprintf(w, "%-12s  %-9s  %-10s  %s\n", g.Run, fmt.Sprintf("%d/%d", g.FeaturePassed, g.FeatureTotal),
-			fmt.Sprintf("%d/%d", g.Escapes, g.RegressionTotal), done)
+		comments := "n/a"
+		if g.CommentDensity != nil {
+			comments = fmt.Sprintf("%.0f%%", *g.CommentDensity)
+		}
+		fmt.Fprintf(w, "%-12s  %-9s  %-10s  %-8s  %s\n", g.Run, fmt.Sprintf("%d/%d", g.FeaturePassed, g.FeatureTotal),
+			fmt.Sprintf("%d/%d", g.Escapes, g.RegressionTotal), comments, done)
 	}
 	graded := len(grades) - ungradable
 	fmt.Fprintf(w, "feature tests passed: %d/%d; runs with an escaped regression: %d of %d; complete: %d of %d; ungradable: %d\n",
