@@ -25,7 +25,21 @@ import (
 // Raised by 20 for staging in its own command before the echo and commit, which agents chained otherwise (risk-declaration-store, 2026-12-10).
 // Raised by 5 for the commit form a done task line ends with, after a task line with the commit after its name
 // briefly dropped its task from an approved plan (plan-gate-restore-approval, 2026-12-10).
-const startupBudgetEstimate = 6560
+// Raised by 43 for the testing rule that a test fails at its assertion and reaches old code through a
+// copy of the base commit, never a stash shared by every worktree (claude3-flow-gaps, 2026-12-11).
+const startupBudgetEstimate = 6603
+
+func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"observe the test fail at its assertion", "A build error is not that failure: declare the missing name first.", "To run a test against the old code, use a `mktemp -d` copy of the base commit, never a stash, revert or switch of the checkout: the stash is shared by every worktree of the repository."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output style lacks %q", want)
+		}
+	}
+}
 
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})

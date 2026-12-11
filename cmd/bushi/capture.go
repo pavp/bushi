@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -108,6 +109,9 @@ func captureTerm(out string, argv []string, stdout, stderr io.Writer) int {
 func captureSaved(out, path string, head capture.Card, stdout, stderr io.Writer) int {
 	output, err := os.ReadFile(path)
 	if err == nil {
+		err = echoedCommand(head, path, output)
+	}
+	if err == nil {
 		head.Grid = capture.Parse(output)
 		alt := head.Title
 		if alt == "" {
@@ -127,11 +131,25 @@ func captureDiff(prefix string, head capture.Card, beforePath, afterPath string,
 	if err == nil {
 		var after []byte
 		if after, err = os.ReadFile(afterPath); err == nil {
+			if err = echoedCommand(head, beforePath, before); err == nil {
+				err = echoedCommand(head, afterPath, after)
+			}
+		}
+		if err == nil {
 			return writePair(prefix, capture.DiffCards(head, before, after), stdout, stderr)
 		}
 	}
 	fmt.Fprintf(stderr, "bushi capture diff: %v\n", err)
 	return 1
+}
+
+// echoedCommand refuses saved output that already starts with a command line, since --command draws
+// one above it; a --title card may show a session's answer that starts with "$ ".
+func echoedCommand(head capture.Card, path string, output []byte) error {
+	if head.Command != "" && bytes.HasPrefix(output, []byte("$ ")) {
+		return fmt.Errorf("%s starts with a command line; save only the output of one request or command, --command draws the command", path)
+	}
+	return nil
 }
 
 func writePair(prefix string, p capture.Pair, stdout, stderr io.Writer) int {
