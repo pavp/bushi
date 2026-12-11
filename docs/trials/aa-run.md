@@ -1,0 +1,56 @@
+# A/A trial and decision rule
+
+Fixed before any pilot or counted run of the `locate` and `deliver` scenarios (bushi-scenarios). The commit that adds this file is the baseline every run is built from; each run's key names it as `bushi_commit`, which proves the rule predates the data. Changing anything below after the first counted run voids the runs it would judge.
+
+## Setup
+
+- Model `claude-sonnet-5-5` for every run, Bushi's agents overridden to it at effort medium; one `TRIAL_CONFIG_DIR`.
+- Driver `trial/lib/run.sh` with `TRIAL_SCENARIOS` naming bushi-scenarios, run from a checkout pinned at the baseline commit.
+- Cost is priced with bushi-scenarios `prices.json` (USD per million tokens: input 2, cache write 4, cache read 0.10, output 10); its sha is logged with the results.
+
+## Pilot
+
+Two runs per scenario, arm `pilot`, roots `~/bushi-trials/pilot-locate` and `~/bushi-trials/pilot-deliver`. The fixture is frozen only when every pilot run shows:
+
+- `run.json`: `memory_excludes` equal to what `run.sh --check` prints, `ancestor_memory` empty, `memory_scan_unparsed` 0, and `fixture_hash` equal to `run.sh --check`;
+- `bushi trial grade` grades it, and `bushi trial analyze` shows spend from one model only;
+- no unscripted question, and no turn longer than half of `TURN_TIMEOUT` (600 s);
+- for `locate`, at least 6 lookups before the first edit.
+
+A pilot that fails changes the fixture or the driver, and both pilot runs of that scenario are repeated. Pilot transcripts may be read; after the freeze, no transcript is read until the A/A table is logged.
+
+## A/A protocol
+
+- Arms `x` and `y`, built from the same commit, in roots `~/bushi-trials/aa-<scenario>-<arm>`.
+- 10 valid runs per arm per scenario. Runs go in batches of 3 concurrent runs of one arm (slots 0-2), arms alternating, batch sizes 3, 3, 3, 3, 4, 4 per scenario; a recorded coin flip picks the first arm. Batches of two arms never overlap in time.
+- Invalid runs, decided by these rules alone:
+  - no `transcript.jsonl` (turn timeout, claude exit, unknown dialog, transcript count): rerun in the same arm;
+  - not isolated (`memory_excludes` absent, `ancestor_memory` not empty or `memory_scan_unparsed` above 0): excluded and replaced, and the batch stops until the cause is found;
+  - ungradable because the hidden runner timed out: valid, counted as an escape and incomplete; ungradable for any other cause: infrastructure, rerun;
+  - incomplete, dirty or with an unscripted question: valid;
+  - more than 3 replacements in one arm: stop, no verdict.
+- Invalid run directories move to `<root>/invalid/` with their reason logged before grading.
+- `bushi trial grade` and `bushi trial compare --runs <x> <y> --prices prices.json` run once per scenario, after both arms hold 10 valid runs.
+
+## A/A pass criteria
+
+- Validity: all 40 runs isolated, one fixture hash per scenario, one Bushi commit and Claude Code version across all roots.
+- Primary: the `cost (USD)` ratio y/x has a 95% interval containing 1 on both scenarios. A scenario that misses gets 10 more runs per arm, once; still missing at 20 per arm, an arm-dependent bias is looked for before any A/B run.
+- Other rows: at most 3 of them with p < 0.05.
+- Outcome: runs with an escaped regression, complete runs and runs passing every feature test each differ by at most 2 of 10 between arms.
+- Effect size: per scenario, CV = IQR / (1.349 x median) of cost; detectable effect = 2.8 x CV x sqrt(2/n). When it exceeds 20% at n=10, later A/B runs of that scenario use n=15 or 20; above 20% even at n=20, that scenario gives no cost verdict.
+- Sensitivity: a scenario with 18 or more of 20 runs escaping, or 2 or fewer complete, cannot carry the quality veto: its fixture changes, is piloted and frozen again, and its A/A is repeated. A scenario with 0 of 20 escapes keeps the veto, and every verdict on it says the veto's sensitivity is unproven.
+
+## Decision rule for the five points
+
+Each point is one A/B run with a concurrent control: arm `a` the current text, arm `b` the change, the same protocol, invalid-run rules and n as the A/A of its scenario. Point 1 (mapping trigger) runs on `locate`; points 2-5 (stacked verification, prescriptive rules, comment rule, rituals) on `deliver`.
+
+- Primary metric: the `cost (USD)` ratio b/a and its 95% interval.
+- Quality veto: `b` fails when it is worse than `a` by 3 or more of 10 runs on any of: runs with an escaped regression, complete runs, runs passing every feature test. Worse by exactly 2 extends both arms to 20 runs, once, with the veto at 4 or more of 20. Point 5 also fails the veto when the memory-modes scenario shows a capture loss under the rule in `memory-modes.md`. The veto sees only losses of about 30 points.
+- Verdict:
+  - adopt: the veto passes and the interval lies entirely below 1;
+  - reject: the veto fails, or the interval lies entirely above 1;
+  - tie (the interval contains 1, the veto passes): the current text stays for points 1 and 2, which change behaviour; the simpler text wins for points 3 to 5, which delete text.
+- Comment density and every other row are reported, never deciding.
+- Five primary tests are declared here and each is read alone; the A/A's false-positive count is quoted beside each verdict.
+- Fixed n, no interim look at results, at most the one extension above.
