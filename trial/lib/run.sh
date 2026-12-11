@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Drive one trial run of a scenario: an interactive claude in a Herdr Core terminal, fed the scenario's turns.
-# Usage: run.sh [--check] <scenario> <arm> <slot 0-99> <full model id>, scenario a directory under trial/ holding
-# scenario.env, arm a label for the variant under test ([a-z0-9.-]+). --check validates and prints the settings only.
-# Env: TRIAL_ROOT (default ~/bushi-trials/<scenario>), TRIAL_CONFIG_DIR (default ~/.claude-bushi-trial, logged in
+# Usage: run.sh [--check] <scenario> <arm> <slot 0-99> <full model id>, scenario a directory holding scenario.env
+# under the scenarios directory, arm a label for the variant under test ([a-z0-9.-]+). --check validates and prints
+# the settings only.
+# Env: TRIAL_SCENARIOS (scenarios directory, default this checkout's trial/; Bushi is built from this checkout
+# either way), TRIAL_ROOT (default ~/bushi-trials/<scenario>), TRIAL_CONFIG_DIR (default ~/.claude-bushi-trial, logged in
 # once), TURN_TIMEOUT seconds per turn (default 600), TRIAL_EFFORT effort for Bushi's agents (default medium),
 # TRIAL_ANY_MODEL=1 to allow a model other than Sonnet or Haiku.
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, run.json, tasks/, driver.log) for bushi trial score and grade,
@@ -13,13 +15,16 @@ check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,9p' "$0" >&2
+  sed -n '3,11p' "$0" >&2
   exit 2
 fi
 
 lib=$(cd "$(dirname "$0")" && pwd -P)
-here=$(cd "$lib/.." && pwd -P)/$scenario
 die() { echo "run.sh: $*" >&2; exit 1; }
+scenarios=${TRIAL_SCENARIOS:-$lib/..}
+[[ -d $scenarios ]] || die "TRIAL_SCENARIOS $scenarios is not a directory"
+scenarios=$(cd "$scenarios" && pwd -P)
+here=$scenarios/$scenario
 [[ -f $here/scenario.env ]] || die "no scenario.env in $here"
 
 # scenario.env sets repo (fixture directory), workdir (the work copy's name), prefix (terminal name prefix),
@@ -57,11 +62,21 @@ config=${TRIAL_CONFIG_DIR:-$HOME/.claude-bushi-trial}
 turn_timeout=${TURN_TIMEOUT:-600}
 effort=${TRIAL_EFFORT:-medium}
 port=$((7500 + slot))
-# Grade refuses runs of different fixtures, so every arm must run the same scenario files.
-fixture=$(cd "$here" && find . -type f ! -name '.DS_Store' -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
+# Grade refuses runs of different fixtures, so every arm must run the same scenario files and repo, which can
+# sit outside the scenario when scenarios share it. Paths are relative to each tree, so the hash does not depend
+# on where the checkout lives.
+tree_sums() { (cd "$1" && find . -type f ! -name '.DS_Store' -print0 | sort -z | xargs -0 shasum -a 256); }
+repo_dir=$(cd "$here/$repo" && pwd -P)
+fixture=$({
+  tree_sums "$here"
+  if [[ $repo_dir != "$here"/* ]]; then
+    echo repo
+    tree_sums "$repo_dir"
+  fi
+} | shasum -a 256 | cut -d' ' -f1)
 
 if ((check)); then
-  printf '%s=%s\n' scenario "$scenario" repo "$repo" workdir "$workdir" prefix "$prefix" tools "$tools" \
+  printf '%s=%s\n' scenario "$scenario" scenarios "$scenarios" repo "$repo" workdir "$workdir" prefix "$prefix" tools "$tools" \
     seed "$seed" compaction "$compaction" answers "${answers[*]-}" drops "${drops[*]-}" \
     turns "$(grep -c '[^[:space:]]' "$here/turns.txt")" \
     model "$model" effort "$effort" root "$root" port "$port" fixture "$fixture"
