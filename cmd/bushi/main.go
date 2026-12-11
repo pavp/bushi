@@ -147,7 +147,8 @@ Commands:
                                 and high-risk items, whether the staged diff was inspected and the
                                 size measured before it, stops, hook blocks (one hook's repeats between two tool
                                 calls count once) and every blocking hook firing, agent launches by type and
-                                model, API spend in tokens of the main thread and of the subagents,
+                                model, API spend in tokens of the main thread, of the subagents and by model,
+                                the main thread's active time,
                                 mem_save calls, compactions and instructions from another instance;
                                 exits 1, naming it, when an expected field is missing
   trial compare <a.jsonl> <b.jsonl>

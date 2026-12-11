@@ -234,6 +234,26 @@ func TestSpendCountsEachAPIMessageOncePerThreadKind(t *testing.T) {
 	}
 }
 
+func TestActiveTimeAndSpendByModel(t *testing.T) {
+	turn := func(sidechain bool, ms int) string {
+		return rec(t, map[string]any{"type": "system", "subtype": "turn_duration", "isSidechain": sidechain, "durationMs": ms})
+	}
+	by := func(sidechain bool, msg, model string, output int) string {
+		return rec(t, map[string]any{"type": "assistant", "isSidechain": sidechain, "madeBy": "model", "message": map[string]any{"id": msg, "model": model,
+			"usage": map[string]any{"input_tokens": 1, "cache_creation_input_tokens": 2, "cache_read_input_tokens": 3, "output_tokens": output}, "content": []any{}}})
+	}
+	path := transcript(t, turn(false, 1000), by(false, "m1", "opus", 10), by(false, "m1", "opus", 10), turn(false, 2500), by(false, "m2", "haiku", 5))
+	write(t, filepath.Join(filepath.Dir(path), "s1", "subagents", "agent-a1.jsonl"), turn(true, 999), by(true, "m3", "opus", 7))
+	s := session(t, path)
+	if s.ActiveMs != 3500 {
+		t.Errorf("active %d ms, want 3500: the main thread's turns only", s.ActiveMs)
+	}
+	want := map[string]Spend{"opus": {Calls: 2, Input: 2, CacheWrite: 4, CacheRead: 6, Output: 17}, "haiku": {Calls: 1, Input: 1, CacheWrite: 2, CacheRead: 3, Output: 5}}
+	if fmt.Sprint(s.ByModel) != fmt.Sprint(want) {
+		t.Errorf("by model %v, want %v", s.ByModel, want)
+	}
+}
+
 func TestSessionMetrics(t *testing.T) {
 	s := session(t, transcript(t,
 		tool(t, false, "", "e1", "Edit", map[string]any{"file_path": "/repo/go.mod"}),
@@ -367,7 +387,8 @@ func TestWrite(t *testing.T) {
 		{ID: "a", Commits: []Commit{{Branch: "feat/x", Subject: "feat: a", Conventional: true, Inspected: true, Tokens: 12345, Risk: []int{2, 5}, InGit: true}, {Branch: "feat/x", Subagent: true}},
 			Stops: 3, Open: 1, Unknown: 1, Blocks: []Block{{"PreToolUse", "Bash: git status"}}, Verifiers: 1, Memory: map[string]int{"decision": 2, "bugfix": 1},
 			Compactions: 2, Edited: 1, Read: 1, Named: 2, Matched: 1, Checkpoints: 2, Honoured: 1, Contamination: []string{"prompt names .claude"},
-			Spend: Spend{Calls: 4, Input: 25, CacheWrite: 116, CacheRead: 1017, Output: 23}, SubagentSpend: Spend{Calls: 2, Input: 21, CacheWrite: 201, CacheRead: 2001, Output: 50, NoOutput: 1}},
+			Spend: Spend{Calls: 4, Input: 25, CacheWrite: 116, CacheRead: 1017, Output: 23}, SubagentSpend: Spend{Calls: 2, Input: 21, CacheWrite: 201, CacheRead: 2001, Output: 50, NoOutput: 1},
+			ActiveMs: 145400, ByModel: map[string]Spend{"opus": {Calls: 5, Input: 45, CacheWrite: 316, CacheRead: 3017, Output: 73}, "haiku": {Calls: 1, Input: 1, CacheWrite: 1, CacheRead: 1, NoOutput: 1}}},
 		{ID: "b", Memory: map[string]int{}},
 	})
 	want := `session a: 2 commits
@@ -387,6 +408,9 @@ func TestWrite(t *testing.T) {
   2. feat/x: (no -m subject) (tokens 0K; staged diff no; size no; subagent; not found in git)
   spend, main thread: 4 API calls; input 25, cache write 116, cache read 1017, output 23 tokens
   spend, subagents: 2 API calls; input 21, cache write 201, cache read 2001, output 50 tokens; output missing on 1 calls
+  spend, model haiku: 1 API calls; input 1, cache write 1, cache read 1, output 0 tokens; output missing on 1 calls
+  spend, model opus: 5 API calls; input 45, cache write 316, cache read 3017, output 73 tokens
+  active time: 2m25s
 
 session b: 0 commits
   high-risk commits (echo declaration or Risk trailer): 0; not found in git: 0; bushi-verifier launches: 0
@@ -398,6 +422,7 @@ session b: 0 commits
   contamination: 0
   spend, main thread: 0 API calls; input 0, cache write 0, cache read 0, output 0 tokens
   spend, subagents: 0 API calls; input 0, cache write 0, cache read 0, output 0 tokens
+  active time: 0s
 `
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)

@@ -71,6 +71,9 @@ type Session struct {
 	Contamination         []string
 	// Spend sums the main thread's API usage and SubagentSpend every subagent's, each API message once.
 	Spend, SubagentSpend Spend
+	// ByModel splits all of it by message.model; ActiveMs sums the main thread's turn durations.
+	ByModel  map[string]Spend
+	ActiveMs int64
 }
 
 // Spend is API usage in tokens. Claude Code writes one entry per content block, each repeating its
@@ -78,9 +81,19 @@ type Session struct {
 // output_tokens (trimmed fixtures), so a missing count is reported rather than read as zero.
 type Spend struct{ Calls, Input, CacheWrite, CacheRead, Output, NoOutput int }
 
+func (s *Spend) add(o Spend) {
+	s.Calls += o.Calls
+	s.Input += o.Input
+	s.CacheWrite += o.CacheWrite
+	s.CacheRead += o.CacheRead
+	s.Output += o.Output
+	s.NoOutput += o.NoOutput
+}
+
 type entry struct {
 	Type        string `json:"type"`
 	Subtype     string `json:"subtype"`
+	DurationMs  int64  `json:"durationMs"`
 	Timestamp   string `json:"timestamp"`
 	SessionID   string `json:"sessionId"`
 	AgentID     string `json:"agentId"`
@@ -261,7 +274,7 @@ func (a *analyzer) line(line []byte) error {
 	}
 	s := a.index[e.SessionID]
 	if s == nil {
-		s = &Session{ID: e.SessionID, Memory: map[string]int{}}
+		s = &Session{ID: e.SessionID, Memory: map[string]int{}, ByModel: map[string]Spend{}}
 		a.index[e.SessionID] = s
 		a.sessions = append(a.sessions, s)
 		a.state[e.SessionID] = &state{logged: map[string]bool{}}
@@ -295,6 +308,8 @@ func (a *analyzer) line(line []byte) error {
 			t.compacted, t.docRead = true, false
 			next, _ := taskdoc.NextTask([]byte(st.doc))
 			t.expect, t.awaiting = next.ID, true
+		case e.Subtype == "turn_duration" && !e.IsSidechain:
+			s.ActiveMs += e.DurationMs
 		case e.Subtype == "stop_hook_summary" && !e.IsSidechain:
 			s.Stops++
 			if t.checkpoint {
@@ -356,19 +371,20 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		t.tokens = *u.Input + *u.Creation + *u.Read
 		if m.ID == "" || !a.spent[m.ID] {
 			a.spent[m.ID] = true
-			sp := &s.Spend
-			if t.subagent {
-				sp = &s.SubagentSpend
-			}
-			sp.Calls++
-			sp.Input += *u.Input
-			sp.CacheWrite += *u.Creation
-			sp.CacheRead += *u.Read
+			one := Spend{Calls: 1, Input: *u.Input, CacheWrite: *u.Creation, CacheRead: *u.Read}
 			if u.Output == nil {
-				sp.NoOutput++
+				one.NoOutput = 1
 			} else {
-				sp.Output += *u.Output
+				one.Output = *u.Output
 			}
+			if t.subagent {
+				s.SubagentSpend.add(one)
+			} else {
+				s.Spend.add(one)
+			}
+			byModel := s.ByModel[m.Model]
+			byModel.add(one)
+			s.ByModel[m.Model] = byModel
 		}
 	}
 	for _, b := range blocks {
@@ -812,16 +828,24 @@ func Write(w io.Writer, sessions []Session) {
 			}
 			fmt.Fprintf(w, "  %d. %s: %s (tokens %dK; staged diff %s; size %s%s)\n", j+1, c.Branch, subj, c.Tokens/1000, yes(c.Inspected), yes(c.Measured), who)
 		}
-		for _, sp := range []struct {
+		lines := []struct {
 			who string
 			s   Spend
-		}{{"main thread", s.Spend}, {"subagents", s.SubagentSpend}} {
+		}{{"main thread", s.Spend}, {"subagents", s.SubagentSpend}}
+		for _, m := range slices.Sorted(maps.Keys(s.ByModel)) {
+			lines = append(lines, struct {
+				who string
+				s   Spend
+			}{"model " + m, s.ByModel[m]})
+		}
+		for _, sp := range lines {
 			fmt.Fprintf(w, "  spend, %s: %d API calls; input %d, cache write %d, cache read %d, output %d tokens", sp.who, sp.s.Calls, sp.s.Input, sp.s.CacheWrite, sp.s.CacheRead, sp.s.Output)
 			if sp.s.NoOutput > 0 {
 				fmt.Fprintf(w, "; output missing on %d calls", sp.s.NoOutput)
 			}
 			fmt.Fprintln(w)
 		}
+		fmt.Fprintf(w, "  active time: %s\n", (time.Duration(s.ActiveMs) * time.Millisecond).Round(time.Second))
 	}
 }
 
