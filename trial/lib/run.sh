@@ -5,7 +5,8 @@
 # the settings only.
 # Env: TRIAL_SCENARIOS (scenarios directory, default this checkout's trial/; Bushi is built from this checkout
 # either way), TRIAL_ROOT (default ~/bushi-trials/<scenario>), TRIAL_CONFIG_DIR (default ~/.claude-bushi-trial, logged in
-# once), TURN_TIMEOUT seconds per turn (default 600), TRIAL_EFFORT effort for Bushi's agents (default medium),
+# once; it serves one trial root, recorded in its bushi-trial-root, and TRIAL_CONFIG_REBIND=1 moves it to another),
+# TURN_TIMEOUT seconds per turn (default 600), TRIAL_EFFORT effort for Bushi's agents (default medium),
 # TRIAL_ANY_MODEL=1 to allow a model other than Sonnet or Haiku.
 # claude's Bash runs /bin/bash with the driver's PATH (--check prints shell), so the user's ~/.zshrc aliases (ls=eza,
 # which waits on stdin) stay out of the session: Claude Code sources ~/.zshrc for zsh whatever ZDOTDIR says, and only
@@ -64,7 +65,7 @@ check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,19p' "$0" >&2
+  sed -n '3,20p' "$0" >&2
   exit 2
 fi
 
@@ -149,11 +150,17 @@ fixture=$({
   fi
 } | shasum -a 256 | cut -d' ' -f1)
 
+# Every run reinstalls Bushi into the config dir, so two roots sharing one would run each other's hooks and agents.
+binding=$config/bushi-trial-root
+if [[ -f $binding && $(cat "$binding") != "$(physical "$root")" && ${TRIAL_CONFIG_REBIND:-} != 1 ]]; then
+  die "config dir $config serves trial root $(cat "$binding"); use another TRIAL_CONFIG_DIR, or TRIAL_CONFIG_REBIND=1"
+fi
+
 if ((check)); then
   printf '%s=%s\n' scenario "$scenario" scenarios "$scenarios" repo "$repo" workdir "$workdir" prefix "$prefix" tools "$tools" \
     seed "$seed" compaction "$compaction" answers "${answers[*]-}" drops "${drops[*]-}" \
     turns "$(grep -c '[^[:space:]]' "$here/turns.txt")" shell "$session_shell" \
-    model "$model" effort "$effort" root "$root" port "$port" fixture "$fixture" \
+    model "$model" effort "$effort" root "$root" config "$config" port "$port" fixture "$fixture" \
     settings "$(memory_settings "$(physical "$root")/runs")"
   exit 0
 fi
@@ -193,6 +200,8 @@ say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$log"; }
 settings=$(memory_settings "$run")
 
 go -C "$src" build -o "$root/bin/bushi" ./cmd/bushi
+mkdir -p "$config"
+echo "$root" >"$binding"
 export BUSHI_HOME=$root/bushi-home
 # Install defaults to bypassPermissions, whose start-up warning would take turn 1; trials run in auto.
 CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install --permission-mode auto >"$root/keys/$id.install.log" 2>&1 ||
@@ -375,8 +384,8 @@ jq -n --arg scenario "$scenario" --arg workdir "$workdir" --arg base "$base" --a
 
 jq -n --arg run "$id" --arg scenario "$scenario" --arg arm "$arm" --arg model "$model" --argjson slot "$slot" --argjson port "$port" \
   --arg claude "$(claude --version)" --arg commit "$commit" --arg head "$head" \
-  --arg started "$started" --arg ended "$ended" --argjson permissions "$permissions" --arg config "$config_hash" \
+  --arg started "$started" --arg ended "$ended" --argjson permissions "$permissions" --arg config "$config_hash" --arg config_dir "$config" \
   --argjson questions "$(printf '%s\n' ${questions[@]+"${questions[@]}"} | jq -s 'map(select(. != null))')" \
   '{run: $run, scenario: $scenario, arm: $arm, model: $model, slot: $slot, port: $port, claude: $claude, bushi_commit: $commit, head: $head,
-    config_hash: $config, started: $started, ended: $ended, permissions: $permissions, questions: $questions}' >"$root/keys/$id.json"
+    config_hash: $config, config_dir: $config_dir, started: $started, ended: $ended, permissions: $permissions, questions: $questions}' >"$root/keys/$id.json"
 say "done: $run"
