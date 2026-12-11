@@ -67,7 +67,8 @@ func gitCalls(t *testing.T, repo, command string) (int, string) {
 	return strings.Count(string(data), "trace: built-in: git"), reason
 }
 
-func TestThePublishCheckDoesNotGrowWithStoredVerdicts(t *testing.T) {
+// Verdicts whose heads sit off the branch (rebased, other branches) still cost one rev-list each.
+func TestThePublishCheckDoesNotGrowWithStoredVerdictsBelowTheBranch(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	for i := range 10 {
@@ -99,5 +100,22 @@ func TestThePublishCheckDoesNotGrowWithStoredVerdicts(t *testing.T) {
 	}
 	if !strings.Contains(reason, "1 high-risk work-unit commit") {
 		t.Errorf("reason with %d stored verdicts: %q", verdictsKept, reason)
+	}
+}
+
+func TestAnUppercaseBlockedHeadStillBlocksPublishing(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	head, err := gitOutput(repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, _ := verifierFile(repo)
+	saveVerifier(file, verifierState{Verdicts: []verdict{{Head: strings.ToUpper(head), Branch: "feat/x"}}})
+	for _, cmd := range []string{"git push", "gh pr merge --merge"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "bushi-verifier blocker found at "+shortHead(t, repo)) {
+			t.Errorf("%s with an uppercase blocked head: %q", cmd, got)
+		}
 	}
 }

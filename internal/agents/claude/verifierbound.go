@@ -269,8 +269,8 @@ func isAncestor(dir, a, b string) bool {
 }
 
 // history answers whether commits are in the history of refs from one rev-list, since a merge-base per stored
-// verdict pushed the publish check past its hook timeout. A sha shorter or longer than the listed ones, or a
-// failed listing, asks git instead.
+// verdict pushed the publish check past its hook timeout. Anything but lowercase hex as long as the listed
+// shas (a short or uppercase sha, a name), or a failed listing, asks git instead.
 type history struct {
 	root string
 	refs []string
@@ -294,7 +294,7 @@ func historyOf(root string, refs ...string) *history {
 }
 
 func (h *history) holds(sha string) bool {
-	if h.set != nil && len(sha) == h.n {
+	if h.set != nil && len(sha) == h.n && strings.Trim(sha, "0123456789abcdef") == "" {
 		return h.set[sha]
 	}
 	return slices.ContainsFunc(h.refs, func(r string) bool { return isAncestor(h.root, sha, r) })
