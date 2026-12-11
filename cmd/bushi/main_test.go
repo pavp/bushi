@@ -728,7 +728,7 @@ func TestTrialAnalyze(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	want := "session s1: 0 commits\n  high-risk commits (echo declaration or Risk trailer): 0; not found in git: 0; bushi-verifier launches: 0\n  stops: 0; with open tasks in the task document: 0; before any task document: 0\n  hook blocks: 0; of them commits denied for staging in the same command: 0\n  mem_save calls: 0\n  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the task document's next task: 0\n  checkpoints logged: 0; turn ended before the next edit or commit: 0\n  contamination: 0\n"
+	want := "session s1: 0 commits\n  high-risk commits (echo declaration or Risk trailer): 0; not found in git: 0; bushi-verifier launches: 0\n  stops: 0; with open tasks in the task document: 0; before any task document: 0\n  hook blocks: 0; of them commits denied for staging in the same command: 0\n  mem_save calls: 0\n  compactions: 0; followed by an edit: 0; task document read before it: 0; next task named after it: 0, the task document's next task: 0\n  checkpoints logged: 0; turn ended before the next edit or commit: 0\n  contamination: 0\n  spend, main thread: 0 API calls; input 0, cache write 0, cache read 0, output 0 tokens\n  spend, subagents: 0 API calls; input 0, cache write 0, cache read 0, output 0 tokens\n  active time: 0s\n"
 	if code := run([]string{"trial", "analyze", good}, &stdout, &stderr); code != 0 || stdout.String() != want {
 		t.Errorf("good transcript: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
@@ -747,6 +747,101 @@ func TestTrialAnalyze(t *testing.T) {
 	stderr.Reset()
 	if code := run([]string{"trial"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial compare <a.jsonl> <b.jsonl>") {
 		t.Errorf("no subcommand: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestTrialCompareRuns(t *testing.T) {
+	dir := t.TempDir()
+	line := []byte(`{"type":"user","sessionId":"s1","message":{"content":"hi"}}` + "\n")
+	for _, run := range []string{"a/r1", "a/r2", "b/r1"} {
+		if err := os.MkdirAll(filepath.Join(dir, run), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, run, "transcript.jsonl"), line, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "a", "aborted"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "compare", "--runs", a, b}, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "runs: a 2, b 1\n") || !strings.Contains(stdout.String(), "commits             0         0      0         0      n/a  n/a           1.000\n") || stderr.String() != "bushi trial compare: skipped "+filepath.Join(a, "aborted")+": no transcript.jsonl\n" {
+		t.Errorf("two sets: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"trial", "compare", "--runs", a, filepath.Join(a, "aborted")}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "no run directory holds transcript.jsonl") {
+		t.Errorf("a set without runs: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"trial", "compare", "--runs", a, filepath.Join(dir, "missing")}, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "missing") {
+		t.Errorf("a missing set: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	for _, args := range [][]string{{"trial", "compare", "--runs", a}, {"trial", "compare", "--runs", a, b, b}, {"trial"}} {
+		stderr.Reset()
+		if code := run(args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial compare --runs <dir-a> <dir-b>") {
+			t.Errorf("%q: exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
+}
+
+func TestTrialCompareRunsPrices(t *testing.T) {
+	dir := t.TempDir()
+	// a's run costs 1 * 2 + 1 * 10 = 12 USD; b's 2 * 2 = 4 USD, its output tokens missing.
+	transcripts := map[string]string{
+		"a/r1": `{"type":"assistant","sessionId":"s1","message":{"id":"x1","model":"m1","usage":{"input_tokens":1000000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1000000},"content":[]}}`,
+		"b/r1": `{"type":"assistant","sessionId":"s1","message":{"id":"x1","model":"m1","usage":{"input_tokens":2000000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"content":[]}}`,
+	}
+	for run, line := range transcripts {
+		if err := os.MkdirAll(filepath.Join(dir, run), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, run, "transcript.jsonl"), []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		"prices.json":    `{"m1": {"input": 2, "cache_write": 2.5, "cache_read": 0.2, "output": 10}}`,
+		"other.json":     `{"m2": {"input": 2, "cache_write": 2.5, "cache_read": 0.2, "output": 10}}`,
+		"malformed.json": `{"m1": {"input": 2,`,
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	prices := filepath.Join(dir, "prices.json")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "compare", "--runs", a, b}, &stdout, &stderr); code != 0 || strings.Contains(stdout.String(), "cost") || stderr.Len() != 0 {
+		t.Errorf("without --prices: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	without := stdout.String()
+	stdout.Reset()
+	if code := run([]string{"trial", "compare", "--runs", a, b, "--prices", prices}, &stdout, &stderr); code != 0 ||
+		stdout.String() != without+"cost (USD)          12.00     0.00   4.00      0.00   0.33  [0.33, 0.33]  1.000\n" ||
+		stderr.String() != "bushi trial compare: output tokens missing on 0 calls in a and 1 in b; their cost counts no output\n" {
+		t.Errorf("with --prices: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	for _, c := range []struct{ name, file, want string }{
+		{"unknown model", filepath.Join(dir, "other.json"), "m1"},
+		{"malformed", filepath.Join(dir, "malformed.json"), ""},
+		{"missing", filepath.Join(dir, "missing.json"), ""},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"trial", "compare", "--runs", a, b, "--prices", c.file}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), c.file) || !strings.Contains(stderr.String(), c.want) {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", c.name, code, stdout.String(), stderr.String())
+		}
+	}
+	x := filepath.Join(a, "r1", "transcript.jsonl")
+	for _, args := range [][]string{{"trial", "compare", x, x, "--prices", prices}, {"trial", "analyze", x, "--prices", prices}, {"trial", "compare", "--runs", a, b, "--prices"}} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "trial compare --runs <dir-a> <dir-b> [--prices <file>]") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
 	}
 }
 

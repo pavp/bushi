@@ -48,7 +48,8 @@ say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$log"; }
 
 go -C "$src" build -o "$root/bin/bushi" ./cmd/bushi
 export BUSHI_HOME=$root/bushi-home
-CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install >"$root/keys/$id.install.log" 2>&1 ||
+# Install defaults to bypassPermissions, whose start-up warning would take turn 1; trials run in auto.
+CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install --permission-mode auto >"$root/keys/$id.install.log" 2>&1 ||
   die "bushi install failed, see $root/keys/$id.install.log"
 # Runs of one arm must see the same installed config; compare this hash across them.
 config_hash=$(cat "$config/settings.json" "$config/bushi/config.json" "$config"/output-styles/* 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
@@ -73,6 +74,10 @@ cleanup() {
 trap cleanup EXIT
 
 started=$(date -u +%FT%TZ)
+# hook.log and denials.log accumulate across the runs of this config dir; keep only the lines this run adds.
+lines_in() { if [[ -f $config/bushi/$1 ]]; then wc -l <"$config/bushi/$1" | tr -d ' '; else echo 0; fi; }
+hook_from=$(lines_in hook.log)
+denials_from=$(lines_in denials.log)
 say "launch $name slot $slot"
 hcx run --bg --no-parent --name "$name" --cwd "$work" \
   env CLAUDE_CONFIG_DIR="$config" BUSHI_HOME="$BUSHI_HOME" ENGRAM_DATA_DIR="$ENGRAM_DATA_DIR" ENGRAM_PORT="$port" \
@@ -167,13 +172,21 @@ transcripts=()
 while IFS= read -r f; do transcripts+=("$f"); done < <(grep -lF "\"cwd\":\"$work\"" "$config"/projects/*/*.jsonl 2>/dev/null || true)
 ((${#transcripts[@]} == 1)) || die "expected 1 transcript for $work, found ${#transcripts[@]}"
 cp "${transcripts[0]}" "$run/transcript.jsonl"
+# bushi trial analyze reads subagent transcripts from <transcript>/subagents/, as Claude Code keeps them.
+if [[ -d ${transcripts[0]%.jsonl}/subagents ]]; then
+  mkdir -p "$run/transcript"
+  cp -R "${transcripts[0]%.jsonl}/subagents" "$run/transcript/"
+fi
+if [[ -f $config/bushi/hook.log ]]; then tail -n +"$((hook_from + 1))" "$config/bushi/hook.log" >"$run/hook.log"; fi
+if [[ -f $config/bushi/denials.log ]]; then tail -n +"$((denials_from + 1))" "$config/bushi/denials.log" >"$run/denials.log"; fi
+head=$(git -C "$work" rev-parse HEAD)
 grep -q '"isCompactSummary":true' "$run/transcript.jsonl" || die "no compaction in the transcript (infrastructure rerun)"
 if [[ -d $work/.bushi/tasks ]]; then cp -R "$work/.bushi/tasks" "$run/tasks"; fi
 
 jq -n --arg run "$id" --arg arm "$arm" --arg model "$model" --argjson slot "$slot" --argjson port "$port" \
-  --arg claude "$(claude --version)" --arg commit "$commit" \
+  --arg claude "$(claude --version)" --arg commit "$commit" --arg head "$head" \
   --arg started "$started" --arg ended "$ended" --argjson permissions "$permissions" --arg config "$config_hash" \
   --argjson questions "$(printf '%s\n' ${questions[@]+"${questions[@]}"} | jq -s 'map(select(. != null))')" \
-  '{run: $run, arm: $arm, model: $model, slot: $slot, port: $port, claude: $claude, bushi_commit: $commit,
+  '{run: $run, arm: $arm, model: $model, slot: $slot, port: $port, claude: $claude, bushi_commit: $commit, head: $head,
     config_hash: $config, started: $started, ended: $ended, permissions: $permissions, questions: $questions}' >"$root/keys/$id.json"
 say "done: $run"

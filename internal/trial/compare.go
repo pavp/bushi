@@ -1,8 +1,13 @@
 package trial
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
 	"text/tabwriter"
 )
 
@@ -103,4 +108,104 @@ func show(m Metric) string {
 		return fmt.Sprintf("%.0f%%", m.Value)
 	}
 	return fmt.Sprintf("%.0f", m.Value)
+}
+
+// LoadRuns analyzes each run directory in dir that holds transcript.jsonl and returns the others as
+// skipped: a run the driver aborted leaves no transcript and is rerun, not counted.
+func LoadRuns(dir string) (runs [][]Session, skipped []string, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		run := filepath.Join(dir, e.Name())
+		path := filepath.Join(run, "transcript.jsonl")
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			skipped = append(skipped, run)
+			continue
+		}
+		sessions, err := Analyze(path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", run, err)
+		}
+		runs = append(runs, sessions)
+	}
+	return runs, skipped, nil
+}
+
+// RunTotals sums one run's sessions into the numbers CompareRuns compares across runs.
+func RunTotals(sessions []Session) []Metric {
+	var all, sub Spend
+	var activeMs int64
+	var commits, blocks int
+	for _, s := range sessions {
+		all.add(s.Spend)
+		all.add(s.SubagentSpend)
+		sub.add(s.SubagentSpend)
+		activeMs += s.ActiveMs
+		commits += len(s.Commits)
+		for _, b := range s.Blocks {
+			if b.Hook != StagedFirstBlock {
+				blocks++
+			}
+		}
+	}
+	return []Metric{
+		{"API calls", float64(all.Calls), false},
+		{"input tokens", float64(all.Input), false},
+		{"cache write tokens", float64(all.CacheWrite), false},
+		{"cache read tokens", float64(all.CacheRead), false},
+		{"output tokens", float64(all.Output), false},
+		{"subagent API calls", float64(sub.Calls), false},
+		{"active minutes", float64(activeMs) / 60000, false},
+		{"commits", float64(commits), false},
+		{"hook blocks", float64(blocks), false},
+	}
+}
+
+// CompareRuns prints, per metric of RunTotals over the runs of a and b, each side's median and
+// interquartile range, the ratio of medians b/a with its bootstrap 95% interval, and the
+// Mann-Whitney p-value. Both sides need at least one run.
+func CompareRuns(w io.Writer, a, b [][]Metric) {
+	fmt.Fprintf(w, "runs: a %d, b %d\n", len(a), len(b))
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "metric\ta median\ta IQR\tb median\tb IQR\tb/a\t95% interval\tp")
+	for i, m := range a[0] {
+		xs, ys := column(a, i), column(b, i)
+		q1a, ma, q3a := Quartiles(xs)
+		q1b, mb, q3b := Quartiles(ys)
+		ratio, interval := "n/a", "n/a"
+		if ma != 0 {
+			lo, hi := RatioInterval(xs, ys)
+			ratio, interval = fmt.Sprintf("%.2f", mb/ma), fmt.Sprintf("[%.2f, %.2f]", lo, hi)
+		}
+		format := number
+		if m.Name == costMetric {
+			format = cents
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.3f\n", m.Name, format(ma), format(q3a-q1a), format(mb), format(q3b-q1b), ratio, interval, MannWhitney(xs, ys))
+	}
+	tw.Flush()
+}
+
+func column(runs [][]Metric, i int) []float64 {
+	xs := make([]float64, len(runs))
+	for r, ms := range runs {
+		xs[r] = ms[i].Value
+	}
+	return xs
+}
+
+// number rounds to one decimal and never uses exponent notation, which token counts in the millions
+// would otherwise get from %g.
+func number(x float64) string {
+	return strconv.FormatFloat(math.Round(x*10)/10, 'f', -1, 64)
+}
+
+// cents shows a run's cost to the cent: runs cost about a dollar, so one decimal would hide their spread.
+func cents(x float64) string {
+	return strconv.FormatFloat(x, 'f', 2, 64)
 }
