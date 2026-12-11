@@ -96,3 +96,53 @@ func TestTrialCompareRunsBadGrade(t *testing.T) {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }
+
+// A run is isolated when its run.json lists the memory files the driver excluded and names none that still
+// loaded; a run.json from before the driver excluded them lacks memory_excludes. Runs without run.json are not judged.
+func TestTrialCompareRunsNotIsolated(t *testing.T) {
+	a, b := outcomeRuns(t, nil)
+	for run, body := range map[string]string{
+		"r1": `{"memory_excludes": []}`,
+		"r2": `{"scenario": "s"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(a, run, "run.json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(b, "r1", "run.json"), []byte(`{"memory_excludes": ["/h/CLAUDE.md"], "ancestor_memory": ["/h/.claude/CLAUDE.md"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	want := "bushi trial compare: 2 of 3 runs not isolated from memory files above the work copy: " + filepath.Join(a, "r2") + ", " + filepath.Join(b, "r1") + "\n"
+	if code := run([]string{"trial", "compare", "--runs", a, b}, &stdout, &stderr); code != 0 || stdout.String() != compareRunsNoGrade || stderr.String() != want {
+		t.Errorf("exit %d, stderr %q, want %q; stdout:\n%s", code, stderr.String(), want, stdout.String())
+	}
+}
+
+func TestTrialAnalyzeNotIsolated(t *testing.T) {
+	for _, c := range []struct{ name, runJSON, stderr string }{
+		{"no run.json", "", ""},
+		{"isolated", `{"memory_excludes": ["/h/CLAUDE.md"], "ancestor_memory": []}`, ""},
+		{"before isolation", `{"scenario": "s"}`, "not isolated"},
+		{"memory loaded", `{"memory_excludes": [], "ancestor_memory": ["/h/CLAUDE.md"]}`, "not isolated"},
+	} {
+		dir := t.TempDir()
+		transcript := filepath.Join(dir, "transcript.jsonl")
+		if err := os.WriteFile(transcript, []byte(`{"type":"user","sessionId":"s1","message":{"content":"hi"}}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if c.runJSON != "" {
+			if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(c.runJSON), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := ""
+		if c.stderr != "" {
+			want = "bushi trial analyze: " + filepath.Join(dir, "run.json") + ": not isolated from memory files above the work copy\n"
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"trial", "analyze", transcript}, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "session s1: 0 commits\n") || stderr.String() != want {
+			t.Errorf("%s: exit %d, stderr %q, want %q", c.name, code, stderr.String(), want)
+		}
+	}
+}

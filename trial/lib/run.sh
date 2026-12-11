@@ -8,19 +8,46 @@
 # once), TURN_TIMEOUT seconds per turn (default 600), TRIAL_EFFORT effort for Bushi's agents (default medium),
 # TRIAL_ANY_MODEL=1 to allow a model other than Sonnet or Haiku.
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, run.json, tasks/, driver.log) for bushi trial score and grade,
-# and keys/r-<hex>.json naming arm and model, kept apart so grading stays blind.
+# and keys/r-<hex>.json naming arm and model, kept apart so grading stays blind. claude runs with --settings
+# excluding every memory file above the work copy (--check prints them), and run.json records them as
+# memory_excludes and any instruction file from outside the work copy and the config dir that still loaded as
+# ancestor_memory.
 set -euo pipefail
 
 check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,11p' "$0" >&2
+  sed -n '3,14p' "$0" >&2
   exit 2
 fi
 
 lib=$(cd "$(dirname "$0")" && pwd -P)
 die() { echo "run.sh: $*" >&2; exit 1; }
+# physical resolves a path whose tail may not exist yet, so its patterns match the paths Claude Code loads.
+physical() {
+  local p=$1 rest=''
+  while [[ ! -d $p ]]; do
+    rest=/${p##*/}$rest
+    p=$(dirname "$p")
+  done
+  echo "$(cd "$p" && pwd -P)$rest"
+}
+# Claude Code loads memory files from every directory above the work copy, so a root under $HOME brings in the
+# user's own ~/.claude/CLAUDE.md as project memory, whatever CLAUDE_CONFIG_DIR says.
+memory_settings() {
+  local d=$1 p f excludes=()
+  while :; do
+    p=${d%/}
+    for f in CLAUDE.md CLAUDE.local.md AGENTS.md .claude/CLAUDE.md; do
+      if [[ -f $p/$f ]]; then excludes+=("$p/$f"); fi
+    done
+    if [[ -d $p/.claude/rules ]]; then excludes+=("$p/.claude/rules/**"); fi
+    if [[ $d == / ]]; then break; fi
+    d=$(dirname "$d")
+  done
+  jq -cn '{claudeMdExcludes: $ARGS.positional}' --args ${excludes[@]+"${excludes[@]}"}
+}
 scenarios=${TRIAL_SCENARIOS:-$lib/..}
 [[ -d $scenarios ]] || die "TRIAL_SCENARIOS $scenarios is not a directory"
 scenarios=$(cd "$scenarios" && pwd -P)
@@ -79,7 +106,8 @@ if ((check)); then
   printf '%s=%s\n' scenario "$scenario" scenarios "$scenarios" repo "$repo" workdir "$workdir" prefix "$prefix" tools "$tools" \
     seed "$seed" compaction "$compaction" answers "${answers[*]-}" drops "${drops[*]-}" \
     turns "$(grep -c '[^[:space:]]' "$here/turns.txt")" \
-    model "$model" effort "$effort" root "$root" port "$port" fixture "$fixture"
+    model "$model" effort "$effort" root "$root" port "$port" fixture "$fixture" \
+    settings "$(memory_settings "$(physical "$root")/runs")"
   exit 0
 fi
 
@@ -115,6 +143,7 @@ name=$prefix-$hex
 log=$run/driver.log
 mkdir -p "$run"
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$log"; }
+settings=$(memory_settings "$run")
 
 go -C "$src" build -o "$root/bin/bushi" ./cmd/bushi
 export BUSHI_HOME=$root/bushi-home
@@ -155,11 +184,11 @@ started=$(date -u +%FT%TZ)
 lines_in() { if [[ -f $config/bushi/$1 ]]; then wc -l <"$config/bushi/$1" | tr -d ' '; else echo 0; fi; }
 hook_from=$(lines_in hook.log)
 denials_from=$(lines_in denials.log)
-say "launch $name slot $slot"
+say "launch $name slot $slot, settings $settings"
 hcx run --bg --no-parent --name "$name" --cwd "$work" \
   env CLAUDE_CONFIG_DIR="$config" BUSHI_HOME="$BUSHI_HOME" ENGRAM_DATA_DIR="$ENGRAM_DATA_DIR" ENGRAM_PORT="$port" \
   ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
-  claude --model "$model" --allowedTools "$tools" >/dev/null
+  claude --model "$model" --settings "$settings" --allowedTools "$tools" >/dev/null
 
 stuck() { screen >"$run/blocked-screen.txt"; die "turn $turn: $1, screen in $run/blocked-screen.txt"; }
 status() { hcx get "$name" --json | jq -r 'if .state != "live" then "exited" else (.status.state // "idle") end'; }
@@ -259,6 +288,14 @@ if [[ -d ${transcripts[0]%.jsonl}/subagents ]]; then
   mkdir -p "$run/transcript"
   cp -R "${transcripts[0]%.jsonl}/subagents" "$run/transcript/"
 fi
+config_real=$(cd "$config" && pwd -P)
+logs=("$run/transcript.jsonl")
+if [[ -d $run/transcript ]]; then
+  while IFS= read -r -d '' f; do logs+=("$f"); done < <(find "$run/transcript" -name '*.jsonl' -print0)
+fi
+ancestor_memory=$(jq -cn --arg w "$work/" --arg c "$config_real/" '[inputs | select(.attachment.type? == "instructions")
+  | .attachment.files[]?.path | select((startswith($w) or startswith($c)) | not)] | unique' "${logs[@]}")
+if [[ $ancestor_memory != '[]' ]]; then say "memory files above the work copy loaded: $ancestor_memory"; fi
 if [[ -f $config/bushi/hook.log ]]; then tail -n +"$((hook_from + 1))" "$config/bushi/hook.log" >"$run/hook.log"; fi
 if [[ -f $config/bushi/denials.log ]]; then tail -n +"$((denials_from + 1))" "$config/bushi/denials.log" >"$run/denials.log"; fi
 head=$(git -C "$work" rev-parse HEAD)
@@ -277,8 +314,9 @@ dirty=false
 [[ -z $(git -C "$work" status --porcelain -- "${clean[@]}") ]] || dirty=true
 # run.json is what grade reads; arm and model stay in keys/ so grading stays blind.
 jq -n --arg scenario "$scenario" --arg workdir "$workdir" --arg base "$base" --arg head "$head" \
-  --argjson dirty "$dirty" --arg fixture "$fixture" \
-  '{scenario: $scenario, workdir: $workdir, base: $base, head: $head, dirty: $dirty, fixture_hash: $fixture}' >"$run/run.json"
+  --argjson dirty "$dirty" --arg fixture "$fixture" --argjson settings "$settings" --argjson ancestor "$ancestor_memory" \
+  '{scenario: $scenario, workdir: $workdir, base: $base, head: $head, dirty: $dirty, fixture_hash: $fixture,
+    memory_excludes: $settings.claudeMdExcludes, ancestor_memory: $ancestor}' >"$run/run.json"
 
 jq -n --arg run "$id" --arg scenario "$scenario" --arg arm "$arm" --arg model "$model" --argjson slot "$slot" --argjson port "$port" \
   --arg claude "$(claude --version)" --arg commit "$commit" --arg head "$head" \

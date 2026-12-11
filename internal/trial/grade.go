@@ -22,6 +22,29 @@ type RunInfo struct {
 	Head        string `json:"head"`
 	Dirty       bool   `json:"dirty"`
 	FixtureHash string `json:"fixture_hash"`
+	// MemoryExcludes lists the memory files above the work copy the driver kept from loading; it is absent
+	// from runs driven before it did. AncestorMemory lists instruction files from outside the work copy and
+	// the config dir that loaded anyway.
+	MemoryExcludes []string `json:"memory_excludes"`
+	AncestorMemory []string `json:"ancestor_memory"`
+}
+
+// Isolated reports whether the run's session saw no memory file from above its work copy.
+func (i RunInfo) Isolated() bool {
+	return i.MemoryExcludes != nil && len(i.AncestorMemory) == 0
+}
+
+// ReadRunInfo reads dir's run.json; the error wraps os.ErrNotExist when the driver wrote none.
+func ReadRunInfo(dir string) (RunInfo, error) {
+	var info RunInfo
+	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return info, err
+	}
+	if err := json.Unmarshal(data, &info); err != nil {
+		return info, fmt.Errorf("%s: %w", filepath.Join(dir, "run.json"), err)
+	}
+	return info, nil
 }
 
 // HiddenTest is one test the scenario's hidden runner reports; Class is feature (the change asked for) or

@@ -376,7 +376,7 @@ func TestRunShCheckExternalScenarios(t *testing.T) {
 		t.Errorf("missing TRIAL_SCENARIOS: exit %d, output %q; want exit 1 naming it", code, out)
 	}
 	out, code := run(first, "--check", "ext", "BAD", "0", "claude-haiku-5-5")
-	if code != 2 || !strings.HasPrefix(out, "# Usage: run.sh") || !strings.Contains(out, "TRIAL_SCENARIOS (scenarios directory") || !strings.HasSuffix(out, "kept apart so grading stays blind.\n") {
+	if code != 2 || !strings.HasPrefix(out, "# Usage: run.sh") || !strings.Contains(out, "TRIAL_SCENARIOS (scenarios directory") || !strings.HasSuffix(out, "loaded as\n# ancestor_memory.\n") {
 		t.Errorf("bad arguments: exit %d, want 2 and the whole usage text:\n%s", code, out)
 	}
 }
@@ -392,5 +392,49 @@ func TestMemoryModesWrapperChecksThroughSharedDriver(t *testing.T) {
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Errorf("wrapper --check: err %v, lacks %q:\n%s", err, want, out)
 		}
+	}
+}
+
+// Claude Code loads memory files from every directory above the work copy, so a trial root under $HOME picks
+// up the user's own ~/.claude/CLAUDE.md; the driver excludes the ones above the root, and only memory files.
+func TestRunShCheckExcludesAncestorMemory(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not found")
+	}
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for f, body := range map[string]string{
+		"CLAUDE.md": "x", "AGENTS.md": "x", ".claude/CLAUDE.md": "x", ".claude/rules/a.md": "x", "README.md": "x",
+		"mid/CLAUDE.local.md": "x", "mid/notes/CLAUDE.md": "x",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(top, f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(top, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", "../../trial/lib/run.sh", "--check", "memory-modes", "a", "0", "claude-haiku-5-5")
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TRIAL_ROOT="+filepath.Join(top, "mid", "root"), "TRIAL_ANY_MODEL=", "TRIAL_SCENARIOS=")
+	out, err := cmd.CombinedOutput()
+	m := regexp.MustCompile("(?m)^settings=(.*)$").FindSubmatch(out)
+	if err != nil || m == nil {
+		t.Fatalf("--check: err %v, no settings line:\n%s", err, out)
+	}
+	var settings struct {
+		ClaudeMdExcludes []string `json:"claudeMdExcludes"`
+	}
+	if err := json.Unmarshal(m[1], &settings); err != nil {
+		t.Fatalf("settings %s: %v", m[1], err)
+	}
+	want := []string{
+		filepath.Join(top, "mid", "CLAUDE.local.md"),
+		filepath.Join(top, "CLAUDE.md"), filepath.Join(top, "AGENTS.md"), filepath.Join(top, ".claude", "CLAUDE.md"),
+		filepath.Join(top, ".claude", "rules") + "/**",
+	}
+	if !slices.Equal(settings.ClaudeMdExcludes, want) {
+		t.Errorf("claudeMdExcludes %q, want %q", settings.ClaudeMdExcludes, want)
 	}
 }
