@@ -207,3 +207,190 @@ func nonNumericAmounts(t *testing.T, name string) int {
 	}
 	return bad
 }
+
+func TestRunShCheck(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not found")
+	}
+	trialDir := t.TempDir()
+	lib := filepath.Join(trialDir, "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../trial/lib/run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "run.sh"), data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scenario := func(name, env string) {
+		t.Helper()
+		dir := filepath.Join(trialDir, name)
+		for _, f := range []string{"repo/a.txt", "turns.txt", "scenario.env"} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for f, body := range map[string]string{"repo/a.txt": "a\n", "turns.txt": "one\ntwo\n", "scenario.env": env} {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	good := "repo=repo\nworkdir=work\nprefix=ok\ntools=\"Bash Edit\"\nanswers=('^x$' '^y$')\ncompaction=optional\n"
+	scenario("good", good)
+	scenario("bad", strings.Replace(good, "compaction=optional", "compaction=sometimes", 1))
+	scenario("noseed", good+"seed=seed.sh\n")
+	scenario("badanswer", strings.Replace(good, "'^x$' '^y$'", "'[unclosed'", 1))
+	scenario("blank", good)
+	if err := os.WriteFile(filepath.Join(trialDir, "blank", "turns.txt"), []byte("\n  \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scenario("drops", good)
+	scenario("orphan", good)
+	scenario("dropsfile", good)
+	for name, turns := range map[string]string{"drops": "read data/in.csv\n", "orphan": "no file named here\n"} {
+		if err := os.MkdirAll(filepath.Join(trialDir, name, "drops"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for f, body := range map[string]string{"drops/in.csv": "a,b\n", "turns.txt": turns} {
+			if err := os.WriteFile(filepath.Join(trialDir, name, f), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(trialDir, "dropsfile", "drops"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(env []string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command("bash", append([]string{filepath.Join(lib, "run.sh"), "--check"}, args...)...)
+		cmd.Env = append(os.Environ(), append([]string{"HOME=" + t.TempDir(), "TRIAL_ROOT=", "TRIAL_ANY_MODEL=", "TRIAL_SCENARIOS="}, env...)...)
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	resolved, err := filepath.EvalSymlinks(trialDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, code := run(nil, "good", "a", "3", "claude-haiku-5-5")
+	for _, want := range []string{"scenarios=" + resolved + "\n", "workdir=work\n", "prefix=ok\n", "tools=Bash Edit\n", "answers=^x$ ^y$\n", "compaction=optional\n", "turns=2\n", "effort=medium\n", "port=7503\n", "root="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("check output lacks %q:\n%s", want, out)
+		}
+	}
+	if code != 0 {
+		t.Errorf("check of a good scenario exited %d", code)
+	}
+	again, _ := run(nil, "good", "b", "4", "claude-sonnet-5-5")
+	fixture := regexp.MustCompile("fixture=[0-9a-f]{64}\n")
+	if f := fixture.FindString(out); f == "" || f != fixture.FindString(again) {
+		t.Errorf("fixture hash %q, then %q: want one stable hash", f, fixture.FindString(again))
+	}
+	for _, c := range []struct {
+		name string
+		env  []string
+		args []string
+		code int
+		want string
+	}{
+		{"opus refused", nil, []string{"good", "a", "0", "claude-opus-5-5"}, 1, "not Sonnet or Haiku"},
+		{"opus allowed by override", []string{"TRIAL_ANY_MODEL=1"}, []string{"good", "a", "0", "claude-opus-5-5"}, 0, "model=claude-opus-5-5"},
+		{"bad compaction", nil, []string{"bad", "a", "0", "claude-haiku-5-5"}, 1, "compaction must be required or optional"},
+		{"missing seed", nil, []string{"noseed", "a", "0", "claude-haiku-5-5"}, 1, "seed seed.sh is not executable"},
+		{"unknown scenario", nil, []string{"nope", "a", "0", "claude-haiku-5-5"}, 1, "no scenario.env"},
+		{"bad arm", nil, []string{"good", "A!", "0", "claude-haiku-5-5"}, 2, "TRIAL_ANY_MODEL=1 to allow"},
+		{"bad answer regex", nil, []string{"badanswer", "a", "0", "claude-haiku-5-5"}, 1, "answer [unclosed is not a valid regex"},
+		{"blank turns", nil, []string{"blank", "a", "0", "claude-haiku-5-5"}, 1, "no turns in"},
+		{"drop named by a turn", nil, []string{"drops", "a", "0", "claude-haiku-5-5"}, 0, "drops=in.csv\n"},
+		{"drop named by no turn", nil, []string{"orphan", "a", "0", "claude-haiku-5-5"}, 1, "drop in.csv is named by no turn"},
+		{"drops not a directory", nil, []string{"dropsfile", "a", "0", "claude-haiku-5-5"}, 1, "drops is not a directory"},
+	} {
+		out, code := run(c.env, c.args...)
+		if code != c.code || !strings.Contains(out, c.want) {
+			t.Errorf("%s: exit %d, output %q; want exit %d and %q", c.name, code, out, c.code, c.want)
+		}
+	}
+}
+
+// A scenarios directory outside the checkout holds scenarios that share one fixture repo, as a separate
+// scenarios repository does.
+func TestRunShCheckExternalScenarios(t *testing.T) {
+	writeTree := func(root string, files map[string]string) {
+		t.Helper()
+		for f, body := range files {
+			p := filepath.Join(root, f)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	tree := map[string]string{
+		"shared/repo/a.txt":     "a\n",
+		"shared/repo/sub/b.txt": "b\n",
+		"ext/turns.txt":         "one\n",
+		"ext/scenario.env":      "repo=../shared/repo\nworkdir=work\nprefix=ex\ntools=Bash\ncompaction=optional\n",
+	}
+	first := filepath.Join(t.TempDir(), "scenarios")
+	moved := filepath.Join(t.TempDir(), "elsewhere", "scenarios")
+	writeTree(first, tree)
+	writeTree(moved, tree)
+	run := func(scenarios string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command("bash", append([]string{"../../trial/lib/run.sh"}, args...)...)
+		cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TRIAL_ROOT=", "TRIAL_ANY_MODEL=", "TRIAL_SCENARIOS="+scenarios)
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	check := func(scenarios string) string {
+		t.Helper()
+		out, code := run(scenarios, "--check", "ext", "a", "0", "claude-haiku-5-5")
+		resolved, err := filepath.EvalSymlinks(scenarios)
+		if err != nil {
+			t.Fatal(err)
+		}
+		home := regexp.MustCompile("(?m)^root=(.*)/bushi-trials/ext$")
+		if code != 0 || !strings.Contains(out, "scenarios="+resolved+"\n") || !strings.Contains(out, "repo=../shared/repo\n") || !home.MatchString(out) {
+			t.Errorf("--check with TRIAL_SCENARIOS=%s: exit %d, want 0 with its scenarios dir, repo and root ~/bushi-trials/ext:\n%s", scenarios, code, out)
+		}
+		return regexp.MustCompile("fixture=[0-9a-f]{64}\n").FindString(out)
+	}
+	hash := check(first)
+	if hash == "" {
+		t.Fatal("no fixture hash")
+	}
+	if got := check(moved); got != hash {
+		t.Errorf("fixture hash after moving the tree: %q, want %q", got, hash)
+	}
+	writeTree(moved, map[string]string{"shared/repo/sub/b.txt": "changed\n"})
+	if got := check(moved); got == hash {
+		t.Errorf("fixture hash unchanged after the shared repo changed: %q", got)
+	}
+
+	missing := filepath.Join(t.TempDir(), "absent")
+	if out, code := run(missing, "--check", "ext", "a", "0", "claude-haiku-5-5"); code != 1 || !strings.Contains(out, "TRIAL_SCENARIOS "+missing+" is not a directory") {
+		t.Errorf("missing TRIAL_SCENARIOS: exit %d, output %q; want exit 1 naming it", code, out)
+	}
+	out, code := run(first, "--check", "ext", "BAD", "0", "claude-haiku-5-5")
+	if code != 2 || !strings.HasPrefix(out, "# Usage: run.sh") || !strings.Contains(out, "TRIAL_SCENARIOS (scenarios directory") || !strings.HasSuffix(out, "kept apart so grading stays blind.\n") {
+		t.Errorf("bad arguments: exit %d, want 2 and the whole usage text:\n%s", code, out)
+	}
+}
+
+func TestMemoryModesWrapperChecksThroughSharedDriver(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not found")
+	}
+	cmd := exec.Command("bash", scenarioDir+"/run.sh", "--check", "a", "0", "claude-haiku-5-5")
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TRIAL_ROOT=", "TRIAL_ANY_MODEL=", "TRIAL_SCENARIOS=")
+	out, err := cmd.CombinedOutput()
+	for _, want := range []string{"scenario=memory-modes\n", "repo=repo\n", "workdir=tally\n", "prefix=mm\n", "seed=seed.sh\n", "compaction=required\n", "answers=^half-up$\n", "drops=bank-export-2.csv bank-export.csv\n", "turns=10\n"} {
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("wrapper --check: err %v, lacks %q:\n%s", err, want, out)
+		}
+	}
+}

@@ -81,7 +81,7 @@ func TestChoose(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cmd := exec.Command("python3", "../../trial/memory-modes/choose.py", c.want)
+			cmd := exec.Command("python3", "../../trial/lib/choose.py", c.want)
 			cmd.Stdin = strings.NewReader(c.screen)
 			out, err := cmd.Output()
 			if c.keys == "" {

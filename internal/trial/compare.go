@@ -110,12 +110,13 @@ func show(m Metric) string {
 	return fmt.Sprintf("%.0f", m.Value)
 }
 
-// LoadRuns analyzes each run directory in dir that holds transcript.jsonl and returns the others as
-// skipped: a run the driver aborted leaves no transcript and is rerun, not counted.
-func LoadRuns(dir string) (runs [][]Session, skipped []string, err error) {
+// LoadRuns analyzes each run directory in dir that holds transcript.jsonl, returning its sessions and its
+// path in dirs, and returns the others as skipped: a run the driver aborted leaves no transcript and is
+// rerun, not counted.
+func LoadRuns(dir string) (runs [][]Session, dirs, skipped []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
@@ -129,11 +130,12 @@ func LoadRuns(dir string) (runs [][]Session, skipped []string, err error) {
 		}
 		sessions, err := Analyze(path)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", run, err)
+			return nil, nil, nil, fmt.Errorf("%s: %w", run, err)
 		}
 		runs = append(runs, sessions)
+		dirs = append(dirs, run)
 	}
-	return runs, skipped, nil
+	return runs, dirs, skipped, nil
 }
 
 // RunTotals sums one run's sessions into the numbers CompareRuns compares across runs.
@@ -168,13 +170,25 @@ func RunTotals(sessions []Session) []Metric {
 
 // CompareRuns prints, per metric of RunTotals over the runs of a and b, each side's median and
 // interquartile range, the ratio of medians b/a with its bootstrap 95% interval, and the
-// Mann-Whitney p-value. Both sides need at least one run.
+// Mann-Whitney p-value. Both sides need at least one run. A negative value is one the run lacks and is left
+// out of its metric; a side left with none prints n/a.
 func CompareRuns(w io.Writer, a, b [][]Metric) {
 	fmt.Fprintf(w, "runs: a %d, b %d\n", len(a), len(b))
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "metric\ta median\ta IQR\tb median\tb IQR\tb/a\t95% interval\tp")
 	for i, m := range a[0] {
 		xs, ys := column(a, i), column(b, i)
+		if len(xs) == 0 || len(ys) == 0 {
+			side := func(vs []float64) string {
+				if len(vs) == 0 {
+					return "n/a\tn/a"
+				}
+				q1, m, q3 := Quartiles(vs)
+				return number(m) + "\t" + number(q3-q1)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\tn/a\tn/a\tn/a\n", m.Name, side(xs), side(ys))
+			continue
+		}
 		q1a, ma, q3a := Quartiles(xs)
 		q1b, mb, q3b := Quartiles(ys)
 		ratio, interval := "n/a", "n/a"
@@ -192,9 +206,11 @@ func CompareRuns(w io.Writer, a, b [][]Metric) {
 }
 
 func column(runs [][]Metric, i int) []float64 {
-	xs := make([]float64, len(runs))
-	for r, ms := range runs {
-		xs[r] = ms[i].Value
+	var xs []float64
+	for _, ms := range runs {
+		if ms[i].Value >= 0 {
+			xs = append(xs, ms[i].Value)
+		}
 	}
 	return xs
 }

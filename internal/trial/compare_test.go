@@ -119,8 +119,8 @@ func TestLoadRuns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runs, skipped, err := LoadRuns(dir)
-	if err != nil || len(runs) != 2 || len(runs[0]) != 1 || !slices.Equal(skipped, []string{filepath.Join(dir, "aborted")}) {
-		t.Errorf("runs %d, skipped %q, err %v", len(runs), skipped, err)
+	runs, dirs, skipped, err := LoadRuns(dir)
+	if err != nil || len(runs) != 2 || len(runs[0]) != 1 || !slices.Equal(dirs, []string{filepath.Join(dir, "r1"), filepath.Join(dir, "r2")}) || !slices.Equal(skipped, []string{filepath.Join(dir, "aborted")}) {
+		t.Errorf("runs %d, dirs %q, skipped %q, err %v", len(runs), dirs, skipped, err)
 	}
 }
