@@ -75,3 +75,21 @@ Written after the deliver A/A stopped without a verdict and before any deliver r
 - Pilot gate, added: no Bash call moved to the background, and a bare `ls` in the session lists files.
 - Invalid-run rules, added: a turn that ended with a background task still running is valid. "Unscripted question" means a dialog question recorded in the key.
 - Setup unchanged: one `TRIAL_CONFIG_DIR` for both arms, arms alternating as in the A/A protocol, a new coin flip.
+
+## A/A result, 2026-12-11
+
+Model `claude-sonnet-5-5`, one `TRIAL_CONFIG_DIR`, arms alternating in batches of 3, 3, 3, 3, 4, 4; cost priced with bushi-scenarios `prices.json` (sha256 6340152ebf47).
+
+| | locate (28fb2ab, fixture 62a355e6) | deliver (a52af31, fixture 39c91e92) |
+|---|---|---|
+| Valid runs x / y | 10 / 10, no replacement | 10 / 10, no replacement |
+| Cost per run, median x / y | $0.31 / $0.32 | $0.68 / $0.70 |
+| Cost ratio y/x, 95% interval | 1.01 [0.89, 1.06] | 1.02 [0.91, 1.10] |
+| Other rows with p < 0.05 | 0 | 0 |
+| Feature tests passed | 40/40 each | 30/30 each |
+| Runs with an escaped regression | 0/10 each | 0/10 each |
+| Complete | 10/10 each | 10/10 each |
+| Cost CV, x / y | 9.6% / 4.6% | 4.4% / 10.6% |
+| Detectable effect at n=10 (larger CV) | about 12% | about 13% |
+
+Verdict: both scenarios pass; A/B runs keep n=10 per arm. Neither scenario had an escape in 20 runs, so every verdict on them says the quality veto's sensitivity is unproven; locate does not judge point 1 (Amendment 1). The deliver A/A at 28fb2ab was void (Amendment 2); its redo took 17 minutes for 20 runs, the void attempt about 70. The locate runs ran in the user's zsh, the deliver redo in `/bin/bash`.
