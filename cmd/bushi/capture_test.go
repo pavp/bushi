@@ -403,3 +403,27 @@ func TestCaptureCheckFailsOnAMissingImage(t *testing.T) {
 		t.Errorf("exit %d, stderr %q, want 1 naming gone.png", code, stderr.String())
 	}
 }
+
+func TestCaptureCheckReadsAltTextsWithBrackets(t *testing.T) {
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "saved.txt")
+	os.WriteFile(saved, []byte("ok\n"), 0o644)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"capture", "term", "--out", filepath.Join(dir, "title.png"), "--file", saved, "--title", "Plan a | b [x]"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("capture term: exit %d, %s", code, stderr.String())
+	}
+	var got captureFile
+	json.Unmarshal(stdout.Bytes(), &got)
+	block := filepath.Join(dir, "pr-block.md")
+	for alt, want := range map[string]string{
+		got.Alt:            "alt text unchanged in 1 image bushi capture drew\n",
+		"Plan [y] changed": "title.png: alt text \"Plan [y] changed\" is not the one bushi capture printed: \"" + got.Alt + "\"\n",
+	} {
+		os.WriteFile(block, []byte("[a link](https://x) !["+alt+"](./title.png)\n"), 0o644)
+		stdout.Reset()
+		code := run([]string{"capture", "check", block}, &stdout, &stderr)
+		if stdout.String() != want || (code == 0) != strings.HasPrefix(want, "alt text unchanged") {
+			t.Errorf("alt %q: exit %d, stdout %q, want %q", alt, code, stdout.String(), want)
+		}
+	}
+}
