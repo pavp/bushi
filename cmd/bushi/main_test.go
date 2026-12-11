@@ -750,6 +750,42 @@ func TestTrialAnalyze(t *testing.T) {
 	}
 }
 
+func TestTrialCompareRuns(t *testing.T) {
+	dir := t.TempDir()
+	line := []byte(`{"type":"user","sessionId":"s1","message":{"content":"hi"}}` + "\n")
+	for _, run := range []string{"a/r1", "a/r2", "b/r1"} {
+		if err := os.MkdirAll(filepath.Join(dir, run), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, run, "transcript.jsonl"), line, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "a", "aborted"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"trial", "compare", "--runs", a, b}, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "runs: a 2, b 1\n") || !strings.Contains(stdout.String(), "commits             0         0      0         0      n/a  n/a           1.000\n") || stderr.String() != "bushi trial compare: skipped "+filepath.Join(a, "aborted")+": no transcript.jsonl\n" {
+		t.Errorf("two sets: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"trial", "compare", "--runs", a, filepath.Join(a, "aborted")}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "no run directory holds transcript.jsonl") {
+		t.Errorf("a set without runs: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stderr.Reset()
+	if code := run([]string{"trial", "compare", "--runs", a, filepath.Join(dir, "missing")}, &stdout, &stderr); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "missing") {
+		t.Errorf("a missing set: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	for _, args := range [][]string{{"trial", "compare", "--runs", a}, {"trial", "compare", "--runs", a, b, b}, {"trial"}} {
+		stderr.Reset()
+		if code := run(args, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "trial compare --runs <dir-a> <dir-b>") {
+			t.Errorf("%q: exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
+}
+
 func TestAnalysisNew(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")

@@ -155,6 +155,15 @@ Commands:
                                 Experimental: print each analyze number summed over a transcript's
                                 sessions, for a and b, and the change from a to b (shares of
                                 commits in percentage points)
+  trial compare --runs <dir-a> <dir-b>
+                                Experimental: compare two sets of trial runs; each dir holds run
+                                directories (a trial root's runs/), and a run directory without
+                                transcript.jsonl is skipped, named on stderr. Per run, sums API calls,
+                                input, cache write, cache read and output tokens (main thread and
+                                subagents), subagent API calls, active minutes, commits and hook
+                                blocks; prints per metric the median and interquartile range of a
+                                and of b, the ratio of medians b/a with a bootstrap 95% interval
+                                (n/a when a's median is 0) and the Mann-Whitney p-value
   trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]
                                 Experimental: score memory capture in trial runs; each run-dir holds
                                 transcript.jsonl and engram.json (engram export at session end);
@@ -457,9 +466,36 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "score" {
 		return runTrialScore(args[1:], stdout, stderr)
 	}
-	if !(len(args) == 2 && args[0] == "analyze" || len(args) == 3 && args[0] == "compare") {
-		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>, trial compare <a.jsonl> <b.jsonl> or trial score <items.json> <run-dir>... [--rubric <file>]")
+	runs := len(args) > 1 && args[0] == "compare" && args[1] == "--runs"
+	if !(len(args) == 2 && args[0] == "analyze" || len(args) == 3 && args[0] == "compare" && !runs || len(args) == 4 && runs) {
+		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>, trial compare <a.jsonl> <b.jsonl>, trial compare --runs <dir-a> <dir-b> or trial score <items.json> <run-dir>... [--rubric <file>]")
 		return 2
+	}
+	if runs {
+		var sides [2][][]trial.Metric
+		for i, dir := range args[2:] {
+			sessions, skipped, err := trial.LoadRuns(dir)
+			if errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(stderr, "bushi trial compare: %v\n", err)
+				return 2
+			}
+			if err != nil {
+				fmt.Fprintf(stderr, "bushi trial compare: %v\n", err)
+				return 1
+			}
+			for _, run := range skipped {
+				fmt.Fprintf(stderr, "bushi trial compare: skipped %s: no transcript.jsonl\n", run)
+			}
+			if len(sessions) == 0 {
+				fmt.Fprintf(stderr, "bushi trial compare: %s: no run directory holds transcript.jsonl\n", dir)
+				return 1
+			}
+			for _, s := range sessions {
+				sides[i] = append(sides[i], trial.RunTotals(s))
+			}
+		}
+		trial.CompareRuns(stdout, sides[0], sides[1])
+		return 0
 	}
 	var all [][]trial.Session
 	for _, path := range args[1:] {
