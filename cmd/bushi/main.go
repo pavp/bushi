@@ -169,6 +169,20 @@ Commands:
                                 "cache_read": n, "output": n}}; a model missing from it exits 1, and
                                 calls without output tokens are priced without output, counted on
                                 stderr
+  trial grade <scenario-dir> <runs-dir>
+                                Experimental: grade trial runs on a scenario's hidden tests; each run
+                                directory under <runs-dir> holding transcript.jsonl and run.json has
+                                its final head exported with git archive and passed to
+                                <scenario-dir>/hidden/run <tree>, run from an empty directory under
+                                TZ=UTC, LC_ALL=C and PYTHONHASHSEED=0 for at most 10 minutes, which
+                                prints {"visible_passed": bool, "tests": [{"name", "class", "passed"}]},
+                                class feature or regression. Writes grade.json per run and prints
+                                feature tests passed, regression tests failed (escapes) and whether
+                                the run completed (a commit after the base, no uncommitted work,
+                                visible tests passing); a run whose runner fails, times out or prints
+                                no report is ungradable; runs of another scenario or of different
+                                fixture files exit 1; a run directory without transcript.jsonl or
+                                run.json is skipped, named on stderr
   trial score <items.json> <run-dir>... [--rubric <file>] [--reassign <file>]
                                 Experimental: score memory capture in trial runs; each run-dir holds
                                 transcript.jsonl and engram.json (engram export at session end);
@@ -471,13 +485,16 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "score" {
 		return runTrialScore(args[1:], stdout, stderr)
 	}
+	if len(args) == 3 && args[0] == "grade" {
+		return runTrialGrade(args[1], args[2], stdout, stderr)
+	}
 	runs := len(args) > 1 && args[0] == "compare" && args[1] == "--runs"
 	pricesFile := ""
 	if runs && len(args) == 6 && args[4] == "--prices" {
 		pricesFile, args = args[5], args[:4]
 	}
 	if !(len(args) == 2 && args[0] == "analyze" || len(args) == 3 && args[0] == "compare" && !runs || len(args) == 4 && runs) {
-		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>, trial compare <a.jsonl> <b.jsonl>, trial compare --runs <dir-a> <dir-b> [--prices <file>] or trial score <items.json> <run-dir>... [--rubric <file>]")
+		fmt.Fprintln(stderr, "bushi trial: use trial analyze <transcript.jsonl>, trial compare <a.jsonl> <b.jsonl>, trial compare --runs <dir-a> <dir-b> [--prices <file>], trial grade <scenario-dir> <runs-dir> or trial score <items.json> <run-dir>... [--rubric <file>]")
 		return 2
 	}
 	if runs {
@@ -546,6 +563,29 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 	} else {
 		trial.Compare(stdout, trial.Metrics(all[0]), trial.Metrics(all[1]))
 	}
+	return 0
+}
+
+func runTrialGrade(scenarioDir, runsDir string, stdout, stderr io.Writer) int {
+	for _, p := range []string{scenarioDir, runsDir} {
+		if _, err := os.Stat(p); err != nil {
+			fmt.Fprintf(stderr, "bushi trial grade: %v\n", err)
+			return 2
+		}
+	}
+	grades, skipped, err := trial.GradeRuns(scenarioDir, runsDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "bushi trial grade: %v\n", err)
+		return 1
+	}
+	for _, run := range skipped {
+		fmt.Fprintf(stderr, "bushi trial grade: skipped %s: no transcript.jsonl or run.json\n", run)
+	}
+	if len(grades) == 0 {
+		fmt.Fprintf(stderr, "bushi trial grade: %s: no run directory holds transcript.jsonl and run.json\n", runsDir)
+		return 1
+	}
+	trial.WriteGrades(stdout, grades)
 	return 0
 }
 
