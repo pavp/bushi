@@ -54,3 +54,12 @@ Each point is one A/B run with a concurrent control: arm `a` the current text, a
 - Comment density and every other row are reported, never deciding.
 - Five primary tests are declared here and each is read alone; the A/A's false-positive count is quoted beside each verdict.
 - Fixed n, no interim look at results, at most the one extension above.
+
+## Amendment 1, before any counted run
+
+Written after the pilots and before the freeze; pilot transcripts were read, as the Pilot section allows. The commit that adds this amendment replaces the commit that added this file as the baseline of every counted run.
+
+- Pilot finding: four `locate` pilot runs (fixture hashes b54868bd and 62a355e6, which differ only in `.gitignore`) made 6, 6, 4 and 4 lookup calls before the first change to a tracked file, each call reading several files (9 to 12 files, about 3K tokens of tool output), and none launched `bushi-explorer`. Counted by calls, the gate "at least 6 lookups before the first edit" fails on the current hash.
+- The `locate` lookup gate is withdrawn. `locate` is frozen at 62a355e6 as a short fault-fixing scenario and its A/A measures noise only. Every other pilot gate line stands.
+- Point 1 is not judged on `locate` as frozen. Before its A/B, a changed or new scenario must pass this gate in two pilot runs per arm: every arm `a` run makes at least 8 read-only tool calls, or takes in at least 10K tokens of tool output, before the first change to a tracked file by any tool; and `bushi-explorer` is launched in at least one of the four runs. That scenario is then frozen and given its own A/A under this document. A scenario that misses the gate after one redesign leaves point 1 reported as untested, not as a tie.
+- `deliver`: its visible tests assert both trap behaviours and turn 3 asks to run them, so an escape needs a commit on a failing suite; 0 of 4 pilot runs escaped. The Sensitivity criterion is unchanged and decides after the A/A.
