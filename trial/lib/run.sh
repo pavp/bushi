@@ -236,8 +236,11 @@ if [[ $compaction == required ]] && ! grep -q '"isCompactSummary":true' "$run/tr
   die "no compaction in the transcript (infrastructure rerun)"
 fi
 if [[ -d $work/.bushi/tasks ]]; then cp -R "$work/.bushi/tasks" "$run/tasks"; fi
+# Files the driver dropped are scenario input, not the agent's work.
+clean=(. ':!.bushi')
+for drop in "$here"/drops/*; do [[ -e $drop ]] && clean+=(":!data/$(basename "$drop")"); done
 dirty=false
-[[ -z $(git -C "$work" status --porcelain -- . ':!.bushi') ]] || dirty=true
+[[ -z $(git -C "$work" status --porcelain -- "${clean[@]}") ]] || dirty=true
 # run.json is what grade reads; arm and model stay in keys/ so grading stays blind.
 jq -n --arg scenario "$scenario" --arg workdir "$workdir" --arg base "$base" --arg head "$head" \
   --argjson dirty "$dirty" --arg fixture "$fixture" \
