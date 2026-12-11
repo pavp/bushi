@@ -13,23 +13,28 @@ Read when choosing what a card shows. Media come from what can be captured today
 | Infra | The plan, never an apply: the resources it adds, changes or destroys, with account ids redacted | The project's plan command on both sides, `bushi capture diff`, captioned `Conditions: plan only, not applied.` | |
 | Release | A clean install of the published build reporting its version | The install command and the version command, `bushi capture term` | |
 | Refactor | One representative pair with `Identical output: <n> of <n> commands compared` | The unchanged captures, one pair drawn with `bushi capture diff` | `### bushi doctor prints the same report`, one pair, `Identical output: 14 of 14 commands compared.` |
-| Dependency upgrade | The product command the upgraded dependency serves, unchanged, as for a refactor; the version change under `Also checked` | The unchanged captures; `Also checked` line `<dependency> <old version> → <new version>` | |
+| Dependency upgrade | The product command the upgraded dependency serves, unchanged, as for a refactor; the version change stays in `evidence.md` | The unchanged captures | |
 | Skill or agent text | The lines of one session's answer that show the behavior, verbatim and redacted; before and after when the behavior changed | The walker's answer saved and drawn with `bushi capture term --file <saved> --title <the request>`, or base and branch answers with `bushi capture diff --title <the request>`, captioned `Count: <the behavior> in <n> of <n> fresh sessions that saw only the request.` | `### The assistant asks before deleting files`, the session capture, `Count: it asked first in 2 of 2 fresh sessions that saw only the request.` |
 | Web | The same screen at the same size and crop, before and after; a screen that is new shows after alone; with a reference, the reference first | The project's Playwright per `references/capture-web.md` | `### The team list shows each member's role`, the screen side by side, `Input: /settings/team, signed in as an admin.` |
-| Internal rule, shown only by tests | No card | No media | Under `Checked:`, with no card above: `An expired invite can no longer be accepted: 3 tests fail without the change.` |
-| Docs | No card | No media | The block holds only `Nothing runs differently; only the text changed.` |
+| Job or queue | A message put on the queue with the project's own enqueue command or job runner, then the log lines the change adds or rewords and a read of the record it changes; none in the project → no card | The run's filtered log lines and a read of the resulting state on both sides, `bushi capture diff` | |
+| Migration | The schema, or one count query for a data migration, before and after, on a database this run created and removes, never one that existed before; none can be created without asking → no card | The project's schema dump on both sides, `bushi capture diff`, captioned `Conditions: a disposable database.` | |
+| Permissions | The same request as the role the rule concerns, before and after, tokens redacted; a rule that splits two roles shows both on the branch, the table header naming each role | `curl -sS -i` per role, `bushi capture diff` | `### A viewer can no longer delete a project`, 200 before and 403 after |
+| Library | When a public function reaches the change: a short driver in the evidence folder's `scratch/` calling it, its code as a code block above the media, its output before and after | The driver's output on both sides, `bushi capture diff` | |
+| Performance | The same workload measured on both sides, more than once | The measuring command's output on both sides, `bushi capture diff`, captioned `Count: <n> runs per side.` | |
+| Internal rule that no request, command or job run reaches | No card | No media | Stays in `evidence.md` |
+| Docs | No card | No media | The block holds only `No images or video for this change.` |
 
 - A feature flag: the pair is the flag off and on, the table header naming each side (`| Flag off | Flag on |`).
 - Several locales or variants of one screen: three images per row, one per locale, the header naming each.
-- Concurrency, retries or anything that varies run to run: a count over the runs under `Also checked` (`<n> of <n> runs`), never one capture.
+- Concurrency, retries or anything that varies run to run: a loop in `scratch/` that prints one line per run and the total (`<n> of <n> runs`), drawn with `bushi capture term`, never one capture.
 - A CI result is never shown: what CI reports is already on the pull request.
 
 ## When media is withheld
 
 | Case | Instead |
 |---|---|
-| A security fix | Its impact in words; no reproduction, payload, request, input or path that triggers it |
-| Output with secrets, tokens, cookies or personal data | Redacted to `‹redacted›` before capture; output that cannot be redacted gets no media, its result in words under `Also checked` |
-| Non-deterministic output (timestamps, ids, ordering) | Masked to a fixed value on both sides before capture; output that stays unstable gets counts under `Also checked` |
-| Huge output | Only the lines that prove the criterion, filtered the same way on both sides; when no filter isolates them, counts under `Also checked` |
+| A security fix | No card; its impact in words goes in the PR summary, with no reproduction, payload, request, input or path that triggers it |
+| Output with secrets, tokens, cookies or personal data | Redacted to `‹redacted›` before capture; output that cannot be redacted gets no card |
+| Non-deterministic output (timestamps, ids, ordering) | Masked to a fixed value on both sides before capture; output that stays unstable gets no card |
+| Huge output | Only the lines that prove the criterion, filtered the same way on both sides; when no filter isolates them, no card |
 | Characters the card font lacks (CJK, emoji) | The output as a code block, since those characters draw as empty boxes |

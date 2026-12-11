@@ -25,7 +25,7 @@ Report format to ask for: per criterion, PRESENT and ABSENT named first, what wa
 | Probe target | Allowed |
 |---|---|
 | A record this run created | Yes: edit it, duplicate it, delete it |
-| A record that already existed | Read only. The mutating variant goes under "Not checked" |
+| A record that already existed | Read only. The mutating variant is not run |
 | Bulk or multi-record action | Never |
 | An account whose credentials you were not given | Never |
 
@@ -59,5 +59,5 @@ Past the criteria, at most 3 per criterion. Pick the ones the criterion's surfac
 - "The fix only touched what the reviewer flagged, so I'll walk just that" → you read the diff to pick, and the criterion you skipped is the one the fix broke. Walk every `walk` criterion of the slice.
 - "The walker can run the diff checks too" → that is how walks start reading the change. They are yours.
 - "The tests are green, so it works" → that is a claim. Check it by its kind.
-- "I'll use the token in `.env`" → invented access. Ask.
+- "I'll use the token in `.env`" → invented access. The criterion stays in `evidence.md`.
 - "It's just staging" → every environment is production unless the user says otherwise.

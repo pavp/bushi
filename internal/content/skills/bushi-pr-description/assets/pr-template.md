@@ -7,8 +7,8 @@ What problem this solves, for whom, and how it showed up. One paragraph.
 ## 🔍 Evidence
 
 <!-- One card per criterion: a title stating it as a fact, its media, then at most one caption line
-     (Input:, Conditions:, Count: or Identical output:). Criteria with nothing visual go one line each
-     under Also checked; a single Not checked line closes the block.
+     (Input:, Conditions:, Count: or Identical output:). Only criteria with images or video appear;
+     with none, the block holds one line saying so.
      A change to existing behavior shows before and after: same input, viewport and crop on both sides,
      side by side in a Before | After table, stacked under bold labels when too wide.
      UI: screenshots; video for motion, hover or a multi-step flow, alone in its paragraph.
