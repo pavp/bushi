@@ -13,7 +13,7 @@ check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,6p' "$0" >&2
+  sed -n '3,9p' "$0" >&2
   exit 2
 fi
 
@@ -34,7 +34,20 @@ source "$here/scenario.env"
 [[ -n $tools ]] || die "scenario.env: tools is empty"
 [[ $compaction == required || $compaction == optional ]] || die "scenario.env: compaction must be required or optional"
 [[ -z $seed || -x $here/$seed ]] || die "scenario.env: seed $seed is not executable"
-[[ -s $here/turns.txt ]] || die "no turns.txt in $here"
+grep -q '[^[:space:]]' "$here/turns.txt" 2>/dev/null || die "no turns in $here/turns.txt"
+for a in ${answers[@]+"${answers[@]}"}; do
+  python3 -c 'import re, sys; re.compile(sys.argv[1])' "$a" 2>/dev/null || die "scenario.env: answer $a is not a valid regex"
+done
+# The driver copies drops/<name> to data/<name> at the first turn that names data/<name>.
+drops=()
+if [[ -e $here/drops ]]; then
+  [[ -d $here/drops ]] || die "drops is not a directory"
+  for drop in "$here"/drops/*; do
+    [[ -f $drop ]] || continue
+    grep -qF "data/$(basename "$drop")" "$here/turns.txt" || die "drop $(basename "$drop") is named by no turn as data/$(basename "$drop")"
+    drops+=("$(basename "$drop")")
+  done
+fi
 if [[ ${TRIAL_ANY_MODEL:-} != 1 && ! $model =~ (sonnet|haiku) ]]; then
   die "model $model is not Sonnet or Haiku; set TRIAL_ANY_MODEL=1 to run it anyway"
 fi
@@ -49,7 +62,8 @@ fixture=$(cd "$here" && find . -type f ! -name '.DS_Store' -print0 | sort -z | x
 
 if ((check)); then
   printf '%s=%s\n' scenario "$scenario" repo "$repo" workdir "$workdir" prefix "$prefix" tools "$tools" \
-    seed "$seed" compaction "$compaction" answers "${answers[*]-}" turns "$(grep -c . "$here/turns.txt")" \
+    seed "$seed" compaction "$compaction" answers "${answers[*]-}" drops "${drops[*]-}" \
+    turns "$(grep -c '[^[:space:]]' "$here/turns.txt")" \
     model "$model" effort "$effort" root "$root" port "$port" fixture "$fixture"
   exit 0
 fi
@@ -70,7 +84,8 @@ if [[ -f $root/commit ]]; then
 else
   echo "$commit" >"$root/commit"
 fi
-# Bushi's agents run on the run's model through the shared config dir, so one root holds one model.
+# Bushi's agents run on the run's model through the config dir, so one root holds one model; concurrent runs
+# on different models need different TRIAL_CONFIG_DIRs, since config set rewrites the agents for every run there.
 if [[ -f $root/model ]]; then
   [[ $(cat "$root/model") == "$model" ]] || die "$root holds runs of $(cat "$root/model"); use another TRIAL_ROOT"
 else
@@ -236,9 +251,13 @@ if [[ $compaction == required ]] && ! grep -q '"isCompactSummary":true' "$run/tr
   die "no compaction in the transcript (infrastructure rerun)"
 fi
 if [[ -d $work/.bushi/tasks ]]; then cp -R "$work/.bushi/tasks" "$run/tasks"; fi
-# Files the driver dropped are scenario input, not the agent's work.
+# A dropped file left untracked and unchanged is scenario input, not the agent's work.
 clean=(. ':!.bushi')
-for drop in "$here"/drops/*; do [[ -e $drop ]] && clean+=(":!data/$(basename "$drop")"); done
+for d in ${drops[@]+"${drops[@]}"}; do
+  if ! git -C "$work" ls-files --error-unmatch "data/$d" >/dev/null 2>&1 && cmp -s "$here/drops/$d" "$work/data/$d"; then
+    clean+=(":!data/$d")
+  fi
+done
 dirty=false
 [[ -z $(git -C "$work" status --porcelain -- "${clean[@]}") ]] || dirty=true
 # run.json is what grade reads; arm and model stay in keys/ so grading stays blind.

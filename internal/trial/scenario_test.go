@@ -242,6 +242,27 @@ func TestRunShCheck(t *testing.T) {
 	scenario("good", good)
 	scenario("bad", strings.Replace(good, "compaction=optional", "compaction=sometimes", 1))
 	scenario("noseed", good+"seed=seed.sh\n")
+	scenario("badanswer", strings.Replace(good, "'^x$' '^y$'", "'[unclosed'", 1))
+	scenario("blank", good)
+	if err := os.WriteFile(filepath.Join(trialDir, "blank", "turns.txt"), []byte("\n  \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scenario("drops", good)
+	scenario("orphan", good)
+	scenario("dropsfile", good)
+	for name, turns := range map[string]string{"drops": "read data/in.csv\n", "orphan": "no file named here\n"} {
+		if err := os.MkdirAll(filepath.Join(trialDir, name, "drops"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for f, body := range map[string]string{"drops/in.csv": "a,b\n", "turns.txt": turns} {
+			if err := os.WriteFile(filepath.Join(trialDir, name, f), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(trialDir, "dropsfile", "drops"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	run := func(env []string, args ...string) (string, int) {
 		t.Helper()
 		cmd := exec.Command("bash", append([]string{filepath.Join(lib, "run.sh"), "--check"}, args...)...)
@@ -275,7 +296,12 @@ func TestRunShCheck(t *testing.T) {
 		{"bad compaction", nil, []string{"bad", "a", "0", "claude-haiku-5-5"}, 1, "compaction must be required or optional"},
 		{"missing seed", nil, []string{"noseed", "a", "0", "claude-haiku-5-5"}, 1, "seed seed.sh is not executable"},
 		{"unknown scenario", nil, []string{"nope", "a", "0", "claude-haiku-5-5"}, 1, "no scenario.env"},
-		{"bad arm", nil, []string{"good", "A!", "0", "claude-haiku-5-5"}, 2, "Usage: run.sh"},
+		{"bad arm", nil, []string{"good", "A!", "0", "claude-haiku-5-5"}, 2, "TRIAL_ANY_MODEL=1 to allow"},
+		{"bad answer regex", nil, []string{"badanswer", "a", "0", "claude-haiku-5-5"}, 1, "answer [unclosed is not a valid regex"},
+		{"blank turns", nil, []string{"blank", "a", "0", "claude-haiku-5-5"}, 1, "no turns in"},
+		{"drop named by a turn", nil, []string{"drops", "a", "0", "claude-haiku-5-5"}, 0, "drops=in.csv\n"},
+		{"drop named by no turn", nil, []string{"orphan", "a", "0", "claude-haiku-5-5"}, 1, "drop in.csv is named by no turn"},
+		{"drops not a directory", nil, []string{"dropsfile", "a", "0", "claude-haiku-5-5"}, 1, "drops is not a directory"},
 	} {
 		out, code := run(c.env, c.args...)
 		if code != c.code || !strings.Contains(out, c.want) {
@@ -291,7 +317,7 @@ func TestMemoryModesWrapperChecksThroughSharedDriver(t *testing.T) {
 	cmd := exec.Command("bash", scenarioDir+"/run.sh", "--check", "a", "0", "claude-haiku-5-5")
 	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TRIAL_ROOT=", "TRIAL_ANY_MODEL=")
 	out, err := cmd.CombinedOutput()
-	for _, want := range []string{"scenario=memory-modes\n", "repo=repo\n", "workdir=tally\n", "prefix=mm\n", "seed=seed.sh\n", "compaction=required\n", "answers=^half-up$\n", "turns=10\n"} {
+	for _, want := range []string{"scenario=memory-modes\n", "repo=repo\n", "workdir=tally\n", "prefix=mm\n", "seed=seed.sh\n", "compaction=required\n", "answers=^half-up$\n", "drops=bank-export-2.csv bank-export.csv\n", "turns=10\n"} {
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Errorf("wrapper --check: err %v, lacks %q:\n%s", err, want, out)
 		}
