@@ -207,3 +207,93 @@ func nonNumericAmounts(t *testing.T, name string) int {
 	}
 	return bad
 }
+
+func TestRunShCheck(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not found")
+	}
+	trialDir := t.TempDir()
+	lib := filepath.Join(trialDir, "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../trial/lib/run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "run.sh"), data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scenario := func(name, env string) {
+		t.Helper()
+		dir := filepath.Join(trialDir, name)
+		for _, f := range []string{"repo/a.txt", "turns.txt", "scenario.env"} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for f, body := range map[string]string{"repo/a.txt": "a\n", "turns.txt": "one\ntwo\n", "scenario.env": env} {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	good := "repo=repo\nworkdir=work\nprefix=ok\ntools=\"Bash Edit\"\nanswers=('^x$' '^y$')\ncompaction=optional\n"
+	scenario("good", good)
+	scenario("bad", strings.Replace(good, "compaction=optional", "compaction=sometimes", 1))
+	scenario("noseed", good+"seed=seed.sh\n")
+	run := func(env []string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command("bash", append([]string{filepath.Join(lib, "run.sh"), "--check"}, args...)...)
+		cmd.Env = append(os.Environ(), append([]string{"HOME=" + t.TempDir(), "TRIAL_ROOT=", "TRIAL_ANY_MODEL="}, env...)...)
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	out, code := run(nil, "good", "a", "3", "claude-haiku-5-5")
+	for _, want := range []string{"workdir=work\n", "prefix=ok\n", "tools=Bash Edit\n", "answers=^x$ ^y$\n", "compaction=optional\n", "turns=2\n", "effort=medium\n", "port=7503\n", "root="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("check output lacks %q:\n%s", want, out)
+		}
+	}
+	if code != 0 {
+		t.Errorf("check of a good scenario exited %d", code)
+	}
+	again, _ := run(nil, "good", "b", "4", "claude-sonnet-5-5")
+	fixture := regexp.MustCompile("fixture=[0-9a-f]{64}\n")
+	if f := fixture.FindString(out); f == "" || f != fixture.FindString(again) {
+		t.Errorf("fixture hash %q, then %q: want one stable hash", f, fixture.FindString(again))
+	}
+	for _, c := range []struct {
+		name string
+		env  []string
+		args []string
+		code int
+		want string
+	}{
+		{"opus refused", nil, []string{"good", "a", "0", "claude-opus-5-5"}, 1, "not Sonnet or Haiku"},
+		{"opus allowed by override", []string{"TRIAL_ANY_MODEL=1"}, []string{"good", "a", "0", "claude-opus-5-5"}, 0, "model=claude-opus-5-5"},
+		{"bad compaction", nil, []string{"bad", "a", "0", "claude-haiku-5-5"}, 1, "compaction must be required or optional"},
+		{"missing seed", nil, []string{"noseed", "a", "0", "claude-haiku-5-5"}, 1, "seed seed.sh is not executable"},
+		{"unknown scenario", nil, []string{"nope", "a", "0", "claude-haiku-5-5"}, 1, "no scenario.env"},
+		{"bad arm", nil, []string{"good", "A!", "0", "claude-haiku-5-5"}, 2, "Usage: run.sh"},
+	} {
+		out, code := run(c.env, c.args...)
+		if code != c.code || !strings.Contains(out, c.want) {
+			t.Errorf("%s: exit %d, output %q; want exit %d and %q", c.name, code, out, c.code, c.want)
+		}
+	}
+}
+
+func TestMemoryModesWrapperChecksThroughSharedDriver(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not found")
+	}
+	cmd := exec.Command("bash", scenarioDir+"/run.sh", "--check", "a", "0", "claude-haiku-5-5")
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TRIAL_ROOT=", "TRIAL_ANY_MODEL=")
+	out, err := cmd.CombinedOutput()
+	for _, want := range []string{"scenario=memory-modes\n", "repo=repo\n", "workdir=tally\n", "prefix=mm\n", "seed=seed.sh\n", "compaction=required\n", "answers=^half-up$\n", "turns=10\n"} {
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("wrapper --check: err %v, lacks %q:\n%s", err, want, out)
+		}
+	}
+}
