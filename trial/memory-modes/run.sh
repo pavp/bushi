@@ -48,7 +48,8 @@ say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$log"; }
 
 go -C "$src" build -o "$root/bin/bushi" ./cmd/bushi
 export BUSHI_HOME=$root/bushi-home
-CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install >"$root/keys/$id.install.log" 2>&1 ||
+# Install defaults to bypassPermissions, whose start-up warning would take turn 1; trials run in auto.
+CLAUDE_CONFIG_DIR=$config "$root/bin/bushi" install --permission-mode auto >"$root/keys/$id.install.log" 2>&1 ||
   die "bushi install failed, see $root/keys/$id.install.log"
 # Runs of one arm must see the same installed config; compare this hash across them.
 config_hash=$(cat "$config/settings.json" "$config/bushi/config.json" "$config"/output-styles/* 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
