@@ -51,7 +51,8 @@ var definitionRules = map[string][2]definitionRule{
 // or its edit surfaces, one whose last edit-surfaces section lists no path without saying none, or holds
 // an entry covering every file ("." or "*") or an absolute path, and, from zone high on, one whose task document is older than the last source
 // edit, and while the branch's plan waits for the user, as the edit gate refuses edits; for bushi-verifier
-// also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers. Other agents pass.
+// also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers, and a
+// launch it lets run snapshots the other repositories its prompt names (see recordVerifierLaunch). Other agents pass.
 // Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	var input hookInput
@@ -90,6 +91,9 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	}
 	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.ToolInput.Prompt)...)...)
 	if len(problems) == 0 {
+		if agent == "bushi-verifier" {
+			recordVerifierLaunch(input.Cwd, input.SessionID, input.ToolInput.Prompt)
+		}
 		return nil
 	}
 	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, joinProblems(problems, "\n- "))

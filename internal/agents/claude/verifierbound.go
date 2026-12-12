@@ -29,6 +29,10 @@ const (
 	blockerWidth = 160
 	// startsKept bounds the verifiers recorded as running, across every worktree.
 	startsKept = 100
+	// A launch's snapshot of the other repositories its prompt names waits pendingFresh for its verifier to start;
+	// promptReposKept bounds them, since each costs git calls in the launch hook.
+	pendingFresh    = 2 * time.Minute
+	promptReposKept = 5
 	// Each branch keeps its latest verdictsPerBranch verdicts, and the file at most verdictsKept, dropping
 	// first those of branches no worktree has checked out: a branch open in a worktree never loses its verdict to another branch's.
 	verdictsPerBranch = 20
@@ -50,6 +54,8 @@ type verifierState struct {
 	Uncredited uncreditedReason `json:"uncredited,omitempty"`
 	// Told maps a branch to the time of the last blocked verdict Stop told the user about, so it tells each once.
 	Told map[string]time.Time `json:"told,omitempty"`
+	// Pending holds the other repositories a bushi-verifier launch prompt named, until SubagentStart claims them.
+	Pending []pendingVerifier `json:"pending,omitempty"`
 }
 
 // verifierFile lives in the common git directory, so every worktree of the repository shares it.
@@ -101,6 +107,22 @@ type startedVerifier struct {
 	Head string `json:"head"`
 	// Heads holds the HEAD of every worktree of the repository when the verifier started.
 	Heads []string `json:"heads,omitempty"`
+	// Foreign holds the other repositories its launch prompt named, with their worktree HEADs at the launch.
+	Foreign []foreignStart `json:"foreign,omitempty"`
+}
+
+type foreignStart struct {
+	Root  string   `json:"root"`
+	Heads []string `json:"heads"`
+}
+
+// pendingVerifier is another repository a bushi-verifier launch prompt named, snapshotted at the launch: SubagentStart
+// never sees the prompt, and its cwd is the session's.
+type pendingVerifier struct {
+	Session string    `json:"session"`
+	Root    string    `json:"root"`
+	Heads   []string  `json:"heads"`
+	At      time.Time `json:"at"`
 }
 
 // heads returns the start HEADs a verdict may credit; a start recorded before Heads existed has only Head.
@@ -119,8 +141,97 @@ func recordVerifierStart(cwd, id string) {
 	}
 	defer lockState(file)()
 	st := loadVerifier(file)
-	st.Started = lastN(append(st.Started, startedVerifier{id, head, worktreeHeads(cwd, head)}), startsKept)
+	st.Started = lastN(append(st.Started, startedVerifier{ID: id, Head: head, Heads: worktreeHeads(cwd, head)}), startsKept)
 	saveVerifier(file, st)
+}
+
+// recordVerifierLaunch snapshots the worktree HEADs of each other repository the launch prompt names, for the
+// session's next verifier start to claim.
+func recordVerifierLaunch(cwd, session, prompt string) {
+	file, ok := verifierFile(cwd)
+	if !ok || session == "" {
+		return
+	}
+	now := time.Now()
+	var pending []pendingVerifier
+	for _, root := range promptRepos(cwd, prompt) {
+		if head, err := gitOutput(root, "rev-parse", "HEAD"); err == nil {
+			pending = append(pending, pendingVerifier{session, root, worktreeHeads(root, head), now})
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	defer lockState(file)()
+	st := loadVerifier(file)
+	st.Pending = append(freshPending(st.Pending, now), pending...)
+	saveVerifier(file, st)
+}
+
+// claimLaunch moves the session's fresh pending repositories into the start of verifier id.
+func claimLaunch(cwd, id, session string) {
+	file, ok := verifierFile(cwd)
+	if !ok || id == "" || session == "" {
+		return
+	}
+	defer lockState(file)()
+	st := loadVerifier(file)
+	if len(st.Pending) == 0 {
+		return
+	}
+	i := slices.IndexFunc(st.Started, func(s startedVerifier) bool { return s.ID == id })
+	st.Pending = slices.DeleteFunc(freshPending(st.Pending, time.Now()), func(p pendingVerifier) bool {
+		if i < 0 || p.Session != session {
+			return false
+		}
+		st.Started[i].Foreign = append(st.Started[i].Foreign, foreignStart{p.Root, p.Heads})
+		return true
+	})
+	saveVerifier(file, st)
+}
+
+// freshPending drops the pending repositories older than pendingFresh: a denied or parallel launch leaves one unclaimed.
+func freshPending(ps []pendingVerifier, now time.Time) []pendingVerifier {
+	return slices.DeleteFunc(ps, func(p pendingVerifier) bool { return now.Sub(p.At) > pendingFresh })
+}
+
+// promptRepos returns the toplevel of each git repository other than cwd's that an existing absolute path in the
+// prompt lies in, once per repository however it is reached, at most promptReposKept.
+func promptRepos(cwd, prompt string) []string {
+	own, _ := commonDir(cwd)
+	seen := map[string]bool{own: true}
+	var roots, known []string
+	if root, err := gitOutput(cwd, "rev-parse", "--show-toplevel"); err == nil {
+		known = append(known, realPath(root))
+	}
+	for _, m := range promptPath.FindAllStringSubmatch(prompt, -1) {
+		if len(roots) == promptReposKept {
+			break
+		}
+		p := strings.TrimRight(m[1], ".,;:")
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() {
+			p = filepath.Dir(p)
+		}
+		// A path under a repository already seen costs no git call.
+		if real := realPath(p); slices.ContainsFunc(known, func(k string) bool { return real == k || strings.HasPrefix(real, k+string(filepath.Separator)) }) {
+			continue
+		}
+		common, cerr := commonDir(p)
+		root, err := gitOutput(p, "rev-parse", "--show-toplevel")
+		if cerr != nil || err != nil {
+			continue
+		}
+		known = append(known, realPath(root))
+		if !seen[common] {
+			seen[common] = true
+			roots = append(roots, root)
+		}
+	}
+	return roots
 }
 
 func worktreeHeads(cwd, head string) []string {
@@ -138,6 +249,7 @@ func worktreeHeads(cwd, head string) []string {
 }
 
 var (
+	promptPath   = regexp.MustCompile("(?:^|[\\s\"'`(\\[=:<])(/[^\\s\"'`()<>\\[\\]]+)")
 	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked)[ \t*_`.]*\r?$")
 	verifiedLine = regexp.MustCompile("(?im)^[ \t*_`]*verified:[ \t*_`]*(?:([0-9a-f]{7,40})\\.\\.)?([0-9a-f]{7,40})[ \t*_`.]*\r?$")
 	// blockingLine matches a report line that blocks: a spec item not met, or a finding of blocking severity.
@@ -195,11 +307,28 @@ func finalVerdict(report string) string {
 // it, clamped to head's merge-base with the default branch. Without that line, head is the start HEAD when every
 // worktree sat on it and the range is its whole history. Without a start (it began before this hook was
 // installed) nothing counts, since commits made while it ran would otherwise pass as verified.
+// When the head is not in cwd's repository, the other repositories the launch prompt named are tried with
+// the same rules, each against its HEADs at the launch, and a verdict is recorded in the one holding the head,
+// on the branch of its worktree holding it.
 func recordVerdict(cwd, id, report string) {
 	file, ok := verifierFile(cwd)
 	if !ok || id == "" {
 		return
 	}
+	// Each repository's file is written under its own lock alone, so two sessions crediting each other's
+	// repositories cannot wait on each other.
+	for _, f := range recordOwnVerdict(cwd, file, id, report) {
+		recordForeignVerdict(f)
+	}
+}
+
+type foreignVerdict struct {
+	root string
+	v    verdict
+	why  uncreditedReason
+}
+
+func recordOwnVerdict(cwd, file, id, report string) []foreignVerdict {
 	defer lockState(file)()
 	st := loadVerifier(file)
 	var start *startedVerifier
@@ -211,20 +340,84 @@ func recordVerdict(cwd, id, report string) {
 		return false
 	})
 	result := finalVerdict(report)
+	var foreign []foreignVerdict
 	if start != nil && result != "" {
 		v, why := verdictRange(cwd, *start, report)
-		v.Pass, v.At = result == "pass", time.Now()
-		if v.Pass {
-			st.Uncredited = why
-		} else {
-			v.Blockers = reportBlockers(report)
+		if why == uncreditedOtherRepo {
+			for _, f := range start.Foreign {
+				if fv, fwhy := verdictRange(f.Root, startedVerifier{Head: f.Heads[0], Heads: f.Heads}, report); fwhy != uncreditedOtherRepo {
+					foreign = append(foreign, foreignVerdict{f.Root, fv, fwhy})
+				}
+			}
+			if len(foreign) > 0 {
+				why = ""
+			}
 		}
-		if v.Head != "" {
-			v.Branch, _ = gitOutput(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-			st.Verdicts = keepVerdicts(append(st.Verdicts, v), checkedOutBranches(cwd))
+		at, pass := time.Now(), result == "pass"
+		var blockers []string
+		if !pass {
+			blockers = reportBlockers(report)
 		}
+		for i := range foreign {
+			foreign[i].v.Pass, foreign[i].v.At, foreign[i].v.Blockers = pass, at, blockers
+		}
+		v.Pass, v.At, v.Blockers = pass, at, blockers
+		branch, _ := gitOutput(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+		addVerdict(&st, cwd, v, why, branch)
 	}
 	saveVerifier(file, st)
+	return foreign
+}
+
+func recordForeignVerdict(f foreignVerdict) {
+	file, ok := verifierFile(f.root)
+	if !ok {
+		return
+	}
+	defer lockState(file)()
+	st := loadVerifier(file)
+	addVerdict(&st, f.root, f.v, f.why, worktreeBranch(f.root, f.v.Head))
+	saveVerifier(file, st)
+}
+
+// addVerdict keeps why a pass credited no commit, and v on branch when its range credits one.
+func addVerdict(st *verifierState, dir string, v verdict, why uncreditedReason, branch string) {
+	if v.Pass {
+		st.Uncredited = why
+	}
+	if v.Head != "" {
+		v.Branch = branch
+		st.Verdicts = keepVerdicts(append(st.Verdicts, v), checkedOutBranches(dir))
+	}
+}
+
+// worktreeBranch names the branch of root's worktree whose HEAD is head, else of the first one holding it,
+// else of root; a detached worktree is "HEAD", as rev-parse --abbrev-ref names it.
+func worktreeBranch(root, head string) string {
+	out, _ := gitOutput(root, "worktree", "list", "--porcelain")
+	holder := ""
+	for _, block := range strings.Split(out, "\n\n") {
+		sha, branch := "", "HEAD"
+		for _, line := range strings.Split(block, "\n") {
+			if s, ok := strings.CutPrefix(line, "HEAD "); ok {
+				sha = s
+			}
+			if b, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+				branch = b
+			}
+		}
+		if sha == head {
+			return branch
+		}
+		if holder == "" && sha != "" && isAncestor(root, head, sha) {
+			holder = branch
+		}
+	}
+	if holder != "" {
+		return holder
+	}
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	return branch
 }
 
 // verdictRange resolves the range a report names, or says why it credits no commit.
@@ -237,7 +430,10 @@ func verdictRange(cwd string, start startedVerifier, report string) (verdict, un
 		return verdict{}, uncreditedUnnamed
 	}
 	head, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", m[len(m)-1][2]+"^{commit}")
-	if err != nil || !slices.ContainsFunc(start.heads(), func(h string) bool { return isAncestor(cwd, head, h) }) {
+	if err != nil {
+		return verdict{}, uncreditedOtherRepo
+	}
+	if !slices.ContainsFunc(start.heads(), func(h string) bool { return isAncestor(cwd, head, h) }) {
 		return verdict{}, uncreditedNotAtStart
 	}
 	if m[len(m)-1][1] == "" {
@@ -676,6 +872,7 @@ const (
 	uncreditedUnnamed    uncreditedReason = "unnamed"
 	uncreditedNotAtStart uncreditedReason = "not-at-start"
 	uncreditedBadBase    uncreditedReason = "bad-base"
+	uncreditedOtherRepo  uncreditedReason = "other-repo"
 )
 
 func uncreditedHint(st verifierState) string {
@@ -684,6 +881,8 @@ func uncreditedHint(st verifierState) string {
 		return "The last passing bushi-verifier credited no commit: its report must end with `Verified: <sha>` naming the HEAD it checked, as that HEAD stood when it started (worktrees sat at different commits, so Bushi cannot infer it). Launch it again naming the worktree path; never switch the user's checkout.\n"
 	case uncreditedBadBase:
 		return "The last passing bushi-verifier credited no commit: the base of its `Verified: <base>..<head>` line is not a strict ancestor of its head. Launch it again with the baseline commit it checks from as the base.\n"
+	case uncreditedOtherRepo:
+		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit this repository does not hold, such as one in another repository. A verifier credits another repository only when its launch prompt names that repository's absolute path, or when it runs from a session there; launch it again so.\n"
 	case uncreditedNotAtStart:
 		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit at or below no worktree's HEAD when it started, such as one made while it ran. Launch it again on the current HEAD; never switch the user's checkout.\n"
 	}
@@ -711,6 +910,7 @@ func listCommits(commits []riskCommit, prefix string) string {
 
 type subagentInput struct {
 	Cwd                  string `json:"cwd"`
+	SessionID            string `json:"session_id"`
 	AgentID              string `json:"agent_id"`
 	AgentType            string `json:"agent_type"`
 	LastAssistantMessage string `json:"last_assistant_message"`
@@ -724,12 +924,13 @@ func decodeVerifier(in io.Reader) (subagentInput, bool, error) {
 	return input, input.AgentType == "bushi-verifier", nil
 }
 
-// SubagentStart records HEAD as a bushi-verifier starts, foreground or background; other agents pass. It
-// never writes output.
+// SubagentStart records HEAD as a bushi-verifier starts, foreground or background, with the other repositories
+// its session's launch named; other agents pass. It never writes output.
 func SubagentStart(in io.Reader, out io.Writer) error {
 	input, ok, err := decodeVerifier(in)
 	if ok {
 		recordVerifierStart(input.Cwd, input.AgentID)
+		claimLaunch(input.Cwd, input.AgentID, input.SessionID)
 	}
 	return err
 }
