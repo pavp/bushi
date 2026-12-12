@@ -53,6 +53,18 @@ func TestPrecedenceFrontmatterThenConfigThenDefault(t *testing.T) {
 	}
 }
 
+func TestExplorerMaxTurnsOverrideResolves(t *testing.T) {
+	c, err := Load(writeConfig(t, `{"schema": 5, "thresholds": {"explorerMaxTurns": 80}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := content.DefaultThresholds
+	want.ExplorerMaxTurns = 80
+	if got := c.Resolve(nil); got != want {
+		t.Errorf("Resolve = %+v, want %+v", got, want)
+	}
+}
+
 func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 	cases := map[string]struct {
 		body string

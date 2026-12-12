@@ -29,7 +29,7 @@ func TestAgentFrontmatterKeys(t *testing.T) {
 	}
 	want := map[string]map[string]string{
 		"bushi-writer.md":   {"name": "bushi-writer", "disallowedTools": "Agent"},
-		"bushi-explorer.md": {"name": "bushi-explorer", "tools": "Read, Glob, Grep, Bash"},
+		"bushi-explorer.md": {"name": "bushi-explorer", "tools": "Read, Glob, Grep, Bash", "maxTurns": "150"},
 		"bushi-verifier.md": {"name": "bushi-verifier", "tools": "Read, Glob, Grep, Bash"},
 	}
 	for _, d := range got {

@@ -18,6 +18,7 @@ type Thresholds struct {
 	InvestigationTokensK   int
 	SequentialLookups      int
 	ExplorerHandoffTokensK int
+	ExplorerMaxTurns       int
 	InlineWriteFloorLines  int
 	SliceBudget            int
 	ContextBackstopTokensK int
@@ -32,6 +33,7 @@ var DefaultThresholds = Thresholds{
 	InvestigationTokensK:   10,
 	SequentialLookups:      5,
 	ExplorerHandoffTokensK: 2,
+	ExplorerMaxTurns:       150,
 	InlineWriteFloorLines:  100,
 	SliceBudget:            400,
 	ContextBackstopTokensK: 150,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/pavp/bushi/internal/config"
 	"path/filepath"
+	"strconv"
 
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/jsonedit"
@@ -302,6 +303,9 @@ func agentFile(a content.Agent) string {
 	}
 	if a.Effort != "" {
 		tools += "\neffort: " + a.Effort
+	}
+	if a.MaxTurns > 0 {
+		tools += "\nmaxTurns: " + strconv.Itoa(a.MaxTurns)
 	}
 	return "---\nname: " + a.Name + "\ndescription: " + a.Description + "\n" + tools + "\n---\n\n" + a.Body
 }

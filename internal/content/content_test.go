@@ -31,7 +31,9 @@ import (
 // (explorer-launch-rule, 2026-12-12).
 // Raised by 33 for the rule that sends reviews and consultations, even of a named model, to general-purpose
 // instead of the explorer (review-routing, 2026-12-12).
-const startupBudgetEstimate = 6645
+// Raised by 14 for the rule that resumes an explorer stopped at its turn cap only for a named gap (review-routing,
+// 2026-12-12).
+const startupBudgetEstimate = 6659
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -560,6 +562,9 @@ func TestReviewsGoToAGeneralAgentNotTheExplorer(t *testing.T) {
 	}
 	if !strings.Contains(style, "Reviews and consultations, even of a named model, go to `general-purpose` with that model, told to edit nothing.") {
 		t.Error("output style does not route reviews to general-purpose")
+	}
+	if !strings.Contains(style, "Resume a partial explorer handoff only for a named gap.") {
+		t.Error("output style does not say when to resume a capped explorer")
 	}
 	agents, err := Agents(DefaultThresholds, Features{})
 	if err != nil {
