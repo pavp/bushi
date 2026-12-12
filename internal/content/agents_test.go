@@ -77,6 +77,16 @@ func TestWriterReachesOldCodeThroughABaseCopy(t *testing.T) {
 	}
 }
 
+func TestWriterPinsSiblingsWithoutAManualBaseRun(t *testing.T) {
+	body := agentByName(t, "bushi-writer").Body
+	if want := "add one test proving its previous behavior still holds.\n"; !strings.Contains(body, want) {
+		t.Errorf("writer body lacks %q", want)
+	}
+	if gone := "run each such command with the new input"; strings.Contains(body, gone) {
+		t.Errorf("writer body still holds %q", gone)
+	}
+}
+
 func TestWriterCannotDelegate(t *testing.T) {
 	if a := agentByName(t, "bushi-writer"); a.Access != AccessWrite {
 		t.Errorf("writer access = %q", a.Access)

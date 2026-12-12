@@ -49,6 +49,20 @@ func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	}
 }
 
+func TestTestingRuleKeepsThePinTestWithoutAManualSiblingRun(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "For every existing command or option that shares the code you changed, add one test proving its previous behavior still holds, and no other cases. Committed tests never read git history."
+	if !strings.Contains(got, want) {
+		t.Errorf("output style lacks %q", want)
+	}
+	if gone := "run each such sibling command with the new input"; strings.Contains(got, gone) {
+		t.Errorf("output style still holds %q", gone)
+	}
+}
+
 func TestOutputStyleHasNoUnresolvedTemplate(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
