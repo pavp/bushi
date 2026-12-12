@@ -108,8 +108,8 @@ func TestSkillsKeepTheUpstreamInvariants(t *testing.T) {
 	budget := fmt.Sprint(DefaultThresholds.SliceBudget)
 	anchors := map[string][]string{
 		"bushi-slice-plan": {
-			"The forecast MUST be itemized: every file or area to touch, its own estimated `additions + deletions` as a low–high range, and a one-line basis",
-			"Gate on the HIGH end of a range, never the average — for the total and for each slice alike. Over budget means **strictly above** the active number; landing exactly on it passes.",
+			"The forecast must be itemized: every file or area to touch, its own estimated `additions + deletions` as a low–high range, and a one-line basis",
+			"Gate on the high end of a range, never the average — for the total and for each slice alike. Over budget means **strictly above** the active number; landing exactly on it passes.",
 			"The review budget defaults to **" + budget + " changed lines** (binaries and generated files excluded — lockfiles, snapshots, codegen output; forecast them as their own item, outside the total)",
 			"Each slice is one deliverable work unit that builds and passes tests on its own",
 			"Label the two options literally `Stacked` and `Chain`",
@@ -145,9 +145,9 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 		}
 	}
 	for name, want := range map[string][]string{
-		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`", fmt.Sprintf("A slice plan of more than %d slices MUST carry one substack line", SubstackSlices), "the count only raises the question, it never places or sizes a cut", "where a part of the work is complete", "its Risk line", "Complete code that nothing calls yet may land", "word for word", "`one landing`", "`substacks`", "`.bushi/roadmaps/<name>.md`", "its analysis `.bushi/analysis/<base>.md` (extras in `.bushi/analysis/<base>/`)", "re-forecast", "Substacks: after slice <n>", "Substacks: one landing", "the next substack continues on the same tracker", "set `base-commit` to the base's new tip", "Delivery is decided with the plan", "nothing is built until the user approves the plan and picks `Stacked` or `Chain`", "empty means `substack` when `substacks` lists cuts and `end` otherwise", "offer that substack's PRs in one line", "An approved plan changes only with the user's yes", "show the delta", "one kebab-case name of 2-3 words", "Never put codes (M1, MB)", "spec and task ids (S1, T2) stay in the plan's tables", "(the Output Contract's `<change>`)", "A single unit never stopped for approval has no approved plan", "A roadmap's own file takes a base name", "What new thing must the user read, answer or learn, and at which existing stop?", "at most one new question per milestone", "every refusal names its next step", "Tag each spec with its check kind", "`- S3 [same]: ...`", "never lower it without the user", "the slice that completes it", "`  Reference: <path or URL>`", "`### Reference checklist`", "differences are measured against it", "ask once, at that stop, whether one exists", "Ask which wins only when"},
+		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`", fmt.Sprintf("A slice plan of more than %d slices must carry one substack line", SubstackSlices), "the count only raises the question, it never places or sizes a cut", "where a part of the work is complete", "its Risk line", "Complete code that nothing calls yet may land", "word for word", "`one landing`", "`substacks`", "`.bushi/roadmaps/<name>.md`", "its analysis `.bushi/analysis/<base>.md` (extras in `.bushi/analysis/<base>/`)", "re-forecast", "Substacks: after slice <n>", "Substacks: one landing", "the next substack continues on the same tracker", "set `base-commit` to the base's new tip", "Delivery is decided with the plan", "nothing is built until the user approves the plan and picks `Stacked` or `Chain`", "empty means `substack` when `substacks` lists cuts and `end` otherwise", "offer that substack's PRs in one line", "An approved plan changes only with the user's yes", "show the delta", "one kebab-case name of 2-3 words", "Never put codes (M1, MB)", "spec and task ids (S1, T2) stay in the plan's tables", "(the Output Contract's `<change>`)", "A single unit never stopped for approval has no approved plan", "A roadmap's own file takes a base name", "What new thing must the user read, answer or learn, and at which existing stop?", "at most one new question per milestone", "every refusal names its next step", "Tag each spec with its check kind", "`- S3 [same]: ...`", "never lower it without the user", "the slice that completes it", "`  Reference: <path or URL>`", "`### Reference checklist`", "differences are measured against it", "ask once, at that stop, whether one exists", "Ask which wins only when"},
 		"bushi-slice-diff":        {"## Bushi task documents", "budget: exception", "plan only", "`delivery`", "ask it only when `delivery` is empty", "each spec keeps its check kind", fmt.Sprintf("a re-cut of more than %d slices also answers `substacks`", SubstackSlices)},
-		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command", "Never weaken or delete an existing assertion", "Never use credentials found in the repository or `.env`", "never a skill, agent, model or workflow", "Before writing `Risk: none`", "that is item 3", "item 1 or 2 work on the default branch", "one plain echo line in the same Bash command as `git commit`", "literal text, no variables or heredocs", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "the message carries no Risk line", "then run `git commit` with its echo declaration and nothing else", "a Risk line in the message", "a commit concluding a merge"},
+		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command", "Never weaken or delete an existing assertion", "Never use credentials found in the repository or `.env`", "never a skill, agent, model or workflow", "Before writing `Risk: none`", "that is item 3", "one plain echo line in the same Bash command as `git commit`", "literal text, no variables or heredocs", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "the message carries no Risk line", "then run `git commit` with its echo declaration and nothing else"},
 	} {
 		text := skillText(skillByName(t, skills, name))
 		for _, w := range want {
@@ -438,6 +438,39 @@ func TestSlicingSkillsDeliverBySubstack(t *testing.T) {
 	} {
 		if strings.Contains(plan+diff, g) {
 			t.Errorf("slicing skills still say %q", g)
+		}
+	}
+}
+
+func TestSkillsStateRulesWithoutUppercaseEmphasis(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	booster := regexp.MustCompile(`\b(MUST|NEVER|ALWAYS|STOP|ONLY|ASK|SHOW|BEFORE|HIGH|ONE|AND|NOT|IS|WHERE|WHETHER|THIS|ONCE|LAST|FINAL|DOES|COMBINED|CRITICAL|IMPORTANT)\b`)
+	for _, s := range skills {
+		for _, f := range s.Files {
+			if found := booster.FindAllString(f.Content, -1); len(found) > 0 {
+				t.Errorf("%s/%s emphasizes with uppercase words %v; state the rule and its reason in plain words", s.Name, f.Path, found)
+			}
+		}
+	}
+}
+
+func TestWorkUnitCommitsLeavesTheHookChecksToItsReason(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-work-unit-commits"))
+	for _, want := range []string{"its reason names the fix", "its row's `budget=<n>`", "git diff --numstat -M --cached <slice start>"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("bushi-work-unit-commits lost %q", want)
+		}
+	}
+	for _, listed := range []string{"added conflict markers", "a subject that is not a Conventional Commit", "asks about staged secrets"} {
+		if strings.Contains(text, listed) {
+			t.Errorf("bushi-work-unit-commits still lists the hook check %q", listed)
 		}
 	}
 }

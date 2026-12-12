@@ -11,7 +11,7 @@ metadata:
 
 Load when the description of a PR for the user's own change is about to be written, filled, or updated: opening the PR, "write the description", a template to fill, a body gone stale after new commits.
 
-Do NOT load to prove the change works (→ `bushi-evidence`), to comment on a PR, or to read someone else's PR.
+Do not load to prove the change works (→ `bushi-evidence`), to comment on a PR, or to read someone else's PR.
 
 ## Hard Rules
 
@@ -27,7 +27,7 @@ Do NOT load to prove the change works (→ `bushi-evidence`), to comment on a PR
 - **No attribution footer** ("Generated with…", AI co-author lines) unless the template asks for one.
 - **Updating an open PR**: read its current description first; keep what a person wrote that still holds, replace what the new commits made stale, and swap only the content between the evidence markers, rebuilt from the package every time, never kept from the published text; an older marker pair from an earlier evidence tool counts as them and is replaced by the current pair. Never wipe it.
 - **Publish only the description.** Never push, rebase, or merge; a branch missing on the remote → ask before anything else.
-- **Media are never replaced by words.** Before publishing a block with media, check the forge can upload them (Commands); it cannot → do not publish: name the media, the blocker and the command to run where upload works, and STOP. Never drop a medium or write `screenshots` in its place.
+- **Media are never replaced by words.** Before publishing a block with media, check the forge can upload them (Commands); it cannot → do not publish: name the media, the blocker and the command to run where upload works, and stop. Never drop a medium or write `screenshots` in its place.
 - **Language**: the one the repo's template and recent PRs use; none → English.
 
 ## Decision Gates
@@ -46,7 +46,7 @@ The block lives in the git common directory, which file search tools skip: list 
 
 | Found | Action |
 |---|---|
-| A `pr-block.md` that states a criterion not met or an unrequested difference, or whose `evidence.md` `Diff checks:` line lists a removed or loosened assertion (read, never posted) | No description: name each one and what it showed, say the change goes back to whoever builds, and STOP |
+| A `pr-block.md` that states a criterion not met or an unrequested difference, or whose `evidence.md` `Diff checks:` line lists a removed or loosened assertion (read, never posted) | No description: name each one and what it showed, say the change goes back to whoever builds, and stop |
 | A `pr-block.md` in `HEAD`'s short-commit folder, never a `-uncommitted` one | Present it between the markers per Evidence shape |
 | A `pr-block.md` for an earlier commit of this branch, and `git range-diff` from that commit's base to `HEAD` shows this PR's own changes unchanged in files that run, and the suite passes at `HEAD` | Present it |
 | A `pr-block.md` for any other commit | Stale: never publish it; load `bushi-evidence` and run it again |
@@ -63,7 +63,7 @@ Publish:
 | The request | Action |
 |---|---|
 | Says to open, create, or update the PR | Publish, then read back |
-| Asks only for the description | Show the draft and the command; STOP |
+| Asks only for the description | Show the draft and the command; stop |
 
 ## Execution Steps
 
