@@ -33,7 +33,9 @@ import (
 // instead of the explorer (review-routing, 2026-12-12).
 // Raised by 14 for the rule that resumes an explorer stopped at its turn cap only for a named gap (review-routing,
 // 2026-12-12).
-const startupBudgetEstimate = 6659
+// Raised by 21 for the rule that a worker's checks count only when run after its last edit on the delivered
+// tree, replacing the parent's re-run of one reported command (point-2-verification D2, 2026-12-12).
+const startupBudgetEstimate = 6680
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -294,6 +296,23 @@ func TestOutputStyleTimesTheVerifierByRisk(t *testing.T) {
 	}
 	if want := "Run it at the close of a slice naming item 1 or 2; other high-risk deliveries share one, before the evidence pass or when the hook asks"; !strings.Contains(got, want) {
 		t.Errorf("output style lacks %q", want)
+	}
+}
+
+func TestOutputStyleTrustsAWorkersRunOnTheTreeItLeft(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"A worker's checks count only when run after its last edit on the tree you deliver; otherwise run the project's checks once yourself.", "run the project's checks once on the combined tree"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output style lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"re-run one command a worker reported", "run one seam check (the full suite, once)"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("output style still holds %q", gone)
+		}
 	}
 }
 
