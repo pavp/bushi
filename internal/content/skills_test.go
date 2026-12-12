@@ -113,7 +113,6 @@ func TestSkillsKeepTheUpstreamInvariants(t *testing.T) {
 			"The review budget defaults to **" + budget + " changed lines** (binaries and generated files excluded — lockfiles, snapshots, codegen output; forecast them as their own item, outside the total)",
 			"Each slice is one deliverable work unit that builds and passes tests on its own",
 			"Label the two options literally `Stacked` and `Chain`",
-			"Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits.",
 		},
 		"bushi-slice-diff": {
 			"Never coerce `-` to 0: exclude those rows from the `additions + deletions` sum",
@@ -133,6 +132,30 @@ func TestSkillsKeepTheUpstreamInvariants(t *testing.T) {
 	}
 }
 
+// The never-shrink rule lives in the slicing guidance, bushi-slice-diff and bushi-work-unit-commits; bushi-slice-plan does not repeat it.
+func TestSlicePlanLeavesTheNeverShrinkRuleToItsCopies(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := skillText(skillByName(t, skills, "bushi-slice-plan"))
+	for _, gone := range []string{"Never shrink a diff", "exact-count gate"} {
+		if strings.Contains(plan, gone) {
+			t.Errorf("bushi-slice-plan still repeats %q", gone)
+		}
+	}
+	if !strings.Contains(plan, "The last slice closes the task.") {
+		t.Error("bushi-slice-plan lost \"The last slice closes the task.\"")
+	}
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(section(t, style, "### Delivery and slicing"), "The budget is a ceiling, never an exact-count gate; never shrink a diff to fit it.") {
+		t.Error("slicing guidance lost the never-shrink rule")
+	}
+}
+
 func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
 	if err != nil {
@@ -147,7 +170,7 @@ func TestSlicingSkillsRecordTheTaskDocument(t *testing.T) {
 	for name, want := range map[string][]string{
 		"bushi-slice-plan":        {"## Bushi task documents", slices, "budget: exception", "`delivery`", fmt.Sprintf("A slice plan of more than %d slices must carry one substack line", SubstackSlices), "the count only raises the question, it never places or sizes a cut", "where a part of the work is complete", "its Risk line", "Complete code that nothing calls yet may land", "word for word", "`one landing`", "`substacks`", "`.bushi/roadmaps/<name>.md`", "its analysis `.bushi/analysis/<base>.md` (extras in `.bushi/analysis/<base>/`)", "re-forecast", "Substacks: after slice <n>", "Substacks: one landing", "the next substack continues on the same tracker", "set `base-commit` to the base's new tip", "Delivery is decided with the plan", "nothing is built until the user approves the plan and picks `Stacked` or `Chain`", "empty means `substack` when `substacks` lists cuts and `end` otherwise", "offer that substack's PRs in one line", "An approved plan changes only with the user's yes", "show the delta", "one kebab-case name of 2-3 words", "Never put codes (M1, MB)", "spec and task ids (S1, T2) stay in the plan's tables", "(the Output Contract's `<change>`)", "A single unit never stopped for approval has no approved plan", "A roadmap's own file takes a base name", "What new thing must the user read, answer or learn, and at which existing stop?", "at most one new question per milestone", "every refusal names its next step", "Tag each spec with its check kind", "`- S3 [same]: ...`", "never lower it without the user", "the slice that completes it", "`  Reference: <path or URL>`", "`### Reference checklist`", "differences are measured against it", "ask once, at that stop, whether one exists", "Ask which wins only when"},
 		"bushi-slice-diff":        {"## Bushi task documents", "budget: exception", "plan only", "`delivery`", "ask it only when `delivery` is empty", "each spec keeps its check kind", fmt.Sprintf("a re-cut of more than %d slices also answers `substacks`", SubstackSlices)},
-		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command", "Never weaken or delete an existing assertion", "Never use credentials found in the repository or `.env`", "never a skill, agent, model or workflow", "Before writing `Risk: none`", "that is item 3", "one plain echo line in the same Bash command as `git commit`", "literal text, no variables or heredocs", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "the message carries no Risk line", "then run `git commit` with its echo declaration and nothing else"},
+		"bushi-work-unit-commits": {"Branch first", "Conventional Commit", "git diff --numstat -M --cached", "budget: exception", "its own commit", "when tracked work starts", "commit hook", "its own Bash command", "Never weaken or delete an existing assertion", "Never use credentials found in the repository or `.env`", "never a skill, agent, model or workflow", "Before writing `Risk: none`", "that is item 3", "one plain echo line in the same Bash command as `git commit`", "in English whatever the reply's language", "literal text, no variables or heredocs", "Stage the unit with its own Bash command", "`echo \"Risk: item N (reason)\"`", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "the message carries no Risk line", "then run `git commit` with its echo declaration and nothing else"},
 	} {
 		text := skillText(skillByName(t, skills, name))
 		for _, w := range want {

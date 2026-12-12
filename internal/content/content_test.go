@@ -248,10 +248,16 @@ func TestOutputStyleTeachesTheTranslatedRiskLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Declare each commit's risk with one plain echo of literal English text, no variables or heredocs in the echo", "stage the files in their own Bash command first, then run only the echo and `git commit` in one Bash command", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "never put a Risk line in the commit message"}
+	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Declare each commit's risk as `bushi-work-unit-commits` says.", "Before writing none, check whether the diff changes code"}
 	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("output style lacks %q", want)
+		}
+	}
+	// The commit mechanics live in bushi-work-unit-commits alone.
+	for _, mechanic := range []string{"plain echo", "heredocs", "own Bash command", "git commit -m", "Risk line in the commit message"} {
+		if strings.Contains(got, mechanic) {
+			t.Errorf("output style still carries the commit mechanic %q", mechanic)
 		}
 	}
 }
@@ -261,7 +267,7 @@ func TestOutputStyleRoutesToBushiAgentsWithLaunchSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{"bushi-explorer", "bushi-writer", "bushi-verifier", "Risk: item N (reason)", "Risk: none"}
+	wants := []string{"bushi-explorer", "bushi-writer", "bushi-verifier", "Risk: none"}
 	for _, s := range []string{Sections.SkillsToLoad, Sections.EditSurfaces, Sections.Verification, Sections.KnownFailures, Sections.UIReference} {
 		wants = append(wants, "`## "+s+"`")
 	}
@@ -574,13 +580,13 @@ func TestRoutingMapsByJudgmentNotTrigger(t *testing.T) {
 	for _, want := range []string{
 		"- Inline lookups use parallel batches of bounded searches and line ranges, not whole large files.",
 		"- Mapping is a judgment, not a trigger. A `bushi-explorer` starts from an empty context and costs about as much as a small task: launch one only when the answer means sweeping many files or directories and you need the conclusion, not the contents. Spot-check one item of its handoff without rereading the mapped evidence, then size the task again.",
-		"Continuing inline past a fired trigger is a routing defect.",
+		"A trigger below is mandatory only when its condition holds; none holds by default; when in doubt, work inline. When the delegated step resolves, size the task again.",
 	} {
 		if !strings.Contains(routing, want) {
 			t.Errorf("routing lacks %q", want)
 		}
 	}
-	for _, gone := range []string{"Inline evidence budget", "Mapping trigger", "sequential lookups"} {
+	for _, gone := range []string{"Inline evidence budget", "Mapping trigger", "sequential lookups", "routing defect"} {
 		if strings.Contains(routing, gone) {
 			t.Errorf("routing still has %q", gone)
 		}
