@@ -37,7 +37,7 @@ func TestWriterLoadsAndReportsSkills(t *testing.T) {
 
 func TestWriterRunsItsChecksAfterItsLastEdit(t *testing.T) {
 	body := agentByName(t, "bushi-writer").Body
-	for _, want := range []string{"exactly as written, one at a time, in the foreground, and again after your last edit", "from a run made after your last edit; name any command you last ran before an edit, which leaves the task incomplete"} {
+	for _, want := range []string{"exactly as written, one at a time, in the foreground, after your last edit.", "from a run made after your last edit; name any command you last ran before an edit, which leaves the task incomplete"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("writer body lacks %q", want)
 		}
