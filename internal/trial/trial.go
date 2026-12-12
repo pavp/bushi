@@ -86,9 +86,15 @@ type Session struct {
 // the model made, MultiCall those holding more than one tool_use block; PeakContext is the largest input
 // plus cache read plus cache write of one of them. OutputTokens is the characters of the results of the
 // model's own tool calls divided by 4; calls a REPL makes inside one of them are not the model's.
+//
+// RangedReads, WholeReads and OtherReads classify every Read and Bash call of the subagent, a REPL's
+// inner calls included, one class per call: Read with offset or limit is ranged and without them whole; a
+// Bash call is ranged when a segment of it runs sed -n, head, tail or rg, else whole when one runs cat on a
+// file, else other. The Bash classes are a heuristic.
 type Launch struct {
 	ID, Agent, Model                                            string
 	Requests, MultiCall, PeakContext, PromptChars, OutputTokens int
+	RangedReads, WholeReads, OtherReads                         int
 	ByModel                                                     map[string]Spend
 }
 
@@ -162,8 +168,11 @@ type block struct {
 		Content      string  `json:"content"`
 		SubagentType string  `json:"subagent_type"`
 		Prompt       string  `json:"prompt"`
-		Model        string  `json:"model"`
-		Type         string  `json:"type"`
+		// Offset and Limit stay raw: only their presence is read.
+		Offset json.RawMessage `json:"offset"`
+		Limit  json.RawMessage `json:"limit"`
+		Model  string          `json:"model"`
+		Type   string          `json:"type"`
 	} `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
 	IsError   bool            `json:"is_error"`
@@ -255,6 +264,7 @@ var (
 	docCmdRe   = regexp.MustCompile(`\.bushi/tasks/[\w.-]+\.md\b|\bbushi\s+task\s+status\b`)
 	taskIDRe   = regexp.MustCompile(`\bT\d+\b`)
 	editTools  = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
+	segmentRe  = regexp.MustCompile(`\|\|?|&&|;|\n`)
 )
 
 // Analyze reads the transcript at path and the subagent transcripts Claude Code keeps beside it, in
@@ -329,6 +339,44 @@ func (a *analyzer) explorers() {
 			a.index[c.session].Explorers = append(a.index[c.session].Explorers, c.l)
 		}
 	}
+}
+
+// read classifies one tool call of a subagent as a ranged, whole or other read.
+func (r *run) read(b block) {
+	switch {
+	case b.Name == "Read" && (present(b.Input.Offset) || present(b.Input.Limit)):
+		r.l.RangedReads++
+	case b.Name == "Read":
+		r.l.WholeReads++
+	case b.Name == "Bash" && b.Input.Command != nil:
+		ranged, whole := false, false
+		for _, seg := range segmentRe.Split(*b.Input.Command, -1) {
+			f := strings.Fields(seg)
+			if len(f) == 0 {
+				continue
+			}
+			switch filepath.Base(f[0]) {
+			case "head", "tail", "rg":
+				ranged = true
+			case "sed":
+				ranged = ranged || slices.Contains(f[1:], "-n")
+			case "cat":
+				whole = whole || len(f) > 1 && !strings.HasPrefix(f[1], "<") && !strings.HasPrefix(f[1], ">")
+			}
+		}
+		switch {
+		case ranged:
+			r.l.RangedReads++
+		case whole:
+			r.l.WholeReads++
+		default:
+			r.l.OtherReads++
+		}
+	}
+}
+
+func present(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null"
 }
 
 func (a *analyzer) run(session string) *run {
@@ -521,6 +569,9 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		}
 		if b.Type != "tool_use" {
 			continue
+		}
+		if a.agent != "" {
+			a.run(s.ID).read(b)
 		}
 		next := b.Name
 		switch {
@@ -923,6 +974,7 @@ func Write(w io.Writer, sessions []Session) {
 			}
 			fmt.Fprintf(w, "  bushi-explorer launch %s%s: %d requests, %d with several tool calls; peak context %d tokens; prompt %d chars; tool output %d tokens\n",
 				l.ID, model, l.Requests, l.MultiCall, l.PeakContext, l.PromptChars, l.OutputTokens)
+			fmt.Fprintf(w, "    reads: ranged %d, whole %d, other %d\n", l.RangedReads, l.WholeReads, l.OtherReads)
 			for _, m := range slices.Sorted(maps.Keys(l.ByModel)) {
 				writeSpend(w, "    ", "model "+m, l.ByModel[m])
 			}

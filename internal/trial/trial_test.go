@@ -714,9 +714,9 @@ func TestExplorerLaunchesReportRequestsPeakSpendPromptAndOutput(t *testing.T) {
 	write(t, filepath.Join(dir, "agent-x9.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"gone"}`)
 	s := session(t, path)
 	want := []Launch{
-		{ID: "a1", Agent: "x1", Model: "sonnet", Requests: 2, MultiCall: 1, PeakContext: 9000, PromptChars: 14, OutputTokens: 120,
+		{ID: "a1", Agent: "x1", Model: "sonnet", Requests: 2, MultiCall: 1, PeakContext: 9000, PromptChars: 14, OutputTokens: 120, WholeReads: 4,
 			ByModel: map[string]Spend{"claude-sonnet": {Calls: 2, Input: 2, CacheWrite: 4899 + 8899, CacheRead: 200, Output: 10}}},
-		{ID: "a2", Agent: "x2", Requests: 1, PeakContext: 3000, PromptChars: 11,
+		{ID: "a2", Agent: "x2", Requests: 1, PeakContext: 3000, PromptChars: 11, WholeReads: 1,
 			ByModel: map[string]Spend{"claude-opus": {Calls: 1, Input: 1, CacheWrite: 2899, CacheRead: 100, Output: 5}}},
 	}
 	if !reflect.DeepEqual(s.Explorers, want) {
@@ -753,5 +753,38 @@ func TestExplorerLaunchesWithoutARequestOrWithAStaleMetaStillTie(t *testing.T) {
 	s := session(t, path)
 	if len(s.Explorers) != 2 || s.Explorers[0].ID != "a1" || s.Explorers[0].Requests != 0 || s.Explorers[1].ID != "a2" || s.Explorers[1].Requests != 1 || s.Untied != 0 {
 		t.Errorf("explorers %+v, untied %d; want a1 with 0 requests and a2 tied by its result", s.Explorers, s.Untied)
+	}
+}
+
+func TestExplorerReadsSplitIntoRangedWholeAndOther(t *testing.T) {
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "p"}),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	reads := []string{rec(t, map[string]any{"type": "user", "isSidechain": true, "message": map[string]any{"content": "p"}})}
+	for i, in := range []map[string]any{
+		{"file_path": "/repo/a.go", "offset": 10, "limit": 40},
+		{"file_path": "/repo/b.go", "limit": 40},
+		{"file_path": "/repo/c.go"},
+	} {
+		reads = append(reads, tool(t, true, "", "read"+strconv.Itoa(i), "Read", in))
+	}
+	for i, cmd := range []string{"rg -n parse src | head -20", "cat a.go | sed -n '1,5p'", "tail -n 30 log.txt", "cat a.go", "grep -rn parse src", "git status", "cat <<EOF > notes.txt\nx\nEOF", "sed 's/a/b/' a.go"} {
+		reads = append(reads, tool(t, true, "", "bash"+strconv.Itoa(i), "Bash", map[string]any{"command": cmd}))
+	}
+	reads = append(reads, tool(t, true, "", "grep", "Grep", map[string]any{"pattern": "x"}))
+	write(t, filepath.Join(dir, "agent-x1.jsonl"), reads...)
+	write(t, filepath.Join(dir, "agent-x1.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"a1"}`)
+	s := session(t, path)
+	if len(s.Explorers) != 1 {
+		t.Fatalf("explorers %+v", s.Explorers)
+	}
+	if l := s.Explorers[0]; l.RangedReads != 5 || l.WholeReads != 2 || l.OtherReads != 4 {
+		t.Errorf("reads ranged %d, whole %d, other %d; want 5, 2, 4", l.RangedReads, l.WholeReads, l.OtherReads)
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	if line := "    reads: ranged 5, whole 2, other 4\n"; !strings.Contains(out.String(), line) {
+		t.Errorf("output lacks %q:\n%s", line, out.String())
 	}
 }
