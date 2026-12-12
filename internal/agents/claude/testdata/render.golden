@@ -114,7 +114,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/SKILL.md",
     "Match": "",
-    "Hash": "2001ba1ae2e37ad357ea1b8072821639551493f9244868da731ffa64c24bc102",
+    "Hash": "42f76b456aa5aeed0b42dc5cbf6c6ff4d95655bea62bea16e3cf50742cd9842e",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -134,7 +134,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-pr-description/SKILL.md",
     "Match": "",
-    "Hash": "071317902d8b06c2cf19f53c743fc526fe8418b27ae05c0e7791c911d18f01a9",
+    "Hash": "fadfab4db4da318654611e5a0a9ca318ef4b42458725650b10c730b3cb6073ed",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -144,7 +144,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/references/slicing-details.md",
     "Match": "",
-    "Hash": "b07b41848ea6da7b52cda856d00d7dc39cba13617fe87a9b3a38d9177342b982",
+    "Hash": "acf8e5d984b8dfe350cec28eb51e53da76f725663362a5ab4b2018fb16c533eb",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -154,7 +154,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/SKILL.md",
     "Match": "",
-    "Hash": "4bef3e344b553e83c0d65f4d8a8e61db36ee757f688a6e5a10663611c4dcae25",
+    "Hash": "2fc712420ef5599ddfed02f96f2fe3db2ceb550a59ead7d0357ff451eff45fca",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -164,7 +164,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
     "Match": "",
-    "Hash": "002e56c717ec9e4112039f7a9166a3d5bc0c2b9b1a027c7e3c3e171d2e4857bd",
+    "Hash": "7498615cfefa3d4875b2284c1c4f05c5355f8350ccc5031c6cae830d16588471",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -174,7 +174,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-work-unit-commits/SKILL.md",
     "Match": "",
-    "Hash": "a3be9018cf22582bb485955722fba4711cdae9af47bf99dbea321be806c90e9d",
+    "Hash": "95345a3636de1c25e9f21c8473387d80ccc56fb029e1289bbebf45028a5b5e67",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

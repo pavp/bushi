@@ -14,12 +14,12 @@ git rev-parse --verify origin/main                  # 4. probe common defaults
 git rev-parse --verify origin/master
 ```
 
-If none resolve, STOP and ask the user for the base. Never assume `main`.
+If none resolve, stop and ask the user for the base. Never assume `main`.
 
 ## Measuring the Range
 
 ```bash
-git diff --stat <base>...HEAD          # 3-dot: what THIS branch adds vs the merge base
+git diff --stat <base>...HEAD          # 3-dot: what this branch adds vs the merge base
 git log --oneline <base>..HEAD         # 2-dot: commits unique to HEAD = cut candidates
 git diff --numstat <base>...HEAD       # additions/deletions per file
 ```
@@ -47,12 +47,12 @@ Terms used in the Decision Gates: a range is **focused** when its files share on
 ```bash
 git status --porcelain                 # empty = clean tree; non-empty = blocked
 git rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null   # upstream? or empty
-git rev-list --left-right --count @{u}...HEAD   # run ONLY if an upstream exists
+git rev-list --left-right --count @{u}...HEAD   # run only if an upstream exists
 ```
 
 `@{u}` is undefined on a branch with no upstream — exactly the state of a freshly created slice branch. Guard first: no upstream → treat as "not diverged" (nothing to diverge from); run the left-right count only when an upstream is present.
 
-If the tree is dirty or the branch diverged since the plan, do not loop recompute. Report the concrete blocker — the `git status --porcelain` files or the divergence counts — and STOP, asking the user to stash/commit/reconcile before re-invoking.
+If the tree is dirty or the branch diverged since the plan, do not loop recompute. Report the concrete blocker — the `git status --porcelain` files or the divergence counts — and stop, asking the user to stash/commit/reconcile before re-invoking.
 
 ## Mid-Execution Failure
 
@@ -142,9 +142,9 @@ Each row is a capability the execution needs; the command column is one forge's 
 
 A forge that groups a PR chain into a first-class stack retargets and merges it for you. GitHub does; it requires the `github/gh-stack` extension (`gh extension list` → `gh stack`) and all branches in one repository.
 
-`gh stack link` takes the already-created PRs bottom-to-top — run it after the last PR is open, never instead of creating them. It leaves branches and commits alone but DOES rewrite each PR's base to the one before it (`✓ Updated base branch for PR #N`), imposing one linear order. Group only a chain that is already that line: every PR building on its immediate predecessor. Force a tree into it — two PRs on the same parent — and the reparented PR is measured against a branch missing what it builds on, so its diff swells with the other slice's files. Measured: a PR went 88 → 310 lines that way.
+`gh stack link` takes the already-created PRs bottom-to-top — run it after the last PR is open, never instead of creating them. It leaves branches and commits alone but does rewrite each PR's base to the one before it (`✓ Updated base branch for PR #N`), imposing one linear order. Group only a chain that is already that line: every PR building on its immediate predecessor. Force a tree into it — two PRs on the same parent — and the reparented PR is measured against a branch missing what it builds on, so its diff swells with the other slice's files. Measured: a PR went 88 → 310 lines that way.
 
-Rewritten bases are declarations, not history: the branches are not rebased, so `gh stack view` reports `needsRebase` and merging one PR does not fast-forward those above it. Read back every PR's base AND diff after the call, and report that; a call that fails, covers only some, or grows a diff leaves the chain mis-grouped, never "grouped". Correcting a base needs `gh stack unstack <stack>` first — a stacked PR refuses `gh pr edit --base`.
+Rewritten bases are declarations, not history: the branches are not rebased, so `gh stack view` reports `needsRebase` and merging one PR does not fast-forward those above it. Read back every PR's base and diff after the call, and report that; a call that fails, covers only some, or grows a diff leaves the chain mis-grouped, never "grouped". Correcting a base needs `gh stack unstack <stack>` first — a stacked PR refuses `gh pr edit --base`.
 
 Group under Stacked only. A Feature Branch Chain holds its tracker PR draft until the chain completes, and a stack would merge that tracker along with any PR above it — the one thing that strategy exists to prevent.
 
