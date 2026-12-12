@@ -552,3 +552,43 @@ func TestRunShTurnEnds(t *testing.T) {
 		}
 	}
 }
+
+// claude runs an Agent call in the background: its tool result only says the agent launched, the turn records its end
+// at once, and the subagent's report comes back later as a message that starts a turn of its own. The driver's turn
+// ends only once every agent launched after the prompt has handed back and a turn end follows the last hand-back.
+func TestRunShTurnEndsWaitsForAgentHandBack(t *testing.T) {
+	dir := t.TempDir()
+	work, config := filepath.Join(dir, "work"), filepath.Join(dir, "config")
+	main := filepath.Join(config, "projects", "p", "s.jsonl")
+	if err := os.MkdirAll(filepath.Dir(main), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	user := func(content string) string {
+		return `{"type":"user","cwd":"` + work + `","message":{"role":"user","content":` + content + `}}` + "\n"
+	}
+	end := `{"type":"system","subtype":"turn_duration","durationMs":1200,"cwd":"` + work + `"}` + "\n"
+	launched := func(id string) string {
+		return user(`[{"type":"tool_result","tool_use_id":"t-` + id + `","content":[{"type":"text","text":"Async agent launched successfully.\nagentId: ` + id + ` (internal ID)\nThe agent is working in the background."}]}]`)
+	}
+	handBack := func(id string) string {
+		return user(`"Another Claude session sent a message:\n<agent-message from=\"` + id + `\">\n[Subagent hand-back] The map.\n</agent-message>"`)
+	}
+	lines := user(`"map it"`) + launched("a1") + launched("a2") + end
+	for _, c := range []struct {
+		name, add, want string
+	}{
+		{"both agents still running", "", "0\n"},
+		{"one agent handed back", handBack("a1") + end, "0\n"},
+		{"the last hand-back's turn still running", handBack("a2"), "0\n"},
+		{"the turn after the last hand-back ended", end, "1\n"},
+	} {
+		lines += c.add
+		if err := os.WriteFile(main, []byte(lines), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, _ := exec.Command("bash", "../../trial/lib/run.sh", "--turn-ends", work, config, "0", "map it").CombinedOutput()
+		if got := string(out); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
