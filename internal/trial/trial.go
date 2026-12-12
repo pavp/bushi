@@ -79,6 +79,9 @@ type Session struct {
 	// Untied counts bushi-explorer transcripts tied to no Agent call of the session.
 	Explorers []Launch
 	Untied    int
+	// ReReadTokens is the characters, divided by 4, of the main thread's tool results from calls that
+	// name a file an explorer's handoff named, made after that handoff arrived.
+	ReReadTokens int
 }
 
 // Launch is one subagent launch measured over its transcript, resumes included. ID is the Agent call's
@@ -91,10 +94,16 @@ type Session struct {
 // inner calls included, one class per call: Read with offset or limit is ranged and without them whole; a
 // Bash call is ranged when a segment of it runs sed -n, head, tail or rg, else whole when one runs cat on a
 // file, else other. The Bash classes are a heuristic.
+//
+// HandoffTokens is the characters of the hand-back entries the parent received from the subagent, frame
+// included, divided by 4; Breadth reports a quick, medium or thorough word in the prompt, and Resumes
+// counts the parent's SendMessage calls to the subagent.
 type Launch struct {
 	ID, Agent, Model                                            string
 	Requests, MultiCall, PeakContext, PromptChars, OutputTokens int
 	RangedReads, WholeReads, OtherReads                         int
+	HandoffTokens, Resumes                                      int
+	Breadth                                                     bool
 	ByModel                                                     map[string]Spend
 }
 
@@ -171,6 +180,8 @@ type block struct {
 		// Offset and Limit stay raw: only their presence is read.
 		Offset json.RawMessage `json:"offset"`
 		Limit  json.RawMessage `json:"limit"`
+		Path   string          `json:"path"`
+		To     string          `json:"to"`
 		Model  string          `json:"model"`
 		Type   string          `json:"type"`
 	} `json:"input"`
@@ -227,6 +238,13 @@ type analyzer struct {
 	agentOf map[string]string
 	meta    map[string]meta
 	runs    map[string]*run
+	// handoff and resumes are each subagent's hand-back characters and resume calls; named holds per
+	// session the files handoffs named so far, reread the main-thread calls naming one, by tool_use id,
+	// and rereadChars their results' characters per session.
+	handoff, resumes map[string]int
+	named            map[string]map[string]bool
+	reread           map[string]bool
+	rereadChars      map[string]int
 }
 
 type call struct {
@@ -265,6 +283,12 @@ var (
 	taskIDRe   = regexp.MustCompile(`\bT\d+\b`)
 	editTools  = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
 	segmentRe  = regexp.MustCompile(`\|\|?|&&|;|\n`)
+	handbackRe = regexp.MustCompile(`<agent-message from="([^"]+)">`)
+	notifiedRe = regexp.MustCompile(`(?s)<task-id>([^<]+)</task-id>.*<result>`)
+	breadthRe  = regexp.MustCompile(`(?i)\b(?:quick|medium|thorough)\b`)
+	urlRe      = regexp.MustCompile(`\w+://\S+`)
+	// pathRe takes file paths with a directory and an extension, so a bare directory or a word is never one.
+	pathRe = regexp.MustCompile(`(?:/|\b)(?:[\w.-]+/)+[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w*`)
 )
 
 // Analyze reads the transcript at path and the subagent transcripts Claude Code keeps beside it, in
@@ -272,16 +296,22 @@ var (
 // naming the field: a format change must not read as zero.
 func Analyze(path string) ([]Session, error) {
 	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}, state: map[string]*state{}, spent: map[string]bool{},
-		calls: map[string]*call{}, agentOf: map[string]string{}, meta: map[string]meta{}, runs: map[string]*run{}}
+		calls: map[string]*call{}, agentOf: map[string]string{}, meta: map[string]meta{}, runs: map[string]*run{},
+		handoff: map[string]int{}, resumes: map[string]int{}, named: map[string]map[string]bool{}, reread: map[string]bool{}, rereadChars: map[string]int{}}
 	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
+	agentID := func(p string) string {
+		return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
+	}
+	for _, p := range subs {
+		var m meta
+		if raw, err := os.ReadFile(strings.TrimSuffix(p, ".jsonl") + ".meta.json"); err == nil && json.Unmarshal(raw, &m) == nil {
+			a.meta[agentID(p)] = m
+		}
+	}
 	for _, p := range append([]string{path}, subs...) {
 		a.agent = ""
 		if p != path {
-			a.agent = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
-			var m meta
-			if raw, err := os.ReadFile(strings.TrimSuffix(p, ".jsonl") + ".meta.json"); err == nil && json.Unmarshal(raw, &m) == nil {
-				a.meta[a.agent] = m
-			}
+			a.agent = agentID(p)
 		}
 		f, err := os.Open(p)
 		if err != nil {
@@ -331,14 +361,67 @@ func (a *analyzer) explorers() {
 		default:
 			l := r.l
 			l.ID, l.Agent, l.Model, l.PromptChars, l.OutputTokens = c.l.ID, id, c.l.Model, c.l.PromptChars, r.chars/4
+			l.Breadth, l.HandoffTokens, l.Resumes = c.l.Breadth, a.handoff[id]/4, a.resumes[id]
 			c.l, c.tied = l, true
 		}
+	}
+	for session, n := range a.rereadChars {
+		a.index[session].ReReadTokens = n / 4
 	}
 	for _, id := range a.order {
 		if c := a.calls[id]; c.tied {
 			a.index[c.session].Explorers = append(a.index[c.session].Explorers, c.l)
 		}
 	}
+}
+
+// handback records a subagent's report arriving on the main thread: an agent-message entry, or a
+// task-notification that carries the result inline (one without a result repeats an agent-message).
+// Only a bushi-explorer's report names files for the parent's re-reads.
+func (a *analyzer) handback(session, text string) {
+	m := handbackRe.FindStringSubmatch(text)
+	if m == nil {
+		m = notifiedRe.FindStringSubmatch(text)
+	}
+	if m == nil {
+		return
+	}
+	a.handoff[m[1]] += utf8.RuneCountInString(text)
+	kind := a.meta[m[1]].AgentType
+	if c := a.calls[a.agentOf[m[1]]]; kind == "" && c != nil {
+		kind = c.agentType
+	}
+	if kind != "bushi-explorer" {
+		return
+	}
+	if a.named[session] == nil {
+		a.named[session] = map[string]bool{}
+	}
+	for _, p := range pathRe.FindAllString(urlRe.ReplaceAllString(text, ""), -1) {
+		a.named[session][p] = true
+	}
+}
+
+// names reports whether a tool call reads or searches one of the named files: a Read or Grep path
+// equal to it or ending in it, or a Bash command holding it, or holding it relative to cwd.
+func names(named map[string]bool, b block, cwd string) bool {
+	for p := range named {
+		for _, f := range []string{b.Input.FilePath, b.Input.Path} {
+			if f != "" && (f == p || strings.HasSuffix(f, "/"+p) || strings.HasSuffix(p, "/"+f)) {
+				return true
+			}
+		}
+		if b.Name != "Bash" || b.Input.Command == nil {
+			continue
+		}
+		if strings.Contains(*b.Input.Command, p) {
+			return true
+		}
+		if rel, err := filepath.Rel(cwd, p); err == nil && filepath.IsAbs(p) && !strings.HasPrefix(rel, "..") && strings.Contains(*b.Input.Command, rel) {
+			return true
+		}
+	}
+	return false
 }
 
 // read classifies one tool call of a subagent as a ranged, whole or other read.
@@ -572,6 +655,9 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		}
 		if a.agent != "" {
 			a.run(s.ID).read(b)
+		} else {
+			a.resumes[b.Input.To] += b2i(b.Name == "SendMessage" && b.Input.To != "")
+			a.reread[b.ID] = a.reread[b.ID] || names(a.named[s.ID], b, e.Cwd)
 		}
 		next := b.Name
 		switch {
@@ -593,7 +679,7 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		case b.Name == "Agent":
 			s.Verifiers += b2i(b.Input.SubagentType == "bushi-verifier")
 			s.launch(cmp(b.Input.SubagentType, "unspecified"), b.Input.Model)
-			a.calls[b.ID] = &call{session: s.ID, agentType: b.Input.SubagentType, l: Launch{ID: b.ID, Model: b.Input.Model, PromptChars: utf8.RuneCountInString(b.Input.Prompt)}}
+			a.calls[b.ID] = &call{session: s.ID, agentType: b.Input.SubagentType, l: Launch{ID: b.ID, Model: b.Input.Model, PromptChars: utf8.RuneCountInString(b.Input.Prompt), Breadth: breadthRe.MatchString(b.Input.Prompt)}}
 			a.order = append(a.order, b.ID)
 		case strings.HasSuffix(b.Name, "mem_save"):
 			s.Memory[cmp(b.Input.Type, "untyped")]++
@@ -656,6 +742,9 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 		if r := a.runs[a.agent]; a.agent != "" && r != nil && r.tools[b.ToolUseID] {
 			r.chars += utf8.RuneCountInString(out)
 		}
+		if a.agent == "" && a.reread[b.ToolUseID] {
+			a.rereadChars[s.ID] += utf8.RuneCountInString(out)
+		}
 		if _, ok := a.calls[b.ToolUseID]; ok && a.agent == "" {
 			var named struct {
 				AgentID string `json:"agentId"`
@@ -673,6 +762,9 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 				a.state[p.t.session].made = append(a.state[p.t.session].made, p)
 			}
 		}
+	}
+	if a.agent == "" {
+		a.handback(s.ID, text)
 	}
 	if hookBlock {
 		t.blocked = append(t.blocked, hook)
@@ -975,9 +1067,13 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, "  bushi-explorer launch %s%s: %d requests, %d with several tool calls; peak context %d tokens; prompt %d chars; tool output %d tokens\n",
 				l.ID, model, l.Requests, l.MultiCall, l.PeakContext, l.PromptChars, l.OutputTokens)
 			fmt.Fprintf(w, "    reads: ranged %d, whole %d, other %d\n", l.RangedReads, l.WholeReads, l.OtherReads)
+			fmt.Fprintf(w, "    handoff %d tokens; breadth word: %s; resumes: %d\n", l.HandoffTokens, yes(l.Breadth), l.Resumes)
 			for _, m := range slices.Sorted(maps.Keys(l.ByModel)) {
 				writeSpend(w, "    ", "model "+m, l.ByModel[m])
 			}
+		}
+		if len(s.Explorers) > 0 {
+			fmt.Fprintf(w, "  parent tool output from files a handoff named, after it: %d tokens\n", s.ReReadTokens)
 		}
 		if s.Untied > 0 {
 			fmt.Fprintf(w, "  bushi-explorer transcripts tied to no Agent call: %d\n", s.Untied)

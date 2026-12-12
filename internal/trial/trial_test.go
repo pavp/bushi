@@ -788,3 +788,56 @@ func TestExplorerReadsSplitIntoRangedWholeAndOther(t *testing.T) {
 		t.Errorf("output lacks %q:\n%s", line, out.String())
 	}
 }
+
+func TestExplorerHandoffBreadthResumesAndParentRereads(t *testing.T) {
+	handback := "Another Claude session sent a message:\n<agent-message from=\"x1\">\n  /repo/internal/p.go:10-20 parses it\n  cmd/main.go:5 calls it; docs at https://x.io/a/b.md\n</agent-message>"
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "medium: map the parser"}),
+		toolResult(t, false, "a1", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x1"}}),
+		tool(t, false, "", "before", "Read", map[string]any{"file_path": "/repo/internal/p.go"}),
+		toolResult(t, false, "before", strings.Repeat("a", 400), nil),
+		prompt(t, handback),
+		tool(t, false, "", "resume", "SendMessage", map[string]any{"to": "x1", "message": "and the tests?"}),
+		tool(t, false, "", "after1", "Read", map[string]any{"file_path": "/repo/internal/p.go", "offset": 10}),
+		toolResult(t, false, "after1", strings.Repeat("b", 800), nil),
+		tool(t, false, "", "after2", "Bash", map[string]any{"command": "sed -n 1,9p cmd/main.go"}),
+		toolResult(t, false, "after2", strings.Repeat("c", 40), nil),
+		tool(t, false, "", "after3", "Grep", map[string]any{"pattern": "x", "path": "/repo/other.go"}),
+		toolResult(t, false, "after3", strings.Repeat("d", 4000), nil),
+		tool(t, false, "", "after4", "Bash", map[string]any{"command": "curl -s https://x.io/a/b.md"}),
+		toolResult(t, false, "after4", strings.Repeat("e", 400), nil),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map it quickly"}),
+		toolResult(t, false, "a2", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x2"}}),
+		tool(t, false, "", "a3", "Agent", map[string]any{"subagent_type": "general-purpose", "prompt": "research"}),
+		toolResult(t, false, "a3", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "g1"}}),
+		prompt(t, "Another Claude session sent a message:\n<agent-message from=\"g1\">\n  see /repo/g.go:3\n</agent-message>"),
+		tool(t, false, "", "after5", "Read", map[string]any{"file_path": "/repo/g.go"}),
+		toolResult(t, false, "after5", strings.Repeat("f", 4000), nil),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	write(t, filepath.Join(dir, "agent-x1.jsonl"), asked(t, "m1", "claude-opus", 3000, "r1")...)
+	write(t, filepath.Join(dir, "agent-x2.jsonl"), asked(t, "m2", "claude-opus", 3000, "r2")...)
+	s := session(t, path)
+	if len(s.Explorers) != 2 {
+		t.Fatalf("explorers %+v", s.Explorers)
+	}
+	if l := s.Explorers[0]; l.HandoffTokens != len(handback)/4 || !l.Breadth || l.Resumes != 1 {
+		t.Errorf("first launch handoff %d, breadth %v, resumes %d; want %d, true, 1", l.HandoffTokens, l.Breadth, l.Resumes, len(handback)/4)
+	}
+	if l := s.Explorers[1]; l.HandoffTokens != 0 || l.Breadth || l.Resumes != 0 {
+		t.Errorf("second launch %+v, want no handoff, breadth or resume", l)
+	}
+	if s.ReReadTokens != 210 {
+		t.Errorf("parent re-read tokens %d, want 210 (800 and 40 characters from the two handoff paths)", s.ReReadTokens)
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	for _, line := range []string{
+		fmt.Sprintf("    handoff %d tokens; breadth word: yes; resumes: 1\n", len(handback)/4),
+		"  parent tool output from files a handoff named, after it: 210 tokens\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("output lacks %q:\n%s", line, out.String())
+		}
+	}
+}
