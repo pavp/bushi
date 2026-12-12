@@ -225,6 +225,7 @@ func TestPreToolUseAgentDeniesSurfaceLinesThatAreNotOnePath(t *testing.T) {
 	for _, tt := range []struct{ name, line string }{
 		{"prose before the path", "- New files allowed in internal/trial/ only"},
 		{"two paths on one line", "- cmd/bushi/main.go and cmd/bushi/*_test.go"},
+		{"two paths after a comma", "- internal/a.go, internal/b.go"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := launchDecision(t, repo, "bushi-writer", head+tt.line+"\n")
@@ -234,11 +235,11 @@ func TestPreToolUseAgentDeniesSurfaceLinesThatAreNotOnePath(t *testing.T) {
 			}
 		})
 	}
-	if got := launchDecision(t, repo, "bushi-writer", head+"- internal/b.go (new, next to internal/a.go)\n- Makefile\n- `c.go`, `d.go`\n- docs/*.md\n"); got != "" {
+	if got := launchDecision(t, repo, "bushi-writer", head+"- internal/b.go (new, next to internal/a.go)\n- Makefile\n- `c.go`, `d.go`\n- docs/*.md\n- internal/a.go: use strings.Fields instead of a regexp\n- docs/guide.md: mention Node.js support\n- Makefile: add the test target\n- internal/c.go — fix the http.Client timeout\n  - only the parser part\n* add tests too\n"); got != "" {
 		t.Errorf("one path per line, notes in parentheses, was denied: %q", got)
 	}
-	if n := len(deniedLaunches(t, config)); n != 2 {
-		t.Errorf("zone log holds %d denied launches, want 2", n)
+	if n := len(deniedLaunches(t, config)); n != 3 {
+		t.Errorf("zone log holds %d denied launches, want 3", n)
 	}
 }
 
@@ -308,7 +309,7 @@ func TestPreToolUseAgentKeepsItsDecisionsOnRemovalWording(t *testing.T) {
 			t.Errorf("%q denied: %s", p, got)
 		}
 	}
-	for _, p := range []string{"Use git worktree add /tmp/x HEAD.", "Delete the scratch dirs when done.", "Remove the worktree afterwards.", "Clean up the temporary directory.", "rm -rf the scratch directory at the end.", "Delete the scratch dirs in /tmp when done.", "Use git worktree add, not git archive."} {
+	for _, p := range []string{"Use git worktree add /tmp/x HEAD.", "Delete the scratch dirs when done.", "Remove the worktree afterwards.", "Clean up the temporary directory.", "rm -rf the scratch directory at the end.", "Delete the scratch dirs in /tmp when done.", "Use git worktree add, not git archive.", "Rather than git archive, use git worktree add /tmp/x.", "Instead of copying, run git checkout main.", "Without asking, run git stash.", "Delete from disk the worktree you made."} {
 		if got := launchDecision(t, repo, "bushi-verifier", p); !strings.Contains(got, "write instead:") {
 			t.Errorf("%q: want a refusal with its wording, got %q", p, got)
 		}

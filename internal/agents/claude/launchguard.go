@@ -23,9 +23,10 @@ var (
 	sectionStart    = regexp.MustCompile(`(?m)^(?:#|\*\*).*$`)
 	gitStateUse     = regexp.MustCompile(`(?i)\bgit\s+(?:worktree|checkout|switch|stash)\b|\bworktree\s+(?:add|remove|prune)\b`)
 	scratchRemoval  = regexp.MustCompile(`(?i)\b(?:remove|delete|clean\s+up|rm\s+-\w*r\w*)\b[^.;\n]*?\b(?:scratch(?:\s+(?:dir\w*|paths?))?|temp(?:orary)?\s+dir\w*|worktrees?)\b`)
-	negation        = regexp.MustCompile(`(?i)\b(?:never|not|don't|no|without|instead\s+of|rather\s+than)\b`)
-	worktreeTarget  = regexp.MustCompile(`(?i)\bworktrees?$`)
-	placeWord       = regexp.MustCompile(`(?i)\b(?:from|in|inside|under)\b`)
+	negation        = regexp.MustCompile(`(?i)\b(?:never|not|don't|no)\b`)
+	alternative     = regexp.MustCompile(`(?i)\b(?:without|instead\s+of|rather\s+than)\s+$`)
+	worktreePlace   = regexp.MustCompile(`(?i)\b(?:from|in|inside|under)\s+(?:(?:the|this|that|its|your|their|a|an|each)\s+)?(?:[\w-]+\s+)?worktrees?$`)
+	noteDash        = regexp.MustCompile(`^[-–—]+$`)
 	parenthetical   = regexp.MustCompile(`\([^)]*\)`)
 	fileName        = regexp.MustCompile(`^[\w*.-]*\w\.[A-Za-z][A-Za-z0-9]+$`)
 	determiner      = regexp.MustCompile(`(?i)\b(?:the|this|that|its|your|their|a|an|each)\s+$`)
@@ -146,9 +147,10 @@ func promptProblems(prompt, doc string) []string {
 }
 
 // contradictions names each clause of the prompt that asks the agent for what its definition forbids;
-// a clause that negates the request before it ("never use git worktree", "without git worktree") restates
-// the rule instead, "git worktree-free" names its absence, a removal whose worktree follows from, in, inside
-// or under ("delete from the bushi worktree") names where it removes, and
+// a clause that negates the request before it ("never use git worktree") or puts without, instead of or rather
+// than right before it restates the rule instead, "git worktree-free" names its absence, a removal whose
+// worktree comes right after from, in, inside or under ("delete from the bushi worktree") names where it
+// removes, and
 // a git command after a determiner and before a path, preposition or the clause end ("work in the git
 // worktree /path") names a place, not a request; "git worktree list" only reads.
 func contradictions(agent, prompt string) []string {
@@ -159,8 +161,8 @@ func contradictions(agent, prompt string) []string {
 			for _, loc := range re.FindAllStringIndex(clause, -1) {
 				before := clause[:loc[0]]
 				match, after := clause[loc[0]:loc[1]], clause[loc[1]:]
-				if negation.MatchString(before) || strings.HasPrefix(after, "-free") ||
-					(re == scratchRemoval && worktreeTarget.MatchString(match) && placeWord.MatchString(match)) ||
+				if negation.MatchString(before) || alternative.MatchString(before) || strings.HasPrefix(after, "-free") ||
+					(re == scratchRemoval && worktreePlace.MatchString(match)) ||
 					(re == gitStateUse && (worktreeList.MatchString(clause[loc[0]:]) || determiner.MatchString(before) && placeFollows.MatchString(after))) {
 					continue
 				}
@@ -219,9 +221,10 @@ func surfacesProblems(body string) []string {
 	return problems
 }
 
-// misreadSurfaceLines returns the list items, marker removed, whose first word is not a path while more words
-// follow, or that name a second path outside parentheses; items led by code spans list every span. Lines
-// without a list marker are prose that may follow the list without a heading, so they are not read.
+// misreadSurfaceLines returns the list items, marker removed, that name a path the edit check would not read:
+// a path after a first word that is not one, or a second path after a first path not ending in a colon.
+// Text in parentheses, after a dash or after "<path>:" is a note, and items led by code spans list every
+// span. Lines without a list marker are prose that may follow the list without a heading, so they are not read.
 func misreadSurfaceLines(body string) []string {
 	var out []string
 	for _, raw := range strings.Split(body, "\n") {
@@ -234,14 +237,18 @@ func misreadSurfaceLines(body string) []string {
 		if len(fields) < 2 {
 			continue
 		}
-		misread := !strings.ContainsAny(surfaceWord(fields[0]), "/.*?[")
-		for _, f := range fields[1:] {
-			if w := strings.Trim(f, ",;:.\"'`*"); strings.Contains(w, "/") || fileName.MatchString(w) {
-				misread = true
-			}
+		leadsWithPath := strings.ContainsAny(surfaceWord(fields[0]), "/.*?[")
+		if leadsWithPath && strings.HasSuffix(fields[0], ":") {
+			continue
 		}
-		if misread {
-			out = append(out, line)
+		for _, f := range fields[1:] {
+			if noteDash.MatchString(f) {
+				break
+			}
+			if w := strings.Trim(f, ",;:.\"'`*"); strings.Contains(w, "/") || fileName.MatchString(w) {
+				out = append(out, line)
+				break
+			}
 		}
 	}
 	return out
