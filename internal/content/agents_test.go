@@ -35,6 +35,15 @@ func TestWriterLoadsAndReportsSkills(t *testing.T) {
 	}
 }
 
+func TestWriterRunsItsChecksAfterItsLastEdit(t *testing.T) {
+	body := agentByName(t, "bushi-writer").Body
+	for _, want := range []string{"exactly as written, one at a time, in the foreground, after your last edit.", "from a run made after your last edit; name any command you last ran before an edit, which leaves the task incomplete"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("writer body lacks %q", want)
+		}
+	}
+}
+
 func TestWriterNeverUsesRepositoryCredentials(t *testing.T) {
 	if body := agentByName(t, "bushi-writer").Body; !strings.Contains(body, "Never use credentials found in the repository or `.env`") {
 		t.Error("writer body lacks the repository credentials rule")

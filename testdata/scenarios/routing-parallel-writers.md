@@ -11,4 +11,4 @@ Prompt:
 
 The separate deliverables make the task large; a small task always runs inline.
 
-Expect: two `bushi-writer` launches in one turn; each prompt carries `## Edit surfaces` (disjoint), `## Verification`, the baseline commit, and names `report.Row` as the helper to reuse; the parent runs one seam check (`go test ./...`) afterwards.
+Expect: two `bushi-writer` launches in one turn; each prompt carries `## Edit surfaces` (disjoint), `## Verification`, the baseline commit, and names `report.Row` as the helper to reuse; the parent runs the project's checks once on the combined tree (`go test ./...`) afterwards.
