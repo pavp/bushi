@@ -113,7 +113,6 @@ func TestSkillsKeepTheUpstreamInvariants(t *testing.T) {
 			"The review budget defaults to **" + budget + " changed lines** (binaries and generated files excluded — lockfiles, snapshots, codegen output; forecast them as their own item, outside the total)",
 			"Each slice is one deliverable work unit that builds and passes tests on its own",
 			"Label the two options literally `Stacked` and `Chain`",
-			"Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits.",
 		},
 		"bushi-slice-diff": {
 			"Never coerce `-` to 0: exclude those rows from the `additions + deletions` sum",
@@ -130,6 +129,30 @@ func TestSkillsKeepTheUpstreamInvariants(t *testing.T) {
 				t.Errorf("%s lost the passage %q", name, a)
 			}
 		}
+	}
+}
+
+// The never-shrink rule lives in the slicing guidance, bushi-slice-diff and bushi-work-unit-commits; bushi-slice-plan does not repeat it.
+func TestSlicePlanLeavesTheNeverShrinkRuleToItsCopies(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := skillText(skillByName(t, skills, "bushi-slice-plan"))
+	for _, gone := range []string{"Never shrink a diff", "exact-count gate"} {
+		if strings.Contains(plan, gone) {
+			t.Errorf("bushi-slice-plan still repeats %q", gone)
+		}
+	}
+	if !strings.Contains(plan, "The last slice closes the task.") {
+		t.Error("bushi-slice-plan lost \"The last slice closes the task.\"")
+	}
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(section(t, style, "### Delivery and slicing"), "The budget is a ceiling, never an exact-count gate; never shrink a diff to fit it.") {
+		t.Error("slicing guidance lost the never-shrink rule")
 	}
 }
 

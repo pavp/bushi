@@ -119,7 +119,7 @@ This section is Bushi's own; where it conflicts with the rules above, it wins.
 - Show the substack line right after the implementation order: `Substacks: after slice <n> — <reason>[; after slice <m> — <reason>]`, or `Substacks: one landing — <why>`.
 - Under `Chain`, a slice never reaches the base alone: a substack's slices merge into the tracker, and one tracker PR lands the substack on the base when it ends, a new tracker PR for each substack. This is the one case where the tracker merges before the chain completes. When a substack lands, the next substack continues on the same tracker, moved to the base's new tip: a fast-forward after a merge commit, a reset after a squash or rebase merge, whose commits the tracker does not hold; replay work built ahead with `git rebase --onto`. Then set `base-commit` to the base's new tip before the next substack's first commit, or the landed work is measured again as this task's own.
 - The checkpoint's `<base>` is the current slice's start sha in `slices`, or `base-commit` while there is one slice.
-- Never shrink a diff to fit the budget: no dropped tests, comments or blank lines, and no artificial splits. The budget is a ceiling, never an exact-count gate. The last slice closes the task.
+- The last slice closes the task.
 
 ## References
 
