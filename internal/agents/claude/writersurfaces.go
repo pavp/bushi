@@ -71,14 +71,14 @@ func surfaceCovers(entry, rel string) bool {
 }
 
 // surfaceRefusal refuses, inside a bushi-writer, an edit of a path inside the repository that the last
-// edit-surfaces section of the writer's launch prompt does not cover. The prompt is the first user entry
-// of the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
+// edit-surfaces section of the writer's launch prompt, or of the last parent message that re-sent one, does
+// not cover. Both come from the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
 // when it or its section cannot be read, the edit passes.
 func surfaceRefusal(input hookInput, file string) string {
 	if input.AgentType != "bushi-writer" || file == "" || input.TranscriptPath == "" || !agentIDForm.MatchString(input.AgentID) {
 		return ""
 	}
-	prompt, ok := firstUserText(filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl"))
+	prompt, ok := surfacesPrompt(filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl"))
 	if !ok {
 		return ""
 	}
@@ -155,41 +155,61 @@ func fileWorktree(cwd, abs string) (string, bool) {
 	return resolveMissing(top), true
 }
 
-// firstUserText returns the text of the transcript's first user entry.
-func firstUserText(transcript string) (string, bool) {
+// surfacesPrompt returns, from a writer's transcript, the text of its first user entry (the launch prompt)
+// or, when the parent later sent the writer a message holding an edit-surfaces section, the last such
+// message: a grant re-sends the whole section. Parent messages are user entries whose origin kind is
+// coordinator; tool results and other user entries never change the surfaces.
+func surfacesPrompt(transcript string) (string, bool) {
 	f, err := os.Open(transcript)
 	if err != nil {
 		return "", false
 	}
 	defer f.Close()
 	r := bufio.NewReader(f)
+	prompt, found := "", false
 	for {
 		line, err := r.ReadBytes('\n')
 		var e struct {
-			Type    string `json:"type"`
+			Type   string `json:"type"`
+			Origin struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
 			Message struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(line, &e) == nil && e.Type == "user" {
-			var text string
-			if json.Unmarshal(e.Message.Content, &text) == nil {
-				return text, true
-			}
-			var blocks []struct{ Type, Text string }
-			if json.Unmarshal(e.Message.Content, &blocks) != nil {
-				return "", false
-			}
-			var parts []string
-			for _, b := range blocks {
-				if b.Type == "text" {
-					parts = append(parts, b.Text)
+		if json.Unmarshal(line, &e) == nil && e.Type == "user" && (!found || e.Origin.Kind == "coordinator") {
+			text, ok := userText(e.Message.Content)
+			if !found {
+				if !ok {
+					return "", false
 				}
+				prompt, found = text, true
+			} else if _, has := surfacesSection(text); ok && has {
+				prompt = text
 			}
-			return strings.Join(parts, "\n"), true
 		}
 		if err != nil {
-			return "", false
+			return prompt, found
 		}
 	}
+}
+
+// userText returns a user entry's text: the content string, or its text blocks joined by newlines.
+func userText(content json.RawMessage) (string, bool) {
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return text, true
+	}
+	var blocks []struct{ Type, Text string }
+	if json.Unmarshal(content, &blocks) != nil {
+		return "", false
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n"), true
 }
