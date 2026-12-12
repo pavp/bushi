@@ -25,7 +25,7 @@ var agentSpecs = []struct {
 	access                      Access
 }{
 	{"bushi-writer", "Bounded implementation worker that edits only its declared surfaces and reports observed checks.", "writer.md.tmpl", AccessWrite},
-	{"bushi-explorer", "Read-only explorer that maps code and returns path:line evidence.", "explorer.md.tmpl", AccessRead},
+	{"bushi-explorer", "Read-only explorer that maps code and returns path:line evidence; never for reviews.", "explorer.md.tmpl", AccessRead},
 	{"bushi-verifier", "Independent read-only verifier that gives one verdict per spec item with reproduced evidence.", "verifier.md.tmpl", AccessRead},
 }
 
