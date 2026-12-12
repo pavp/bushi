@@ -130,3 +130,16 @@ func TestEveryAgentStatesItsBoundaries(t *testing.T) {
 		}
 	}
 }
+
+// A cap well above the real mapping launches (most under 125 requests) stops only a runaway one.
+func TestOnlyTheExplorerHasATurnCap(t *testing.T) {
+	want := map[string]int{"bushi-explorer": 150, "bushi-writer": 0, "bushi-verifier": 0}
+	for name, turns := range want {
+		if got := agentByName(t, name).MaxTurns; got != turns {
+			t.Errorf("%s MaxTurns = %d, want %d", name, got, turns)
+		}
+	}
+	if body := agentByName(t, "bushi-explorer").Body; !strings.Contains(body, "You are stopped after 150 turns, so write the handoff as soon as you can answer.") {
+		t.Error("explorer body does not state its turn cap")
+	}
+}

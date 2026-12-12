@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -46,6 +46,7 @@ type Thresholds struct {
 	InvestigationTokensK   *int `json:"investigationTokensK,omitempty"`
 	SequentialLookups      *int `json:"sequentialLookups,omitempty"`
 	ExplorerHandoffTokensK *int `json:"explorerHandoffTokensK,omitempty"`
+	ExplorerMaxTurns       *int `json:"explorerMaxTurns,omitempty"`
 	InlineWriteFloorLines  *int `json:"inlineWriteFloorLines,omitempty"`
 	SliceBudget            *int `json:"sliceBudget,omitempty"`
 	ContextBackstopTokensK *int `json:"contextBackstopTokensK,omitempty"`
@@ -163,6 +164,7 @@ func (c *Config) newestKey() (string, int) {
 		{"agents", len(c.Agents) > 0, 3},
 		{"thresholds.autoCompactWindowTokensK", c.Thresholds.AutoCompactWindowTokensK != nil, 4},
 		{"permissionMode", c.PermissionMode != "", 5},
+		{"thresholds.explorerMaxTurns", c.Thresholds.ExplorerMaxTurns != nil, 6},
 	} {
 		if k.set && k.schema > need {
 			key, need = k.name, k.schema
@@ -242,6 +244,7 @@ func (t *Thresholds) against(b *content.Thresholds) []field {
 		{"investigationTokensK", t.InvestigationTokensK, &b.InvestigationTokensK},
 		{"sequentialLookups", t.SequentialLookups, &b.SequentialLookups},
 		{"explorerHandoffTokensK", t.ExplorerHandoffTokensK, &b.ExplorerHandoffTokensK},
+		{"explorerMaxTurns", t.ExplorerMaxTurns, &b.ExplorerMaxTurns},
 		{"inlineWriteFloorLines", t.InlineWriteFloorLines, &b.InlineWriteFloorLines},
 		{"sliceBudget", t.SliceBudget, &b.SliceBudget},
 		{"contextBackstopTokensK", t.ContextBackstopTokensK, &b.ContextBackstopTokensK},

@@ -29,7 +29,11 @@ import (
 // copy of the base commit, never a stash shared by every worktree (claude3-flow-gaps, 2026-12-11).
 // Raised by 9 for the mapping rule that states the explorer's cost instead of a numeric trigger
 // (explorer-launch-rule, 2026-12-12).
-const startupBudgetEstimate = 6612
+// Raised by 33 for the rule that sends reviews and consultations, even of a named model, to general-purpose
+// instead of the explorer (review-routing, 2026-12-12).
+// Raised by 14 for the rule that resumes an explorer stopped at its turn cap only for a named gap (review-routing,
+// 2026-12-12).
+const startupBudgetEstimate = 6659
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -546,6 +550,29 @@ func TestRoutingMapsByJudgmentNotTrigger(t *testing.T) {
 	for _, gone := range []string{"Inline evidence budget", "Mapping trigger", "sequential lookups"} {
 		if strings.Contains(routing, gone) {
 			t.Errorf("routing still has %q", gone)
+		}
+	}
+}
+
+// Reviews asked of a named model went to bushi-explorer with a model override, which maps code instead of judging it.
+func TestReviewsGoToAGeneralAgentNotTheExplorer(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(style, "Reviews and consultations, even of a named model, go to `general-purpose` with that model, told to edit nothing.") {
+		t.Error("output style does not route reviews to general-purpose")
+	}
+	if !strings.Contains(style, "Resume a partial explorer handoff only for a named gap.") {
+		t.Error("output style does not say when to resume a capped explorer")
+	}
+	agents, err := Agents(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		if a.Name == "bushi-explorer" && !strings.HasSuffix(a.Description, "; never for reviews.") {
+			t.Errorf("explorer description %q does not rule out reviews", a.Description)
 		}
 	}
 }

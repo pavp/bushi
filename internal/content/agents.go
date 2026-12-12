@@ -18,6 +18,8 @@ type Agent struct {
 	// Model and Effort stay out of the digest when unset, so installs without an override keep theirs.
 	Model  string `json:",omitempty"`
 	Effort string `json:",omitempty"`
+	// MaxTurns stays out of the digest when unset, so agents without a turn cap keep theirs.
+	MaxTurns int `json:",omitempty"`
 }
 
 var agentSpecs = []struct {
@@ -25,7 +27,7 @@ var agentSpecs = []struct {
 	access                      Access
 }{
 	{"bushi-writer", "Bounded implementation worker that edits only its declared surfaces and reports observed checks.", "writer.md.tmpl", AccessWrite},
-	{"bushi-explorer", "Read-only explorer that maps code and returns path:line evidence.", "explorer.md.tmpl", AccessRead},
+	{"bushi-explorer", "Read-only explorer that maps code and returns path:line evidence; never for reviews.", "explorer.md.tmpl", AccessRead},
 	{"bushi-verifier", "Independent read-only verifier that gives one verdict per spec item with reproduced evidence.", "verifier.md.tmpl", AccessRead},
 }
 
@@ -47,7 +49,11 @@ func Agents(th Thresholds, f Features) ([]Agent, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Agent{Name: s.name, Description: s.description, Access: s.access, Body: body})
+		a := Agent{Name: s.name, Description: s.description, Access: s.access, Body: body}
+		if s.name == "bushi-explorer" {
+			a.MaxTurns = th.ExplorerMaxTurns
+		}
+		out = append(out, a)
 	}
 	return out, nil
 }
