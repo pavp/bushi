@@ -833,8 +833,53 @@ func TestExplorerHandoffBreadthResumesAndParentRereads(t *testing.T) {
 	var out bytes.Buffer
 	Write(&out, []Session{s})
 	for _, line := range []string{
-		fmt.Sprintf("    handoff %d tokens; breadth word: yes; resumes: 1\n", len(handback)/4),
+		fmt.Sprintf("    handoff %d tokens; partial handoffs: 0; breadth word: yes; resumes: 1, after a partial: 0\n", len(handback)/4),
 		"  parent tool output from files a handoff named, after it: 210 tokens\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("output lacks %q:\n%s", line, out.String())
+		}
+	}
+}
+
+func TestExplorerPartialHandoffsAndResumesAfterThem(t *testing.T) {
+	note := "NOTE: this agent stopped at its 1-turn limit before finishing. The text below is PARTIAL output."
+	notified := "<task-notification>\n<task-id>x2</task-id>\n<status>completed</status>\n<result>NOTE: this agent stopped at its 2-turn limit before finishing.\nfound p.go</result>\n</task-notification>"
+	resume := func(id, to string) string {
+		return tool(t, false, "", id, "SendMessage", map[string]any{"to": to, "message": "go on"})
+	}
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map the parser"}),
+		toolResult(t, false, "a1", note, map[string]any{"toolUseResult": map[string]any{"status": "completed", "agentId": "x1", "turnLimit": map[string]any{"turns": 1, "note": note}}}),
+		resume("s1", "x1"),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map the cli"}),
+		toolResult(t, false, "a2", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x2", "isAsync": true}}),
+		resume("s2", "x2"),
+		prompt(t, notified),
+		resume("s3", "x2"),
+		tool(t, false, "", "a3", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map the docs"}),
+		toolResult(t, false, "a3", "done", map[string]any{"toolUseResult": map[string]any{"status": "completed", "agentId": "x3"}}),
+		resume("s4", "x3"),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	for i, x := range []string{"x1", "x2", "x3"} {
+		write(t, filepath.Join(dir, "agent-"+x+".jsonl"), asked(t, "m"+strconv.Itoa(i), "claude-opus", 3000, "r"+strconv.Itoa(i))...)
+	}
+	s := session(t, path)
+	if len(s.Explorers) != 3 {
+		t.Fatalf("explorers %+v", s.Explorers)
+	}
+	for i, want := range [][3]int{{1, 1, 1}, {1, 2, 1}, {0, 1, 0}} {
+		if l := s.Explorers[i]; l.Partials != want[0] || l.Resumes != want[1] || l.ResumesAfterPartial != want[2] {
+			t.Errorf("launch %s partials %d, resumes %d, after a partial %d; want %v", l.ID, l.Partials, l.Resumes, l.ResumesAfterPartial, want)
+		}
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	for _, line := range []string{
+		"    handoff 0 tokens; partial handoffs: 1; breadth word: no; resumes: 1, after a partial: 1\n",
+		fmt.Sprintf("    handoff %d tokens; partial handoffs: 1; breadth word: no; resumes: 2, after a partial: 1\n", len(notified)/4),
+		"    handoff 0 tokens; partial handoffs: 0; breadth word: no; resumes: 1, after a partial: 0\n",
 	} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("output lacks %q:\n%s", line, out.String())

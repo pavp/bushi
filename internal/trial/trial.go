@@ -96,13 +96,14 @@ type Session struct {
 // file, else other. The Bash classes are a heuristic.
 //
 // HandoffTokens is the characters of the hand-back entries the parent received from the subagent, frame
-// included, divided by 4; Breadth reports a quick, medium or thorough word in the prompt, and Resumes
-// counts the parent's SendMessage calls to the subagent.
+// included, divided by 4; Partials counts the reports it handed back at its turn limit, Breadth reports a
+// quick, medium or thorough word in the prompt, Resumes counts the parent's SendMessage calls to the
+// subagent and ResumesAfterPartial those made after its first partial report.
 type Launch struct {
 	ID, Agent, Model                                            string
 	Requests, MultiCall, PeakContext, PromptChars, OutputTokens int
 	RangedReads, WholeReads, OtherReads                         int
-	HandoffTokens, Resumes                                      int
+	HandoffTokens, Partials, Resumes, ResumesAfterPartial       int
 	Breadth                                                     bool
 	ByModel                                                     map[string]Spend
 }
@@ -238,13 +239,14 @@ type analyzer struct {
 	agentOf map[string]string
 	meta    map[string]meta
 	runs    map[string]*run
-	// handoff and resumes are each subagent's hand-back characters and resume calls; named holds per
+	// handoff, partials, resumes and afterPartial are each subagent's hand-back characters, reports at its
+	// turn limit, resume calls and resume calls after such a report; named holds per
 	// session the files handoffs named so far, reread the main-thread calls naming one, by tool_use id,
 	// and rereadChars their results' characters per session.
-	handoff, resumes map[string]int
-	named            map[string]map[string]bool
-	reread           map[string]bool
-	rereadChars      map[string]int
+	handoff, partials, resumes, afterPartial map[string]int
+	named                                    map[string]map[string]bool
+	reread                                   map[string]bool
+	rereadChars                              map[string]int
 }
 
 type call struct {
@@ -285,6 +287,7 @@ var (
 	segmentRe  = regexp.MustCompile(`\|\|?|&&|;|\n`)
 	handbackRe = regexp.MustCompile(`<agent-message from="([^"]+)">`)
 	notifiedRe = regexp.MustCompile(`(?s)<task-id>([^<]+)</task-id>.*<result>`)
+	partialRe  = regexp.MustCompile(`stopped at its \d+-turn limit`)
 	breadthRe  = regexp.MustCompile(`(?i)\b(?:quick|medium|thorough)\b`)
 	urlRe      = regexp.MustCompile(`\w+://\S+`)
 	// pathRe takes file paths with a directory and an extension, so a bare directory or a word is never one.
@@ -297,7 +300,7 @@ var (
 func Analyze(path string) ([]Session, error) {
 	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}, state: map[string]*state{}, spent: map[string]bool{},
 		calls: map[string]*call{}, agentOf: map[string]string{}, meta: map[string]meta{}, runs: map[string]*run{},
-		handoff: map[string]int{}, resumes: map[string]int{}, named: map[string]map[string]bool{}, reread: map[string]bool{}, rereadChars: map[string]int{}}
+		handoff: map[string]int{}, partials: map[string]int{}, resumes: map[string]int{}, afterPartial: map[string]int{}, named: map[string]map[string]bool{}, reread: map[string]bool{}, rereadChars: map[string]int{}}
 	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
 	agentID := func(p string) string {
 		return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
@@ -362,6 +365,7 @@ func (a *analyzer) explorers() {
 			l := r.l
 			l.ID, l.Agent, l.Model, l.PromptChars, l.OutputTokens = c.l.ID, id, c.l.Model, c.l.PromptChars, r.chars/4
 			l.Breadth, l.HandoffTokens, l.Resumes = c.l.Breadth, a.handoff[id]/4, a.resumes[id]
+			l.Partials, l.ResumesAfterPartial = a.partials[id], a.afterPartial[id]
 			c.l, c.tied = l, true
 		}
 	}
@@ -387,6 +391,7 @@ func (a *analyzer) handback(session, text string) {
 		return
 	}
 	a.handoff[m[1]] += utf8.RuneCountInString(text)
+	a.partials[m[1]] += b2i(partialRe.MatchString(text))
 	kind := a.meta[m[1]].AgentType
 	if c := a.calls[a.agentOf[m[1]]]; kind == "" && c != nil {
 		kind = c.agentType
@@ -656,7 +661,9 @@ func (a *analyzer) assistant(e entry, m message, blocks []block, s *Session, t *
 		if a.agent != "" {
 			a.run(s.ID).read(b)
 		} else {
-			a.resumes[b.Input.To] += b2i(b.Name == "SendMessage" && b.Input.To != "")
+			resume := b.Name == "SendMessage" && b.Input.To != ""
+			a.resumes[b.Input.To] += b2i(resume)
+			a.afterPartial[b.Input.To] += b2i(resume && a.partials[b.Input.To] > 0)
 			a.reread[b.ID] = a.reread[b.ID] || names(a.named[s.ID], b, e.Cwd)
 		}
 		next := b.Name
@@ -747,10 +754,12 @@ func (a *analyzer) user(e entry, text string, blocks []block, s *Session, t *thr
 		}
 		if _, ok := a.calls[b.ToolUseID]; ok && a.agent == "" {
 			var named struct {
-				AgentID string `json:"agentId"`
+				AgentID   string    `json:"agentId"`
+				TurnLimit *struct{} `json:"turnLimit"`
 			}
 			if json.Unmarshal(e.ToolUseResult, &named) == nil && named.AgentID != "" {
 				a.agentOf[named.AgentID] = b.ToolUseID
+				a.partials[named.AgentID] += b2i(named.TurnLimit != nil)
 			}
 		}
 		if hookBlock && strings.Contains(out, commitmsg.StagedFirst) {
@@ -1067,7 +1076,8 @@ func Write(w io.Writer, sessions []Session) {
 			fmt.Fprintf(w, "  bushi-explorer launch %s%s: %d requests, %d with several tool calls; peak context %d tokens; prompt %d chars; tool output %d tokens\n",
 				l.ID, model, l.Requests, l.MultiCall, l.PeakContext, l.PromptChars, l.OutputTokens)
 			fmt.Fprintf(w, "    reads: ranged %d, whole %d, other %d\n", l.RangedReads, l.WholeReads, l.OtherReads)
-			fmt.Fprintf(w, "    handoff %d tokens; breadth word: %s; resumes: %d\n", l.HandoffTokens, yes(l.Breadth), l.Resumes)
+			fmt.Fprintf(w, "    handoff %d tokens; partial handoffs: %d; breadth word: %s; resumes: %d, after a partial: %d\n",
+				l.HandoffTokens, l.Partials, yes(l.Breadth), l.Resumes, l.ResumesAfterPartial)
 			for _, m := range slices.Sorted(maps.Keys(l.ByModel)) {
 				writeSpend(w, "    ", "model "+m, l.ByModel[m])
 			}
