@@ -738,3 +738,20 @@ func TestExplorerLaunchesReportRequestsPeakSpendPromptAndOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestExplorerLaunchesWithoutARequestOrWithAStaleMetaStillTie(t *testing.T) {
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "p"}),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "q"}),
+		toolResult(t, false, "a2", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x2"}}),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	write(t, filepath.Join(dir, "agent-x1.jsonl"), rec(t, map[string]any{"type": "user", "isSidechain": true, "message": map[string]any{"content": "p"}}))
+	write(t, filepath.Join(dir, "agent-x1.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"a1"}`)
+	write(t, filepath.Join(dir, "agent-x2.jsonl"), asked(t, "m1", "claude-opus", 3000, "r1")...)
+	write(t, filepath.Join(dir, "agent-x2.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"stale"}`)
+	s := session(t, path)
+	if len(s.Explorers) != 2 || s.Explorers[0].ID != "a1" || s.Explorers[0].Requests != 0 || s.Explorers[1].ID != "a2" || s.Explorers[1].Requests != 1 || s.Untied != 0 {
+		t.Errorf("explorers %+v, untied %d; want a1 with 0 requests and a2 tied by its result", s.Explorers, s.Untied)
+	}
+}

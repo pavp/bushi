@@ -306,7 +306,10 @@ func Analyze(path string) ([]Session, error) {
 func (a *analyzer) explorers() {
 	for _, id := range slices.Sorted(maps.Keys(a.runs)) {
 		r, m := a.runs[id], a.meta[id]
-		c := a.calls[cmp(m.ToolUseID, a.agentOf[id])]
+		c := a.calls[m.ToolUseID]
+		if c == nil {
+			c = a.calls[a.agentOf[id]]
+		}
 		kind := m.AgentType
 		if kind == "" && c != nil {
 			kind = c.agentType
@@ -372,6 +375,9 @@ func (a *analyzer) line(line []byte) error {
 		a.index[e.SessionID] = s
 		a.sessions = append(a.sessions, s)
 		a.state[e.SessionID] = &state{logged: map[string]bool{}}
+	}
+	if a.agent != "" {
+		a.run(e.SessionID)
 	}
 	st := a.state[e.SessionID]
 	if st.repo == "" && !e.IsSidechain {
