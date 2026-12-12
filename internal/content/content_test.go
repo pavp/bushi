@@ -248,10 +248,16 @@ func TestOutputStyleTeachesTheTranslatedRiskLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Declare each commit's risk with one plain echo of literal English text, no variables or heredocs in the echo", "stage the files in their own Bash command first, then run only the echo and `git commit` in one Bash command", "`echo \"Risk: none\" && git commit -m \"feat: x\"`", "never put a Risk line in the commit message"}
+	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Declare each commit's risk as `bushi-work-unit-commits` says.", "Before writing none, check whether the diff changes code"}
 	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("output style lacks %q", want)
+		}
+	}
+	// The commit mechanics live in bushi-work-unit-commits alone.
+	for _, mechanic := range []string{"plain echo", "heredocs", "own Bash command", "git commit -m", "Risk line in the commit message"} {
+		if strings.Contains(got, mechanic) {
+			t.Errorf("output style still carries the commit mechanic %q", mechanic)
 		}
 	}
 }
@@ -261,7 +267,7 @@ func TestOutputStyleRoutesToBushiAgentsWithLaunchSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{"bushi-explorer", "bushi-writer", "bushi-verifier", "Risk: item N (reason)", "Risk: none"}
+	wants := []string{"bushi-explorer", "bushi-writer", "bushi-verifier", "Risk: none"}
 	for _, s := range []string{Sections.SkillsToLoad, Sections.EditSurfaces, Sections.Verification, Sections.KnownFailures, Sections.UIReference} {
 		wants = append(wants, "`## "+s+"`")
 	}
