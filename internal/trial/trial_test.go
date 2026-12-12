@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -672,5 +673,216 @@ func TestAgentLaunchesCountByTypeAndModel(t *testing.T) {
 	Write(&out, []Session{s})
 	if line := "  agent launches: general-purpose 2 (fable 1), bushi-writer 1, unspecified 1\n"; !strings.Contains(out.String(), line) {
 		t.Errorf("output lacks %q:\n%s", line, out.String())
+	}
+}
+
+// asked is one API message of a subagent written the way Claude Code writes it: one entry per tool_use
+// block, each repeating the message's id and usage.
+func asked(t *testing.T, msg, model string, context int, tools ...string) []string {
+	t.Helper()
+	usage := map[string]any{"input_tokens": 1, "cache_creation_input_tokens": context - 101, "cache_read_input_tokens": 100, "output_tokens": 5}
+	var out []string
+	for _, id := range tools {
+		out = append(out, rec(t, map[string]any{"type": "assistant", "isSidechain": true, "madeBy": "model", "message": map[string]any{"id": msg, "model": model, "usage": usage,
+			"content": []map[string]any{{"type": "tool_use", "id": id, "name": "Read", "input": map[string]any{"file_path": "/repo/" + id}}}}}))
+	}
+	return out
+}
+
+func TestExplorerLaunchesReportRequestsPeakSpendPromptAndOutput(t *testing.T) {
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "model": "sonnet", "prompt": "map the parser"}),
+		toolResult(t, false, "a1", "Async agent launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x1", "isAsync": true}}),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map the cli"}),
+		toolResult(t, false, "a2", "Async agent launched", map[string]any{"toolUseResult": []any{"not", "an", "object"}}),
+		tool(t, false, "", "a3", "Agent", map[string]any{"subagent_type": "bushi-writer", "prompt": "write"}),
+		tool(t, false, "", "a4", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "never ran"}),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	x1 := append(asked(t, "m1", "claude-sonnet", 5000, "r1", "r2"), asked(t, "m2", "claude-sonnet", 9000, "r3")...)
+	x1 = append(x1,
+		toolResult(t, true, "r1", strings.Repeat("a", 400), nil),
+		toolResult(t, true, "r2", []map[string]any{{"type": "text", "text": strings.Repeat("b", 80)}}, nil),
+		tool(t, true, "", "inner", "Read", map[string]any{"file_path": "/repo/inner"}),
+		toolResult(t, true, "inner", strings.Repeat("c", 4000), nil))
+	write(t, filepath.Join(dir, "agent-x1.jsonl"), x1...)
+	write(t, filepath.Join(dir, "agent-x2.jsonl"), asked(t, "m3", "claude-opus", 3000, "r4")...)
+	write(t, filepath.Join(dir, "agent-x2.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"a2"}`)
+	write(t, filepath.Join(dir, "agent-x3.jsonl"), asked(t, "m4", "claude-opus", 3000, "r5")...)
+	write(t, filepath.Join(dir, "agent-x3.meta.json"), `{"agentType":"bushi-writer","toolUseId":"a3"}`)
+	write(t, filepath.Join(dir, "agent-x9.jsonl"), asked(t, "m5", "claude-opus", 3000, "r6")...)
+	write(t, filepath.Join(dir, "agent-x9.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"gone"}`)
+	s := session(t, path)
+	want := []Launch{
+		{ID: "a1", Agent: "x1", Model: "sonnet", Requests: 2, MultiCall: 1, PeakContext: 9000, PromptChars: 14, OutputTokens: 120, WholeReads: 4,
+			ByModel: map[string]Spend{"claude-sonnet": {Calls: 2, Input: 2, CacheWrite: 4899 + 8899, CacheRead: 200, Output: 10}}},
+		{ID: "a2", Agent: "x2", Requests: 1, PeakContext: 3000, PromptChars: 11, WholeReads: 1,
+			ByModel: map[string]Spend{"claude-opus": {Calls: 1, Input: 1, CacheWrite: 2899, CacheRead: 100, Output: 5}}},
+	}
+	if !reflect.DeepEqual(s.Explorers, want) {
+		t.Errorf("explorers\n%+v\nwant\n%+v", s.Explorers, want)
+	}
+	if s.Untied != 1 {
+		t.Errorf("untied explorer transcripts %d, want 1", s.Untied)
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	for _, line := range []string{
+		"  bushi-explorer launch a1 (sonnet): 2 requests, 1 with several tool calls; peak context 9000 tokens; prompt 14 chars; tool output 120 tokens\n",
+		"    spend, model claude-sonnet: 2 API calls; input 2, cache write 13798, cache read 200, output 10 tokens\n",
+		"  bushi-explorer launch a2: 1 requests, 0 with several tool calls; peak context 3000 tokens; prompt 11 chars; tool output 0 tokens\n",
+		"  bushi-explorer transcripts tied to no Agent call: 1\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("output lacks %q:\n%s", line, out.String())
+		}
+	}
+}
+
+func TestExplorerLaunchesWithoutARequestOrWithAStaleMetaStillTie(t *testing.T) {
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "p"}),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "q"}),
+		toolResult(t, false, "a2", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x2"}}),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	write(t, filepath.Join(dir, "agent-x1.jsonl"), rec(t, map[string]any{"type": "user", "isSidechain": true, "message": map[string]any{"content": "p"}}))
+	write(t, filepath.Join(dir, "agent-x1.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"a1"}`)
+	write(t, filepath.Join(dir, "agent-x2.jsonl"), asked(t, "m1", "claude-opus", 3000, "r1")...)
+	write(t, filepath.Join(dir, "agent-x2.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"stale"}`)
+	s := session(t, path)
+	if len(s.Explorers) != 2 || s.Explorers[0].ID != "a1" || s.Explorers[0].Requests != 0 || s.Explorers[1].ID != "a2" || s.Explorers[1].Requests != 1 || s.Untied != 0 {
+		t.Errorf("explorers %+v, untied %d; want a1 with 0 requests and a2 tied by its result", s.Explorers, s.Untied)
+	}
+}
+
+func TestExplorerReadsSplitIntoRangedWholeAndOther(t *testing.T) {
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "p"}),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	reads := []string{rec(t, map[string]any{"type": "user", "isSidechain": true, "message": map[string]any{"content": "p"}})}
+	for i, in := range []map[string]any{
+		{"file_path": "/repo/a.go", "offset": 10, "limit": 40},
+		{"file_path": "/repo/b.go", "limit": 40},
+		{"file_path": "/repo/c.go"},
+	} {
+		reads = append(reads, tool(t, true, "", "read"+strconv.Itoa(i), "Read", in))
+	}
+	for i, cmd := range []string{"rg -n parse src | head -20", "cat a.go | sed -n '1,5p'", "tail -n 30 log.txt", "cat a.go", "grep -rn parse src", "git status", "cat <<EOF > notes.txt\nx\nEOF", "sed 's/a/b/' a.go"} {
+		reads = append(reads, tool(t, true, "", "bash"+strconv.Itoa(i), "Bash", map[string]any{"command": cmd}))
+	}
+	reads = append(reads, tool(t, true, "", "grep", "Grep", map[string]any{"pattern": "x"}))
+	write(t, filepath.Join(dir, "agent-x1.jsonl"), reads...)
+	write(t, filepath.Join(dir, "agent-x1.meta.json"), `{"agentType":"bushi-explorer","toolUseId":"a1"}`)
+	s := session(t, path)
+	if len(s.Explorers) != 1 {
+		t.Fatalf("explorers %+v", s.Explorers)
+	}
+	if l := s.Explorers[0]; l.RangedReads != 5 || l.WholeReads != 2 || l.OtherReads != 4 {
+		t.Errorf("reads ranged %d, whole %d, other %d; want 5, 2, 4", l.RangedReads, l.WholeReads, l.OtherReads)
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	if line := "    reads: ranged 5, whole 2, other 4\n"; !strings.Contains(out.String(), line) {
+		t.Errorf("output lacks %q:\n%s", line, out.String())
+	}
+}
+
+func TestExplorerHandoffBreadthResumesAndParentRereads(t *testing.T) {
+	handback := "Another Claude session sent a message:\n<agent-message from=\"x1\">\n  /repo/internal/p.go:10-20 parses it\n  cmd/main.go:5 calls it; docs at https://x.io/a/b.md\n</agent-message>"
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "medium: map the parser"}),
+		toolResult(t, false, "a1", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x1"}}),
+		tool(t, false, "", "before", "Read", map[string]any{"file_path": "/repo/internal/p.go"}),
+		toolResult(t, false, "before", strings.Repeat("a", 400), nil),
+		prompt(t, handback),
+		tool(t, false, "", "resume", "SendMessage", map[string]any{"to": "x1", "message": "and the tests?"}),
+		tool(t, false, "", "after1", "Read", map[string]any{"file_path": "/repo/internal/p.go", "offset": 10}),
+		toolResult(t, false, "after1", strings.Repeat("b", 800), nil),
+		tool(t, false, "", "after2", "Bash", map[string]any{"command": "sed -n 1,9p cmd/main.go"}),
+		toolResult(t, false, "after2", strings.Repeat("c", 40), nil),
+		tool(t, false, "", "after3", "Grep", map[string]any{"pattern": "x", "path": "/repo/other.go"}),
+		toolResult(t, false, "after3", strings.Repeat("d", 4000), nil),
+		tool(t, false, "", "after4", "Bash", map[string]any{"command": "curl -s https://x.io/a/b.md"}),
+		toolResult(t, false, "after4", strings.Repeat("e", 400), nil),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map it quickly"}),
+		toolResult(t, false, "a2", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x2"}}),
+		tool(t, false, "", "a3", "Agent", map[string]any{"subagent_type": "general-purpose", "prompt": "research"}),
+		toolResult(t, false, "a3", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "g1"}}),
+		prompt(t, "Another Claude session sent a message:\n<agent-message from=\"g1\">\n  see /repo/g.go:3\n</agent-message>"),
+		tool(t, false, "", "after5", "Read", map[string]any{"file_path": "/repo/g.go"}),
+		toolResult(t, false, "after5", strings.Repeat("f", 4000), nil),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	write(t, filepath.Join(dir, "agent-x1.jsonl"), asked(t, "m1", "claude-opus", 3000, "r1")...)
+	write(t, filepath.Join(dir, "agent-x2.jsonl"), asked(t, "m2", "claude-opus", 3000, "r2")...)
+	s := session(t, path)
+	if len(s.Explorers) != 2 {
+		t.Fatalf("explorers %+v", s.Explorers)
+	}
+	if l := s.Explorers[0]; l.HandoffTokens != len(handback)/4 || !l.Breadth || l.Resumes != 1 {
+		t.Errorf("first launch handoff %d, breadth %v, resumes %d; want %d, true, 1", l.HandoffTokens, l.Breadth, l.Resumes, len(handback)/4)
+	}
+	if l := s.Explorers[1]; l.HandoffTokens != 0 || l.Breadth || l.Resumes != 0 {
+		t.Errorf("second launch %+v, want no handoff, breadth or resume", l)
+	}
+	if s.ReReadTokens != 210 {
+		t.Errorf("parent re-read tokens %d, want 210 (800 and 40 characters from the two handoff paths)", s.ReReadTokens)
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	for _, line := range []string{
+		fmt.Sprintf("    handoff %d tokens; partial handoffs: 0; breadth word: yes; resumes: 1, after a partial: 0\n", len(handback)/4),
+		"  parent tool output from files a handoff named, after it: 210 tokens\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("output lacks %q:\n%s", line, out.String())
+		}
+	}
+}
+
+func TestExplorerPartialHandoffsAndResumesAfterThem(t *testing.T) {
+	note := "NOTE: this agent stopped at its 1-turn limit before finishing. The text below is PARTIAL output."
+	notified := "<task-notification>\n<task-id>x2</task-id>\n<status>completed</status>\n<result>NOTE: this agent stopped at its 2-turn limit before finishing.\nfound p.go</result>\n</task-notification>"
+	resume := func(id, to string) string {
+		return tool(t, false, "", id, "SendMessage", map[string]any{"to": to, "message": "go on"})
+	}
+	path := transcript(t,
+		tool(t, false, "", "a1", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map the parser"}),
+		toolResult(t, false, "a1", note, map[string]any{"toolUseResult": map[string]any{"status": "completed", "agentId": "x1", "turnLimit": map[string]any{"turns": 1, "note": note}}}),
+		resume("s1", "x1"),
+		tool(t, false, "", "a2", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map the cli"}),
+		toolResult(t, false, "a2", "launched", map[string]any{"toolUseResult": map[string]any{"agentId": "x2", "isAsync": true}}),
+		resume("s2", "x2"),
+		prompt(t, notified),
+		resume("s3", "x2"),
+		tool(t, false, "", "a3", "Agent", map[string]any{"subagent_type": "bushi-explorer", "prompt": "map the docs"}),
+		toolResult(t, false, "a3", "done", map[string]any{"toolUseResult": map[string]any{"status": "completed", "agentId": "x3"}}),
+		resume("s4", "x3"),
+		stop(t))
+	dir := filepath.Join(filepath.Dir(path), "s1", "subagents")
+	for i, x := range []string{"x1", "x2", "x3"} {
+		write(t, filepath.Join(dir, "agent-"+x+".jsonl"), asked(t, "m"+strconv.Itoa(i), "claude-opus", 3000, "r"+strconv.Itoa(i))...)
+	}
+	s := session(t, path)
+	if len(s.Explorers) != 3 {
+		t.Fatalf("explorers %+v", s.Explorers)
+	}
+	for i, want := range [][3]int{{1, 1, 1}, {1, 2, 1}, {0, 1, 0}} {
+		if l := s.Explorers[i]; l.Partials != want[0] || l.Resumes != want[1] || l.ResumesAfterPartial != want[2] {
+			t.Errorf("launch %s partials %d, resumes %d, after a partial %d; want %v", l.ID, l.Partials, l.Resumes, l.ResumesAfterPartial, want)
+		}
+	}
+	var out bytes.Buffer
+	Write(&out, []Session{s})
+	for _, line := range []string{
+		"    handoff 0 tokens; partial handoffs: 1; breadth word: no; resumes: 1, after a partial: 1\n",
+		fmt.Sprintf("    handoff %d tokens; partial handoffs: 1; breadth word: no; resumes: 2, after a partial: 1\n", len(notified)/4),
+		"    handoff 0 tokens; partial handoffs: 0; breadth word: no; resumes: 1, after a partial: 0\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("output lacks %q:\n%s", line, out.String())
+		}
 	}
 }
