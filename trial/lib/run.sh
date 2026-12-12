@@ -11,8 +11,9 @@
 # claude's Bash runs /bin/bash with the driver's PATH (--check prints shell), so the user's ~/.zshrc aliases (ls=eza,
 # which waits on stdin) stay out of the session: Claude Code sources ~/.zshrc for zsh whatever ZDOTDIR says, and only
 # ~/.bashrc for bash. A turn ends when the terminal status leaves working or, since a Bash call moved to the
-# background keeps it working, once the session transcript records a turn end after that turn's prompt
-# (run.sh --turn-ends <work> <config> <from line> <prompt> prints how many).
+# background keeps it working, once the session transcript records a turn end after that turn's prompt; an Agent call
+# runs in the background too, so a turn also waits until every agent it launched has handed back
+# (run.sh --turn-ends <work> <config> <from line> <prompt> prints how many, --agents-pending how many agents still run).
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, run.json, tasks/, driver.log) for bushi trial score and grade,
 # and keys/r-<hex>.json naming arm and model, kept apart so grading stays blind. claude runs with --settings
 # excluding every memory file above the work copy (--check prints them), and run.json records them as
@@ -40,17 +41,34 @@ session_lines() {
   while IFS= read -r f; do files+=("$f"); done < <(session_transcripts "$1" "$2")
   if ((${#files[@]} > 0)); then awk 1 "${files[@]}"; fi
 }
-# turn_ends <work> <config> <from> <text> prints how many turn ends the session transcript holds after the first user
-# record of <text> past line <from>. claude starts a turn of its own when a background task or agent finishes, and
-# that turn's end must not count for a prompt sent after it.
-turn_ends() {
-  session_lines "$1" "$2" | jq -nR --argjson from "$3" --arg text "$4" '
+# turn_state <work> <config> <from> <text> prints two numbers for the first user record of <text> past line <from>:
+# the agents launched after it that have not handed back, then the turn ends after it. claude starts a turn of its own
+# when a background task or agent finishes, and that turn's end must not count for a prompt sent after it. An Agent
+# call runs in the background, so after the last hand-back only the turn ends that follow it count. A prompt not in
+# the transcript, such as a slash command, prints 0 0.
+turn_state() {
+  session_lines "$1" "$2" | jq -nrR --argjson from "$3" --arg text "$4" '
     def prompt: .message.content | if type == "string" then . else map(select(.type? == "text") | .text) | join("") end;
     def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+    def text: if type == "string" then . elif type == "array" then map(
+        if type != "object" then "" elif .type? == "tool_result" then (.content | text) else (.text? // "") end) | join("")
+      else "" end;
     [inputs] | .[$from:] | map(try fromjson catch null)
     | (map(.type? == "user" and ((try prompt catch null) | strings | trim) == ($text | trim)) | index(true)) as $u
-    | if $u == null then 0 else .[$u + 1:] | map(select(.subtype? == "turn_duration")) | length end'
+    | if $u == null then "0 0" else .[$u + 1:] as $after
+      | [$after[] | select(.type? == "user") | .message.content | text
+          | capture("Async agent launched successfully[\\s\\S]*?agentId: (?<id>[A-Za-z0-9]+)"; "g").id] as $launched
+      | [$after | to_entries[] | select(.value.type? == "user")
+          | {key, id: (.value.message.content | text | select(test("\\[Subagent hand-back\\]"))
+              | capture("agent-message from=\"(?<id>[^\"]+)\""; "g").id)}] as $backs
+      | "\($launched - ($backs | map(.id)) | length) \($after[(($backs | last | .key // -1) + 1):]
+          | map(select(.subtype? == "turn_duration")) | length)"
+      end'
 }
+# turn_ends <work> <config> <from> <text> prints the turn ends turn_state counts, or 0 while an agent still runs.
+turn_ends() { turn_state "$@" | awk '{ print ($1 > 0 ? 0 : $2) }'; }
+# agents_pending <work> <config> <from> <text> prints how many agents launched after the prompt have not handed back.
+agents_pending() { turn_state "$@" | awk '{ print $1 }'; }
 if [[ ${1:-} == --scan-memory && $# -ge 4 ]]; then
   shift
   scan_memory "$@"
@@ -60,12 +78,16 @@ if [[ ${1:-} == --turn-ends && $# -eq 5 && $4 =~ ^[0-9]+$ ]]; then
   turn_ends "$2" "$3" "$4" "$5"
   exit
 fi
+if [[ ${1:-} == --agents-pending && $# -eq 5 && $4 =~ ^[0-9]+$ ]]; then
+  agents_pending "$2" "$3" "$4" "$5"
+  exit
+fi
 
 check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,20p' "$0" >&2
+  sed -n '3,21p' "$0" >&2
   exit 2
 fi
 
@@ -328,7 +350,7 @@ while IFS= read -r text || [[ -n $text ]]; do
         fi
         sleep 2
         ;;
-      *) if (($(turn_no) > before)); then break; fi; sleep 1 ;;
+      *) if (($(turn_no) > before)) && (($(agents_pending "$work" "$config" "$from" "$text") == 0)); then break; fi; sleep 1 ;;
     esac
   done
 done <"$here/turns.txt"
