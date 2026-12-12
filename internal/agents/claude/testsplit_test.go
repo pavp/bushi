@@ -62,7 +62,7 @@ func TestSplitStaysSilentForAnUnrelatedDirtyTest(t *testing.T) {
 
 func TestSkipAddedUnderRiskNoneIsDenied(t *testing.T) {
 	markers := map[string]string{
-		"a_test.go":  "func TestA(t *testing.T) { " + skipCall + " }\n",
+		"a_test.go":  "func skipSlow(t *testing.T) { " + skipCall + " }\n",
 		"b.test.js":  "it." + "skip('b', () => {})\n",
 		"c.spec.ts":  "x" + "it('c', () => {})\n",
 		"test_d.py":  "@pytest.mark." + "skip\ndef test_d(): pass\n",
@@ -85,7 +85,7 @@ func TestSkipAddedUnderRiskNoneIsDenied(t *testing.T) {
 
 func TestSkipUnderARiskItemSixTrailerPasses(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
-	stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+	stage(t, repo, "a_test.go", "func skipSlow(t *testing.T) { "+skipCall+" }\n")
 	if got := runPreToolUseBash(t, repo, `echo "Risk: item 6 (the fixture needs a network)" && git commit -m "test: a"`, ""); got != "" {
 		t.Errorf("a skip under item 6: %q", got)
 	}
@@ -161,4 +161,27 @@ func TestOrdinaryCommitsStayAllowed(t *testing.T) {
 	gitIn(t, repo, "checkout", "--", "plangate_test.go")
 	gitIn(t, repo, "mv", "plangate_test.go", "plangate_more_test.go")
 	allowed("a moved test", `echo "Risk: none" && git commit -m "test: move p"`)
+}
+
+func TestASkipInsideATestTheCommitAddsPasses(t *testing.T) {
+	for name, body := range map[string]string{
+		"a_test.go":   "package p\n\nfunc TestA(t *testing.T) {\n\tif _, err := exec.LookPath(\"jq\"); err != nil {\n\t\t" + skipCall + "\n\t}\n}\n",
+		"one_test.go": "func TestOne(t *testing.T) { " + skipCall + " }\n",
+		"b.test.js":   "it('b', function () {\n  if (!hasJq) this." + "skip()\n})\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := repoOnBranch(t, "feat/demo")
+			stage(t, repo, name, body)
+			if got := runPreToolUseBash(t, repo, riskNone, ""); got != "" {
+				t.Errorf("a skip inside a test the commit adds: %q", got)
+			}
+		})
+	}
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a_test.go", "package p\n\nfunc TestA(t *testing.T) {\n}\n")
+	gitIn(t, repo, "commit", "-q", "-m", "test: a")
+	stage(t, repo, "a_test.go", "package p\n\nfunc TestA(t *testing.T) {\n\t"+skipCall+"\n}\n\nfunc TestB(t *testing.T) {\n}\n")
+	if got := runPreToolUseBash(t, repo, riskNone, ""); !strings.Contains(got, "a_test.go:4") || !strings.Contains(got, "Risk: item 6") {
+		t.Errorf("a skip added to an existing test: %q", got)
+	}
 }

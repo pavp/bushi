@@ -42,7 +42,7 @@ func TestPreToolUseBashDeniesPublishingWhileHighRiskCommitsAreUnverified(t *test
 			}
 		}
 	}
-	for _, cmd := range []string{"git status", "gh pr view", "git log --grep push", "echo git push", "command -v git", "bash script.sh push", "env"} {
+	for _, cmd := range []string{"git status", "gh pr view", "git log --grep push", "echo git push", "command -v git", "bash script.sh push", "env", "gh pr create --help", "gh pr create -h"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s denied: %q", cmd, got)
 		}

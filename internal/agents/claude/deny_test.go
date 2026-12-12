@@ -76,7 +76,7 @@ var denyCases = []denyCase{
 		setup: func(t *testing.T) (string, map[string]any, map[string]any) {
 			config := withBushiConfig(t)
 			repo := repoOnBranch(t, "feat/demo")
-			stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+			stage(t, repo, "a_test.go", "func skipSlow(t *testing.T) { "+skipCall+" }\n")
 			in := func(cmd string) map[string]any {
 				return map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
 			}

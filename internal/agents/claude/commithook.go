@@ -872,6 +872,9 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" {
 				switch rest[1] {
 				case "create":
+					if slices.Contains(rest[2:], "-h") || slices.Contains(rest[2:], "--help") {
+						break
+					}
 					settle(sc.dir)
 					add(problem{rulePublishUnverified, unverifiedProblem(sc.dir, "HEAD")})
 				case "merge":

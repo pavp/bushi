@@ -134,7 +134,7 @@ func TestPostCheckStaysQuietOnAMovedTestUnderAMessageItCouldNotRead(t *testing.T
 
 func TestPostCheckReportsATestWeakenedUnderAnEditorMessage(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
-	stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+	stage(t, repo, "a_test.go", "func skipSlow(t *testing.T) { "+skipCall+" }\n")
 	msg := filepath.Join(t.TempDir(), "msg.txt")
 	if err := os.WriteFile(msg, []byte("test: a\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -162,7 +162,7 @@ func TestPostCheckReportsATestWeakenedUnderAMessageItCouldNotRead(t *testing.T) 
 		want  string
 	}{
 		"skip": {func(t *testing.T, repo string) {
-			stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+			stage(t, repo, "a_test.go", "func skipSlow(t *testing.T) { "+skipCall+" }\n")
 		}, "a_test.go:1"},
 		"delete": {func(t *testing.T, repo string) {
 			stage(t, repo, "plangate.go", "package p\n")
@@ -194,7 +194,7 @@ func TestPostCheckTakesAStoredItemSixForAWeakenedTest(t *testing.T) {
 	land := func(t *testing.T, marker string, store func(t *testing.T, repo string)) string {
 		t.Helper()
 		repo := repoOnBranch(t, "feat/demo")
-		stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+		stage(t, repo, "a_test.go", "func skipSlow(t *testing.T) { "+skipCall+" }\n")
 		msg := filepath.Join(t.TempDir(), "msg.txt")
 		if err := os.WriteFile(msg, []byte("test: a\n"), 0o644); err != nil {
 			t.Fatal(err)
