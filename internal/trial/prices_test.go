@@ -30,6 +30,33 @@ func TestRunCostUnknownModel(t *testing.T) {
 	}
 }
 
+// Explorer spend is priced by model with RunCost's prices, launch by launch, and only bushi-explorer
+// launches count: the session's other spend is left out.
+func TestExplorerCost(t *testing.T) {
+	prices := Prices{
+		"m1": {Input: 3, CacheWrite: 3.75, CacheRead: 0.3, Output: 15},
+		"m2": {Input: 1, Output: 4},
+	}
+	sessions := []Session{
+		{
+			ByModel:   map[string]Spend{"m1": {Calls: 9, Input: 9000000}},
+			Explorers: []Launch{{ByModel: map[string]Spend{"m1": {Calls: 3, Input: 1000000, CacheWrite: 2000000, CacheRead: 10000000, Output: 1000000}}}},
+		},
+		{Explorers: []Launch{{ByModel: map[string]Spend{"m2": {Calls: 3, Input: 500000, Output: 500000}}}, {ByModel: map[string]Spend{"m2": {Calls: 1, Input: 1000000}}}}},
+	}
+	// m1: 3 + 7.5 + 3 + 15 = 28.5; m2: 0.5 + 2 + 1 = 3.5.
+	m, err := ExplorerCost(prices, sessions)
+	if err != nil || m != (Metric{"explorer cost (USD)", 32, false}) {
+		t.Errorf("got %+v, err %v", m, err)
+	}
+	if m, err := ExplorerCost(prices, []Session{{ByModel: map[string]Spend{"m1": {Calls: 1, Input: 1000000}}}}); err != nil || m != (Metric{"explorer cost (USD)", 0, false}) {
+		t.Errorf("no launch: got %+v, err %v", m, err)
+	}
+	if _, err := ExplorerCost(Prices{"m1": {}}, []Session{{Explorers: []Launch{{ByModel: map[string]Spend{"claude-x": {Calls: 1}}}}}}); err == nil || !strings.Contains(err.Error(), "claude-x") {
+		t.Errorf("unknown model: err %v", err)
+	}
+}
+
 func TestLoadPrices(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "good.json")

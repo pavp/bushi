@@ -138,12 +138,28 @@ func LoadRuns(dir string) (runs [][]Session, dirs, skipped []string, err error) 
 	return runs, dirs, skipped, nil
 }
 
-// RunTotals sums one run's sessions into the numbers CompareRuns compares across runs.
+// RunTotals sums one run's sessions into the numbers CompareRuns compares across runs. Its explorer rows
+// count bushi-explorer launches: counts and tokens are summed, shares pooled over all launches' requests and
+// reads, and the peak is the largest launch's.
 func RunTotals(sessions []Session) []Metric {
 	var all, sub Spend
 	var activeMs int64
 	var commits, blocks int
+	var launches, requests, multi, ranged, reads, peak, handoff, breadth, resumes, partials, reRead int
 	for _, s := range sessions {
+		for _, l := range s.Explorers {
+			launches++
+			requests += l.Requests
+			multi += l.MultiCall
+			ranged += l.RangedReads
+			reads += l.RangedReads + l.WholeReads + l.OtherReads
+			peak = max(peak, l.PeakContext)
+			handoff += l.HandoffTokens
+			breadth += b2i(l.Breadth)
+			resumes += l.Resumes
+			partials += l.Partials
+		}
+		reRead += s.ReReadTokens
 		all.add(s.Spend)
 		all.add(s.SubagentSpend)
 		sub.add(s.SubagentSpend)
@@ -155,7 +171,7 @@ func RunTotals(sessions []Session) []Metric {
 			}
 		}
 	}
-	return []Metric{
+	totals := []Metric{
 		{"API calls", float64(all.Calls), false},
 		{"input tokens", float64(all.Input), false},
 		{"cache write tokens", float64(all.CacheWrite), false},
@@ -165,7 +181,26 @@ func RunTotals(sessions []Session) []Metric {
 		{"active minutes", float64(activeMs) / 60000, false},
 		{"commits", float64(commits), false},
 		{"hook blocks", float64(blocks), false},
+		{"explorer launches", float64(launches), false},
 	}
+	mechanisms := []Metric{
+		{"explorer requests", float64(requests), false},
+		{"explorer multi-call share (%)", rate(multi, requests), true},
+		{"explorer ranged-read share (%)", rate(ranged, reads), true},
+		{"explorer peak context", float64(peak), false},
+		{"explorer handoff tokens", float64(handoff), false},
+		{"explorer breadth-word launches", float64(breadth), false},
+		{"explorer resumes", float64(resumes), false},
+		{"explorer partial handoffs", float64(partials), false},
+		{"parent re-read tokens", float64(reRead), false},
+	}
+	if launches == 0 {
+		// Without a launch there is no mechanism to measure, so CompareRuns leaves the run out of these rows.
+		for i := range mechanisms {
+			mechanisms[i].Value = -1
+		}
+	}
+	return append(totals, mechanisms...)
 }
 
 // CompareRuns prints, per metric of RunTotals over the runs of a and b, each side's median and
@@ -197,7 +232,7 @@ func CompareRuns(w io.Writer, a, b [][]Metric) {
 			ratio, interval = fmt.Sprintf("%.2f", mb/ma), fmt.Sprintf("[%.2f, %.2f]", lo, hi)
 		}
 		format := number
-		if m.Name == costMetric {
+		if m.Name == costMetric || m.Name == explorerCostMetric {
 			format = cents
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.3f\n", m.Name, format(ma), format(q3a-q1a), format(mb), format(q3b-q1b), ratio, interval, MannWhitney(xs, ys))

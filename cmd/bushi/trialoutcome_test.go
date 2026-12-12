@@ -11,16 +11,26 @@ import (
 // compareRunsNoGrade is trial compare --runs on two runs in a and one in b, none holding grade.json, as
 // printed before grade.json was read.
 const compareRunsNoGrade = `runs: a 2, b 1
-metric              a median  a IQR  b median  b IQR  b/a  95% interval  p
-API calls           0         0      0         0      n/a  n/a           1.000
-input tokens        0         0      0         0      n/a  n/a           1.000
-cache write tokens  0         0      0         0      n/a  n/a           1.000
-cache read tokens   0         0      0         0      n/a  n/a           1.000
-output tokens       0         0      0         0      n/a  n/a           1.000
-subagent API calls  0         0      0         0      n/a  n/a           1.000
-active minutes      0         0      0         0      n/a  n/a           1.000
-commits             0         0      0         0      n/a  n/a           1.000
-hook blocks         0         0      0         0      n/a  n/a           1.000
+metric                          a median  a IQR  b median  b IQR  b/a  95% interval  p
+API calls                       0         0      0         0      n/a  n/a           1.000
+input tokens                    0         0      0         0      n/a  n/a           1.000
+cache write tokens              0         0      0         0      n/a  n/a           1.000
+cache read tokens               0         0      0         0      n/a  n/a           1.000
+output tokens                   0         0      0         0      n/a  n/a           1.000
+subagent API calls              0         0      0         0      n/a  n/a           1.000
+active minutes                  0         0      0         0      n/a  n/a           1.000
+commits                         0         0      0         0      n/a  n/a           1.000
+hook blocks                     0         0      0         0      n/a  n/a           1.000
+explorer launches               0         0      0         0      n/a  n/a           1.000
+explorer requests               n/a       n/a    n/a       n/a    n/a  n/a           n/a
+explorer multi-call share (%)   n/a       n/a    n/a       n/a    n/a  n/a           n/a
+explorer ranged-read share (%)  n/a       n/a    n/a       n/a    n/a  n/a           n/a
+explorer peak context           n/a       n/a    n/a       n/a    n/a  n/a           n/a
+explorer handoff tokens         n/a       n/a    n/a       n/a    n/a  n/a           n/a
+explorer breadth-word launches  n/a       n/a    n/a       n/a    n/a  n/a           n/a
+explorer resumes                n/a       n/a    n/a       n/a    n/a  n/a           n/a
+explorer partial handoffs       n/a       n/a    n/a       n/a    n/a  n/a           n/a
+parent re-read tokens           n/a       n/a    n/a       n/a    n/a  n/a           n/a
 `
 
 // outcomeRuns makes a/r1, a/r2 and b/r1, each with a one-line transcript and the grade.json given for it.

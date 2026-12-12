@@ -766,7 +766,7 @@ func TestTrialCompareRuns(t *testing.T) {
 	}
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"trial", "compare", "--runs", a, b}, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "runs: a 2, b 1\n") || !strings.Contains(stdout.String(), "commits             0         0      0         0      n/a  n/a           1.000\n") || stderr.String() != "bushi trial compare: skipped "+filepath.Join(a, "aborted")+": no transcript.jsonl\n" {
+	if code := run([]string{"trial", "compare", "--runs", a, b}, &stdout, &stderr); code != 0 || !strings.HasPrefix(stdout.String(), "runs: a 2, b 1\n") || !strings.Contains(stdout.String(), "commits                         0         0      0         0      n/a  n/a           1.000\n") || stderr.String() != "bushi trial compare: skipped "+filepath.Join(a, "aborted")+": no transcript.jsonl\n" {
 		t.Errorf("two sets: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
@@ -820,7 +820,8 @@ func TestTrialCompareRunsPrices(t *testing.T) {
 	without := stdout.String()
 	stdout.Reset()
 	if code := run([]string{"trial", "compare", "--runs", a, b, "--prices", prices}, &stdout, &stderr); code != 0 ||
-		stdout.String() != without+"cost (USD)          12.00     0.00   4.00      0.00   0.33  [0.33, 0.33]  1.000\n" ||
+		stdout.String() != without+"cost (USD)                      12.00     0.00   4.00      0.00   0.33  [0.33, 0.33]  1.000\n"+
+			"explorer cost (USD)             0.00      0.00   0.00      0.00   n/a   n/a           1.000\n" ||
 		stderr.String() != "bushi trial compare: output tokens missing on 0 calls in a and 1 in b; their cost counts no output\n" {
 		t.Errorf("with --prices: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}

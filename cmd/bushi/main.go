@@ -163,11 +163,24 @@ Commands:
                                 directories (a trial root's runs/), and a run directory without
                                 transcript.jsonl is skipped, named on stderr. Per run, sums API calls,
                                 input, cache write, cache read and output tokens (main thread and
-                                subagents), subagent API calls, active minutes, commits and hook
-                                blocks; prints per metric the median and interquartile range of a
-                                and of b, the ratio of medians b/a with a bootstrap 95% interval
-                                (n/a when a's median is 0) and the Mann-Whitney p-value. --prices
-                                adds a cost (USD) row: <file> is JSON mapping each model id to its
+                                subagents), subagent API calls, active minutes, commits, hook blocks
+                                and bushi-explorer launches, and for those launches only: requests,
+                                multi-call share (%, requests with more than one tool_use over all
+                                requests), ranged-read share (%, ranged reads over ranged, whole and
+                                other reads), peak context (the largest launch's), handoff tokens
+                                (characters / 4 of the hand-back entry the parent received, not the
+                                Agent tool_result), launches whose prompt holds a breadth word
+                                (quick, medium, thorough), resumes (SendMessage to the explorer),
+                                partial handoffs (toolUseResult.turnLimit or a hand-back saying
+                                "stopped at its N-turn limit") and the parent's re-read tokens (tool
+                                output from files a handoff named, after it); several launches in a
+                                run are summed and their shares pooled, and a run without a launch
+                                counts 0 launches and is left out of those rows (n/a). Prints per
+                                metric the median and interquartile range of a and of b, the ratio
+                                of medians b/a with a bootstrap 95% interval (n/a when a's median is
+                                0) and the Mann-Whitney p-value. --prices adds a cost (USD) row and
+                                an explorer cost (USD) row, the launches' spend priced the same way
+                                (0 without a launch): <file> is JSON mapping each model id to its
                                 USD per million tokens, {"<model>": {"input": n, "cache_write": n,
                                 "cache_read": n, "output": n}}; a model missing from it exits 1, and
                                 calls without output tokens are priced without output, counted on
@@ -572,7 +585,12 @@ func runTrial(args []string, stdout, stderr io.Writer) int {
 						fmt.Fprintf(stderr, "bushi trial compare: %s: %v\n", pricesFile, err)
 						return 1
 					}
-					totals = append(totals, cost)
+					explorer, err := trial.ExplorerCost(prices, s)
+					if err != nil {
+						fmt.Fprintf(stderr, "bushi trial compare: %s: %v\n", pricesFile, err)
+						return 1
+					}
+					totals = append(totals, cost, explorer)
 					noOutput[i] += n
 				}
 				sides[i] = append(sides[i], totals)
