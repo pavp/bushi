@@ -18,8 +18,15 @@ import (
 // skipMarker matches an added line that turns a test off: Go, JavaScript, Python, Java and Rust forms.
 var skipMarker = regexp.MustCompile(`\bt\.Skip|\.skip\(|\bxit\(|@pytest\.mark\.skip|@Ignore\b|#\[ignore\]`)
 
-// testStart matches the line that opens a Go, Python or JavaScript test function, up to its opening.
-var testStart = regexp.MustCompile(`^\s*(?:func\s+Test\w*\s*\(|(?:async\s+)?def\s+test\w*\s*\(|(?:it|test)\s*\(\s*['"` + "`" + `])`)
+// skipDeclaration matches a skip marker that declares a test skipped rather than calling a skip at run time,
+// so no new enclosing test exempts it.
+var skipDeclaration = regexp.MustCompile(`\b(?:it|test|describe)\.skip\(|\bxit\(|@pytest\.mark\.skip|@Ignore\b|#\[ignore\]`)
+
+// testStart matches the line that opens a Go, Python or JavaScript test function and captures its name.
+var testStart = regexp.MustCompile(`^\s*(?:func\s+(Test\w*)\s*\(|(?:async\s+)?def\s+(test\w*)\s*\(|(?:it|test)\s*\(\s*(?:'([^']*)'|"([^"]*)"|` + "`([^`]*)`" + `))`)
+
+// funcStart matches the line that opens a function or test block of any kind in those languages.
+var funcStart = regexp.MustCompile(`^\s*(?:func\b|(?:async\s+)?def\s|(?:export\s+)?(?:default\s+)?(?:async\s+)?function\b|(?:const|let|var)\s+\w+\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|\w+\s*=>)|(?:describe|it|test|xit|xdescribe|xtest|before|beforeEach|beforeAll|after|afterEach|afterAll)\s*[.(])`)
 
 // covers reports whether test is one of code's tests: same directory and extension, and a stem that
 // starts with code's, so plangate.go covers plangate_test.go and plangatebash_test.go.
@@ -63,8 +70,8 @@ func unstagedTestsProblem(root string, c commitCall) string {
 
 // weakenedTestsProblem refuses a commit that adds a skip marker to a test file or deletes a test file
 // whose own source (the file with exactly its stem) stays, unless its echo declaration or its Risk trailer
-// names item 6; a zero call with only a message checks the landed HEAD. A skip inside a test function the
-// commit adds, such as a guard for a missing tool, weakens no existing test.
+// names item 6; a zero call with only a message checks the landed HEAD. A skip called inside a test function
+// the commit adds, such as a guard for a missing tool, weakens no existing test.
 func weakenedTestsProblem(root string, c commitCall, added []addedLine, stored []int) string {
 	if items, _ := risk.Trailer(c.message); slices.Contains(items, content.RiskUntested) || slices.Contains(stored, content.RiskUntested) {
 		return ""
@@ -76,9 +83,21 @@ func weakenedTestsProblem(root string, c commitCall, added []addedLine, stored [
 		}
 		newLines[a.path][a.line] = a.text
 	}
+	// The post-check reads the landed commit, so the file before it is at its parent.
+	before := "HEAD"
+	if c.dir == "" {
+		before = "HEAD^"
+	}
+	existing := map[string]map[string]bool{}
 	var found []string
 	for _, a := range added {
-		if size.IsTestFile(a.path) && skipMarker.MatchString(a.text) && !inAddedTest(newLines[a.path], a) {
+		if !size.IsTestFile(a.path) || !skipMarker.MatchString(a.text) {
+			continue
+		}
+		if _, ok := existing[a.path]; !ok {
+			existing[a.path] = testNames(root, before, a.path)
+		}
+		if !inAddedTest(newLines[a.path], a, existing[a.path]) {
 			found = append(found, "adds a skip marker at "+a.path+":"+strconv.Itoa(a.line))
 		}
 	}
@@ -135,19 +154,35 @@ func commitFiles(root, ref string) []string {
 	return strings.Split(out, "\n")
 }
 
-// inAddedTest reports whether the skip line a sits in a test function whose opening line and every line
-// down to a are added: the opening is the nearest test start above a, or on a's own line before the skip.
-func inAddedTest(lines map[int]string, a addedLine) bool {
-	if m := testStart.FindStringIndex(a.text); m != nil && m[1] <= skipMarker.FindStringIndex(a.text)[0] {
-		return true
+// inAddedTest reports whether the skip line a runs inside a test function the commit adds: no skip
+// declaration is on a, the nearest function opening at or above a is a test's, it and every line down
+// to a are added, and its name is none of existing, the tests the file held before.
+func inAddedTest(lines map[int]string, a addedLine, existing map[string]bool) bool {
+	if skipDeclaration.MatchString(a.text) {
+		return false
 	}
-	for n := a.line - 1; ; n-- {
-		text, ok := lines[n]
-		if !ok {
+	n := a.line
+	for !funcStart.MatchString(lines[n]) {
+		n--
+		if _, ok := lines[n]; !ok {
 			return false
 		}
-		if testStart.MatchString(text) {
-			return true
+	}
+	m := testStart.FindStringSubmatch(lines[n])
+	return m != nil && !existing[strings.Join(m[1:], "")]
+}
+
+// testNames lists the tests path holds at ref; none when it did not exist there.
+func testNames(root, ref, path string) map[string]bool {
+	out, err := gitOutput(root, "show", ref+":"+path)
+	if err != nil {
+		return nil
+	}
+	names := map[string]bool{}
+	for _, l := range strings.Split(out, "\n") {
+		if m := testStart.FindStringSubmatch(l); m != nil {
+			names[strings.Join(m[1:], "")] = true
 		}
 	}
+	return names
 }
