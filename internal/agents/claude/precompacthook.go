@@ -12,6 +12,7 @@ import (
 // PreCompact prints summary instructions that keep the branch's task document, its current task and
 // an open checkpoint through compaction; its stdout reaches the summary. It never blocks.
 func PreCompact(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err

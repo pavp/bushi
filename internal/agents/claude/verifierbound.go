@@ -995,6 +995,7 @@ func decodeVerifier(in io.Reader) (subagentInput, bool, error) {
 // SubagentStart records HEAD as a bushi-verifier starts, foreground or background, with the other repositories
 // its session's launch named; other agents pass. It never writes output.
 func SubagentStart(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	input, ok, err := decodeVerifier(in)
 	if ok {
 		recordVerifierStart(input.Cwd, input.AgentID)
@@ -1006,6 +1007,7 @@ func SubagentStart(in io.Reader, out io.Writer) error {
 // SubagentStop records a bushi-verifier's verdict once it finishes; PostToolUse cannot, because it fires
 // at launch for a background agent. Other agents pass. It never writes output.
 func SubagentStop(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	input, ok, err := decodeVerifier(in)
 	if ok {
 		recordVerdict(input.Cwd, input.AgentID, input.LastAssistantMessage)

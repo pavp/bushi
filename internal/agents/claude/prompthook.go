@@ -21,6 +21,7 @@ const (
 // UserPromptSubmit counts the main thread's prompts per session, with the time of the last one, keeps when
 // the user last typed one, and delivers a pending zone change; otherwise it prints nothing.
 func UserPromptSubmit(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err

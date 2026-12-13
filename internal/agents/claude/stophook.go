@@ -34,6 +34,7 @@ type stopInput struct {
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
 // since most delegated turns end with one.
 func Stop(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input stopInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err

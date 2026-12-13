@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -65,6 +66,7 @@ type hookOutput struct {
 
 // PostToolUse validates a task document after a Write or Edit; any other file produces no output.
 func PostToolUse(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
@@ -125,6 +127,7 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 // so a fresh, resumed or compacted session knows it exists, and warns the user on startup and resume
 // about settings that keep Bushi from loading. Sessions started as an agent get nothing.
 func SessionStart(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
@@ -289,6 +292,7 @@ func announce(input hookInput, reserve int) (string, error) {
 // a pending zone change and, for a commit naming item 1 or 2, the verifier it makes due, on the call where
 // a commit landed.
 func PostToolUseBash(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
@@ -524,8 +528,76 @@ func commonDir(dir string) (string, error) {
 }
 
 func gitOutput(dir string, args ...string) (string, error) {
+	key := ""
+	if memoizable(args) {
+		key = dir + "\x00" + strings.Join(args, "\x00")
+		if r, ok := gitMemo.get(key); ok {
+			return r.out, r.err
+		}
+	}
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-	return strings.TrimSpace(string(out)), err
+	r := gitResult{strings.TrimSpace(string(out)), err}
+	if key != "" {
+		gitMemo.put(key, r)
+	}
+	return r.out, r.err
+}
+
+type gitResult struct {
+	out string
+	err error
+}
+
+// gitMemo keeps the answers to repeated git queries for the hook call in progress, whose checks each
+// look up the same repository paths; it is off outside a hook call, so nothing else sees a stale answer.
+var gitMemo memo
+
+type memo struct {
+	mu  sync.Mutex
+	out map[string]gitResult
+}
+
+func (m *memo) get(key string) (gitResult, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.out[key]
+	return r, ok
+}
+
+func (m *memo) put(key string, r gitResult) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.out != nil {
+		m.out[key] = r
+	}
+}
+
+// memoGit turns the memo on for one hook call; the function it returns turns it off.
+func memoGit() func() {
+	gitMemo.mu.Lock()
+	gitMemo.out = map[string]gitResult{}
+	gitMemo.mu.Unlock()
+	return func() {
+		gitMemo.mu.Lock()
+		gitMemo.out = nil
+		gitMemo.mu.Unlock()
+	}
+}
+
+// memoPathFlags are the rev-parse flags that name where a repository lives, which no hook changes.
+var memoPathFlags = map[string]bool{"--show-toplevel": true, "--git-common-dir": true, "--absolute-git-dir": true,
+	"--git-dir": true, "--path-format=absolute": true, "--path-format=relative": true}
+
+func memoizable(args []string) bool {
+	if len(args) < 2 || args[0] != "rev-parse" {
+		return false
+	}
+	for _, a := range args[1:] {
+		if !memoPathFlags[a] {
+			return false
+		}
+	}
+	return true
 }
 
 func limit(s string) string {
