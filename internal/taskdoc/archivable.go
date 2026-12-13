@@ -127,7 +127,7 @@ func citedCommits(src []byte) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, l := range strings.Split(string(src), "\n") {
-		m := taskLine.FindStringSubmatch(l)
+		m := taskFields(l)
 		if m == nil {
 			continue
 		}

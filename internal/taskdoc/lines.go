@@ -9,14 +9,29 @@ import (
 )
 
 // A task name of several words has no word but the last ending in ".", so a line missing "<name>: "
-// cannot read its first sentence and the next field ("parse it. Route") as the name.
+// cannot read its first sentence and the next field ("parse it. Route") as the name; taskFields refuses
+// the case without a period ("parse it Route").
 var (
 	specLine   = regexp.MustCompile(`^- (S[1-9]\d*)(?: \[([^\]]*)\])?: \S`)
 	taskLine   = regexp.MustCompile(`^- \[(.)\] (T[1-9]\d*) (S[1-9]\d*(?:-S[1-9]\d*)?(?:,S[1-9]\d*(?:-S[1-9]\d*)?)*) ([^\s:]+|[^\s:]*[^\s:.](?: (?:[^\s:(.]|[^\s:(][^\s:]*[^\s:.]))* [^\s:(][^\s:]*): (.+)$`)
 	routeField = regexp.MustCompile(`\bRoute: (inline|delegated)\b`)
+	routeValue = regexp.MustCompile(`^(inline|delegated)\b`)
 	commitList = regexp.MustCompile(`\bCommits? [0-9a-f]{7,40}(?:, ?[0-9a-f]{7,40})*\b`)
 	noCommit   = regexp.MustCompile(`\bNo commit: evidence (L[1-9]\d*(?:, ?L[1-9]\d*)*)`)
 )
+
+// taskFields is taskLine's match, or nil when the name ends in Route and its colon is the line's only
+// Route field: the line lacks "<name>: ".
+func taskFields(line string) []string {
+	m := taskLine.FindStringSubmatch(line)
+	if m == nil {
+		return nil
+	}
+	if last := m[4][strings.LastIndex(m[4], " ")+1:]; last == "Route" && routeValue.MatchString(m[5]) && !routeField.MatchString(m[5]) {
+		return nil
+	}
+	return m
+}
 
 // checkKinds say how a spec's criterion is checked; same, demo and walk need an evidence entry.
 var checkKinds = map[string]bool{"none": true, "test": true, "same": true, "demo": true, "walk": true}
@@ -61,7 +76,7 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) (map[string]
 			r.errorf(l.n, "%q: task lines take no sub-bullets or continuation lines; put what the task must achieve in its specs and what happened in ## Log", l.text)
 			continue
 		}
-		m := taskLine.FindStringSubmatch(l.text)
+		m := taskFields(l.text)
 		if m == nil {
 			hint := ""
 			if strings.HasPrefix(l.text, "- [x] T") {
@@ -157,7 +172,7 @@ type Task struct {
 func Tasks(src []byte) []Task {
 	var out []Task
 	for _, l := range strings.Split(string(src), "\n") {
-		if m := taskLine.FindStringSubmatch(l); m != nil {
+		if m := taskFields(l); m != nil {
 			out = append(out, Task{ID: m[2], Name: m[4], Done: m[1] == "x" || m[1] == "-", Parked: m[1] == "?", Dropped: m[1] == "-"})
 		}
 	}
@@ -169,7 +184,7 @@ func Tasks(src []byte) []Task {
 func UnreadTasks(src []byte) []string {
 	var out []string
 	for _, l := range strings.Split(string(src), "\n") {
-		if taskShaped.MatchString(l) && !taskLine.MatchString(l) {
+		if taskShaped.MatchString(l) && taskFields(l) == nil {
 			out = append(out, l)
 		}
 	}
