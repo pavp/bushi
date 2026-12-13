@@ -8,9 +8,11 @@ import (
 	"strings"
 )
 
+// A task name of several words has no word but the last ending in ".", so a line missing "<name>: "
+// cannot read its first sentence and the next field ("parse it. Route") as the name.
 var (
 	specLine   = regexp.MustCompile(`^- (S[1-9]\d*)(?: \[([^\]]*)\])?: \S`)
-	taskLine   = regexp.MustCompile(`^- \[(.)\] (T[1-9]\d*) (S[1-9]\d*(?:-S[1-9]\d*)?(?:,S[1-9]\d*(?:-S[1-9]\d*)?)*) ([^\s:]+): (.+)$`)
+	taskLine   = regexp.MustCompile(`^- \[(.)\] (T[1-9]\d*) (S[1-9]\d*(?:-S[1-9]\d*)?(?:,S[1-9]\d*(?:-S[1-9]\d*)?)*) ([^\s:]+|[^\s:]*[^\s:.](?: (?:[^\s:(.]|[^\s:(][^\s:]*[^\s:.]))* [^\s:(][^\s:]*): (.+)$`)
 	routeField = regexp.MustCompile(`\bRoute: (inline|delegated)\b`)
 	commitList = regexp.MustCompile(`\bCommits? [0-9a-f]{7,40}(?:, ?[0-9a-f]{7,40})*\b`)
 	noCommit   = regexp.MustCompile(`\bNo commit: evidence (L[1-9]\d*(?:, ?L[1-9]\d*)*)`)
