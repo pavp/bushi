@@ -219,6 +219,30 @@ func TestPreToolUseAgentDeniesWriterSurfacesThatCoverTooMuch(t *testing.T) {
 	}
 }
 
+func TestPreToolUseAgentDeniesSurfaceLinesThatAreNotOnePath(t *testing.T) {
+	repo, _, config := launchRepo(t, "")
+	head := "Spec: .bushi/tasks/demo.md, T2, S3. Read it until ## Log.\n\n## Edit surfaces\n- internal/a.go\n"
+	for _, tt := range []struct{ name, line string }{
+		{"prose before the path", "- New files allowed in internal/trial/ only"},
+		{"two paths on one line", "- cmd/bushi/main.go and cmd/bushi/*_test.go"},
+		{"two paths after a comma", "- internal/a.go, internal/b.go"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := launchDecision(t, repo, "bushi-writer", head+tt.line+"\n")
+			want := "rewrite \"" + strings.TrimPrefix(tt.line, "- ") + "\" in ## Edit surfaces as one path or glob per line"
+			if !strings.Contains(got, want) || strings.Count(got, "\n- ") != 1 {
+				t.Errorf("reason = %q; want the one fix %q", got, want)
+			}
+		})
+	}
+	if got := launchDecision(t, repo, "bushi-writer", head+"- internal/b.go (new, next to internal/a.go)\n- Makefile\n- `c.go`, `d.go`\n- docs/*.md\n- internal/a.go: use strings.Fields instead of a regexp\n- docs/guide.md: mention Node.js support\n- Makefile: add the test target\n- internal/c.go — fix the http.Client timeout\n  - only the parser part\n* add tests too\n"); got != "" {
+		t.Errorf("one path per line, notes in parentheses, was denied: %q", got)
+	}
+	if n := len(deniedLaunches(t, config)); n != 3 {
+		t.Errorf("zone log holds %d denied launches, want 3", n)
+	}
+}
+
 func TestPreToolUseAgentAcceptsHeadingAndTaskIDVariants(t *testing.T) {
 	repo, _, _ := launchRepo(t, "")
 	for name, prompt := range map[string]string{
@@ -285,7 +309,7 @@ func TestPreToolUseAgentKeepsItsDecisionsOnRemovalWording(t *testing.T) {
 			t.Errorf("%q denied: %s", p, got)
 		}
 	}
-	for _, p := range []string{"Use git worktree add /tmp/x HEAD.", "Delete the scratch dirs when done.", "Remove the worktree afterwards.", "Clean up the temporary directory.", "rm -rf the scratch directory at the end."} {
+	for _, p := range []string{"Use git worktree add /tmp/x HEAD.", "Delete the scratch dirs when done.", "Remove the worktree afterwards.", "Clean up the temporary directory.", "rm -rf the scratch directory at the end.", "Delete the scratch dirs in /tmp when done.", "Use git worktree add, not git archive.", "Rather than git archive, use git worktree add /tmp/x.", "Instead of copying, run git checkout main.", "Without asking, run git stash.", "Delete from disk the worktree you made."} {
 		if got := launchDecision(t, repo, "bushi-verifier", p); !strings.Contains(got, "write instead:") {
 			t.Errorf("%q: want a refusal with its wording, got %q", p, got)
 		}
@@ -303,6 +327,12 @@ func TestPreToolUseAgentAllowsAPromptThatRestatesTheDefinition(t *testing.T) {
 		{"bushi-verifier", "Verify the fix for removing stale worktrees in bushi prune."},
 		{"bushi-verifier", "Avoid removing the scratch directory; report it."},
 		{"bushi-writer", completePrompt + "Fix the code path removing stale worktrees in internal/wt.\n"},
+		{"bushi-verifier", "Build each copy git worktree-free: git archive <commit> | tar -x -C <dir>."},
+		{"bushi-verifier", "Build both copies without git worktree."},
+		{"bushi-verifier", "Use git archive instead of git worktree add."},
+		{"bushi-verifier", "Read the baseline with git show rather than git checkout."},
+		{"bushi-writer", completePrompt + "Delete from the bushi worktree the untracked trial/depot/.\n"},
+		{"bushi-writer", completePrompt + "Remove the stale fixtures inside the worktree at internal/wt.\n"},
 	} {
 		if got := launchDecision(t, repo, tt.agent, tt.prompt); got != "" {
 			t.Errorf("%s launch denied: %s", tt.agent, got)
