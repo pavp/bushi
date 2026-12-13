@@ -23,8 +23,7 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
-      - run: go vet ./...
-      - run: go test ./...
+      - run: scripts/test.sh
       - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 

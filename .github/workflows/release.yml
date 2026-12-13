@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   goreleaser:
@@ -17,7 +18,33 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go test ./...
+      # The tag's commit already went through ci; a commit ci never passed on is not released.
+      - name: Wait for ci on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          for i in $(seq 90); do
+            runs=$(gh run list --workflow ci.yml --commit "$sha" --json status,conclusion \
+              --jq '[.[] | if .status != "completed" then "pending" else .conclusion end] | join(" ")')
+            case " $runs " in
+            *" success "*)
+              echo "ci passed on $sha"
+              exit 0
+              ;;
+            *" pending "*) ;;
+            *)
+              if [ -n "$runs" ] || [ "$i" -gt 6 ]; then
+                echo "::error::no passing ci run on $sha (runs: ${runs:-none})"
+                exit 1
+              fi
+              ;;
+            esac
+            sleep 20
+          done
+          echo "::error::ci on $sha did not finish within 30 minutes"
+          exit 1
       - name: Check the tap token
         id: tap
         env:
