@@ -665,18 +665,23 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 // --remerge-diff (git 2.36) leaves out a file both sides changed cleanly, which --cc lists; --cc stays the
 // fallback, since an unknown option must not lose the merges.
 func mergePaths(root string, args []string) (map[string]string, error) {
-	out, err := gitOutput(root, append([]string{"log", "--merges", "--remerge-diff", "--name-only", "--format=%x00%H"}, args...)...)
-	if err != nil {
-		if out, err = gitOutput(root, append([]string{"log", "--merges", "--cc", "--name-only", "--format=%x00%H"}, args...)...); err != nil {
-			return nil, err
-		}
-	}
 	paths := map[string]string{}
-	for _, entry := range strings.Split(out, "\x00")[1:] {
-		sha, files, _ := strings.Cut(entry, "\n")
-		paths[strings.TrimSpace(sha)] = files
+	read := func(opts ...string) error {
+		out, err := gitOutput(root, slices.Concat([]string{"log", "--name-only", "--format=%x00%H"}, opts, args)...)
+		if err != nil {
+			return err
+		}
+		for _, entry := range strings.Split(out, "\x00")[1:] {
+			sha, files, _ := strings.Cut(entry, "\n")
+			paths[strings.TrimSpace(sha)] = files
+		}
+		return nil
 	}
-	return paths, nil
+	if err := read("--merges", "--remerge-diff"); err != nil {
+		return paths, read("--merges", "--cc")
+	}
+	// --remerge-diff skips a merge of three or more parents with only a warning, leaving it no paths.
+	return paths, read("--min-parents=3", "--cc")
 }
 
 // carriedBoundary returns the newest of carried (newest first) above boundary with no counted commit between
@@ -799,19 +804,18 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 // again under the same name starts a new reflog, so it does not inherit the old branch's blockers.
 func inBranchLog(root, branch, head string) bool {
 	out, err := gitOutput(root, "log", "-g", "--format=%H", "refs/heads/"+branch)
-	if err != nil {
+	full, ferr := gitOutput(root, "rev-parse", "--verify", "--quiet", head+"^{commit}")
+	if err != nil || ferr != nil {
 		return false
 	}
-	seen := map[string]bool{}
-	for _, sha := range strings.Fields(out) {
-		if !seen[sha] {
-			seen[sha] = true
-			if strings.HasPrefix(sha, head) || isAncestor(root, head, sha) {
-				return true
-			}
-		}
+	entries := slices.Compact(slices.Sorted(slices.Values(strings.Fields(out))))
+	if len(entries) == 0 || slices.Contains(entries, full) {
+		return len(entries) > 0
 	}
-	return false
+	// One walk, not one ancestry check per entry, keeps a long reflog inside the hook's timeout: a walk from the
+	// entries that stops at head's parents reaches head only when an entry descends from it.
+	reached, err := gitOutput(root, slices.Concat([]string{"rev-list"}, entries, []string{"--not", head + "^@"})...)
+	return err == nil && slices.Contains(strings.Fields(reached), full)
 }
 
 // verifierReason asks for a bushi-verifier once the high-risk commits since the last passing verdict

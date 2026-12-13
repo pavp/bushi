@@ -92,6 +92,24 @@ func TestACleanMergeOfOneHighRiskFileChangedOnBothSidesDoesNotCount(t *testing.T
 	}
 }
 
+func TestAnOctopusMergeAddingAHighRiskFileCounts(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "docs/p.md", "p\n", "docs: add p")
+	passedBranch(t, repo)
+	for _, side := range []string{"side1", "side2"} {
+		gitIn(t, repo, "switch", "-q", "-c", side, "main")
+		commitFile(t, repo, "docs/"+side+".md", side+"\n", "docs: add "+side)
+	}
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	_ = exec.Command("git", "-C", repo, "-c", "user.email=t@e", "-c", "user.name=t", "merge", "-q", "--no-commit", "side1", "side2").Run()
+	writeAndAdd(t, repo, "internal/auth/evil.go", "package auth\n")
+	commitMerge(t, repo, "Merge sides")
+	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, shortHead(t, repo)+" Merge sides") {
+		t.Errorf("problem = %q", got)
+	}
+}
+
 func TestAPassingRangeHoldingAMergeCoversIt(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
