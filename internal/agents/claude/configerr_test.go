@@ -34,8 +34,8 @@ func TestHooksReportAnUnreadableConfigOncePerSession(t *testing.T) {
 	}
 	over := transcript(t, assistant(2, 2000, 150_000))
 	msg, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": over})
-	if err != nil || !strings.Contains(msg, "past the context backstop of 150K") {
-		t.Errorf("backstop with an unreadable config: %q, %v", msg, err)
+	if err != nil || !strings.Contains(msg, "context zone high: usage reached about 152K tokens") {
+		t.Errorf("zone high with an unreadable config: %q, %v", msg, err)
 	}
 }
 

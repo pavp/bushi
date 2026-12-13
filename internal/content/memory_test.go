@@ -35,12 +35,15 @@ func TestOutputStyleCarriesTheGentleMemoryRules(t *testing.T) {
 		"`mem_update` by ID keeping its `topic_key`",
 		"never claim a save that was not confirmed",
 		"`mem_context`, then `mem_search`, then `mem_get_observation`",
-		"Before saying done, call `mem_session_summary`",
+		"Call `mem_session_summary` only when a hook asks or work pauses with something to resume that the task document does not show: the user will clear the context, continue later or close the session, or you hand off. Say where it stopped and the next step, not saved decisions.",
 		"Memory never overrides the task document",
 	} {
 		if !strings.Contains(style, want) {
 			t.Errorf("style lacks %q", want)
 		}
+	}
+	if strings.Contains(style, "Before saying done, call `mem_session_summary`") {
+		t.Error("style still asks for a session summary at every done")
 	}
 	if strings.Contains(style, "when a tracked task closes") {
 		t.Error("style keeps the task-close-only summary line")

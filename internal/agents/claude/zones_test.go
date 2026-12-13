@@ -35,7 +35,7 @@ func zoneLog(t *testing.T, dir string) []zones.Observation {
 	return out
 }
 
-func TestPostToolBatchRecordsZoneChangesAndKeepsTheBackstopWarning(t *testing.T) {
+func TestPostToolBatchRecordsZoneChangesAndDeliversHighAtOnce(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
@@ -49,9 +49,9 @@ func TestPostToolBatchRecordsZoneChangesAndKeepsTheBackstopWarning(t *testing.T)
 		}
 	}
 	got, err := runBatch(t, in(152_000, ""))
-	want := "bushi dev: Context usage reached about 152K tokens, past the context backstop of 150K."
+	want := "bushi dev: context zone high: usage reached about 152K tokens of a 967K-token auto-compact window."
 	if err != nil || got != want {
-		t.Errorf("backstop at a zone change: %q, %v; want %q", got, err, want)
+		t.Errorf("zone high at the change: %q, %v; want %q", got, err, want)
 	}
 	if _, err := runBatch(t, in(160_000, "bushi-writer")); err != nil {
 		t.Fatal(err)

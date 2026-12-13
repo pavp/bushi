@@ -55,8 +55,12 @@ func TestTakeDeliversEachZoneChangeOnce(t *testing.T) {
 		t.Errorf("a session's first normal zone is news: %+v", r)
 	}
 	rec(110_000, Elevated)
-	rec(120_000, Elevated)
-	want := Reading{Zone: Elevated, Used: 110_000, Window: 1_000_000}
+	if r, ok := TakePending(dir, "s1"); ok {
+		t.Errorf("zone elevated is news: %+v", r)
+	}
+	rec(160_000, High)
+	rec(170_000, High)
+	want := Reading{Zone: High, Used: 160_000, Window: 1_000_000}
 	if r, ok := TakePending(dir, "s1"); !ok || r != want {
 		t.Errorf("TakePending = %+v, %v; want %+v", r, ok, want)
 	}

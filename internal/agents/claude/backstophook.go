@@ -9,10 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/pavp/bushi/internal/backstop"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -26,10 +24,9 @@ const (
 	maxTail  = 16 << 20
 )
 
-// PostToolBatch records the main thread's context zone, delivers a change to critical at once, and
-// warns once when its usage crosses the backstop threshold.
+// PostToolBatch records the main thread's context zone and delivers a change to high or critical at once.
 // A transcript it cannot read returns an error, which the hook log records, so a format change
-// shows in bushi doctor instead of silencing the backstop.
+// shows in bushi doctor instead of silencing the zones.
 func PostToolBatch(in io.Reader, out io.Writer) error {
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -42,7 +39,6 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	if err != nil || !ok {
 		return err
 	}
-	tokens := usage.tokens
 	dir, err := configDir()
 	if err != nil {
 		return err
@@ -50,35 +46,22 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	cfg := hookConfig(dir)
 	now := time.Now()
 	window := resolveWindow(dir, cfg, input, usage.model)
-	threshold := backstopK(cfg, window)
-	// A zone failure goes to the hook log itself: returning it would drop the backstop warning.
-	zone, err := recordZone(dir, input, usage, window, threshold, now)
+	zone, err := recordZone(dir, input, usage, window, backstopK(cfg, window), now)
 	if err != nil {
+		// The hook log, not the hook's error, so a failing zone store shows in bushi doctor.
 		_ = hooklog.Append(dir, now, "post-tool-batch", "zones: "+err.Error())
 	}
-	warn, err := backstop.Observe(dir, input.SessionID, tokens, threshold, now)
-	if err != nil {
-		return err
-	}
-	var o hookOutput
-	var msgs []string
-	if zone == zones.Critical {
-		if o.SystemMessage = zoneMessage(zones.TakePending(dir, input.SessionID)); o.SystemMessage != "" {
-			msgs = append(msgs, o.SystemMessage)
-		}
-	}
-	if warn {
-		msgs = append(msgs, stamp("Context usage reached about %dK tokens, past the context backstop of %dK.", tokens/1000, threshold))
-	}
-	if len(msgs) == 0 {
+	if !zone.AtLeast(zones.High) {
 		return nil
 	}
-	o.HookSpecificOutput = &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: strings.Join(msgs, "\n")}
-	return json.NewEncoder(out).Encode(o)
+	s := zoneMessage(zones.TakePending(dir, input.SessionID))
+	if s == "" {
+		return nil
+	}
+	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: s, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: s}})
 }
 
-// backstopK is the configured backstop, else one derived from the window, so the warning and zone high
-// move together on a large window.
+// backstopK is the configured backstop, zone high's absolute floor, else one derived from the window.
 func backstopK(cfg *config.Config, window zones.Window) int {
 	if k := cfg.Thresholds.ContextBackstopTokensK; k != nil {
 		return *k

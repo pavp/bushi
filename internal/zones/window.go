@@ -49,8 +49,8 @@ var percentFloors = map[Zone]int{Elevated: 35, High: 55, Critical: 80}
 // Limits are what Classify measures used tokens against.
 type Limits struct {
 	Window int
-	// Backstop is the context backstop in tokens. It is zone high's absolute floor and, at two thirds, zone
-	// elevated's, because both tell the session to stop editing: a raised backstop must move the zone too.
+	// Backstop is the context backstop in tokens: zone high's absolute floor and, at two thirds, zone
+	// elevated's, so a raised backstop moves both.
 	Backstop int
 }
 

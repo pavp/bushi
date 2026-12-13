@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/pavp/bushi/internal/backstop"
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
@@ -132,11 +131,6 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	}
 	if input.AgentType != "" {
 		return nil
-	}
-	if input.Source == "compact" || input.Source == "clear" {
-		if dir, err := configDir(); err == nil {
-			_ = backstop.Rearm(dir, input.SessionID)
-		}
 	}
 	var o hookOutput
 	if input.Source == "startup" || input.Source == "resume" {
