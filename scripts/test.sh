@@ -3,13 +3,16 @@
 # call t.Setenv, which rules out t.Parallel), so it is split across processes of one compiled test
 # binary instead; each process has its own environment. CI runs this script too.
 #
-# Usage: scripts/test.sh [-run REGEX] [PACKAGE...]
+# Usage: scripts/test.sh [--force] [-run REGEX] [PACKAGE...]
 # With no arguments it runs every package. PACKAGE takes go list patterns (./internal/size, ./...).
 # -run keeps only the matching tests; in internal/agents/claude it matches top-level test names only.
+# A whole run of internal/agents/claude is skipped when its test binary, its directory, the git version
+# and the shard count match a run that passed; --force runs it anyway.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 run=
+force=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-run)
@@ -24,12 +27,16 @@ while [ $# -gt 0 ]; do
 		run=${1#-run=}
 		shift
 		;;
+	--force)
+		force=1
+		shift
+		;;
 	-h | --help)
-		sed -n '2,8s/^# \{0,1\}//p' "$0"
+		sed -n '2,10s/^# \{0,1\}//p' "$0"
 		exit 0
 		;;
 	-*)
-		echo "unknown option $1; usage: scripts/test.sh [-run REGEX] [PACKAGE...]" >&2
+		echo "unknown option $1; usage: scripts/test.sh [--force] [-run REGEX] [PACKAGE...]" >&2
 		exit 2
 		;;
 	*) break ;;
@@ -68,6 +75,24 @@ if grep -qxF "$pkg" "$work/selected"; then
 	grep -E -- "${run:-.}" "$work/listed" > "$work/tests" || [ $? -eq 1 ]
 fi
 total=$(wc -l < "$work/tests" | tr -d ' ')
+
+# A stamp names a passing whole run of the claude package; git ignores the directory it lives in.
+stamp=
+if [ "$total" -gt 0 ] && [ -z "$run" ] && common=$(git rev-parse --git-common-dir 2>/dev/null); then
+	stamps="$common/bushi/test-stamps"
+	key=$({
+		shasum "$work/claude.test" | cut -d' ' -f1
+		find "$dir" -type f | LC_ALL=C sort | xargs shasum
+		git --version
+		echo "$shards"
+	} | shasum | cut -d' ' -f1)
+	stamp="$stamps/claude-$key"
+	if [ -z "$force" ] && [ -f "$stamp" ]; then
+		echo "ok  $pkg  (cached: $total tests passed with this exact test binary; --force runs them)"
+		: > "$work/tests"
+		total=0
+	fi
+fi
 # Round-robin over source order spreads the slow tests that sit together in one file.
 awk -v n="$shards" -v out="$work/shard" '{ print > (out "." (NR - 1) % n) }' "$work/tests"
 
@@ -118,6 +143,11 @@ if [ "$failed" -ne 0 ]; then
 fi
 if [ "$total" -gt 0 ]; then
 	echo "ok  $pkg  $total tests in $(( total < shards ? total : shards )) processes"
+	if [ -n "$stamp" ]; then
+		mkdir -p "$stamps"
+		find "$stamps" -type f -mtime +30 -delete
+		touch "$stamp"
+	fi
 elif [ -n "$run" ] && grep -qxF "$pkg" "$work/selected"; then
 	echo "no test in $pkg matches -run $run" >&2
 fi
