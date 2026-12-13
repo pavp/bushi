@@ -35,7 +35,9 @@ import (
 // 2026-12-12).
 // Raised by 21 for the rule that a worker's checks count only when run after its last edit on the delivered
 // tree, replacing the parent's re-run of one reported command (point-2-verification D2, 2026-12-12).
-const startupBudgetEstimate = 6680
+// Raised by 34 for the bushi-browser-safety description and the user-interface rule that loads it before the first
+// browser call, less the slicing clause that told to write budget: exception for a unit over budget (browser-safety, 2026-12-13).
+const startupBudgetEstimate = 6714
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -435,10 +437,15 @@ func TestTaskDocumentKeepsThePlanWhetherOrNotTheSkillLoads(t *testing.T) {
 		t.Error("task document section must call bushi-slice-plan, then create the document")
 	}
 	slicing := section(t, style, "### Delivery and slicing")
-	for _, want := range []string{"Whether or not a skill loaded", "`budget`, `budget-source`, `forecast` and `slices`", "budget: exception"} {
+	for _, want := range []string{"Whether or not a skill loaded", "`budget`, `budget-source`, `forecast` and `slices`"} {
 		if !strings.Contains(slicing, want) {
 			t.Errorf("slicing section lacks %q", want)
 		}
+	}
+	// The commit hook and bushi-work-unit-commits mark only the overrun slice's row; a document-wide
+	// budget: exception would lift every slice.
+	if strings.Contains(slicing, "budget: exception") {
+		t.Error("slicing section must not tell to write budget: exception for a unit over budget")
 	}
 }
 

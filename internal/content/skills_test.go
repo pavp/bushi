@@ -497,3 +497,42 @@ func TestWorkUnitCommitsLeavesTheHookChecksToItsReason(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserSafetyGovernsEveryBrowserRun(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	safety := skillByName(t, skills, "bushi-browser-safety")
+	if safety.Description == "" {
+		t.Error("bushi-browser-safety has no description")
+	}
+	text := skillText(safety)
+	for _, w := range []string{
+		"Close every context and page you open",
+		"use one browser instance",
+		"never `fullPage`",
+		"Put an explicit timeout on every navigation, wait, and action.",
+		"unique `userDataDir`",
+		"Never install or provision browsers or browser tooling",
+		"## Concurrency budget (by available RAM)",
+	} {
+		if !strings.Contains(text, w) {
+			t.Errorf("bushi-browser-safety lacks %q", w)
+		}
+	}
+	evidence := skillText(skillByName(t, skills, "bushi-evidence"))
+	if !strings.Contains(evidence, "load `bushi-browser-safety`") {
+		t.Error("bushi-evidence must load bushi-browser-safety before driving a browser")
+	}
+	if strings.Contains(evidence, "One browser instance, viewport screenshots only") {
+		t.Error("bushi-evidence still restates the browser rules bushi-browser-safety owns")
+	}
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(section(t, style, "### Code and conduct"), "load `bushi-browser-safety` before the first browser call") {
+		t.Error("the user-interface rule must load bushi-browser-safety before the first browser call")
+	}
+}
