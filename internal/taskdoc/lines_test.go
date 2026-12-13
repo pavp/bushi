@@ -21,6 +21,8 @@ func TestSpecAndTaskLines(t *testing.T) {
 		{"duplicate task", "Route: inline.\n", "Route: inline.\n- [ ] T1 S1 again: again. Route: inline.\n", "T1 is defined more than once"},
 		{"unknown spec reference", "- [ ] T1 S1 parse", "- [ ] T1 S1,S9 parse", "S9, which ## Specs does not define"},
 		{"spec range past the specs", "- [ ] T1 S1 parse", "- [ ] T1 S1-S2 parse", "S2, which ## Specs does not define"},
+		{"name missing", "- [ ] T1 S1 parse:", "- [ ] T1 S1 :", "is not a task line"},
+		{"commit after the name", "- [ ] T1 S1 parse:", "- [ ] T1 S1 parse (abc1234):", "is not a task line"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -43,6 +45,10 @@ func TestTaskLinesThatPass(t *testing.T) {
 		{"spec range", "- [ ] T1 S1-S1 parse: parse it. Route: inline."},
 		{"reopened with several commits", "- [x] T1 S1 parse: parse it. Route: inline. Commits 4f6025d, 1aacd39."},
 		{"parked", "- [?] T1 S1 parse: parse it. Route: inline."},
+		{"several words in the name", "- [ ] T1 S1 time and model: parse it. Route: inline."},
+		{"parentheses in a one-word name", "- [ ] T1 S1 fix(x): parse it. Route: inline."},
+		{"a one-word name ending in a dot", "- [ ] T1 S1 v2.: parse it. Route: inline."},
+		{"a dot inside a word of several", "- [ ] T1 S1 bump v1.2 to v1.3: parse it. Route: inline."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,5 +113,37 @@ func TestNextTaskSkipsParkedTasks(t *testing.T) {
 	}
 	if _, ok := NextTask([]byte("- [?] T1 S1 a: a. Route: inline.\n")); ok {
 		t.Error("a document whose only open task is parked has a next task")
+	}
+}
+
+func TestTaskNameStopsAtASentenceEnd(t *testing.T) {
+	for _, line := range []string{
+		"- [x] T1 S1 parse it. Route: inline. Commit abc1234.",
+		"- [ ] T1 S1 parse it. Route: inline.",
+		"- [ ] T1 S1 parse it. Note: x. Route: inline.",
+	} {
+		t.Run(line, func(t *testing.T) {
+			src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", line, 1)
+			r := Check("demo", []byte(src))
+			if want := "is not a task line; " + taskForm; !strings.Contains(texts(r.Errors), want) {
+				t.Errorf("errors %q lack %q", texts(r.Errors), want)
+			}
+			for _, task := range Tasks([]byte(src)) {
+				if task.ID == "T1" {
+					t.Errorf("Tasks read %+v from %q", task, line)
+				}
+			}
+			if unread := UnreadTasks([]byte(src)); len(unread) != 1 || unread[0] != line {
+				t.Errorf("unread %q, want only %q", unread, line)
+			}
+		})
+	}
+}
+
+func TestTaskNameEndsAtTheFirstColon(t *testing.T) {
+	src := []byte("## Tasks\n\n- [ ] T3 S3 time and model: what: more. Route: inline.\n- [ ] T4 S1 parse: parse it. Route: inline.\n")
+	tasks := Tasks(src)
+	if len(tasks) != 2 || tasks[0].ID != "T3" || tasks[0].Name != "time and model" || tasks[1].Name != "parse" {
+		t.Errorf("tasks %+v, want T3 named \"time and model\" and T4 named \"parse\"", tasks)
 	}
 }

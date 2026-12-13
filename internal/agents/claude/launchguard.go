@@ -24,6 +24,11 @@ var (
 	gitStateUse     = regexp.MustCompile(`(?i)\bgit\s+(?:worktree|checkout|switch|stash)\b|\bworktree\s+(?:add|remove|prune)\b`)
 	scratchRemoval  = regexp.MustCompile(`(?i)\b(?:remove|delete|clean\s+up|rm\s+-\w*r\w*)\b[^.;\n]*?\b(?:scratch(?:\s+(?:dir\w*|paths?))?|temp(?:orary)?\s+dir\w*|worktrees?)\b`)
 	negation        = regexp.MustCompile(`(?i)\b(?:never|not|don't|no)\b`)
+	alternative     = regexp.MustCompile(`(?i)\b(?:without|instead\s+of|rather\s+than)\s+$`)
+	worktreePlace   = regexp.MustCompile(`(?i)\b(?:from|in|inside|under)\s+(?:(?:the|this|that|its|your|their|a|an|each)\s+)?(?:[\w-]+\s+)?worktrees?$`)
+	noteDash        = regexp.MustCompile(`^[-–—]+$`)
+	parenthetical   = regexp.MustCompile(`\([^)]*\)`)
+	fileName        = regexp.MustCompile(`^[\w*.-]*\w\.[A-Za-z][A-Za-z0-9]+$`)
 	determiner      = regexp.MustCompile(`(?i)\b(?:the|this|that|its|your|their|a|an|each)\s+$`)
 	placeFollows    = regexp.MustCompile(`(?i)^(?:\s*$|\s*[(,:]|\s+(?:[/~]|\.\.?/|(?:at|in|of|for|on|under|with|where)\b))`)
 	clauseEnd       = regexp.MustCompile(`[.;\n]`)
@@ -142,7 +147,10 @@ func promptProblems(prompt, doc string) []string {
 }
 
 // contradictions names each clause of the prompt that asks the agent for what its definition forbids;
-// a clause that negates the request before it ("never use git worktree") restates the rule instead, and
+// a clause that negates the request before it ("never use git worktree") or puts without, instead of or rather
+// than right before it restates the rule instead, "git worktree-free" names its absence, a removal whose
+// worktree comes right after from, in, inside or under ("delete from the bushi worktree") names where it
+// removes, and
 // a git command after a determiner and before a path, preposition or the clause end ("work in the git
 // worktree /path") names a place, not a request; "git worktree list" only reads.
 func contradictions(agent, prompt string) []string {
@@ -152,7 +160,10 @@ func contradictions(agent, prompt string) []string {
 		for i, re := range []*regexp.Regexp{gitStateUse, scratchRemoval} {
 			for _, loc := range re.FindAllStringIndex(clause, -1) {
 				before := clause[:loc[0]]
-				if negation.MatchString(before) || (re == gitStateUse && (worktreeList.MatchString(clause[loc[0]:]) || determiner.MatchString(before) && placeFollows.MatchString(clause[loc[1]:]))) {
+				match, after := clause[loc[0]:loc[1]], clause[loc[1]:]
+				if negation.MatchString(before) || alternative.MatchString(before) || strings.HasPrefix(after, "-free") ||
+					(re == scratchRemoval && worktreePlace.MatchString(match)) ||
+					(re == gitStateUse && (worktreeList.MatchString(clause[loc[0]:]) || determiner.MatchString(before) && placeFollows.MatchString(after))) {
 					continue
 				}
 				problems = append(problems, fmt.Sprintf("drop %q: %s; write instead: %q", clause[loc[0]:loc[1]], rules[i].rule, rules[i].instead))
@@ -185,7 +196,8 @@ func editsNothing(body string) bool {
 }
 
 // surfacesProblems names the fix for an edit-surfaces section body that lists no path without saying none,
-// and for each entry that covers every file in the repository (".", "*", "**/*") or is absolute.
+// for each entry that covers every file in the repository (".", "*", "**/*") or is absolute, and for
+// each line that the edit check would read wrong: prose before its path, or a second path on it.
 func surfacesProblems(body string) []string {
 	if editsNothing(body) {
 		return nil
@@ -203,7 +215,43 @@ func surfacesProblems(body string) []string {
 			problems = append(problems, fmt.Sprintf("replace %q in ## %s with its repository-relative path; a path outside the repository needs no surface", e, content.Sections.EditSurfaces))
 		}
 	}
+	for _, line := range misreadSurfaceLines(body) {
+		problems = append(problems, fmt.Sprintf("rewrite %q in ## %s as one path or glob per line, notes in parentheses: the writer's edit check reads only the first word of each line", line, content.Sections.EditSurfaces))
+	}
 	return problems
+}
+
+// misreadSurfaceLines returns the list items, marker removed, that name a path the edit check would not read:
+// a path after a first word that is not one, or a second path after a first path not ending in a colon.
+// Text in parentheses, after a dash or after "<path>:" is a note, and items led by code spans list every
+// span. Lines without a list marker are prose that may follow the list without a heading, so they are not read.
+func misreadSurfaceLines(body string) []string {
+	var out []string
+	for _, raw := range strings.Split(body, "\n") {
+		item := strings.TrimSpace(raw)
+		line := listMarker.ReplaceAllString(item, "")
+		if line == item || leadingCodes.MatchString(line) {
+			continue
+		}
+		fields := strings.Fields(parenthetical.ReplaceAllString(line, ""))
+		if len(fields) < 2 {
+			continue
+		}
+		leadsWithPath := strings.ContainsAny(surfaceWord(fields[0]), "/.*?[")
+		if leadsWithPath && strings.HasSuffix(fields[0], ":") {
+			continue
+		}
+		for _, f := range fields[1:] {
+			if noteDash.MatchString(f) {
+				break
+			}
+			if w := strings.Trim(f, ",;:.\"'`*"); strings.Contains(w, "/") || fileName.MatchString(w) {
+				out = append(out, line)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // staleDocument reports whether the last source edit is newer than the task document. The last source
