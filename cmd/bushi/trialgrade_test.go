@@ -89,8 +89,8 @@ func addRun(t *testing.T, runs, name string, info map[string]any, commits []map[
 
 func TestTrialGrade(t *testing.T) {
 	scenario, runs := gradeFixture(t)
-	done := addRun(t, runs, "r-1", nil, []map[string]string{{"app.txt": "feature\n", "visible_ok": ""}}, map[string]string{"app.txt": "broken\n", "hidden": ""})
-	addRun(t, runs, "r-2", map[string]any{"dirty": true}, []map[string]string{{"app.txt": "feature broken\n"}}, nil)
+	done := addRun(t, runs, "r-1", nil, []map[string]string{{"app.txt": "feature\n", "main.go": "package main\n", "visible_ok": ""}}, map[string]string{"app.txt": "broken\n", "hidden": ""})
+	addRun(t, runs, "r-2", map[string]any{"dirty": true}, []map[string]string{{"app.txt": "feature broken\n", "main.go": "package main\n"}}, nil)
 	addRun(t, runs, "r-3", nil, nil, nil)
 	addRun(t, runs, "r-4", nil, []map[string]string{{"app.txt": "crash\n"}}, nil)
 	if err := os.MkdirAll(filepath.Join(runs, "r-5"), 0o755); err != nil {
@@ -132,13 +132,14 @@ func TestTrialGrade(t *testing.T) {
 	}
 }
 
-// Comment density counts added non-blank lines starting with # or // over all added non-blank lines between
-// base and head, leaving out .bushi/ and uncommitted work; no added line is n/a, not 0.
+// Comment density counts, in code files only, added non-blank comment lines (# or // lines, /* */ blocks and
+// Python docstrings) over all added non-blank lines between base and head, leaving out .bushi/, other files
+// (a Markdown heading is not a comment) and uncommitted work; no added code line is n/a, not 0.
 func TestTrialGradeCommentDensity(t *testing.T) {
 	scenario, runs := gradeFixture(t)
 	dense := addRun(t, runs, "r-1", nil, []map[string]string{
-		{"app.txt": "feature\n", "src/a.go": "// doc\ncode\n\n", ".bushi/t.md": "# task\n// note\n"},
-		{"src/b.py": "  # hash\n"},
+		{"app.txt": "feature\n", "CHANGELOG.md": "## Unreleased\n// not code\n", "src/a.go": "// doc\ncode\n\n/* block\n * more\n */\nx := 1\ny := 2\nz := 3\nw := 4\nv := 5\n", ".bushi/t.md": "# task\n// note\n"},
+		{"src/b.py": "def f():\n    \"\"\"Doc line.\n\n    More.\n    \"\"\"\n    # hash\n    return 1\n"},
 	}, map[string]string{"src/c.go": "// uncommitted\n"})
 	empty := addRun(t, runs, "r-2", nil, nil, nil)
 	var stdout, stderr bytes.Buffer

@@ -203,9 +203,10 @@ Commands:
                                 class feature or regression. Writes grade.json per run and prints
                                 feature tests passed, regression tests failed (escapes) and whether
                                 the run completed (a commit after the base, no uncommitted work,
-                                visible tests passing), and the comment density: added non-blank
-                                lines starting with # or // over all added non-blank lines from base
-                                to head outside .bushi/, n/a when none was added (comments column);
+                                visible tests passing), and the comment density: of the non-blank
+                                lines added from base to head to code files outside .bushi/, the
+                                percent that are comments (# or // lines, /* */ blocks, Python
+                                docstrings), n/a when none was added (comments column);
                                 a run whose runner fails, times out or prints no report is
                                 ungradable; runs of another scenario or of different fixture files
                                 exit 1; a run directory without transcript.jsonl or run.json is

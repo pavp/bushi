@@ -72,8 +72,8 @@ type Grade struct {
 	Complete        bool     `json:"complete"`
 	Incomplete      []string `json:"incomplete,omitempty"`
 	Ungradable      string   `json:"ungradable,omitempty"`
-	// CommentDensity is the percent of added non-blank lines from base to head that are comments; nil when
-	// nothing was added.
+	// CommentDensity is the percent of added non-blank lines of code files from base to head that are comments
+	// (commentDensity); nil when no code line was added.
 	CommentDensity *float64     `json:"comment_density"`
 	Tests          []HiddenTest `json:"tests,omitempty"`
 }
@@ -225,8 +225,9 @@ func gradeRun(runner, dir string, info RunInfo) Grade {
 	return g
 }
 
-// commentDensity reads the diff from base to head outside .bushi/ and returns the percent of added non-blank
-// lines whose text starts with # or //, or nil when no such line was added or the diff fails.
+// commentDensity reads the diff from base to head outside .bushi/ and returns, over the added non-blank lines of
+// code files (commentStyle), the percent that are comments, or nil when no such line was added or the diff fails.
+// Other files are left out, since a Markdown heading or a changelog line starting with # is not a comment.
 func commentDensity(repo, base, head string) *float64 {
 	out, err := exec.Command("git", "-C", repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base, head,
 		"--", ":(top,exclude).bushi").Output()
@@ -234,20 +235,22 @@ func commentDensity(repo, base, head string) *float64 {
 		return nil
 	}
 	var added, comments int
-	inHunk := false
+	inHunk, style, closing := false, "", ""
 	for _, line := range strings.Split(string(out), "\n") {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
-			inHunk = false
+			inHunk, style = false, ""
+		case !inHunk && strings.HasPrefix(line, "+++ "):
+			style = commentStyle(strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/"))
 		case strings.HasPrefix(line, "@@"):
-			inHunk = true
-		case inHunk && strings.HasPrefix(line, "+"):
+			inHunk, closing = true, ""
+		case inHunk && style != "" && strings.HasPrefix(line, "+"):
 			text := strings.TrimSpace(line[1:])
 			if text == "" {
 				continue
 			}
 			added++
-			if strings.HasPrefix(text, "#") || strings.HasPrefix(text, "//") {
+			if commentLine(style, text, &closing) {
 				comments++
 			}
 		}
@@ -257,6 +260,54 @@ func commentDensity(repo, base, head string) *float64 {
 	}
 	d := 100 * float64(comments) / float64(added)
 	return &d
+}
+
+// commentStyle names how a code file comments, by its extension: "#" for shell, Ruby and Perl, "py" for Python
+// (# and docstrings), "//" for the C family, Go, JavaScript and the like (// and /* */); "" for any other file.
+func commentStyle(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".py", ".pyi":
+		return "py"
+	case ".sh", ".bash", ".zsh", ".rb", ".pl":
+		return "#"
+	case ".go", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".java", ".kt", ".kts", ".scala", ".swift", ".rs",
+		".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".php", ".dart":
+		return "//"
+	}
+	return ""
+}
+
+// commentLine reports whether an added, trimmed line of a file in style is a comment. closing holds the token
+// that ends a block comment or docstring an earlier added line of the hunk opened, so the lines inside count.
+func commentLine(style, text string, closing *string) bool {
+	if *closing != "" {
+		if strings.Contains(text, *closing) {
+			*closing = ""
+		}
+		return true
+	}
+	if style == "//" {
+		if strings.HasPrefix(text, "/*") {
+			if !strings.Contains(text[2:], "*/") {
+				*closing = "*/"
+			}
+			return true
+		}
+		return strings.HasPrefix(text, "//")
+	}
+	if style == "py" {
+		for _, q := range []string{`"""`, "'''"} {
+			for _, p := range []string{"", "r", "R"} {
+				if strings.HasPrefix(text, p+q) {
+					if !strings.Contains(text[len(p)+len(q):], q) {
+						*closing = q
+					}
+					return true
+				}
+			}
+		}
+	}
+	return strings.HasPrefix(text, "#")
 }
 
 // ReadGrade reads the grade.json GradeRuns wrote in a run directory.
