@@ -113,6 +113,7 @@ func TestAHookCallSeesTheBranchSwitchedSinceTheLastCall(t *testing.T) {
 		}
 	}
 }
+
 func TestASubagentStartCallAsksGitForTheCommonDirOnce(t *testing.T) {
 	withBushiConfig(t)
 	repo, err := filepath.EvalSymlinks(repoOnBranch(t, "feat/x"))
