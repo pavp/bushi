@@ -30,8 +30,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("CLAUDE_CONFIG_DIR", config)
 	// Fixtures commit as t@e; the hooks compare authors with user.email, so it must not be the developer's.
+	// Every git commit would otherwise start a detached auto maintenance run; tests that need gc run it.
 	gitConfig := filepath.Join(config, "gitconfig")
-	if err := os.WriteFile(gitConfig, []byte("[user]\n\temail = t@e\n\tname = t\n"), 0o644); err != nil {
+	if err := os.WriteFile(gitConfig, []byte("[user]\n\temail = t@e\n\tname = t\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"), 0o644); err != nil {
 		panic(err)
 	}
 	os.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
