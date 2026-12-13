@@ -64,20 +64,18 @@ func TestUserPromptSubmitDeliversAPendingZoneOnceInTheMainThread(t *testing.T) {
 	}
 }
 
-func TestPostToolBatchDeliversCriticalAtOnce(t *testing.T) {
+func TestPostToolBatchDeliversHighAndCriticalAtOnce(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	t.Setenv(zones.EnvWindow, "200k")
 	in := map[string]any{"session_id": "s1", "transcript_path": transcript(t, assistantOn("claude-opus-5-5", 120_000))}
-	if o := runHook(t, PostToolBatch, in); o != (hookOutput{}) {
-		t.Errorf("high waits for a boundary: %+v", o)
-	}
+	assertZoneDelivered(t, runHook(t, PostToolBatch, in), "PostToolBatch", "bushi dev: context zone high: usage reached about 120K tokens of a 200K-token auto-compact window.")
 	in["transcript_path"] = transcript(t, assistantOn("claude-opus-5-5", 170_000))
 	o := runHook(t, PostToolBatch, in)
 	msg := "bushi dev: context zone critical: usage reached about 170K tokens of a 200K-token auto-compact window."
 	assertZoneDelivered(t, o, "PostToolBatch", msg)
-	if ctx := o.HookSpecificOutput.AdditionalContext; ctx != msg+"\nbushi dev: Context usage reached about 170K tokens, past the context backstop of 150K." {
-		t.Errorf("context = %q; want the zone line and the backstop warning", ctx)
+	if ctx := o.HookSpecificOutput.AdditionalContext; ctx != msg {
+		t.Errorf("context = %q; want the zone line alone", ctx)
 	}
 	if o := runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1"}); o != (hookOutput{}) {
 		t.Errorf("critical delivered again at the prompt: %+v", o)

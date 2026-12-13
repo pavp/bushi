@@ -41,29 +41,33 @@ func runBatch(t *testing.T, input map[string]any) (string, error) {
 	return got.HookSpecificOutput.AdditionalContext, err
 }
 
-func TestBackstopWarnsOncePerCrossing(t *testing.T) {
+func TestZoneHighIsDeliveredOncePerCrossing(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	under := transcript(t, `{"type":"user"}`, assistant(1, 1000, 100_000))
+	normal := transcript(t, `{"type":"user"}`, assistant(1, 1000, 10_000))
 	over := transcript(t, assistant(1, 1000, 100_000), `{"type":"user"}`, assistant(2, 2000, 150_000), `{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":1}}}`)
 	in := func(path, agent string) map[string]any {
 		return map[string]any{"session_id": "s1", "transcript_path": path, "agent_type": agent}
 	}
 	if got, err := runBatch(t, in(under, "")); got != "" || err != nil {
-		t.Errorf("under the threshold: %q, %v", got, err)
+		t.Errorf("zone elevated is not delivered: %q, %v", got, err)
 	}
 	if got, _ := runBatch(t, in(over, "bushi-writer")); got != "" {
 		t.Errorf("a subagent batch warned: %q", got)
 	}
 	got, err := runBatch(t, in(over, ""))
-	if err != nil || !strings.Contains(got, "bushi dev: Context usage") || !strings.Contains(got, "152K") || !strings.Contains(got, "150K") {
-		t.Errorf("crossing: %q, %v", got, err)
+	if want := "bushi dev: context zone high: usage reached about 152K tokens of a 967K-token auto-compact window."; err != nil || got != want {
+		t.Errorf("crossing: %q, %v; want only %q", got, err, want)
 	}
 	if got, _ := runBatch(t, in(over, "")); got != "" {
 		t.Errorf("warned twice: %q", got)
 	}
 	runSessionStart(t, map[string]any{"session_id": "s1", "source": "compact", "cwd": t.TempDir()})
-	if got, _ := runBatch(t, in(over, "")); got == "" {
-		t.Error("no warning after a compaction")
+	if got, _ := runBatch(t, in(normal, "")); got != "" {
+		t.Errorf("the drop after a compaction: %q", got)
+	}
+	if got, _ := runBatch(t, in(over, "")); !strings.Contains(got, "context zone high") {
+		t.Errorf("no zone high after a compaction: %q", got)
 	}
 }
 
@@ -137,12 +141,12 @@ func TestBackstopReplaysARealSessionWithSyntheticEntriesAndACompaction(t *testin
 		if err != nil {
 			t.Fatalf("line %d: %v", i+1, err)
 		}
-		if strings.Contains(got, "Context usage reached") {
+		if strings.Contains(got, "context zone high") {
 			warnings = append(warnings, i+1)
 		}
 	}
 	if want := []int{867, 1398}; !slices.Equal(warnings, want) {
-		t.Errorf("backstop warnings at lines %v, want one per real crossing at %v", warnings, want)
+		t.Errorf("zone high deliveries at lines %v, want one per real crossing at %v", warnings, want)
 	}
 }
 
@@ -158,7 +162,7 @@ func TestBackstopIgnoresAZeroReading(t *testing.T) {
 		t.Errorf("a 0 reading: %q, %v", got, err)
 	}
 	if got, _ := runBatch(t, in(over)); got != "" {
-		t.Errorf("a 0 reading re-armed the backstop: %q", got)
+		t.Errorf("a 0 reading re-armed zone high: %q", got)
 	}
 }
 
@@ -196,8 +200,9 @@ func TestAnUnsetBackstopFollowsTheCachedAutoWindow(t *testing.T) {
 		warning      string
 	}{
 		{"unset backstop moves to zone high's share", "", []int{200_000, 221_000}, []zones.Zone{zones.Elevated, zones.High},
-			"bushi dev: Context usage reached about 221K tokens, past the context backstop of 220K."},
-		{"an explicit backstop wins", `{"schema":3,"thresholds":{"contextBackstopTokensK":400}}`, []int{200_000, 221_000}, []zones.Zone{zones.Elevated, zones.High}, ""},
+			"bushi dev: context zone high: usage reached about 221K tokens of a 400K-token auto-compact window."},
+		{"an explicit backstop above the share still delivers zone high once", `{"schema":3,"thresholds":{"contextBackstopTokensK":400}}`, []int{200_000, 221_000}, []zones.Zone{zones.Elevated, zones.High},
+			"bushi dev: context zone high: usage reached about 221K tokens of a 400K-token auto-compact window."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -237,12 +242,12 @@ func TestUnsetBackstopFollowsAKnownWindow(t *testing.T) {
 	for _, tt := range []struct {
 		name, env, settings, global, config string
 		quiet, warn                         int
-		backstop                            string
+		window                              string
 	}{
-		{"an env window", "1M", "", "", "", 549_000, 551_000, "550K"},
-		{"a small settings window keeps the floor", "", `{"autoCompactWindow": 200000}`, "", "", 149_000, 151_000, "150K"},
-		{"an assumed window keeps the floor", "", "", "", "", 149_000, 151_000, "150K"},
-		{"an unreadable config counts as unset", "", "", cached, "{not json", 219_000, 221_000, "220K"},
+		{"an env window", "1M", "", "", "", 549_000, 551_000, "1000K"},
+		{"a small settings window reaches high at its share", "", `{"autoCompactWindow": 200000}`, "", "", 109_000, 111_000, "200K"},
+		{"an assumed window keeps the floor", "", "", "", "", 149_000, 151_000, "967K"},
+		{"an unreadable config counts as unset", "", "", cached, "{not json", 219_000, 221_000, "400K"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -267,10 +272,10 @@ func TestUnsetBackstopFollowsAKnownWindow(t *testing.T) {
 				return got
 			}
 			if got := batch(tt.quiet); got != "" {
-				t.Errorf("%dK used: %q, want no warning", tt.quiet/1000, got)
+				t.Errorf("%dK used: %q, want nothing delivered", tt.quiet/1000, got)
 			}
-			if got := batch(tt.warn); !strings.Contains(got, "past the context backstop of "+tt.backstop+".") {
-				t.Errorf("%dK used: %q, want the %s backstop", tt.warn/1000, got, tt.backstop)
+			if got, want := batch(tt.warn), fmt.Sprintf("context zone high: usage reached about %dK tokens of a %s-token auto-compact window.", tt.warn/1000, tt.window); !strings.Contains(got, want) {
+				t.Errorf("%dK used: %q, want %q", tt.warn/1000, got, want)
 			}
 			if z, _ := zones.Current(dir, "s1"); z != zones.High {
 				t.Errorf("zone at the backstop = %s, want high", z)
@@ -279,7 +284,7 @@ func TestUnsetBackstopFollowsAKnownWindow(t *testing.T) {
 	}
 }
 
-func TestADerivedBackstopRearms(t *testing.T) {
+func TestZoneHighIsDeliveredAgainAfterADrop(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
@@ -300,7 +305,10 @@ func TestADerivedBackstopRearms(t *testing.T) {
 		}
 	}
 	runSessionStart(t, map[string]any{"session_id": "s1", "source": "compact", "cwd": t.TempDir()})
-	if got := batch(221_000); !strings.Contains(got, "backstop of 220K") {
-		t.Errorf("after a compaction: %q, want the 220K warning again", got)
+	if got := batch(100_000); got != "" {
+		t.Errorf("the drop after a compaction: %q", got)
+	}
+	if got := batch(221_000); !strings.Contains(got, "context zone high: usage reached about 221K tokens of a 400K-token") {
+		t.Errorf("after a compaction: %q, want zone high again", got)
 	}
 }

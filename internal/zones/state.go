@@ -89,8 +89,8 @@ func Record(configDir string, o Observation) (bool, error) {
 	}
 	o.Changed = !ok || st.Zone != o.Zone
 	if o.Changed {
-		// A session's first reading in the normal zone is no news to deliver.
-		pending := ok || o.Zone != Normal
+		// A session's first reading in the normal zone is no news to deliver, and elevated asks nothing of the session.
+		pending := (ok || o.Zone != Normal) && o.Zone != Elevated
 		if err := save(path, state{Zone: o.Zone, Since: o.Time, Used: o.Used, Window: o.Window.Tokens, Pending: pending}); err != nil {
 			return false, err
 		}
