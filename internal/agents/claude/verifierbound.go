@@ -562,7 +562,7 @@ func (c riskCommit) due() bool {
 
 // unverified returns the newest passing head in ref's history or commit carried from a passing verdict (see carry
 // and carriedBoundary), else the risk base, and the branch's own
-// commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises
+// commits up to ref (see ownCommits), merges included by the paths their own change touches (see mergePaths), authored by the user (see foreignAuthor), whose paths risk.Classify raises
 // or whose Risk trailer or stored declaration names an item and that no passing verdict's range holds, oldest
 // first; with an unreadable store, every such commit counts as possibly declaring item 1 or 2 there.
 // blocker names a blocked verdict in ref's history with no passing verdict at or above it within ref.
@@ -613,19 +613,30 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	blocker = openBlocker(root, all, ref, from, def, inRef)
 	own := ownEmail(root)
 	counted := map[string]bool{}
-	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownArgs...)...)
+	withMerges := slices.DeleteFunc(slices.Clone(ownArgs), func(arg string) bool { return arg == "--no-merges" })
+	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%P%x09%s%x1f%B%x1e", "--name-only"}, withMerges...)...)
 	if err != nil {
 		return boundary, nil, blocker
 	}
+	var merged map[string]string
 	for _, entry := range strings.Split(out, "\x00")[1:] {
 		head, files, _ := strings.Cut(entry, "\x1e")
 		head, message, _ := strings.Cut(head, "\x1f")
 		full, head, _ := strings.Cut(head, "\t")
 		short, head, _ := strings.Cut(head, "\t")
 		author, head, _ := strings.Cut(head, "\t")
-		at, subject, _ := strings.Cut(head, "\t")
+		at, head, _ := strings.Cut(head, "\t")
+		parents, subject, _ := strings.Cut(head, "\t")
 		if covered[full] || foreignAuthor(own, author) {
 			continue
+		}
+		if strings.Contains(parents, " ") {
+			if merged == nil {
+				if merged, err = mergePaths(root, withMerges); err != nil {
+					return boundary, nil, blocker
+				}
+			}
+			files = merged[full]
 		}
 		items := map[int]bool{}
 		for _, f := range risk.Classify(strings.Fields(files)) {
@@ -647,6 +658,30 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		}
 	}
 	return carriedBoundary(root, boundary, carried, counted), commits, blocker
+}
+
+// mergePaths maps each merge among the commits of args (git log arguments) to the paths its own change touches:
+// what it changed beyond replaying its parents' merge, a conflict resolution or an edit made in the merge commit.
+// --remerge-diff (git 2.36) leaves out a file both sides changed cleanly, which --cc lists; --cc stays the
+// fallback, since an unknown option must not lose the merges.
+func mergePaths(root string, args []string) (map[string]string, error) {
+	paths := map[string]string{}
+	read := func(opts ...string) error {
+		out, err := gitOutput(root, slices.Concat([]string{"log", "--name-only", "--format=%x00%H"}, opts, args)...)
+		if err != nil {
+			return err
+		}
+		for _, entry := range strings.Split(out, "\x00")[1:] {
+			sha, files, _ := strings.Cut(entry, "\n")
+			paths[strings.TrimSpace(sha)] = files
+		}
+		return nil
+	}
+	if err := read("--merges", "--remerge-diff"); err != nil {
+		return paths, read("--merges", "--cc")
+	}
+	// --remerge-diff skips a merge of three or more parents with only a warning, leaving it no paths.
+	return paths, read("--min-parents=3", "--cc")
 }
 
 // carriedBoundary returns the newest of carried (newest first) above boundary with no counted commit between
@@ -694,10 +729,16 @@ func foreignAuthor(own, email string) bool {
 // above it, and within ref, follows, with the passing verdict above it that holds the fix, if any. A verdict is in
 // ref when its head is in ref's history or, after a rebase or amend, when ref's own commits since from hold one of
 // its commits by patch-id; it is named by ref's commit. A blocked commit the default branch already holds is that
-// branch's history, not this one's work.
+// branch's history, not this one's work. A verdict whose commits ref holds neither way stays open on its own
+// branch, while that branch's reflog holds it, until a later pass there.
 func openBlocker(root string, all []verdict, ref, from, def string, inRef *history) string {
 	w := rewrites{root: root, ref: ref, from: from}
 	var inDefault *history
+	short := func(sha string) string {
+		s, _ := gitOutput(root, "rev-parse", "--short", sha)
+		return s
+	}
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", ref)
 	for i, b := range all {
 		if b.Pass {
 			continue
@@ -705,7 +746,13 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 		at := b.Head
 		if !inRef.holds(b.Head) {
 			if at = w.find(verdictCommits(root, b)...); at == "" {
-				continue
+				// A rewrite that changed the blocked patch, an amend fixing it, leaves no commit to follow: the
+				// blocker stays with the branch it was found on until a later pass there.
+				if b.Branch == "" || b.Branch != branch || !inBranchLog(root, branch, b.Head) ||
+					slices.ContainsFunc(all[i+1:], func(p verdict) bool { return p.Pass && p.Branch == b.Branch }) {
+					continue
+				}
+				return fmt.Sprintf("bushi-verifier blocker found at %s, rewritten since on %s, and no passing verdict on %s covers the new version: launch a bushi-verifier on it, then publish again", short(b.Head), branch, branch)
 			}
 		} else {
 			if inDefault == nil {
@@ -734,13 +781,16 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 		if resolved {
 			continue
 		}
-		short := func(sha string) string {
-			s, _ := gitOutput(root, "rev-parse", "--short", sha)
-			return s
-		}
 		if fix != "" && !isAncestor(root, fix, "HEAD") {
 			// A rebase left the fix behind: name the checked-out branch's commit that holds it.
 			fix = cmp.Or((&rewrites{root: root, ref: "HEAD", from: from}).find(fix), fix)
+		}
+		if fix == "" && slices.ContainsFunc(all[i+1:], func(p verdict) bool {
+			return p.Pass && p.Branch != "" && p.Branch == b.Branch && !inRef.holds(p.Head)
+		}) {
+			// A later rewrite moved the fix's pass off ref, so it no longer descends from the blocked commit.
+			base := cmp.Or(short(at+"^"), short(from))
+			return fmt.Sprintf("bushi-verifier blocker found at %s, and the passing verdict on its fix no longer applies after a rewrite: launch a bushi-verifier with baseline %s, HEAD %s, then publish again", short(at), base, short(ref))
 		}
 		if fix == "" {
 			return fmt.Sprintf("bushi-verifier blocker found at %s and no passing verdict covers a fix yet: fix what it blocked, launch a bushi-verifier on the fix, then publish again", short(at))
@@ -748,6 +798,24 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 		return fmt.Sprintf("bushi-verifier blocker found at %s, fixed by %s: merge through the slice containing %s, whose verdict passed, instead of a slice below it", short(at), short(fix), short(fix))
 	}
 	return ""
+}
+
+// inBranchLog reports whether branch's reflog holds head or a descendant of it. A branch deleted and created
+// again under the same name starts a new reflog, so it does not inherit the old branch's blockers.
+func inBranchLog(root, branch, head string) bool {
+	out, err := gitOutput(root, "log", "-g", "--format=%H", "refs/heads/"+branch)
+	full, ferr := gitOutput(root, "rev-parse", "--verify", "--quiet", head+"^{commit}")
+	if err != nil || ferr != nil {
+		return false
+	}
+	entries := slices.Compact(slices.Sorted(slices.Values(strings.Fields(out))))
+	if len(entries) == 0 || slices.Contains(entries, full) {
+		return len(entries) > 0
+	}
+	// One walk, not one ancestry check per entry, keeps a long reflog inside the hook's timeout: a walk from the
+	// entries that stops at head's parents reaches head only when an entry descends from it.
+	reached, err := gitOutput(root, slices.Concat([]string{"rev-list"}, entries, []string{"--not", head + "^@"})...)
+	return err == nil && slices.Contains(strings.Fields(reached), full)
 }
 
 // verifierReason asks for a bushi-verifier once the high-risk commits since the last passing verdict
