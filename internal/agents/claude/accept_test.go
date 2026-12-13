@@ -69,7 +69,7 @@ func TestAnEchoedItemTwoIsRefusedOnTheDefaultBranch(t *testing.T) {
 
 func TestASkipUnderAnEchoedItemSixPasses(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
-	stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+	stage(t, repo, "a_test.go", "func skipSlow(t *testing.T) { "+skipCall+" }\n")
 	if got := runPreToolUseBash(t, repo, `echo "Risk: item 6 (needs a network)" && git commit -m "test: a"`, ""); got != "" {
 		t.Errorf("a skip under an echoed item 6: %q", got)
 	}

@@ -872,6 +872,9 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" {
 				switch rest[1] {
 				case "create":
+					if createHelp(rest[2:]) {
+						break
+					}
 					settle(sc.dir)
 					add(problem{rulePublishUnverified, unverifiedProblem(sc.dir, "HEAD")})
 				case "merge":
@@ -994,6 +997,23 @@ var prHead = func(dir, target, repoFlag string) (string, error) {
 
 // ghMergeValueFlags are the gh pr merge options that take the next word as their value.
 var ghMergeValueFlags = map[string]bool{"-b": true, "--body": true, "-F": true, "--body-file": true, "-t": true, "--subject": true, "--match-head-commit": true, "-A": true, "--author-email": true, "-R": true, "--repo": true}
+
+// ghCreateValueFlags are the gh pr create options that take the next word as their value.
+var ghCreateValueFlags = map[string]bool{"-t": true, "--title": true, "-b": true, "--body": true, "-F": true, "--body-file": true, "-B": true, "--base": true, "-H": true, "--head": true, "-a": true, "--assignee": true, "-l": true, "--label": true, "-m": true, "--milestone": true, "-p": true, "--project": true, "-r": true, "--reviewer": true, "-T": true, "--template": true, "-R": true, "--repo": true, "--recover": true}
+
+// createHelp reports whether gh pr create only prints its help: -h or --help as an option, not as
+// another option's value, which gh would put in the pull request it creates.
+func createHelp(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-h" || a == "--help":
+			return true
+		case ghCreateValueFlags[a]:
+			i++
+		}
+	}
+	return false
+}
 
 // mergeProblem checks gh pr merge on the branch it merges: the current one without an argument, else the
 // named local branch, else the head commit gh reports for a number or URL; a lookup that fails is denied.

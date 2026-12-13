@@ -62,7 +62,7 @@ func TestSplitStaysSilentForAnUnrelatedDirtyTest(t *testing.T) {
 
 func TestSkipAddedUnderRiskNoneIsDenied(t *testing.T) {
 	markers := map[string]string{
-		"a_test.go":  "func TestA(t *testing.T) { " + skipCall + " }\n",
+		"a_test.go":  "func skipSlow(t *testing.T) { " + skipCall + " }\n",
 		"b.test.js":  "it." + "skip('b', () => {})\n",
 		"c.spec.ts":  "x" + "it('c', () => {})\n",
 		"test_d.py":  "@pytest.mark." + "skip\ndef test_d(): pass\n",
@@ -85,7 +85,7 @@ func TestSkipAddedUnderRiskNoneIsDenied(t *testing.T) {
 
 func TestSkipUnderARiskItemSixTrailerPasses(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
-	stage(t, repo, "a_test.go", "func TestA(t *testing.T) { "+skipCall+" }\n")
+	stage(t, repo, "a_test.go", "func skipSlow(t *testing.T) { "+skipCall+" }\n")
 	if got := runPreToolUseBash(t, repo, `echo "Risk: item 6 (the fixture needs a network)" && git commit -m "test: a"`, ""); got != "" {
 		t.Errorf("a skip under item 6: %q", got)
 	}
@@ -161,4 +161,93 @@ func TestOrdinaryCommitsStayAllowed(t *testing.T) {
 	gitIn(t, repo, "checkout", "--", "plangate_test.go")
 	gitIn(t, repo, "mv", "plangate_test.go", "plangate_more_test.go")
 	allowed("a moved test", `echo "Risk: none" && git commit -m "test: move p"`)
+}
+
+func TestASkipInsideATestTheCommitAddsPasses(t *testing.T) {
+	for name, body := range map[string]string{
+		"a_test.go": "package p\n\nfunc TestA(t *testing.T) {\n\tif _, err := exec.LookPath(\"jq\"); err != nil {\n\t\t" + skipCall + "\n\t}\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := repoOnBranch(t, "feat/demo")
+			stage(t, repo, name, body)
+			if got := runPreToolUseBash(t, repo, riskNone, ""); got != "" {
+				t.Errorf("a skip inside a test the commit adds: %q", got)
+			}
+		})
+	}
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a_test.go", "package p\n\nfunc TestA(t *testing.T) {\n}\n")
+	gitIn(t, repo, "commit", "-q", "-m", "test: a")
+	stage(t, repo, "a_test.go", "package p\n\nfunc TestA(t *testing.T) {\n\t"+skipCall+"\n}\n\nfunc TestB(t *testing.T) {\n}\n")
+	if got := runPreToolUseBash(t, repo, riskNone, ""); !strings.Contains(got, "a_test.go:4") || !strings.Contains(got, "Risk: item 6") || !strings.Contains(got, "a skip that guards a missing tool in a new test takes item 6 too") {
+		t.Errorf("a skip added to an existing test: %q", got)
+	}
+	repo = repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a_test.go", "package p\n\nfunc TestA(t *testing.T) {\n}\n")
+	gitIn(t, repo, "commit", "-q", "-m", "test: a")
+	stage(t, repo, "a_test.go", "package p\n\nfunc TestA(t *testing.T) {\n}\n\nfunc TestB(t *testing.T) {\n\tif testing.Short() {\n\t\t"+skipCall+"\n\t}\n}\n")
+	if got := runPreToolUseBash(t, repo, riskNone, ""); got != "" {
+		t.Errorf("a skip inside a test appended to an existing file: %q", got)
+	}
+}
+
+func TestASkipOutsideATestTheCommitAddsIsDenied(t *testing.T) {
+	for _, c := range []struct{ name, file, head, body, at string }{
+		{"an existing JavaScript test skipped below a new one", "b.test.js",
+			"it('old', () => {\n  expect(1).toBe(1)\n})\n",
+			"it('new', () => {\n  expect(2).toBe(2)\n})\nit." + "skip('old', () => {\n  expect(1).toBe(1)\n})\n", "b.test.js:4"},
+		{"an existing Python test skipped below a new one", "test_d.py",
+			"def test_old():\n    assert True\n",
+			"def test_new():\n    assert True\n\n@pytest.mark." + "skip\ndef test_old():\n    assert True\n", "test_d.py:4"},
+		{"a skip on an existing test's edited opening line", "a_test.go",
+			"package p\n\nfunc TestOld(t *testing.T) {\n}\n",
+			"package p\n\nfunc TestOld(t *testing.T) { " + skipCall + "\n}\n", "a_test.go:3"},
+		{"a skip in a new helper after a new test", "a_test.go", "",
+			"package p\n\nfunc TestNew(t *testing.T) {\n}\n\nfunc skipSlow(t *testing.T) {\n\t" + skipCall + "\n}\n", "a_test.go:7"},
+		{"a new it.skip after a new test", "b.test.js", "",
+			"it('a', () => {\n})\nit." + "skip('b', () => {})\n", "b.test.js:3"},
+		{"a new xit after a new test", "b.test.js", "",
+			"it('a', () => {\n})\nx" + "it('b', () => {})\n", "b.test.js:3"},
+		{"a skip decorator on a new Python test after a new test", "test_d.py", "",
+			"def test_a():\n    pass\n\n@pytest.mark." + "skip\ndef test_d():\n    pass\n", "test_d.py:4"},
+		{"a skip in a renamed existing test", "a_test.go",
+			"package p\n\nfunc TestOld(t *testing.T) {\n\tcheck(t)\n}\n",
+			"package p\n\nfunc TestOldRenamed(t *testing.T) {\n\t" + skipCall + "\n\tcheck(t)\n}\n", "a_test.go:4"},
+		{"a skip in a new test that splits an existing one", "a_test.go",
+			"package p\n\nfunc TestOld(t *testing.T) {\n\tcheck(t)\n}\n",
+			"package p\n\nfunc TestOld(t *testing.T) {\n}\n\nfunc TestNew(t *testing.T) {\n\t" + skipCall + "\n\tcheck(t)\n}\n", "a_test.go:7"},
+		{"a skip in a new two-parameter helper named like a test", "a_test.go", "",
+			"package p\n\nfunc TestTool(t *testing.T, name string) {\n\t" + skipCall + "\n}\n", "a_test.go:4"},
+		{"a skip in a new func whose name is no test's", "a_test.go", "",
+			"package p\n\nfunc Testenv(t *testing.T) {\n\t" + skipCall + "\n}\n", "a_test.go:4"},
+		{"a skip in a new TestMain", "a_test.go", "",
+			"package p\n\nfunc TestMain(m *testing.M) {\n\t" + skipCall + "\n}\n", "a_test.go:4"},
+		{"a skip in a new one-line Go test", "one_test.go", "",
+			"func TestOne(t *testing.T) { " + skipCall + " }\n", "one_test.go:1"},
+		{"a skip inside a new JavaScript test", "b.test.js", "",
+			"it('b', function () {\n  if (!hasJq) this." + "skip()\n})\n", "b.test.js:2"},
+		{"a skip inside a new Python test", "test_e.py", "",
+			"def test_e():\n    if not shutil.which('jq'):\n        pytest." + "skip('no jq')\n", "test_e.py:3"},
+		{"a module-level Python skip after a new test", "test_d.py",
+			"def test_old():\n    assert True\n",
+			"def test_old():\n    assert True\n\n\ndef test_new():\n    assert True\npytest." + "skip('no jq', allow_module_level=True)\n", "test_d.py:7"},
+		{"a Python skip below a nested one-line def in an existing test", "test_d.py",
+			"def test_old():\n    assert True\n",
+			"def test_old():\n    def test_inner(): pass\n    pytest." + "skip('no jq')\n    assert True\n", "test_d.py:3"},
+		{"a JavaScript skip below a self-closing it inside an existing test", "b.test.js",
+			"it('old', function () {\n  expect(1).toBe(1)\n})\n",
+			"it('old', function () {\n  it('inner', () => {})\n  if (!hasJq) this." + "skip()\n  expect(1).toBe(1)\n})\n", "b.test.js:3"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := repoOnBranch(t, "feat/demo")
+			if c.head != "" {
+				stage(t, repo, c.file, c.head)
+				gitIn(t, repo, "commit", "-q", "-m", "test: old")
+			}
+			stage(t, repo, c.file, c.body)
+			if got := runPreToolUseBash(t, repo, riskNone, ""); !strings.Contains(got, c.at) || !strings.Contains(got, "Risk: item 6") {
+				t.Errorf("want a refusal naming %s: %q", c.at, got)
+			}
+		})
+	}
 }
