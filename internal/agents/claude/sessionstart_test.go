@@ -3,23 +3,50 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+// templateRepo is a repository on main with one empty commit, built once per test process and copied
+// by repoOnBranch: git init and commit are the costliest fixture steps, and hundreds of tests repeat them.
+var templateRepo struct {
+	once sync.Once
+	dir  string
+	err  error
+}
 
 func repoOnBranch(t *testing.T, branch string) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
 	}
-	dir := t.TempDir()
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "a"}, {"switch", "-q", "-c", branch}} {
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
+	templateRepo.once.Do(func() {
+		templateRepo.dir, templateRepo.err = os.MkdirTemp("", "bushi-template-repo-")
+		if templateRepo.err != nil {
+			return
 		}
+		for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "a"}} {
+			if out, err := exec.Command("git", append([]string{"-C", templateRepo.dir}, args...)...).CombinedOutput(); err != nil {
+				templateRepo.err = fmt.Errorf("git %v: %v %s", args, err, out)
+				return
+			}
+		}
+	})
+	if templateRepo.err != nil {
+		t.Fatal(templateRepo.err)
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(templateRepo.dir)); err != nil {
+		t.Fatal(err)
+	}
+	// The branch is created for real in each copy, so its reflog and HEAD belong to this test.
+	if out, err := exec.Command("git", "-C", dir, "switch", "-q", "-c", branch).CombinedOutput(); err != nil {
+		t.Fatalf("git switch -c %s: %v %s", branch, err, out)
 	}
 	return dir
 }

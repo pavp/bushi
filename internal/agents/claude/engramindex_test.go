@@ -44,6 +44,9 @@ func TestMain(m *testing.M) {
 	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
 	code := m.Run()
 	os.RemoveAll(config)
+	if templateRepo.dir != "" {
+		os.RemoveAll(templateRepo.dir)
+	}
 	os.Exit(code)
 }
 
