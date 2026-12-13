@@ -105,7 +105,7 @@ Status: decided.
 
 Status: decided.
 
-- Bushi ships only the skills its own workflow invokes: `bushi-slice-plan`, `bushi-slice-diff`, `bushi-work-unit-commits` (see Delivery and slicing). Generic skills (testing, skill authoring, docs, comments, review) are not shipped; the user installs them if wanted.
+- Bushi ships only the skills its own workflow invokes: `bushi-slice-plan`, `bushi-slice-diff`, `bushi-work-unit-commits` (see Delivery and slicing), `bushi-evidence`, `bushi-pr-description`, and `bushi-browser-safety` (2026-12-13), which the user-interface rule and `bushi-evidence` load before the first browser call so every browser run has one instance, bounded calls and teardown; `bushi-evidence` no longer restates those rules. Generic skills (testing, skill authoring, docs, comments, review) are not shipped; the user installs them if wanted.
 - Dropped base skills: the review-lifecycle defect workflow, the base benchmark, the single-runtime delegation skill, and the base project's own contribution skills (PR, issue creation, issue triage). The base `work-unit-commits` and `chained-pr` are replaced by the Bushi copies.
 - `bushi-work-unit-commits` keeps two base rules: Conventional Commit messages, and branch first when on the default branch.
 - The base dual-review skill is dropped (see Subagents) and the base registry skill is dropped (see Skill loading).

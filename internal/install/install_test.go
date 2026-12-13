@@ -54,6 +54,8 @@ var wantIDs = []string{
 	"settings.hooks.UserPromptSubmit",
 	"settings.outputStyle",
 	"settings.permissions.defaultMode",
+	"skill.bushi-browser-safety/SKILL.md",
+	"skill.bushi-browser-safety/references/resource-limits.md",
 	"skill.bushi-evidence/SKILL.md",
 	"skill.bushi-evidence/references/capture-web.md",
 	"skill.bushi-evidence/references/media-by-type.md",
