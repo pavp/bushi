@@ -38,15 +38,20 @@ func surfaceEntries(body string) []string {
 		if len(fields) == 0 {
 			continue
 		}
-		e := strings.TrimRight(fields[0], ",;:")
-		if len(e) > 4 && strings.HasPrefix(e, "**") && strings.HasSuffix(e, "**") {
-			e = e[2 : len(e)-2]
-		}
-		if e = strings.Trim(e, "\"'"); e != "" {
+		if e := surfaceWord(fields[0]); e != "" {
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+// surfaceWord is a surfaces line's first word as an entry: trailing punctuation, bold and quotes removed.
+func surfaceWord(word string) string {
+	e := strings.TrimRight(word, ",;:")
+	if len(e) > 4 && strings.HasPrefix(e, "**") && strings.HasSuffix(e, "**") {
+		e = e[2 : len(e)-2]
+	}
+	return strings.Trim(e, "\"'")
 }
 
 // surfaceCovers reports whether entry, a repository-relative path, directory or glob, covers rel, a

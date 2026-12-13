@@ -634,3 +634,33 @@ func TestRunShAgentsPending(t *testing.T) {
 		t.Errorf("agent handed back: %q, want 0", got)
 	}
 }
+
+// A config dir serves several runs at once, so a run keeps only its own session's denials, from the rotated copy too.
+func TestRunShDenials(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not found")
+	}
+	config := filepath.Join(t.TempDir(), "config")
+	if err := os.MkdirAll(filepath.Join(config, "bushi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := func(session, rule string) string {
+		return `{"time":"2026-12-12T10:00:00Z","session":"` + session + `","event":"pre-tool-use-agent","rule":"` + rule + `","agent_type":""}` + "\n"
+	}
+	for f, body := range map[string]string{
+		"denials.log.1": line("s1", "plan-gate") + line("s2", "launch-contradiction"),
+		"denials.log":   line("s2", "launch-contradiction") + "not json\n" + line("s1", "writer-surfaces"),
+	} {
+		if err := os.WriteFile(filepath.Join(config, "bushi", f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command("bash", "../../trial/lib/run.sh", "--denials", config, "s1").CombinedOutput()
+	if want := line("s1", "plan-gate") + line("s1", "writer-surfaces"); err != nil || string(out) != want {
+		t.Errorf("err %v, output %q, want %q", err, out, want)
+	}
+	out, err = exec.Command("bash", "../../trial/lib/run.sh", "--denials", filepath.Join(t.TempDir(), "none"), "s1").CombinedOutput()
+	if err != nil || len(out) != 0 {
+		t.Errorf("no ledger: err %v, output %q, want none", err, out)
+	}
+}
