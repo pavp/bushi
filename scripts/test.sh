@@ -63,7 +63,9 @@ fi
 : > "$work/tests"
 if grep -qxF "$pkg" "$work/selected"; then
 	go test -c -o "$work/claude.test" "$pkg"
-	(cd "$dir" && "$work/claude.test" -test.list '^Test') | grep '^Test' | grep -E -- "${run:-.}" > "$work/tests" || true
+	(cd "$dir" && "$work/claude.test" -test.list '^Test') | grep '^Test' > "$work/listed"
+	# grep exits 1 when no test matches, which is fine; 2 is an invalid expression.
+	grep -E -- "${run:-.}" "$work/listed" > "$work/tests" || [ $? -eq 1 ]
 fi
 total=$(wc -l < "$work/tests" | tr -d ' ')
 # Round-robin over source order spreads the slow tests that sit together in one file.
