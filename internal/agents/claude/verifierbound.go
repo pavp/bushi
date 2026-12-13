@@ -995,6 +995,7 @@ func decodeVerifier(in io.Reader) (subagentInput, bool, error) {
 // SubagentStart records HEAD as a bushi-verifier starts, foreground or background, with the other repositories
 // its session's launch named; other agents pass. It never writes output.
 func SubagentStart(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	input, ok, err := decodeVerifier(in)
 	if ok {
 		recordVerifierStart(input.Cwd, input.AgentID)

@@ -1,6 +1,9 @@
 package claude
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,5 +56,27 @@ func TestOneHookCallAsksGitForEachRepositoryPathOnce(t *testing.T) {
 		if !strings.Contains(trace, "built-in: "+pathQueries[0]) {
 			t.Errorf("call %d never asked for the top level:\n%s", call, trace)
 		}
+	}
+}
+
+func TestASubagentStartCallAsksGitForTheCommonDirOnce(t *testing.T) {
+	withBushiConfig(t)
+	repo, err := filepath.EvalSymlinks(repoOnBranch(t, "feat/x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+	raw, _ := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "agent_id": "a1", "agent_type": "bushi-verifier"})
+	if err := SubagentStart(bytes.NewReader(raw), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	os.Unsetenv("GIT_TRACE")
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "built-in: "+pathQueries[1]); n != 1 {
+		t.Errorf("%q ran %d times, want 1", strings.TrimSpace(pathQueries[1]), n)
 	}
 }
