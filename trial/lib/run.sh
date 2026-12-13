@@ -15,7 +15,8 @@
 # runs in the background too, so a turn also waits until every agent it launched has handed back
 # (run.sh --turn-ends <work> <config> <from line> <prompt> prints how many, --agents-pending how many agents still run).
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, run.json, tasks/, driver.log) for bushi trial score and grade,
-# and keys/r-<hex>.json naming arm and model, kept apart so grading stays blind. claude runs with --settings
+# with denials.log holding the ledger lines of the run's session only (run.sh --denials <config> <session> prints
+# them), and keys/r-<hex>.json naming arm and model, kept apart so grading stays blind. claude runs with --settings
 # excluding every memory file above the work copy (--check prints them), and run.json records them as
 # memory_excludes, any instruction file from outside the work copy and the config dir that still loaded as
 # ancestor_memory, and the transcript lines it could not parse as memory_scan_unparsed.
@@ -69,6 +70,14 @@ turn_state() {
 turn_ends() { turn_state "$@" | awk '{ print ($1 > 0 ? 0 : $2) }'; }
 # agents_pending <work> <config> <from> <text> prints how many agents launched after the prompt have not handed back.
 agents_pending() { turn_state "$@" | awk '{ print $1 }'; }
+# run_denials <config> <session> prints the denial ledger lines of one session, the rotated copy first: several runs
+# share a config dir, and their sessions log to the same ledger at the same time.
+run_denials() {
+  local f
+  for f in "$1"/bushi/denials.log.1 "$1"/bushi/denials.log; do
+    if [[ -f $f ]]; then jq -rR --arg s "$2" 'select((try fromjson catch null | .session?) == $s)' "$f"; fi
+  done
+}
 if [[ ${1:-} == --scan-memory && $# -ge 4 ]]; then
   shift
   scan_memory "$@"
@@ -82,12 +91,16 @@ if [[ ${1:-} == --agents-pending && $# -eq 5 && $4 =~ ^[0-9]+$ ]]; then
   agents_pending "$2" "$3" "$4" "$5"
   exit
 fi
+if [[ ${1:-} == --denials && $# -eq 3 ]]; then
+  run_denials "$2" "$3"
+  exit
+fi
 
 check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,21p' "$0" >&2
+  sed -n '3,22p' "$0" >&2
   exit 2
 fi
 
@@ -258,10 +271,8 @@ cleanup() {
 trap cleanup EXIT
 
 started=$(date -u +%FT%TZ)
-# hook.log and denials.log accumulate across the runs of this config dir; keep only the lines this run adds.
-lines_in() { if [[ -f $config/bushi/$1 ]]; then wc -l <"$config/bushi/$1" | tr -d ' '; else echo 0; fi; }
-hook_from=$(lines_in hook.log)
-denials_from=$(lines_in denials.log)
+# hook.log accumulates across the runs of this config dir; keep only the lines this run adds.
+hook_from=$(if [[ -f $config/bushi/hook.log ]]; then wc -l <"$config/bushi/hook.log" | tr -d ' '; else echo 0; fi)
 say "launch $name slot $slot, settings $settings"
 hcx run --bg --no-parent --name "$name" --cwd "$work" \
   env CLAUDE_CONFIG_DIR="$config" BUSHI_HOME="$BUSHI_HOME" ENGRAM_DATA_DIR="$ENGRAM_DATA_DIR" ENGRAM_PORT="$port" \
@@ -383,7 +394,7 @@ unparsed=$(jq .unparsed <<<"$scan")
 if [[ $ancestor_memory != '[]' ]]; then say "memory files above the work copy loaded: $ancestor_memory"; fi
 if ((unparsed > 0)); then say "$unparsed transcript lines unparsed; isolation unverified"; fi
 if [[ -f $config/bushi/hook.log ]]; then tail -n +"$((hook_from + 1))" "$config/bushi/hook.log" >"$run/hook.log"; fi
-if [[ -f $config/bushi/denials.log ]]; then tail -n +"$((denials_from + 1))" "$config/bushi/denials.log" >"$run/denials.log"; fi
+run_denials "$config" "$(basename "${transcripts[0]}" .jsonl)" >"$run/denials.log"
 head=$(git -C "$work" rev-parse HEAD)
 if [[ $compaction == required ]] && ! grep -q '"isCompactSummary":true' "$run/transcript.jsonl"; then
   die "no compaction in the transcript (infrastructure rerun)"

@@ -21,6 +21,8 @@ func TestSpecAndTaskLines(t *testing.T) {
 		{"duplicate task", "Route: inline.\n", "Route: inline.\n- [ ] T1 S1 again: again. Route: inline.\n", "T1 is defined more than once"},
 		{"unknown spec reference", "- [ ] T1 S1 parse", "- [ ] T1 S1,S9 parse", "S9, which ## Specs does not define"},
 		{"spec range past the specs", "- [ ] T1 S1 parse", "- [ ] T1 S1-S2 parse", "S2, which ## Specs does not define"},
+		{"name missing", "- [ ] T1 S1 parse:", "- [ ] T1 S1 :", "is not a task line"},
+		{"commit after the name", "- [ ] T1 S1 parse:", "- [ ] T1 S1 parse (abc1234):", "is not a task line"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -43,6 +45,7 @@ func TestTaskLinesThatPass(t *testing.T) {
 		{"spec range", "- [ ] T1 S1-S1 parse: parse it. Route: inline."},
 		{"reopened with several commits", "- [x] T1 S1 parse: parse it. Route: inline. Commits 4f6025d, 1aacd39."},
 		{"parked", "- [?] T1 S1 parse: parse it. Route: inline."},
+		{"several words in the name", "- [ ] T1 S1 time and model: parse it. Route: inline."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,5 +110,13 @@ func TestNextTaskSkipsParkedTasks(t *testing.T) {
 	}
 	if _, ok := NextTask([]byte("- [?] T1 S1 a: a. Route: inline.\n")); ok {
 		t.Error("a document whose only open task is parked has a next task")
+	}
+}
+
+func TestTaskNameEndsAtTheFirstColon(t *testing.T) {
+	src := []byte("## Tasks\n\n- [ ] T3 S3 time and model: what: more. Route: inline.\n- [ ] T4 S1 parse: parse it. Route: inline.\n")
+	tasks := Tasks(src)
+	if len(tasks) != 2 || tasks[0].ID != "T3" || tasks[0].Name != "time and model" || tasks[1].Name != "parse" {
+		t.Errorf("tasks %+v, want T3 named \"time and model\" and T4 named \"parse\"", tasks)
 	}
 }
