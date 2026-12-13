@@ -80,12 +80,9 @@ total=$(wc -l < "$work/tests" | tr -d ' ')
 stamp=
 if [ "$total" -gt 0 ] && [ -z "$run" ] && common=$(git rev-parse --git-common-dir 2>/dev/null); then
 	stamps="$common/bushi/test-stamps"
-	key=$({
-		shasum "$work/claude.test" | cut -d' ' -f1
-		find "$dir" -type f | LC_ALL=C sort | xargs shasum
-		git --version
-		echo "$shards"
-	} | shasum | cut -d' ' -f1)
+	# An assignment of its own, so a hashing failure stops the script instead of shortening the key.
+	files=$(find "$dir" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum)
+	key=$(printf '%s\n' "$(shasum "$work/claude.test" | cut -d' ' -f1)" "$files" "$(git --version)" "$shards" | shasum | cut -d' ' -f1)
 	stamp="$stamps/claude-$key"
 	if [ -z "$force" ] && [ -f "$stamp" ]; then
 		echo "ok  $pkg  (cached: $total tests passed with this exact test binary; --force runs them)"
