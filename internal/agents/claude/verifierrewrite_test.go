@@ -96,6 +96,27 @@ func TestAFixVerifiedAfterARebaseResolvesTheBlocker(t *testing.T) {
 	}
 }
 
+func TestASecondRebaseNamesTheRangeToVerifyAgain(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	gitIn(t, repo, "branch", "base-mark")
+	base := shortRef(t, repo, "base-mark")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	verifierReported(t, repo, "agent_1", "Verified: "+base+".."+shortHead(t, repo)+"\nVerdict: blocked")
+	rebaseOntoNewMain(t, repo)
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n// fixed\n", "fix(auth): check expiry\n\nRisk: item 2 (auth)")
+	verifierReported(t, repo, "agent_2", "Verified: "+shortRef(t, repo, "main")+".."+shortHead(t, repo)+"\nVerdict: pass")
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, repo, "CHANGELOG.md", "x\n", "docs: add the changelog")
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	gitIn(t, repo, "rebase", "-q", "main")
+	got := unverifiedProblem(repo, "HEAD")
+	want := "blocker found at " + shortRef(t, repo, "HEAD~1") + ", and the passing verdict on its fix no longer applies after a rewrite: launch a bushi-verifier with baseline " + shortRef(t, repo, "HEAD~2") + ", HEAD " + shortHead(t, repo)
+	if !strings.Contains(got, want) {
+		t.Errorf("after the second rebase: problem = %q, want it to contain %q", got, want)
+	}
+}
+
 func TestDroppingTheFixCommitKeepsTheBlocker(t *testing.T) {
 	for _, blocked := range [][2]string{
 		{"docs/guide.md", "docs: add the guide"},

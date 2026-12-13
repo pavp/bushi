@@ -780,6 +780,13 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 			// A rebase left the fix behind: name the checked-out branch's commit that holds it.
 			fix = cmp.Or((&rewrites{root: root, ref: "HEAD", from: from}).find(fix), fix)
 		}
+		if fix == "" && slices.ContainsFunc(all[i+1:], func(p verdict) bool {
+			return p.Pass && p.Branch != "" && p.Branch == b.Branch && !inRef.holds(p.Head)
+		}) {
+			// A later rewrite moved the fix's pass off ref, so it no longer descends from the blocked commit.
+			base := cmp.Or(short(at+"^"), short(from))
+			return fmt.Sprintf("bushi-verifier blocker found at %s, and the passing verdict on its fix no longer applies after a rewrite: launch a bushi-verifier with baseline %s, HEAD %s, then publish again", short(at), base, short(ref))
+		}
 		if fix == "" {
 			return fmt.Sprintf("bushi-verifier blocker found at %s and no passing verdict covers a fix yet: fix what it blocked, launch a bushi-verifier on the fix, then publish again", short(at))
 		}
