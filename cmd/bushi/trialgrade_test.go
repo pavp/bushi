@@ -134,7 +134,8 @@ func TestTrialGrade(t *testing.T) {
 
 // Comment density counts, in code files only, added non-blank comment lines (# or // lines, /* */ blocks and
 // Python docstrings) over all added non-blank lines between base and head, leaving out .bushi/, other files
-// (a Markdown heading is not a comment) and uncommitted work; no added code line is n/a, not 0.
+// (a Markdown heading is not a comment) and uncommitted work; no added code line is n/a, not 0. Paths git quotes
+// or ends with a tab still count, and a triple quote closing an ordinary Python string opens no docstring.
 func TestTrialGradeCommentDensity(t *testing.T) {
 	scenario, runs := gradeFixture(t)
 	dense := addRun(t, runs, "r-1", nil, []map[string]string{
@@ -142,6 +143,8 @@ func TestTrialGradeCommentDensity(t *testing.T) {
 		{"src/b.py": "def f():\n    \"\"\"Doc line.\n\n    More.\n    \"\"\"\n    # hash\n    return 1\n"},
 	}, map[string]string{"src/c.go": "// uncommitted\n"})
 	empty := addRun(t, runs, "r-2", nil, nil, nil)
+	quoted := addRun(t, runs, "r-3", nil, []map[string]string{{"my file.go": "// c\nx := 1\n", "café.go": "// c\nx := 1\n"}}, nil)
+	strings3 := addRun(t, runs, "r-4", nil, []map[string]string{{"q.py": "X = \"\"\"\nSELECT 1\n\"\"\"\ndef f():\n    \"\"\"Doc.\"\"\"\n    return 1\ny = 2\nz = 3\n"}}, nil)
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"trial", "grade", scenario, runs}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
@@ -151,7 +154,7 @@ func TestTrialGradeCommentDensity(t *testing.T) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
 		}
 	}
-	for dir, want := range map[string]string{dense: "50", empty: "null"} {
+	for dir, want := range map[string]string{dense: "50", empty: "null", quoted: "50", strings3: "12.5"} {
 		var g map[string]json.RawMessage
 		data, err := os.ReadFile(filepath.Join(dir, "grade.json"))
 		if err != nil || json.Unmarshal(data, &g) != nil || string(g["comment_density"]) != want {

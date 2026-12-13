@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -235,24 +236,26 @@ func commentDensity(repo, base, head string) *float64 {
 		return nil
 	}
 	var added, comments int
-	inHunk, style, closing := false, "", ""
+	inHunk, style, closing, prev, fileStart := false, "", "", "", false
 	for _, line := range strings.Split(string(out), "\n") {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			inHunk, style = false, ""
 		case !inHunk && strings.HasPrefix(line, "+++ "):
-			style = commentStyle(strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/"))
+			style = commentStyle(diffPath(strings.TrimPrefix(line, "+++ ")))
 		case strings.HasPrefix(line, "@@"):
-			inHunk, closing = true, ""
+			inHunk, closing, prev = true, "", ""
+			fileStart = strings.Contains(line, " +1,") || strings.Contains(line, " +1 ")
 		case inHunk && style != "" && strings.HasPrefix(line, "+"):
 			text := strings.TrimSpace(line[1:])
 			if text == "" {
 				continue
 			}
 			added++
-			if commentLine(style, text, &closing) {
+			if commentLine(style, text, &closing, strings.HasSuffix(prev, ":") || prev == "" && fileStart) {
 				comments++
 			}
+			prev = text
 		}
 	}
 	if added == 0 {
@@ -277,9 +280,21 @@ func commentStyle(path string) string {
 	return ""
 }
 
+// diffPath is the new file's path from a "+++ " line: git ends a path holding a space with a tab and quotes one
+// holding other special characters.
+func diffPath(p string) string {
+	p = strings.TrimSuffix(p, "\t")
+	if u, err := strconv.Unquote(p); err == nil {
+		p = u
+	}
+	return strings.TrimPrefix(p, "b/")
+}
+
 // commentLine reports whether an added, trimmed line of a file in style is a comment. closing holds the token
 // that ends a block comment or docstring an earlier added line of the hunk opened, so the lines inside count.
-func commentLine(style, text string, closing *string) bool {
+// A Python triple quote opens a docstring only where one can stand (docAllowed: after a line ending in ":" or
+// at the top of a file), since elsewhere it may close an ordinary string such as an SQL query.
+func commentLine(style, text string, closing *string, docAllowed bool) bool {
 	if *closing != "" {
 		if strings.Contains(text, *closing) {
 			*closing = ""
@@ -295,7 +310,7 @@ func commentLine(style, text string, closing *string) bool {
 		}
 		return strings.HasPrefix(text, "//")
 	}
-	if style == "py" {
+	if style == "py" && docAllowed {
 		for _, q := range []string{`"""`, "'''"} {
 			for _, p := range []string{"", "r", "R"} {
 				if strings.HasPrefix(text, p+q) {
