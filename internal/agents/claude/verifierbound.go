@@ -562,7 +562,7 @@ func (c riskCommit) due() bool {
 
 // unverified returns the newest passing head in ref's history or commit carried from a passing verdict (see carry
 // and carriedBoundary), else the risk base, and the branch's own
-// commits up to ref (see ownCommits), authored by the user (see foreignAuthor), whose paths risk.Classify raises
+// commits up to ref (see ownCommits), merges included by the paths their own change touches (see mergePaths), authored by the user (see foreignAuthor), whose paths risk.Classify raises
 // or whose Risk trailer or stored declaration names an item and that no passing verdict's range holds, oldest
 // first; with an unreadable store, every such commit counts as possibly declaring item 1 or 2 there.
 // blocker names a blocked verdict in ref's history with no passing verdict at or above it within ref.
@@ -613,19 +613,30 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	blocker = openBlocker(root, all, ref, from, def, inRef)
 	own := ownEmail(root)
 	counted := map[string]bool{}
-	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%s%x1f%B%x1e", "--name-only"}, ownArgs...)...)
+	withMerges := slices.DeleteFunc(slices.Clone(ownArgs), func(arg string) bool { return arg == "--no-merges" })
+	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%P%x09%s%x1f%B%x1e", "--name-only"}, withMerges...)...)
 	if err != nil {
 		return boundary, nil, blocker
 	}
+	var merged map[string]string
 	for _, entry := range strings.Split(out, "\x00")[1:] {
 		head, files, _ := strings.Cut(entry, "\x1e")
 		head, message, _ := strings.Cut(head, "\x1f")
 		full, head, _ := strings.Cut(head, "\t")
 		short, head, _ := strings.Cut(head, "\t")
 		author, head, _ := strings.Cut(head, "\t")
-		at, subject, _ := strings.Cut(head, "\t")
+		at, head, _ := strings.Cut(head, "\t")
+		parents, subject, _ := strings.Cut(head, "\t")
 		if covered[full] || foreignAuthor(own, author) {
 			continue
+		}
+		if strings.Contains(parents, " ") {
+			if merged == nil {
+				if merged, err = mergePaths(root, withMerges); err != nil {
+					return boundary, nil, blocker
+				}
+			}
+			files = merged[full]
 		}
 		items := map[int]bool{}
 		for _, f := range risk.Classify(strings.Fields(files)) {
@@ -647,6 +658,25 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		}
 	}
 	return carriedBoundary(root, boundary, carried, counted), commits, blocker
+}
+
+// mergePaths maps each merge among the commits of args (git log arguments) to the paths its own change touches:
+// what it changed beyond replaying its parents' merge, a conflict resolution or an edit made in the merge commit.
+// --remerge-diff (git 2.36) leaves out a file both sides changed cleanly, which --cc lists; --cc stays the
+// fallback, since an unknown option must not lose the merges.
+func mergePaths(root string, args []string) (map[string]string, error) {
+	out, err := gitOutput(root, append([]string{"log", "--merges", "--remerge-diff", "--name-only", "--format=%x00%H"}, args...)...)
+	if err != nil {
+		if out, err = gitOutput(root, append([]string{"log", "--merges", "--cc", "--name-only", "--format=%x00%H"}, args...)...); err != nil {
+			return nil, err
+		}
+	}
+	paths := map[string]string{}
+	for _, entry := range strings.Split(out, "\x00")[1:] {
+		sha, files, _ := strings.Cut(entry, "\n")
+		paths[strings.TrimSpace(sha)] = files
+	}
+	return paths, nil
 }
 
 // carriedBoundary returns the newest of carried (newest first) above boundary with no counted commit between
