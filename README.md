@@ -30,4 +30,4 @@ Run `bushi` with no command in a terminal to open a menu for install, upgrade, u
 
 ## Development
 
-`scripts/test.sh` runs the whole suite like `go test ./...`, with `go vet` first, and splits `internal/agents/claude`, whose tests run one at a time, across parallel processes (`BUSHI_TEST_SHARDS`, default 6). CI checks `gofmt`, runs `go vet ./...`, plain `go test ./...` and actionlint on every push to main and every pull request; main accepts only commits whose `ready-to-merge` check passed, and that check passes only when every other CI job did.
+`scripts/test.sh` runs the whole suite like `go test ./...`, with `go vet` first, and splits `internal/agents/claude`, whose tests run one at a time, across parallel processes (`BUSHI_TEST_SHARDS`, default 6). `scripts/test.sh -run REGEX [PACKAGE...]` runs only the matching tests of the named packages, for a quick check while iterating. CI checks `gofmt`, runs `scripts/test.sh` and actionlint on every push to main and every pull request; a release publishes only a commit whose CI run passed; main accepts only commits whose `ready-to-merge` check passed, and that check passes only when every other CI job did.

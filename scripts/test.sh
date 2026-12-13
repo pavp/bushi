@@ -1,9 +1,43 @@
 #!/usr/bin/env bash
-# Runs the whole suite like `go test ./...`. internal/agents/claude runs its tests one at a time (most
+# Runs the suite like `go test ./...`. internal/agents/claude runs its tests one at a time (most
 # call t.Setenv, which rules out t.Parallel), so it is split across processes of one compiled test
-# binary instead; each process has its own environment. CI runs plain `go test ./...`.
+# binary instead; each process has its own environment. CI runs this script too.
+#
+# Usage: scripts/test.sh [-run REGEX] [PACKAGE...]
+# With no arguments it runs every package. PACKAGE takes go list patterns (./internal/size, ./...).
+# -run keeps only the matching tests; in internal/agents/claude it matches top-level test names only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+run=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-run)
+		if [ $# -lt 2 ]; then
+			echo "-run needs a regular expression" >&2
+			exit 2
+		fi
+		run=$2
+		shift 2
+		;;
+	-run=*)
+		run=${1#-run=}
+		shift
+		;;
+	-h | --help)
+		sed -n '2,8s/^# \{0,1\}//p' "$0"
+		exit 0
+		;;
+	-*)
+		echo "unknown option $1; usage: scripts/test.sh [-run REGEX] [PACKAGE...]" >&2
+		exit 2
+		;;
+	*) break ;;
+	esac
+done
+if [ $# -eq 0 ]; then
+	set -- ./...
+fi
 
 pkg=github.com/pavp/bushi/internal/agents/claude
 dir=internal/agents/claude
@@ -17,18 +51,28 @@ esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-go vet ./...
-go test -c -o "$work/claude.test" "$pkg"
-go list ./... | grep -vxF "$pkg" > "$work/packages"
-go test $(cat "$work/packages") > "$work/others.log" 2>&1 &
-others=$!
+go list "$@" > "$work/selected"
+go vet $(cat "$work/selected")
+grep -vxF "$pkg" "$work/selected" > "$work/packages" || true
+others=
+if [ -s "$work/packages" ]; then
+	go test ${run:+-run "$run"} $(cat "$work/packages") > "$work/others.log" 2>&1 &
+	others=$!
+fi
 
-(cd "$dir" && "$work/claude.test" -test.list '^Test') | grep '^Test' > "$work/tests"
+: > "$work/tests"
+if grep -qxF "$pkg" "$work/selected"; then
+	go test -c -o "$work/claude.test" "$pkg"
+	(cd "$dir" && "$work/claude.test" -test.list '^Test') | grep '^Test' > "$work/listed"
+	# grep exits 1 when no test matches, which is fine; 2 is an invalid expression.
+	grep -E -- "${run:-.}" "$work/listed" > "$work/tests" || [ $? -eq 1 ]
+fi
 total=$(wc -l < "$work/tests" | tr -d ' ')
 # Round-robin over source order spreads the slow tests that sit together in one file.
 awk -v n="$shards" -v out="$work/shard" '{ print > (out "." (NR - 1) % n) }' "$work/tests"
 
 pids=()
+shopt -s nullglob
 for list in "$work"/shard.*; do
 	(cd "$dir" && "$work/claude.test" -test.v -test.count=1 -test.timeout=10m \
 		-test.run "^($(paste -sd'|' "$list"))\$" > "$list.log" 2>&1 && echo 0 > "$list.status" || echo 1 > "$list.status") &
@@ -36,15 +80,20 @@ for list in "$work"/shard.*; do
 done
 
 failed=0
-for pid in "${pids[@]}"; do
+for pid in ${pids[@]+"${pids[@]}"}; do
 	wait "$pid" || failed=1
 done
-if ! wait "$others"; then
-	failed=1
+if [ -n "$others" ]; then
+	if ! wait "$others"; then
+		failed=1
+	fi
+	grep -v '^ok ' "$work/others.log" | grep -v 'no test files' || true
 fi
-grep -v '^ok ' "$work/others.log" | grep -v 'no test files' || true
 
-done_count=$(cat "$work"/shard.*.log | grep -cE '^--- (PASS|SKIP): ' || true)
+done_count=0
+if [ "$total" -gt 0 ]; then
+	done_count=$(cat "$work"/shard.*.log | grep -cE '^--- (PASS|SKIP): ' || true)
+fi
 for log in "$work"/shard.*.log; do
 	if [ "$(cat "${log%.log}.status")" -ne 0 ]; then
 		# Print only the output of failing top-level tests: each block runs from its "=== RUN" line.
@@ -67,4 +116,8 @@ if [ "$failed" -ne 0 ]; then
 	echo "FAIL" >&2
 	exit 1
 fi
-echo "ok  $pkg  $total tests in $shards processes"
+if [ "$total" -gt 0 ]; then
+	echo "ok  $pkg  $total tests in $(( total < shards ? total : shards )) processes"
+elif [ -n "$run" ] && grep -qxF "$pkg" "$work/selected"; then
+	echo "no test in $pkg matches -run $run" >&2
+fi
