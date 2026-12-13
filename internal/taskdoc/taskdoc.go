@@ -165,7 +165,7 @@ func checkSubstacks(r *Result, v map[string]string, line map[string]int, slices 
 // forecast, while a task is open.
 func checkForecasts(r *Result, src []byte, frontmatter []string, tasks []bodyLine) {
 	open := slices.ContainsFunc(tasks, func(l bodyLine) bool {
-		m := taskLine.FindStringSubmatch(l.text)
+		m := taskFields(l.text)
 		return m != nil && m[1] != "x" && m[1] != "-"
 	})
 	if !open {

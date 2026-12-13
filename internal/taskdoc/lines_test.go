@@ -121,6 +121,9 @@ func TestTaskNameStopsAtASentenceEnd(t *testing.T) {
 		"- [x] T1 S1 parse it. Route: inline. Commit abc1234.",
 		"- [ ] T1 S1 parse it. Route: inline.",
 		"- [ ] T1 S1 parse it. Note: x. Route: inline.",
+		"- [ ] T1 S1 parse it Route: inline.",
+		"- [ ] T1 S1 parse it Route: delegated.",
+		"- [ ] T1 S1 Route: inline.",
 	} {
 		t.Run(line, func(t *testing.T) {
 			src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", line, 1)
@@ -141,9 +144,9 @@ func TestTaskNameStopsAtASentenceEnd(t *testing.T) {
 }
 
 func TestTaskNameEndsAtTheFirstColon(t *testing.T) {
-	src := []byte("## Tasks\n\n- [ ] T3 S3 time and model: what: more. Route: inline.\n- [ ] T4 S1 parse: parse it. Route: inline.\n")
+	src := []byte("## Tasks\n\n- [ ] T3 S3 time and model: what: more. Route: inline.\n- [ ] T4 S1 parse: parse it. Route: inline.\n- [ ] T5 S1 pick the Route: inline the table. Route: inline.\n")
 	tasks := Tasks(src)
-	if len(tasks) != 2 || tasks[0].ID != "T3" || tasks[0].Name != "time and model" || tasks[1].Name != "parse" {
-		t.Errorf("tasks %+v, want T3 named \"time and model\" and T4 named \"parse\"", tasks)
+	if len(tasks) != 3 || tasks[0].ID != "T3" || tasks[0].Name != "time and model" || tasks[1].Name != "parse" || tasks[2].Name != "pick the Route" {
+		t.Errorf("tasks %+v, want T3 named \"time and model\", T4 named \"parse\" and T5 named \"pick the Route\"", tasks)
 	}
 }

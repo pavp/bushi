@@ -77,7 +77,8 @@ func surfaceCovers(entry, rel string) bool {
 
 // surfaceRefusal refuses, inside a bushi-writer, an edit of a path inside the repository that the last
 // edit-surfaces section of the writer's launch prompt, or of the last parent message that re-sent one, does
-// not cover. Both come from the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
+// not cover; an entry covering the whole repository grants nothing there, and a refusal under a section the
+// launch check would refuse tells the writer to have the parent fix it. Both come from the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
 // when it or its section cannot be read, the edit passes.
 func surfaceRefusal(input hookInput, file string) string {
 	if input.AgentType != "bushi-writer" || file == "" || input.TranscriptPath == "" || !agentIDForm.MatchString(input.AgentID) {
@@ -103,7 +104,11 @@ func surfaceRefusal(input hookInput, file string) string {
 	rel = filepath.ToSlash(rel)
 	var entries []string
 	if !editsNothing(body) {
-		entries = surfaceEntries(body)
+		for _, e := range surfaceEntries(body) {
+			if !coversRepo(e) {
+				entries = append(entries, e)
+			}
+		}
 	}
 	for _, e := range entries {
 		if surfaceCovers(e, rel) {
@@ -114,7 +119,11 @@ func surfaceRefusal(input hookInput, file string) string {
 	if len(entries) > 0 {
 		listed = strings.Join(entries, ", ")
 	}
-	return fmt.Sprintf("this edit was not run: %s is outside this writer's ## %s (%s); stop and return this exact path to the parent with the reason it is needed", rel, content.Sections.EditSurfaces, listed)
+	msg := fmt.Sprintf("this edit was not run: %s is outside this writer's ## %s (%s); stop and return this exact path to the parent with the reason it is needed", rel, content.Sections.EditSurfaces, listed)
+	if problems := surfacesProblems(body); len(problems) > 0 {
+		msg += "; also tell the parent to re-send the section fixed, since this check does not honor it as written: " + strings.Join(problems, "; ")
+	}
+	return msg
 }
 
 // fileWorktree returns the root of the worktree holding abs when it belongs to the same repository as

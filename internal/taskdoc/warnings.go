@@ -21,7 +21,7 @@ func checkWarnings(r *Result, body map[string][]bodyLine) {
 	lastDone, open := map[string]string{}, map[string]bool{}
 	tasks, done := 0, 0
 	for _, l := range body["Tasks"] {
-		if m := taskLine.FindStringSubmatch(l.text); m != nil {
+		if m := taskFields(l.text); m != nil {
 			tasks++
 			if m[1] == "x" || m[1] == "-" {
 				done++
@@ -107,7 +107,7 @@ func decisionRefs(text string) []string {
 func everyTaskDone(lines []bodyLine) bool {
 	tasks, done := 0, 0
 	for _, l := range lines {
-		if m := taskLine.FindStringSubmatch(l.text); m != nil {
+		if m := taskFields(l.text); m != nil {
 			tasks++
 			if m[1] == "x" || m[1] == "-" {
 				done++
@@ -124,7 +124,7 @@ func everyTaskDone(lines []bodyLine) bool {
 func provingEntries(body map[string][]bodyLine) map[string]bool {
 	cited, droppedTasks := map[string]bool{}, map[string]bool{}
 	for _, l := range body["Tasks"] {
-		if m := taskLine.FindStringSubmatch(l.text); m != nil {
+		if m := taskFields(l.text); m != nil {
 			for _, s := range specRefs(m[3]) {
 				cited[s] = true
 			}
