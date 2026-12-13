@@ -22,11 +22,15 @@ var skipMarker = regexp.MustCompile(`\bt\.Skip|\.skip\(|\bxit\(|@pytest\.mark\.s
 // so no new enclosing test exempts it.
 var skipDeclaration = regexp.MustCompile(`\b(?:it|test|describe)\.skip\(|\bxit\(|@pytest\.mark\.skip|@Ignore\b|#\[ignore\]`)
 
-// testStart matches the line that opens a Go, Python or JavaScript test function and captures its name.
-var testStart = regexp.MustCompile(`^\s*(?:func\s+(Test\w*)\s*\(|(?:async\s+)?def\s+(test\w*)\s*\(|(?:it|test)\s*\(\s*(?:'([^']*)'|"([^"]*)"|` + "`([^`]*)`" + `))`)
+// goSkip matches the Go skip call, the only marker a new test can exempt.
+var goSkip = regexp.MustCompile(`\bt\.Skip`)
 
-// funcStart matches the line that opens a function or test block of any kind in those languages.
-var funcStart = regexp.MustCompile(`^\s*(?:func\b|(?:async\s+)?def\s|(?:export\s+)?(?:default\s+)?(?:async\s+)?function\b|(?:const|let|var)\s+\w+\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|\w+\s*=>)|(?:describe|it|test|xit|xdescribe|xtest|before|beforeEach|beforeAll|after|afterEach|afterAll)\s*[.(])`)
+// goTestStart matches the gofmt opening line of a Go test function and captures its name; the exact
+// signature keeps out helpers, TestMain and names go test does not run.
+var goTestStart = regexp.MustCompile(`^func (Test(?:[A-Z0-9_]\w*)?)\(t \*testing\.T\) \{$`)
+
+// goTestName captures the name of any top-level Go func whose name starts with Test.
+var goTestName = regexp.MustCompile(`^func\s+(Test\w*)`)
 
 // covers reports whether test is one of code's tests: same directory and extension, and a stem that
 // starts with code's, so plangate.go covers plangate_test.go and plangatebash_test.go.
@@ -116,7 +120,7 @@ func weakenedTestsProblem(root string, c commitCall, added []addedLine, stored [
 	if len(found) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("the commit %s: a test that no longer runs hides regressions, so restore it; when no test can cover the change, declare it with echo \"Risk: item %d (reason)\" in the commit's Bash command", strings.Join(found, "; "), content.RiskUntested)
+	return fmt.Sprintf("the commit %s: a test that no longer runs hides regressions, so restore it; when no test can cover the change, declare it with echo \"Risk: item %d (reason)\" in the commit's Bash command; a skip that guards a missing tool in a new test takes item 6 too", strings.Join(found, "; "), content.RiskUntested)
 }
 
 // testSplitWarning warns when HEAD changes only tests whose code its parent changed alone.
@@ -154,22 +158,39 @@ func commitFiles(root, ref string) []string {
 	return strings.Split(out, "\n")
 }
 
-// inAddedTest reports whether the skip line a runs inside a test function the commit adds: no skip
-// declaration is on a, the nearest function opening at or above a is a test's, it and every line down
-// to a are added, and its name is none of existing, the tests the file held before.
+// inAddedTest reports whether the skip line a runs inside a Go test function the commit adds whole: a is
+// a t.Skip call in a _test.go file and no skip declaration, the nearest column-0 func line above it opens a
+// test whose name is none of existing (the tests the file held before), and every line from that func line
+// down to its first closing "}" line is added, with a between them. Requiring the closing line keeps out a
+// renamed existing test and one split by an inserted func.
 func inAddedTest(lines map[int]string, a addedLine, existing map[string]bool) bool {
-	if skipDeclaration.MatchString(a.text) {
+	if !strings.HasSuffix(a.path, "_test.go") || !goSkip.MatchString(a.text) || skipDeclaration.MatchString(a.text) {
 		return false
 	}
-	n := a.line
-	for !funcStart.MatchString(lines[n]) {
-		n--
-		if _, ok := lines[n]; !ok {
+	n := a.line - 1
+	for {
+		l, ok := lines[n]
+		if !ok {
 			return false
 		}
+		if strings.HasPrefix(l, "func") {
+			break
+		}
+		n--
 	}
-	m := testStart.FindStringSubmatch(lines[n])
-	return m != nil && !existing[strings.Join(m[1:], "")]
+	m := goTestStart.FindStringSubmatch(lines[n])
+	if m == nil || existing[m[1]] {
+		return false
+	}
+	for k := n + 1; ; k++ {
+		l, ok := lines[k]
+		if !ok {
+			return false
+		}
+		if l == "}" {
+			return k > a.line
+		}
+	}
 }
 
 // testNames lists the tests path holds at ref; none when it did not exist there.
@@ -180,8 +201,8 @@ func testNames(root, ref, path string) map[string]bool {
 	}
 	names := map[string]bool{}
 	for _, l := range strings.Split(out, "\n") {
-		if m := testStart.FindStringSubmatch(l); m != nil {
-			names[strings.Join(m[1:], "")] = true
+		if m := goTestName.FindStringSubmatch(l); m != nil {
+			names[m[1]] = true
 		}
 	}
 	return names
