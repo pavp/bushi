@@ -525,6 +525,9 @@ func TestBrowserSafetyGovernsEveryBrowserRun(t *testing.T) {
 	if !strings.Contains(evidence, "load `bushi-browser-safety`") {
 		t.Error("bushi-evidence must load bushi-browser-safety before driving a browser")
 	}
+	if !strings.Contains(evidence, "evidence uses viewport screenshots only") {
+		t.Error("bushi-evidence must keep its captures to viewport screenshots, which bushi-browser-safety would allow as fullPage deliverables")
+	}
 	if strings.Contains(evidence, "One browser instance, viewport screenshots only") {
 		t.Error("bushi-evidence still restates the browser rules bushi-browser-safety owns")
 	}

@@ -44,7 +44,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-browser-safety/references/resource-limits.md",
     "Match": "",
-    "Hash": "c23817db0983d6323b2ae7c417e64942a1b802b022d6253bbeadb4466c1e9cb1",
+    "Hash": "709ae9cebac67b98f0aaeade4fe8c267ea8c99adeb944d76f9a66a588e34f03d",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -54,7 +54,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-browser-safety/SKILL.md",
     "Match": "",
-    "Hash": "dd1299b4978d6a26c941b7efce249a8e6e88c550270ee42586ae679712d18a5d",
+    "Hash": "fcf597c9857553276bb56ad9907b6f49293a553e39adc606ee97247afa1fad9f",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -134,7 +134,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/SKILL.md",
     "Match": "",
-    "Hash": "1c2555a07a2fc1c10249875fef82f9a9ec119103e8e971818aa050eeba7ed5df",
+    "Hash": "56ad7a8b681b48c3165d4edeb5b98c716c0fcbb19dc1c1148106e7e12279c5f9",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

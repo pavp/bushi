@@ -11,11 +11,11 @@ metadata:
 
 Load before the first browser call whenever a run will drive a browser: launching Playwright/Puppeteer/chromium, calling a browser MCP server, navigating a page, taking a screenshot, or driving a web UI. Apply the rules to every browser call that follows for the rest of the run.
 
-Do not load to decide *whether* to use a browser, to author page logic, or to interpret results — this skill only governs HOW to use one safely. It never launches or drives a browser itself.
+Do not load to decide *whether* to use a browser, to author page logic, or to interpret results — this skill only governs how to use one safely. It never launches or drives a browser itself.
 
 ## Hard Rules
 
-- Close every context and page you open — teardown on EVERY exit path, including error, early return, and first-failure stop. An unclosed context is the top cause of memory exhaustion; a leaked browser process poisons the next run. This rule outranks all others.
+- Close every context and page you open — teardown on every exit path, including error, early return, and first-failure stop. An unclosed context is the top cause of memory exhaustion; a leaked browser process poisons the next run. This rule outranks all others.
 - Within one run, use one browser instance and get parallelism from multiple contexts inside it — never launch a second browser for concurrency, and never launch one inside a loop. (Independent agent processes each owning a browser is a separate, RAM-budgeted case — references → "Concurrency budget".)
 - To inspect a UI, use a viewport screenshot or (preferably) a structured accessibility-tree snapshot — never `fullPage`. A `fullPage` capture renders the entire scroll height into memory; on an infinite/virtualized or broken-height page that is gigabytes. Reserve `fullPage` for a deliverable on a confirmed bounded-height page, never for verification.
 - Put an explicit timeout on every navigation, wait, and action. An operation without a bound can hang the run indefinitely.
