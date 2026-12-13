@@ -46,6 +46,9 @@ func TestTaskLinesThatPass(t *testing.T) {
 		{"reopened with several commits", "- [x] T1 S1 parse: parse it. Route: inline. Commits 4f6025d, 1aacd39."},
 		{"parked", "- [?] T1 S1 parse: parse it. Route: inline."},
 		{"several words in the name", "- [ ] T1 S1 time and model: parse it. Route: inline."},
+		{"parentheses in a one-word name", "- [ ] T1 S1 fix(x): parse it. Route: inline."},
+		{"a one-word name ending in a dot", "- [ ] T1 S1 v2.: parse it. Route: inline."},
+		{"a dot inside a word of several", "- [ ] T1 S1 bump v1.2 to v1.3: parse it. Route: inline."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -110,6 +113,30 @@ func TestNextTaskSkipsParkedTasks(t *testing.T) {
 	}
 	if _, ok := NextTask([]byte("- [?] T1 S1 a: a. Route: inline.\n")); ok {
 		t.Error("a document whose only open task is parked has a next task")
+	}
+}
+
+func TestTaskNameStopsAtASentenceEnd(t *testing.T) {
+	for _, line := range []string{
+		"- [x] T1 S1 parse it. Route: inline. Commit abc1234.",
+		"- [ ] T1 S1 parse it. Route: inline.",
+		"- [ ] T1 S1 parse it. Note: x. Route: inline.",
+	} {
+		t.Run(line, func(t *testing.T) {
+			src := strings.Replace(validFrontmatter+validBody, "- [ ] T1 S1 parse: parse the document. Route: inline.", line, 1)
+			r := Check("demo", []byte(src))
+			if want := "is not a task line; " + taskForm; !strings.Contains(texts(r.Errors), want) {
+				t.Errorf("errors %q lack %q", texts(r.Errors), want)
+			}
+			for _, task := range Tasks([]byte(src)) {
+				if task.ID == "T1" {
+					t.Errorf("Tasks read %+v from %q", task, line)
+				}
+			}
+			if unread := UnreadTasks([]byte(src)); len(unread) != 1 || unread[0] != line {
+				t.Errorf("unread %q, want only %q", unread, line)
+			}
+		})
 	}
 }
 
