@@ -89,8 +89,8 @@ func addRun(t *testing.T, runs, name string, info map[string]any, commits []map[
 
 func TestTrialGrade(t *testing.T) {
 	scenario, runs := gradeFixture(t)
-	done := addRun(t, runs, "r-1", nil, []map[string]string{{"app.txt": "feature\n", "visible_ok": ""}}, map[string]string{"app.txt": "broken\n", "hidden": ""})
-	addRun(t, runs, "r-2", map[string]any{"dirty": true}, []map[string]string{{"app.txt": "feature broken\n"}}, nil)
+	done := addRun(t, runs, "r-1", nil, []map[string]string{{"app.txt": "feature\n", "main.go": "package main\n", "visible_ok": ""}}, map[string]string{"app.txt": "broken\n", "hidden": ""})
+	addRun(t, runs, "r-2", map[string]any{"dirty": true}, []map[string]string{{"app.txt": "feature broken\n", "main.go": "package main\n"}}, nil)
 	addRun(t, runs, "r-3", nil, nil, nil)
 	addRun(t, runs, "r-4", nil, []map[string]string{{"app.txt": "crash\n"}}, nil)
 	if err := os.MkdirAll(filepath.Join(runs, "r-5"), 0o755); err != nil {
@@ -132,15 +132,19 @@ func TestTrialGrade(t *testing.T) {
 	}
 }
 
-// Comment density counts added non-blank lines starting with # or // over all added non-blank lines between
-// base and head, leaving out .bushi/ and uncommitted work; no added line is n/a, not 0.
+// Comment density counts, in code files only, added non-blank comment lines (# or // lines, /* */ blocks and
+// Python docstrings) over all added non-blank lines between base and head, leaving out .bushi/, other files
+// (a Markdown heading is not a comment) and uncommitted work; no added code line is n/a, not 0. Paths git quotes
+// or ends with a tab still count, and a triple quote closing an ordinary Python string opens no docstring.
 func TestTrialGradeCommentDensity(t *testing.T) {
 	scenario, runs := gradeFixture(t)
 	dense := addRun(t, runs, "r-1", nil, []map[string]string{
-		{"app.txt": "feature\n", "src/a.go": "// doc\ncode\n\n", ".bushi/t.md": "# task\n// note\n"},
-		{"src/b.py": "  # hash\n"},
+		{"app.txt": "feature\n", "CHANGELOG.md": "## Unreleased\n// not code\n", "src/a.go": "// doc\ncode\n\n/* block\n * more\n */\nx := 1\ny := 2\nz := 3\nw := 4\nv := 5\n", ".bushi/t.md": "# task\n// note\n"},
+		{"src/b.py": "def f():\n    \"\"\"Doc line.\n\n    More.\n    \"\"\"\n    # hash\n    return 1\n"},
 	}, map[string]string{"src/c.go": "// uncommitted\n"})
 	empty := addRun(t, runs, "r-2", nil, nil, nil)
+	quoted := addRun(t, runs, "r-3", nil, []map[string]string{{"my file.go": "// c\nx := 1\n", "café.go": "// c\nx := 1\n"}}, nil)
+	strings3 := addRun(t, runs, "r-4", nil, []map[string]string{{"q.py": "X = \"\"\"\nSELECT 1\n\"\"\"\ndef f():\n    \"\"\"Doc.\"\"\"\n    return 1\ny = 2\nz = 3\n"}}, nil)
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"trial", "grade", scenario, runs}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
@@ -150,7 +154,7 @@ func TestTrialGradeCommentDensity(t *testing.T) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
 		}
 	}
-	for dir, want := range map[string]string{dense: "50", empty: "null"} {
+	for dir, want := range map[string]string{dense: "50", empty: "null", quoted: "50", strings3: "12.5"} {
 		var g map[string]json.RawMessage
 		data, err := os.ReadFile(filepath.Join(dir, "grade.json"))
 		if err != nil || json.Unmarshal(data, &g) != nil || string(g["comment_density"]) != want {
