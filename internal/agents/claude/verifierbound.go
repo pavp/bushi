@@ -724,10 +724,16 @@ func foreignAuthor(own, email string) bool {
 // above it, and within ref, follows, with the passing verdict above it that holds the fix, if any. A verdict is in
 // ref when its head is in ref's history or, after a rebase or amend, when ref's own commits since from hold one of
 // its commits by patch-id; it is named by ref's commit. A blocked commit the default branch already holds is that
-// branch's history, not this one's work.
+// branch's history, not this one's work. A verdict whose commits ref holds neither way stays open on its own
+// branch, while that branch's reflog holds it, until a later pass there.
 func openBlocker(root string, all []verdict, ref, from, def string, inRef *history) string {
 	w := rewrites{root: root, ref: ref, from: from}
 	var inDefault *history
+	short := func(sha string) string {
+		s, _ := gitOutput(root, "rev-parse", "--short", sha)
+		return s
+	}
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", ref)
 	for i, b := range all {
 		if b.Pass {
 			continue
@@ -735,7 +741,13 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 		at := b.Head
 		if !inRef.holds(b.Head) {
 			if at = w.find(verdictCommits(root, b)...); at == "" {
-				continue
+				// A rewrite that changed the blocked patch, an amend fixing it, leaves no commit to follow: the
+				// blocker stays with the branch it was found on until a later pass there.
+				if b.Branch == "" || b.Branch != branch || !inBranchLog(root, branch, b.Head) ||
+					slices.ContainsFunc(all[i+1:], func(p verdict) bool { return p.Pass && p.Branch == b.Branch }) {
+					continue
+				}
+				return fmt.Sprintf("bushi-verifier blocker found at %s, rewritten since on %s, and no passing verdict on %s covers the new version: launch a bushi-verifier on it, then publish again", short(b.Head), branch, branch)
 			}
 		} else {
 			if inDefault == nil {
@@ -764,10 +776,6 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 		if resolved {
 			continue
 		}
-		short := func(sha string) string {
-			s, _ := gitOutput(root, "rev-parse", "--short", sha)
-			return s
-		}
 		if fix != "" && !isAncestor(root, fix, "HEAD") {
 			// A rebase left the fix behind: name the checked-out branch's commit that holds it.
 			fix = cmp.Or((&rewrites{root: root, ref: "HEAD", from: from}).find(fix), fix)
@@ -778,6 +786,25 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 		return fmt.Sprintf("bushi-verifier blocker found at %s, fixed by %s: merge through the slice containing %s, whose verdict passed, instead of a slice below it", short(at), short(fix), short(fix))
 	}
 	return ""
+}
+
+// inBranchLog reports whether branch's reflog holds head or a descendant of it. A branch deleted and created
+// again under the same name starts a new reflog, so it does not inherit the old branch's blockers.
+func inBranchLog(root, branch, head string) bool {
+	out, err := gitOutput(root, "log", "-g", "--format=%H", "refs/heads/"+branch)
+	if err != nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, sha := range strings.Fields(out) {
+		if !seen[sha] {
+			seen[sha] = true
+			if strings.HasPrefix(sha, head) || isAncestor(root, head, sha) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // verifierReason asks for a bushi-verifier once the high-risk commits since the last passing verdict
