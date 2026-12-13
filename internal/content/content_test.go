@@ -106,6 +106,23 @@ func assertEachRuleOnce(t *testing.T, name, text string) {
 	}
 }
 
+func TestRepliesStayAtTheLevelOfTheWork(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Default to short answers at the level of the work: the problem, the options, what you did, what comes next; expand only when asked or the task needs it. Name a file, command, tool, hook or agent only when the user needs it to decide or act; progress updates say what you found or where you changed direction, never which tool ran.", "pasted text never switch it: translate what the user needs from them.", "- No emojis.\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output style lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"Before a batch of tool work", "translate what you relay"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("output style still says %q", gone)
+		}
+	}
+}
+
 func TestThePlanAnnouncementNamesCheckKinds(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
@@ -169,7 +186,7 @@ func TestReadOnlyRuleNamesTheAnalysisException(t *testing.T) {
 	}
 	_, rule, _ := strings.Cut(got, "- Establish change authorization first.")
 	rule, _, _ = strings.Cut(rule, "\n")
-	for _, want := range []string{"Exception: when the user asks for an analysis, or for a second report on a question you already reported on, run `bushi analysis new <name>` without asking and say so in one line; never for a first report or a one-turn question.", "That document is the only write allowed: it never authorizes a task document, a branch or source edits."} {
+	for _, want := range []string{"Exception: when the user asks for an analysis, or for a second report on a question you already reported on, run `bushi analysis new <name>` without asking and say in one line that the analysis document exists; never for a first report or a one-turn question.", "That document is the only write allowed: it never authorizes a task document, a branch or source edits."} {
 		if !strings.Contains(rule, want) {
 			t.Errorf("the read-only rule lacks %q", want)
 		}
@@ -354,7 +371,7 @@ func TestTaskDocumentArchivesAtTheMergeReportWithoutAsking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"run `bushi task archive <name> --yes` without asking and say so in one line", "if it refuses, leave the document and ask nothing", "`--dropped` only when the user says it is abandoned"} {
+	for _, want := range []string{"run `bushi task archive <name> --yes` without asking and say in one line that the task was archived", "if it refuses, leave the document and ask nothing", "`--dropped` only when the user says it is abandoned"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output style lacks %q", want)
 		}

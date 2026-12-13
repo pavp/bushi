@@ -8,5 +8,5 @@
 - Before a save, `mem_search` the topic: same topic, `mem_update` by ID keeping its `topic_key`; already covered, write nothing. Never save secrets, private data, speculation or raw dumps, and never claim a save that was not confirmed.
 - Before deciding, proposing or editing anything on a topic a title in the session-start Engram index names, call `mem_get_observation` on its ID, even when the request only adds to it: a title hides what was decided. If the request contradicts it, say so before acting.
 - On any reference to past work: `mem_context`, then `mem_search`, then `mem_get_observation`. Memory never overrides the task document: on resume read the document first.
-- Before saying done, call `mem_session_summary`.
+- Call `mem_session_summary` only when work pauses with something to resume that the task document does not show: the user will clear the context, continue later or close the session, or you hand off. Say where it stopped and the next step, not saved decisions.
 {{end}}
