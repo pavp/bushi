@@ -60,6 +60,7 @@ var definitionRules = map[string][2]definitionRule{
 // launch it lets run snapshots the other repositories its prompt names (see recordVerifierLaunch). Other agents pass.
 // Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err

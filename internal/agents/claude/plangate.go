@@ -758,6 +758,7 @@ func planWaits(cwd, session, again, event string) (string, error) {
 // documents under .bushi/ stay editable.
 // An internal error lets the edit run and is logged.
 func PreToolUseEdit(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err

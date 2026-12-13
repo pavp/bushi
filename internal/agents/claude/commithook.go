@@ -75,6 +75,7 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // (stateProblems). It runs in every agent, subagents included, since a subagent's commit lands on the same
 // branch. It never asks.
 func PreToolUseBash(in io.Reader, out io.Writer) error {
+	defer memoGit()()
 	var input hookInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
 		return err
