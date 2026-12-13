@@ -293,6 +293,62 @@ func TestWriterWritesAndNotebookEditsOutsideItsSurfacesAreDenied(t *testing.T) {
 	}
 }
 
+func TestWriterSurfacesDropWholeRepoEntriesOfAResentSection(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	const launch = "Task document: .bushi/tasks/demo.md, T2, S3.\n\n## Edit surfaces\n- internal/a.go\n- internal/b.go\n"
+	const note = "also tell the parent to re-send the section fixed, since this check does not honor it as written: "
+	for _, tc := range []struct {
+		name, resend     string
+		allowed, refused []string
+		wantNote         string
+	}{
+		{"whole-repo entry", "## Edit surfaces\n- internal/b.go\n- *\n", []string{"internal/b.go"}, []string{"internal/a.go", "internal/c.go"}, note + `drop "*" from ## Edit surfaces`},
+		{"narrowing with an absolute path", "## Edit surfaces\n- internal/a.go\n- ~/x.md\n", []string{"internal/a.go"}, []string{"internal/b.go"}, note + `replace "~/x.md" in ## Edit surfaces`},
+		{"no path", "## Edit surfaces\n\n", nil, []string{"internal/a.go"}, note + "the ## Edit surfaces section lists no path"},
+		{"none", "## Edit surfaces\nnone\n", nil, []string{"internal/a.go"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			parent := filepath.Join(dir, "sess.jsonl")
+			var lines []string
+			for _, e := range []map[string]any{
+				{"type": "user", "isSidechain": true, "message": map[string]any{"role": "user", "content": launch}},
+				{"type": "user", "isSidechain": true, "isMeta": true, "origin": map[string]any{"kind": "coordinator"}, "message": map[string]any{"role": "user", "content": "Granted.\n\n" + tc.resend}},
+			} {
+				raw, err := json.Marshal(e)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines = append(lines, string(raw))
+			}
+			path := filepath.Join(dir, "sess", "subagents", "agent-a491d275c31365759.jsonl")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, rel := range tc.allowed {
+				if out := writerEdit(t, repo, "bushi-writer", parent, filepath.Join(repo, rel)); out != "" {
+					t.Errorf("%s, listed in the re-sent section, was refused: %s", rel, out)
+				}
+			}
+			for _, rel := range tc.refused {
+				out := writerEdit(t, repo, "bushi-writer", parent, filepath.Join(repo, rel))
+				wantSurfaceRefusal(t, rel, out, rel)
+				out = strings.ReplaceAll(out, `\"`, `"`)
+				if tc.wantNote == "" && strings.Contains(out, "also tell the parent") {
+					t.Errorf("refusal of %s carries a note for a re-send of none: %s", rel, out)
+				}
+				if tc.wantNote != "" && !strings.Contains(out, tc.wantNote) {
+					t.Errorf("refusal of %s is %q, want it to hold %q", rel, out, tc.wantNote)
+				}
+			}
+		})
+	}
+}
+
 func TestWriterSurfacesFollowASectionTheParentResends(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")

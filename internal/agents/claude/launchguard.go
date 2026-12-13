@@ -209,7 +209,7 @@ func surfacesProblems(body string) []string {
 	var problems []string
 	for _, e := range entries {
 		switch {
-		case path.Clean(e) == "." || strings.Trim(path.Clean(e), "*/") == "":
+		case coversRepo(e):
 			problems = append(problems, fmt.Sprintf("drop %q from ## %s: it covers the whole repository; list exact repository-relative paths or narrow globs", e, content.Sections.EditSurfaces))
 		case filepath.IsAbs(e) || strings.HasPrefix(e, "~"):
 			problems = append(problems, fmt.Sprintf("replace %q in ## %s with its repository-relative path; a path outside the repository needs no surface", e, content.Sections.EditSurfaces))
@@ -219,6 +219,12 @@ func surfacesProblems(body string) []string {
 		problems = append(problems, fmt.Sprintf("rewrite %q in ## %s as one path or glob per line, notes in parentheses: the writer's edit check reads only the first word of each line", line, content.Sections.EditSurfaces))
 	}
 	return problems
+}
+
+// coversRepo reports whether an edit-surfaces entry covers every file in the repository: ".", "*", "**/*".
+func coversRepo(e string) bool {
+	c := path.Clean(e)
+	return c == "." || strings.Trim(c, "*/") == ""
 }
 
 // misreadSurfaceLines returns the list items, marker removed, that name a path the edit check would not read:
