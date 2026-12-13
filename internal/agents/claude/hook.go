@@ -549,7 +549,8 @@ type gitResult struct {
 }
 
 // gitMemo keeps the answers to repeated git queries for the hook call in progress, whose checks each
-// look up the same repository paths; it is off outside a hook call, so nothing else sees a stale answer.
+// look up the same repository paths, HEAD, branch, refs and worktrees; it is off outside a hook call,
+// so nothing else sees a stale answer.
 var gitMemo memo
 
 type memo struct {
@@ -584,16 +585,22 @@ func memoGit() func() {
 	}
 }
 
-// memoPathFlags are the rev-parse flags that name where a repository lives, which no hook changes.
-var memoPathFlags = map[string]bool{"--show-toplevel": true, "--git-common-dir": true, "--absolute-git-dir": true,
-	"--git-dir": true, "--path-format=absolute": true, "--path-format=relative": true}
+// memoRevParseArgs are the rev-parse arguments that name where a repository lives, HEAD, the branch or a
+// ref. No hook writes to git, so none of their answers changes within one hook call.
+var memoRevParseArgs = map[string]bool{"--show-toplevel": true, "--git-common-dir": true, "--absolute-git-dir": true,
+	"--git-dir": true, "--path-format=absolute": true, "--path-format=relative": true,
+	"--verify": true, "--quiet": true, "--abbrev-ref": true, "--short": true, "HEAD": true}
 
 func memoizable(args []string) bool {
-	if len(args) < 2 || args[0] != "rev-parse" {
+	switch {
+	case slices.Equal(args, []string{"symbolic-ref", "--quiet", "--short", "HEAD"}),
+		slices.Equal(args, []string{"worktree", "list", "--porcelain"}):
+		return true
+	case len(args) < 2 || args[0] != "rev-parse":
 		return false
 	}
 	for _, a := range args[1:] {
-		if !memoPathFlags[a] {
+		if !memoRevParseArgs[a] && !strings.HasPrefix(a, "refs/") {
 			return false
 		}
 	}

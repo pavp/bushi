@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,6 +56,60 @@ func TestOneHookCallAsksGitForEachRepositoryPathOnce(t *testing.T) {
 		// A later call asks again: what one call learned never reaches the next.
 		if !strings.Contains(trace, "built-in: "+pathQueries[0]) {
 			t.Errorf("call %d never asked for the top level:\n%s", call, trace)
+		}
+	}
+}
+
+// headQueries are the lookups of HEAD, the branch, refs and worktrees one hook call needs once per directory.
+var headQueries = []string{
+	"git rev-parse --verify --quiet HEAD\n",
+	"git rev-parse HEAD\n",
+	"git rev-parse --abbrev-ref HEAD\n",
+	"git symbolic-ref --quiet --short HEAD\n",
+	"git rev-parse --verify --quiet refs/heads/feat/x\n",
+	"git worktree list --porcelain\n",
+}
+
+func TestOneHookCallAsksGitForHeadBranchRefsAndWorktreesOnce(t *testing.T) {
+	withBushiConfig(t)
+	repo, err := filepath.EvalSymlinks(repoOnBranch(t, "feat/x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, repo, "a.go", "package a\n", "feat: add a")
+	if err := os.WriteFile(filepath.Join(repo, "b.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "add", "b.go")
+	trace := hookTrace(t, repo, `echo "Risk: none" && git commit -m "feat: add b"`)
+	asked := false
+	for _, q := range headQueries {
+		n := strings.Count(trace, "built-in: "+q)
+		if n > 1 {
+			t.Errorf("%q ran %d times", strings.TrimSpace(q), n)
+		}
+		asked = asked || n > 0
+	}
+	if !asked {
+		t.Errorf("the call asked none of the HEAD queries:\n%s", trace)
+	}
+}
+
+func TestAHookCallSeesTheBranchSwitchedSinceTheLastCall(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "a.txt", "a\n")
+	putDoc(t, repo, "demo", hookDoc)
+	command := `echo "Risk: none" && git commit -m "feat: a"`
+	for _, step := range []struct {
+		branch string
+		denied bool
+	}{{"feat/demo", false}, {"main", true}, {"feat/demo", false}} {
+		if out, err := exec.Command("git", "-C", repo, "switch", "-q", step.branch).CombinedOutput(); err != nil {
+			t.Fatalf("git switch: %v %s", err, out)
+		}
+		got := runPreToolUseBash(t, repo, command, "")
+		if denied := strings.Contains(got, "default branch main"); denied != step.denied {
+			t.Errorf("on %s: denied %v, want %v: %q", step.branch, denied, step.denied, got)
 		}
 	}
 }
