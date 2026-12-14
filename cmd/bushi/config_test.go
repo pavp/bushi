@@ -37,6 +37,11 @@ func TestConfigSetAndResetGeneralPurpose(t *testing.T) {
 		t.Errorf("pinned model without effort: exit %d, stderr %q", code, stderr.String())
 	}
 
+	stderr.Reset()
+	if code := run([]string{"config", "set", "general-purpose", "--model", "claude-opus-5-5", "--effort", "high"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "model alias") {
+		t.Errorf("full model ID for a built-in: exit %d, stderr %q", code, stderr.String())
+	}
+
 	stdout.Reset()
 	if code := run([]string{"config", "reset", "general-purpose"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("config reset exit %d: %s", code, stderr.String())

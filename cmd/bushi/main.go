@@ -132,7 +132,8 @@ Commands:
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
                                 Pin an agent's model, effort or both (agent: writer, explorer,
                                 verifier, or general-purpose, Claude Code's built-in, whose launches
-                                get the override when they name no model or effort), replacing its
+                                get the override when they name no model or effort; its model must
+                                be an alias such as sonnet), replacing its
                                 previous override, and apply it like install; a model that supports
                                 effort needs --effort
   config reset <agent> [--dry-run]

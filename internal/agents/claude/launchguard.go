@@ -8,9 +8,11 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/taskdoc"
 	"github.com/pavp/bushi/internal/zones"
@@ -57,15 +59,23 @@ var definitionRules = map[string][2]definitionRule{
 // an entry covering every file ("." or "*") or an absolute path, and, from zone high on, one whose task document is older than the last source
 // edit, and while the branch's plan waits for the user, as the edit gate refuses edits; for bushi-verifier
 // also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers, and a
-// launch it lets run snapshots the other repositories its prompt names (see recordVerifierLaunch). Other agents pass.
+// launch it lets run snapshots the other repositories its prompt names (see recordVerifierLaunch). A built-in
+// agent's launch gets its configured model and effort (see fillOverride). Other agents pass.
 // Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	defer memoGit()()
+	raw, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
 	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
 	}
 	agent := input.ToolInput.SubagentType
+	if slices.Contains(config.BuiltinAgents, agent) {
+		return fillOverride(raw, agent, out)
+	}
 	if _, linted := definitionRules[agent]; !linted {
 		return nil
 	}
@@ -107,6 +117,40 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 		_ = zones.LogDenial(dir, zones.Observation{Time: time.Now(), Session: input.SessionID, Zone: zone, Denied: reason})
 	}
 	return deny(out, input, "pre-tool-use-agent", rulesOf(problems), refusal(reason))
+}
+
+// fillOverride rewrites a built-in agent's launch to carry the configured model and effort the call does not
+// name; a value the call names wins. It leaves the permission decision to the user's rules, and lets the call
+// run unchanged when the config is unreadable or adds nothing.
+func fillOverride(raw []byte, agent string, out io.Writer) error {
+	dir, err := configDir()
+	if err != nil {
+		return nil
+	}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return nil
+	}
+	o := cfg.Agents[agent]
+	var call struct {
+		ToolInput map[string]json.RawMessage `json:"tool_input"`
+	}
+	if json.Unmarshal(raw, &call) != nil {
+		return nil
+	}
+	changed := false
+	for _, f := range [][2]string{{"model", o.Model}, {"effort", o.Effort}} {
+		key, value := f[0], f[1]
+		if v := string(call.ToolInput[key]); value == "" || v != "" && v != "null" && v != `""` {
+			continue
+		}
+		call.ToolInput[key], _ = json.Marshal(value)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PreToolUse", UpdatedInput: call.ToolInput}})
 }
 
 // recheckProblem refuses a bushi-verifier launch while cwd's branch has verifierRechecks or more blocked verdicts

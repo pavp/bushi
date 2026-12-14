@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -353,5 +354,87 @@ func TestPreToolUseAgentLaunchesABoldOrListedNoneWriterAndEndsItsSurfacesAtABold
 	}
 	if got := launchDecision(t, repo, "bushi-writer", completePrompt+"\n**Notes**\n- /etc/passwd\n"); got != "" {
 		t.Errorf("a bold heading after the surfaces was read as part of them: %q", got)
+	}
+}
+
+// launchFill runs the launch guard on a general-purpose call and returns the input it rewrote the call
+// to, or nil when it let the call run unchanged.
+func launchFill(t *testing.T, cwd string, toolInput map[string]any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"cwd": cwd, "session_id": "s1", "tool_name": "Agent", "tool_input": toolInput})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := PreToolUseAgent(bytes.NewReader(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() == 0 {
+		return nil
+	}
+	var got struct {
+		HookSpecificOutput map[string]any `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out.String())
+	}
+	h := got.HookSpecificOutput
+	if h["hookEventName"] != "PreToolUse" || h["permissionDecision"] != nil {
+		t.Fatalf("output is not a PreToolUse rewrite that leaves the permission decision alone: %s", out.String())
+	}
+	updated, ok := h["updatedInput"].(map[string]any)
+	if !ok {
+		t.Fatalf("output has no updatedInput: %s", out.String())
+	}
+	return updated
+}
+
+func writeBushiConfig(t *testing.T, dir, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "bushi"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bushi", "config.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreToolUseAgentFillsGeneralPurposeModelAndEffortTheCallOmits(t *testing.T) {
+	repo, _, dir := launchRepo(t, "")
+	writeBushiConfig(t, dir, `{"schema": 7, "agents": {"general-purpose": {"model": "sonnet", "effort": "high"}}}`)
+	call := map[string]any{"subagent_type": "general-purpose", "description": "review", "prompt": "review the diff", "run_in_background": true, "isolation": "worktree"}
+
+	got := launchFill(t, repo, call)
+	want := map[string]any{"subagent_type": "general-purpose", "description": "review", "prompt": "review the diff", "run_in_background": true, "isolation": "worktree", "model": "sonnet", "effort": "high"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("updatedInput = %v, want %v", got, want)
+	}
+
+	call["model"] = "fable"
+	got = launchFill(t, repo, call)
+	if got["model"] != "fable" || got["effort"] != "high" {
+		t.Errorf("a call naming its model: updatedInput = %v, want model fable kept and effort high added", got)
+	}
+
+	call["effort"] = "max"
+	if got := launchFill(t, repo, call); got != nil {
+		t.Errorf("a call naming both: rewritten to %v, want it left unchanged", got)
+	}
+}
+
+func TestPreToolUseAgentLeavesOtherLaunchesUnchanged(t *testing.T) {
+	repo, _, dir := launchRepo(t, "")
+	if got := launchFill(t, repo, map[string]any{"subagent_type": "general-purpose", "prompt": "map the module"}); got != nil {
+		t.Errorf("no override configured: rewritten to %v", got)
+	}
+	writeBushiConfig(t, dir, `{"schema": 7, "agents": {"general-purpose": {"model": "sonnet", "effort": "high"}}}`)
+	for _, agent := range []string{"bushi-explorer", "claude", "Explore", "Plan", ""} {
+		if got := launchFill(t, repo, map[string]any{"subagent_type": agent, "prompt": "map the module"}); got != nil {
+			t.Errorf("%q rewritten to %v", agent, got)
+		}
+	}
+	writeBushiConfig(t, dir, `{"schema": 7, "agents": {"general-purpose": {}}}`)
+	if got := launchFill(t, repo, map[string]any{"subagent_type": "general-purpose", "prompt": "map the module"}); got != nil {
+		t.Errorf("unreadable config: rewritten to %v", got)
 	}
 }
