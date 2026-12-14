@@ -15,7 +15,7 @@ Load before the first edit of any change to a user interface: a page, screen, co
 
 - Reuse the project's components and tokens. A value with no project token is a conflict to report: keep it local to the change and never add or change a project token yourself.
 - For UI that shows data or takes input, list its loading, empty, error and long-content states before building; each one is a criterion or declared out of scope with a reason.
-- Before the first edit, state in one message the reference's classification, the states and the checklist; with a task document they go in the document instead.
+- With a task document, the classification, the states and the checklist go in the document before building; without one, the close report gives them.
 - Classify a reference once, before building, as a wireframe or a visual target, and state it in one line; choose a visual target when unsure. A wireframe binds structure only.
 - Write the reference checklist from the reference alone, before building: the structure tier (regions present and their order, labels and copy, visible states, the components used, five to ten items per screen) and, for a visual target, a visual tier (type size and weight, colour, spacing, alignment, at most eight items per screen). Take exact values when the source has them (HTML, CSS, design-tool variables) and map each to the nearest project token.
 - Compare with a viewport screenshot at the reference's width, never a full-page capture; a reference taller than the viewport is compared in viewport-height steps.
@@ -38,13 +38,13 @@ Load before the first edit of any change to a user interface: a page, screen, co
 
 1. Read the project's components, tokens and a sibling screen that does something similar.
 2. List the states. With a reference: classify it, then write the checklist.
-3. Record before the first edit. With a task document, the classification goes in a `decision` Log line, the checklist under `## Notes` as `### Reference checklist`, and the states as specs. Without one, give the classification, the states and the checklist in one message before the first edit.
+3. Record. With a task document, before building, the classification goes in a `decision` Log line, the checklist under `## Notes` as `### Reference checklist`, and the states as specs. Without one, they go in the close report.
 4. Build, then run the loop: capture, compare region by region against the checklist and the reference, fix, capture again.
 5. Close with the report below.
 
 ## Output Contract
 
-The close report gives the rounds run, each remaining difference with its kind (cannot fix and why, design-system conflict, ambiguous in the reference) or `none`, the states built or declared out of scope, and what could not be exercised or compared, stated as unverified.
+The close report gives the reference's classification, the checklist items met, the rounds run, each remaining difference with its kind (cannot fix and why, design-system conflict, ambiguous in the reference) or `none`, the states built or declared out of scope, and what could not be exercised or compared, stated as unverified.
 
 ## References
 

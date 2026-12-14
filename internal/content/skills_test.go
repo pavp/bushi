@@ -564,8 +564,8 @@ func TestUISkillGuidesEveryUIChange(t *testing.T) {
 		"what you cannot fix and why, what conflicts with the project's design system, or what the reference leaves ambiguous",
 		"only the user accepts one",
 		"`### Reference checklist`",
-		"one message before the first edit",
-		"Before the first edit, state in one message",
+		"without one, the close report gives them",
+		"Without one, they go in the close report",
 		"A difference in position, size, spacing or alignment is always one you can fix",
 		"never add or change a project token yourself",
 	} {
