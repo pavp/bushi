@@ -17,7 +17,8 @@ func newSettingsFixture(t *testing.T) settingsFixture {
 	t.Helper()
 	base := t.TempDir()
 	f := settingsFixture{filepath.Join(base, "config"), filepath.Join(base, "repo"), filepath.Join(base, "managed")}
-	for _, d := range []string{f.config, filepath.Join(f.project, ".claude"), f.managed} {
+	// repoRoot stops at the first .git on disk, so without one here it would reach any repository enclosing TMPDIR.
+	for _, d := range []string{f.config, filepath.Join(f.project, ".claude"), filepath.Join(f.project, ".git"), f.managed} {
 		os.MkdirAll(d, 0o755)
 	}
 	return f
