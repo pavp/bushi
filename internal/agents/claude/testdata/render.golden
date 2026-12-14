@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "f4f9bd0d67605010069eca5af9d6523a05c9f7a3416c7630dcc7a84762fde2b1",
+    "Hash": "54473761286877dfea6121ac82de5f2dc9864d86505e10f6a22bd977a2390eba",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -14,7 +14,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-writer.md",
     "Match": "",
-    "Hash": "56f7d97c97d3203b276afec4f3dfbee46ae2b46df22cf704e3f6a399d79d846e",
+    "Hash": "ad04dcf4193fabc0a3ac159fcdb41027f9b5b40d95a852b7ffecb26b945d9d67",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -64,7 +64,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/capture-web.md",
     "Match": "",
-    "Hash": "733f83442d4415996bfd8c8caa34b041ad64e0f6a299c1d13854f8ad84be6732",
+    "Hash": "abfd4c83ab98edffa62eb847ef6b5b3ec7bb1f433aa67d5e48acdfb94940e2b9",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -84,7 +84,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/references/same.md",
     "Match": "",
-    "Hash": "570e66424d5013b6f2db9d0595342a2463ad9d14624e997a56c32d89e9f8c8a6",
+    "Hash": "569bbd0794e547d4b8bb80b8bdc1433ff1145637d7040dfd12708ee094f9b476",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -104,7 +104,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/scripts/capture-web.mjs",
     "Match": "",
-    "Hash": "98f99f2b4c227e8a8b1115a5aee2a3daf73cfcdd685025108f44f6e0c5056b4a",
+    "Hash": "0d8f9d4b8cea90cb83f172a1e4af91769151b52d71bf4a60c729983b33db1800",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -134,7 +134,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/SKILL.md",
     "Match": "",
-    "Hash": "56ad7a8b681b48c3165d4edeb5b98c716c0fcbb19dc1c1148106e7e12279c5f9",
+    "Hash": "66ff9c1291e4f617445a70e298696c62f70ea87c375e51c4bc85268bca1029e2",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -184,7 +184,17 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
     "Match": "",
-    "Hash": "c4670f203f84deb71bcf14143198268dacb3ce06830f22a4fea1d7e100a63620",
+    "Hash": "117170d1d30e7cc56235184bb02f86a8420f77ce4395fa84e3e1e13ca3e1ae71",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-ui/SKILL.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-ui/SKILL.md",
+    "Match": "",
+    "Hash": "23d530032d490c7f79f0cc335dadd8d891d3035cb8ec92d1308c0d6f38526c62",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

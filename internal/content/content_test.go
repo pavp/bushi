@@ -37,7 +37,12 @@ import (
 // tree, replacing the parent's re-run of one reported command (point-2-verification D2, 2026-12-12).
 // Raised by 34 for the bushi-browser-safety description and the user-interface rule that loads it before the first
 // browser call, less the slicing clause that told to write budget: exception for a unit over budget (browser-safety, 2026-12-13).
-const startupBudgetEstimate = 6714
+// Raised by 38 for the UI reference rule fixing every difference it can and naming the three kinds that reach the user
+// (frontend-design-loop, 2026-12-14).
+// Raised by 74 for the bushi-ui description and the lines that load it before the first edit of a user interface
+// and hand it to a writer (frontend-design-loop, 2026-12-14).
+// Raised by 10 for the bushi-ui description naming the mobile and desktop width check (frontend-design-loop, 2026-12-14).
+const startupBudgetEstimate = 6836
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -171,13 +176,23 @@ func TestDelegationPassesAUIReferenceByPath(t *testing.T) {
 			t.Errorf("output style lacks %q", want)
 		}
 	}
-	if guidance := section(t, style, "### Code and conduct"); !strings.Contains(guidance, "only the user accepts one") {
+	guidance := section(t, style, "### Code and conduct")
+	if !strings.Contains(guidance, "only the user accepts one") {
 		t.Error("the UI reference rule must leave accepting a difference to the user")
+	}
+	for _, want := range []string{"fix every difference you can and compare again", "report only what remains: what you cannot fix and why, what conflicts with the project's design system, or what the reference leaves ambiguous"} {
+		if !strings.Contains(guidance, want) {
+			t.Errorf("the UI reference rule lacks %q", want)
+		}
 	}
 	if writer := agentByName(t, "bushi-writer").Body; !strings.Contains(writer, "`## "+Sections.UIReference+"` section") {
 		t.Errorf("the writer body must name the %q section", Sections.UIReference)
 	} else if !strings.Contains(writer, "each remaining difference from the reference") {
 		t.Error("the writer report must list each remaining difference from the reference")
+	} else if !strings.Contains(writer, "fix every difference you can and compare again; return only what remains") {
+		t.Error("the writer must fix what it can before returning the remaining differences")
+	} else if !strings.Contains(writer, "with why it stays: you cannot fix it, it conflicts with the project's design system, or the reference leaves it ambiguous") {
+		t.Error("the writer report must say why each remaining difference stays")
 	}
 }
 

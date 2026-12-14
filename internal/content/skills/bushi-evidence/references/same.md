@@ -12,7 +12,7 @@ Capture both sides with the same input, from the same starting state, into two f
 ```
 
 - Commands: one `.txt` per command holding its stdout, then a line `--- stderr`, its stderr, then `--- exit <code>`.
-- Screens: an accessibility-tree snapshot (`.aria.txt`) and the sorted list of requests it made (`.requests.txt`) are the primary signals; a viewport screenshot (`.png`) is the third, compared under a threshold.
+- Screens: an accessibility-tree snapshot (`.aria.txt`) and the sorted list of requests it made (`.requests.txt`) are the primary signals; a viewport screenshot (`.png`) is the third, compared under a threshold; `.layout.txt` shows a new horizontal overflow as a difference.
 - Freeze what moves: a fixed clock, a seeded random source, the same account and data, animations off. Use the project's end-to-end flows and their login when it has them.
 
 For a web surface, `scripts/capture-web.mjs` captures both sides (see `capture-web.md`). Other capture scripts are yours to write per project; keep them beside the task document under `.bushi/` so a restack can run them again.
