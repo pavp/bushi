@@ -177,7 +177,8 @@ func anchored(entries []headMove, n int, anchor string) bool {
 // index is bound once, up to the watermark kept beside the pending file. The positions are pinned to reflog
 // lines: when the watermark's or an entry's line is gone, git gc or reflog expire rewrote the reflog, and the
 // commits are bound again from the start, each such entry covering what it can have covered, which only
-// widens a union. The bindings are computed under the pending file's lock, which is released before the
+// widens a union. A closed entry whose window starts below the watermark adds its items to the commits bound
+// there (see widened). The bindings are computed under the pending file's lock, which is released before the
 // store is written, so that no store lock is taken while it is held; a crash before the watermark moves
 // rebinds the same union. A closed entry is dropped once settled, and an open one whose start was lost
 // starts at the watermark.
@@ -227,7 +228,12 @@ func settleRisk(dir string) error {
 		if err != nil {
 			return err
 		}
-		binds, err = bindings(dir, entries, covering, from, stored)
+		binds, err = widened(dir, entries, covering, from, stored)
+		if err != nil {
+			return err
+		}
+		more, err := bindings(dir, entries, covering, from, stored)
+		binds = append(binds, more...)
 		return err
 	})
 	if err != nil {
@@ -246,8 +252,10 @@ func settleRisk(dir string) error {
 	return risk.MarkBound(pendingPath, mark, reset, settled)
 }
 
-// bindings computes what to store for the commit entries of the reflog from index from on. A commit no
-// entry covers binds nothing; one whose covering entries are all none binds none; one whose union is empty
+// bindings computes what to store for the commit entries of the reflog from index from on. An open entry is
+// stale at a commit when a closed entry covering it started later: its command's post hook never ran, so the
+// commit is another command's, and the stale entry adds no items, no undeclared doubt and no cover there; it
+// is kept, and once it closes its items reach its window (see widened). A commit no entry covers binds nothing; one whose covering entries are all none binds none; one whose union is empty
 // while a covering entry is undeclared binds nothing, since it may be that command's. An amend replaces the
 // declaration of the commit it rewrote only when exactly one entry covers it and that entry is declared and
 // closed, its own post hook having run: under an open entry (a failed command, or an amend made outside the
@@ -273,10 +281,16 @@ func bindings(dir string, entries []headMove, pending []risk.Pending, from int, 
 		if !strings.HasPrefix(e.subject, "commit") {
 			continue
 		}
+		covers := func(p risk.Pending) bool { return p.Since <= i && (p.Until == 0 || i < p.Until) }
+		stale := func(p risk.Pending) bool {
+			return p.Until == 0 && slices.ContainsFunc(pending, func(q risk.Pending) bool {
+				return q.Until != 0 && q.Since > p.Since && covers(q)
+			})
+		}
 		var union, only []int
 		covering, declared, undeclared, onlyClosed := 0, 0, false, false
 		for _, p := range pending {
-			if p.Since > i || p.Until != 0 && i >= p.Until {
+			if !covers(p) || stale(p) {
 				continue
 			}
 			covering++
@@ -316,6 +330,46 @@ func bindings(dir string, entries []headMove, pending []risk.Pending, from int, 
 		d.Items = mergeItems(items, own)
 		computed[e.sha] = d
 		out = append(out, binding{amend, e.prev, d})
+	}
+	return out, nil
+}
+
+// widened adds, to each commit entry of the reflog below from, the items of the closed entries covering it:
+// an entry stale while it was open (see bindings) added none there, and a declaration only widens what its
+// commits hold. It stores nothing for a commit that already holds them.
+func widened(dir string, entries []headMove, pending []risk.Pending, from int, stored []risk.Declaration) ([]binding, error) {
+	var out []binding
+	for i := 0; i < min(from, len(entries)); i++ {
+		e := entries[i]
+		if !strings.HasPrefix(e.subject, "commit") {
+			continue
+		}
+		var items []int
+		for _, p := range pending {
+			if p.Until != 0 && p.Since <= i && i < p.Until {
+				items = mergeItems(items, p.Items)
+			}
+		}
+		if len(items) == 0 {
+			continue
+		}
+		var own []int
+		found := false
+		for _, d := range stored {
+			if d.SHA == e.sha {
+				own, found = d.Items, true
+			}
+		}
+		merged := mergeItems(own, items)
+		if found && slices.Equal(merged, own) {
+			continue
+		}
+		d, err := landedDeclaration(dir, e.sha)
+		if err != nil {
+			return nil, err
+		}
+		d.Items = merged
+		out = append(out, binding{decl: d})
 	}
 	return out, nil
 }
