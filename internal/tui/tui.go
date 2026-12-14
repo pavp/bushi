@@ -593,7 +593,7 @@ func (m Model) describe(item string) string {
 		}
 		return fmt.Sprintf("%s → %s%s; the menu reopens on the new version", m.report.Version, m.report.Latest, via)
 	case "Models":
-		return "Model and effort for writer, explorer and verifier"
+		return "Model and effort for each agent, general-purpose included"
 	case "Doctor":
 		return "Check this install; a toggle checks all installs"
 	case "Uninstall":

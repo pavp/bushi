@@ -289,8 +289,11 @@ func TestModelsListsEveryAgentTheCatalogAndTheEnvWarning(t *testing.T) {
 			t.Errorf("%s has no role", a.Name)
 		}
 	}
-	if len(got.Agents) != len(content.AgentNames()) || names["bushi-verifier"] != (config.AgentOverride{Model: "opus", Effort: "high"}) || names["bushi-writer"] != (config.AgentOverride{}) {
+	if len(got.Agents) != len(content.AgentNames())+1 || names["bushi-verifier"] != (config.AgentOverride{Model: "opus", Effort: "high"}) || names["bushi-writer"] != (config.AgentOverride{}) {
 		t.Errorf("agents %+v, want every agent with the verifier pinned", got.Agents)
+	}
+	if last := got.Agents[len(got.Agents)-1]; last.Name != "general-purpose" || !strings.Contains(last.Role, "built-in") {
+		t.Errorf("last agent %+v, want the built-in general-purpose with its role", last)
 	}
 	if len(got.Catalog) == 0 || got.Catalog[0].ID != "sonnet" || got.Warning != "" {
 		t.Errorf("catalog %d entries starting %v, warning %q; want the adapter catalog and no warning", len(got.Catalog), got.Catalog, got.Warning)

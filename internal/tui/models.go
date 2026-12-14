@@ -32,7 +32,8 @@ type option struct {
 }
 
 // options lists the picker's rows: the session model, the aliases, the pinned versions behind their
-// toggle, then a typed ID. Validation stays in core and runs at apply.
+// toggle, then a typed ID. A built-in agent's launch takes an alias only, so it gets the first two.
+// Validation stays in core and runs at apply.
 func (m Model) options() []option {
 	out := []option{{kind: modelOption}}
 	var pinned []option
@@ -42,6 +43,9 @@ func (m Model) options() []option {
 		} else {
 			pinned = append(pinned, option{modelOption, c.ID})
 		}
+	}
+	if slices.Contains(config.BuiltinAgents, m.models.Agents[m.agent].Name) {
+		return out
 	}
 	out = append(out, option{kind: pinnedToggle})
 	if m.pinnedOpen {
@@ -366,7 +370,11 @@ func (m Model) viewPicker() string {
 		}
 		rows = append(rows, row)
 	}
-	footer := s.footer(w, [2]string{"↑/↓", "move"}, [2]string{"enter", "choose"}, [2]string{"→/←", "open/close pinned"}, [2]string{"esc", "back"})
+	keys := [][2]string{{"↑/↓", "move"}, {"enter", "choose"}, {"→/←", "open/close pinned"}, {"esc", "back"}}
+	if !slices.Contains(m.options(), option{kind: pinnedToggle}) {
+		keys = slices.Delete(keys, 2, 3)
+	}
+	footer := s.footer(w, keys...)
 	// A list taller than the terminal shows the window of rows that holds the selection.
 	if room := m.height - pickerChrome - lipgloss.Height(footer) + 2; m.height > 0 && len(rows) > room {
 		start := min(max(selRow-room/2, 0), len(rows)-room)
