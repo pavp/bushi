@@ -78,7 +78,7 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 		"unknown opt":   {`{"schema": 1, "optOuts": ["engram-typo"]}`, ErrInvalid, "engram-typo"},
 		"no schema":     {`{"optOuts": ["context7"]}`, ErrInvalid, "schema"},
 		"trailing data": {`{"schema": 1} {}`, ErrInvalid, "after top-level value"},
-		"newer schema":  {`{"schema": 7, "future": true}`, ErrNewerSchema, ""},
+		"newer schema":  {`{"schema": 8, "future": true}`, ErrNewerSchema, ""},
 		"unknown mode":  {`{"schema": 5, "permissionMode": "yolo"}`, ErrInvalid, "yolo"},
 		"unknown agent": {`{"schema": 3, "agents": {"bushi-reviewer": {"model": "opus"}}}`, ErrInvalid, "bushi-reviewer"},
 		"empty agent":   {`{"schema": 3, "agents": {"bushi-writer": {}}}`, ErrInvalid, "bushi-writer"},
@@ -101,9 +101,9 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 }
 
 func TestNewerSchemaNamesTheFileAndTheSchemas(t *testing.T) {
-	dir := writeConfig(t, `{"schema": 7}`)
+	dir := writeConfig(t, `{"schema": 8}`)
 	_, err := Load(dir)
-	want := Path(dir) + " has schema 7, this bushi reads up to 6"
+	want := Path(dir) + " has schema 8, this bushi reads up to 7"
 	if !errors.Is(err, ErrNewerSchema) || !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %v, want it to mention %q", err, want)
 	}
@@ -172,8 +172,8 @@ func TestAgentOverridePersistsAndResets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Schema != 6 || got.Agents["bushi-verifier"] != want {
-		t.Fatalf("reloaded = %+v, want schema 6 and %+v", got, want)
+	if got.Schema != 7 || got.Agents["bushi-verifier"] != want {
+		t.Fatalf("reloaded = %+v, want schema 7 and %+v", got, want)
 	}
 
 	if err := got.ResetAgent("bushi-verifier"); err != nil {
@@ -191,16 +191,43 @@ func TestAgentOverridePersistsAndResets(t *testing.T) {
 	}
 }
 
+func TestBuiltinAgentOverridePersistsAndResets(t *testing.T) {
+	dir := t.TempDir()
+	c, _ := Load(dir)
+	want := AgentOverride{Model: "sonnet", Effort: "high"}
+	if err := c.SetAgent("general-purpose", want); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(dir, c); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Schema != 7 || got.Agents["general-purpose"] != want {
+		t.Fatalf("reloaded = %+v, want schema 7 and %+v", got, want)
+	}
+	if err := got.ResetAgent("general-purpose"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Agents["general-purpose"]; ok {
+		t.Errorf("reset override still present: %+v", got.Agents)
+	}
+}
+
 func TestSetAgentRejectsWhatLoadWouldReject(t *testing.T) {
 	cases := map[string]struct {
 		agent string
 		o     AgentOverride
 	}{
-		"unknown agent": {"bushi-reviewer", AgentOverride{Model: "opus"}},
-		"empty":         {"bushi-writer", AgentOverride{}},
-		"inherit":       {"bushi-writer", AgentOverride{Model: "inherit"}},
-		"unsafe model":  {"bushi-writer", AgentOverride{Model: "op us"}},
-		"unknown level": {"bushi-writer", AgentOverride{Effort: "ultra"}},
+		"unknown agent":     {"bushi-reviewer", AgentOverride{Model: "opus"}},
+		"prefixed built-in": {"bushi-general-purpose", AgentOverride{Model: "opus"}},
+		"empty built-in":    {"general-purpose", AgentOverride{}},
+		"empty":             {"bushi-writer", AgentOverride{}},
+		"inherit":           {"bushi-writer", AgentOverride{Model: "inherit"}},
+		"unsafe model":      {"bushi-writer", AgentOverride{Model: "op us"}},
+		"unknown level":     {"bushi-writer", AgentOverride{Effort: "ultra"}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -237,11 +264,12 @@ func TestAutoCompactWindowFallback(t *testing.T) {
 
 func TestLoadRejectsAKeyNewerThanTheDeclaredSchema(t *testing.T) {
 	cases := map[string]struct{ body, msg string }{
-		"M7 threshold at schema 1":     {`{"schema": 1, "thresholds": {"taskLogEntries": 50}}`, "thresholds.taskLogEntries needs schema 2 or later, but the file declares schema 1; set \"schema\": 6"},
+		"M7 threshold at schema 1":     {`{"schema": 1, "thresholds": {"taskLogEntries": 50}}`, "thresholds.taskLogEntries needs schema 2 or later, but the file declares schema 1; set \"schema\": 7"},
 		"agents at schema 2":           {`{"schema": 2, "agents": {"bushi-writer": {"model": "opus"}}}`, "agents needs schema 3 or later, but the file declares schema 2"},
 		"M13 threshold at schema 3":    {`{"schema": 3, "thresholds": {"autoCompactWindowTokensK": 200}}`, "thresholds.autoCompactWindowTokensK needs schema 4 or later, but the file declares schema 3"},
 		"permissionMode at schema 4":   {`{"schema": 4, "permissionMode": "auto"}`, "permissionMode needs schema 5 or later, but the file declares schema 4"},
 		"explorerMaxTurns at schema 5": {`{"schema": 5, "thresholds": {"explorerMaxTurns": 80}}`, "thresholds.explorerMaxTurns needs schema 6 or later, but the file declares schema 5"},
+		"general-purpose at schema 6":  {`{"schema": 6, "agents": {"general-purpose": {"model": "sonnet"}}}`, "agents.general-purpose needs schema 7 or later, but the file declares schema 6"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -260,6 +288,7 @@ func TestLoadAcceptsKeysAtOrBelowTheDeclaredSchema(t *testing.T) {
 		`{"schema": 4, "thresholds": {"autoCompactWindowTokensK": 200}, "agents": {"bushi-writer": {"model": "opus"}}}`,
 		`{"schema": 5, "permissionMode": "acceptEdits"}`,
 		`{"schema": 6, "thresholds": {"explorerMaxTurns": 80}}`,
+		`{"schema": 7, "agents": {"general-purpose": {"model": "sonnet", "effort": "high"}, "bushi-writer": {"model": "opus"}}}`,
 	} {
 		if _, err := Load(writeConfig(t, body)); err != nil {
 			t.Errorf("Load(%s) = %v", body, err)

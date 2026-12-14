@@ -8,6 +8,47 @@ import (
 	"testing"
 )
 
+func TestConfigSetAndResetGeneralPurpose(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("install exit %d: %s", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"config", "set", "general-purpose", "--model", "sonnet", "--effort", "high"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("config set exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "general-purpose: model sonnet, effort high") {
+		t.Errorf("config set output lacks the result:\n%s", stdout.String())
+	}
+	cfg, _ := os.ReadFile(filepath.Join(dir, "bushi", "config.json"))
+	if !bytes.Contains(cfg, []byte(`"general-purpose": {`)) || !bytes.Contains(cfg, []byte(`"schema": 7`)) {
+		t.Errorf("config lacks the general-purpose override at schema 7:\n%s", cfg)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agents", "general-purpose.md")); err == nil {
+		t.Error("config set wrote an agent file for the built-in general-purpose")
+	}
+
+	stderr.Reset()
+	if code := run([]string{"config", "set", "general-purpose", "--model", "sonnet"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "needs an effort") {
+		t.Errorf("pinned model without effort: exit %d, stderr %q", code, stderr.String())
+	}
+
+	stdout.Reset()
+	if code := run([]string{"config", "reset", "general-purpose"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("config reset exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "general-purpose: inherits the session model and effort") {
+		t.Errorf("config reset output:\n%s", stdout.String())
+	}
+	if cfg, _ := os.ReadFile(filepath.Join(dir, "bushi", "config.json")); bytes.Contains(cfg, []byte("general-purpose")) {
+		t.Errorf("reset left the override:\n%s", cfg)
+	}
+}
+
 func TestConfigSetAndReset(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)

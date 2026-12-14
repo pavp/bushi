@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/config"
@@ -32,7 +33,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// parseAgentChange accepts an agent's short name (verifier) or its full name (bushi-verifier).
+// parseAgentChange accepts an agent's short name (verifier), its full name (bushi-verifier) or a built-in's name (general-purpose).
 func parseAgentChange(args []string, set bool) (change install.AgentChange, dryRun, ok bool) {
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -46,7 +47,7 @@ func parseAgentChange(args []string, set bool) (change install.AgentChange, dryR
 			change.Override.Effort = args[i]
 		case change.Name == "" && !strings.HasPrefix(args[i], "-"):
 			change.Name = args[i]
-			if !strings.HasPrefix(change.Name, "bushi-") {
+			if !strings.HasPrefix(change.Name, "bushi-") && !slices.Contains(config.BuiltinAgents, change.Name) {
 				change.Name = "bushi-" + change.Name
 			}
 		default:

@@ -253,7 +253,7 @@ func changeAgent(cfg *config.Config, c AgentChange) error {
 // checkOverrides runs the adapter catalog over every override, in agent order so warnings are stable.
 func checkOverrides(a Adapter, cfg *config.Config) ([]string, error) {
 	var warnings []string
-	for _, name := range content.AgentNames() {
+	for _, name := range config.OverridableAgents() {
 		o, ok := cfg.Agents[name]
 		if !ok {
 			continue

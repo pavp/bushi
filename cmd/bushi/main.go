@@ -130,9 +130,11 @@ Commands:
                                 is required) archives an abandoned task without a merge and appends
                                 one decision line to its Log
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
-                                Pin a Bushi agent's model, effort or both (agent: writer, explorer
-                                or verifier), replacing its previous override, and apply it like
-                                install; a model that supports effort needs --effort
+                                Pin an agent's model, effort or both (agent: writer, explorer,
+                                verifier, or general-purpose, Claude Code's built-in, whose launches
+                                get the override when they name no model or effort), replacing its
+                                previous override, and apply it like install; a model that supports
+                                effort needs --effort
   config reset <agent> [--dry-run]
                                 Remove an agent's override so it inherits the session model again
   risk [--base <ref>] [--unverified]
