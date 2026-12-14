@@ -41,7 +41,8 @@ import (
 // (frontend-design-loop, 2026-12-14).
 // Raised by 74 for the bushi-ui description and the lines that load it before the first edit of a user interface
 // and hand it to a writer (frontend-design-loop, 2026-12-14).
-const startupBudgetEstimate = 6826
+// Raised by 10 for the bushi-ui description naming the mobile and desktop width check (frontend-design-loop, 2026-12-14).
+const startupBudgetEstimate = 6836
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})

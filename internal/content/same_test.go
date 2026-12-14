@@ -204,3 +204,92 @@ func TestSameCompareRefusesAVacuousComparison(t *testing.T) {
 		}
 	}
 }
+
+// stubPlaywright is a playwright module whose pages report 140 pixels of horizontal overflow, caused by
+// table.wide, below 600 pixels of width and none above, so the capture script runs without a browser.
+const stubPlaywright = `exports.chromium = { launch: async () => ({
+  close: async () => {},
+  newContext: async (o) => ({
+    addInitScript: async () => {},
+    close: async () => {},
+    newPage: async () => ({
+      clock: { install: async () => {} },
+      on: () => {},
+      goto: async () => {},
+      addStyleTag: async () => {},
+      click: async () => {},
+      fill: async () => {},
+      keyboard: { press: async () => {} },
+      waitForLoadState: async () => {},
+      locator: () => ({ ariaSnapshot: async () => '- heading "Tenants"' }),
+      content: async () => "<h1>Tenants</h1>",
+      evaluate: async () => o.viewport.width < 600 ? { overflow: 140, offenders: ["table.wide"] } : { overflow: 0, offenders: [] },
+      screenshot: async ({ path }) => require("fs").writeFileSync(path, "png"),
+      close: async () => {},
+    }),
+  }),
+}) };
+`
+
+func captureWithStub(t *testing.T, flows string) (string, int, string) {
+	t.Helper()
+	project := t.TempDir()
+	pw := filepath.Join(project, "node_modules", "playwright")
+	if err := os.MkdirAll(pw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{filepath.Join(pw, "index.js"): stubPlaywright, filepath.Join(project, "package.json"): "{}", filepath.Join(project, "flows.json"): flows} {
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(project, "out")
+	cmd := exec.Command("node", evidenceScript(t, "scripts/capture-web.mjs"), "flows.json", out)
+	cmd.Dir = project
+	log, _ := cmd.CombinedOutput()
+	return out, cmd.ProcessState.ExitCode(), string(log)
+}
+
+func TestCaptureWebWritesEachViewportAndItsOverflow(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not on PATH")
+	}
+	out, code, log := captureWithStub(t, `{"viewports": [[1280, 800], [375, 812]], "flows": [{"flow": "tenants", "screens": [{"name": "list", "path": "/", "present": "Tenants"}]}]}`)
+	if code != 0 {
+		t.Fatalf("exit %d, output %q", code, log)
+	}
+	for file, want := range map[string]string{
+		"list.layout.txt":     "overflow 0\n",
+		"list-375.layout.txt": "overflow 140\ntable.wide\n",
+		"list.aria.txt":       "Tenants",
+		"list-375.aria.txt":   "Tenants",
+		"list.png":            "png",
+		"list-375.png":        "png",
+	} {
+		b, err := os.ReadFile(filepath.Join(out, "tenants", file))
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s: %q, %v; want %q", file, b, err, want)
+		}
+	}
+}
+
+func TestCaptureWebKeepsOneViewportNamesForTheViewportKey(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not on PATH")
+	}
+	out, code, log := captureWithStub(t, `{"viewport": [1440, 900], "flows": [{"flow": "tenants", "screens": [{"name": "list", "path": "/", "present": "Tenants"}]}]}`)
+	if code != 0 {
+		t.Fatalf("exit %d, output %q", code, log)
+	}
+	entries, err := os.ReadDir(filepath.Join(out, "tenants"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if got := strings.Join(names, " "); got != "list.aria.txt list.layout.txt list.png list.requests.txt" {
+		t.Errorf("files %q", got)
+	}
+}

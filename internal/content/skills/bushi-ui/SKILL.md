@@ -1,6 +1,6 @@
 ---
 name: bushi-ui
-description: "Rules for any change to a user interface: list its states and, with a mock or other reference, build to it in a bounded fix-and-compare loop. Load before the first edit of UI code."
+description: "Rules for any change to a user interface: list its states, check it at mobile and desktop widths and, with a mock or other reference, build to it in a bounded fix-and-compare loop. Load before the first edit of UI code."
 license: Apache-2.0
 metadata:
   author: pedro-villarreal(pavp)
@@ -21,6 +21,11 @@ Load before the first edit of any change to a user interface: a page, screen, co
 - Compare with a viewport screenshot at the reference's width, never a full-page capture; a reference taller than the viewport is compared in viewport-height steps.
 - Fix every difference you can and compare again: stop when no difference is left, a round fixes nothing, or after three rounds. A difference in position, size, spacing or alignment is always one you can fix; it never reaches the user as a remaining difference.
 - Content that differs from the reference's sample data is not a difference. Only the screens the request names change to match the reference.
+- Build the narrow layout with the change, using the project's own breakpoints; never invent one. Check every changed screen at 375 pixels and at the desktop width.
+- The page never scrolls sideways. Wide content reflows or scrolls inside its own container; it is never clipped with `overflow: hidden`.
+- Never hide content at a narrow width to make it fit; every control the change adds or touches stays visible and reachable.
+- When the change touches a menu, modal, dropdown or sticky header, open it at 375 pixels and capture it. Read each capture for content that is clipped, overlapping, distorted or unreadable.
+- The reference loop runs only at the reference's width; the other width gets one check after it, with at most two fix rounds. A narrow layout the reference does not show is inferred: structure only, and say so.
 - Report only what remains: what you cannot fix and why, what conflicts with the project's design system, or what the reference leaves ambiguous; only the user accepts one.
 
 ## Decision Gates
@@ -33,6 +38,7 @@ Load before the first edit of any change to a user interface: a page, screen, co
 | A value has no project token | Report it as a design-system conflict |
 | The reference contradicts the ticket or the user's words | Ask which wins before building |
 | A difference persists after a round that fixed nothing | Stop the loop and report it with its reason |
+| No meta viewport, no responsive usage in the shell or sibling screens, or the base already overflows at 375 pixels | Treat it as a desktop-only project: say so in one line and skip the narrow check; breakage the base already had is a follow-up |
 
 ## Execution Steps
 
@@ -44,7 +50,7 @@ Load before the first edit of any change to a user interface: a page, screen, co
 
 ## Output Contract
 
-The close report gives the reference's classification, the checklist items met, the rounds run, each remaining difference with its kind (cannot fix and why, design-system conflict, ambiguous in the reference) or `none`, the states built or declared out of scope, and what could not be exercised or compared, stated as unverified.
+The close report gives the reference's classification, the checklist items met, the rounds run, each remaining difference with its kind (cannot fix and why, design-system conflict, ambiguous in the reference) or `none`, the states built or declared out of scope, and what could not be exercised or compared, stated as unverified; width checks ran in an emulated viewport, not a real device.
 
 ## References
 

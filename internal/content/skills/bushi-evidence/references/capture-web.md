@@ -11,13 +11,13 @@ node <skill folder>/scripts/capture-web.mjs <flows.json> <out folder>
 Run it from the project, once per side, against that side's running app, into `<evidence folder>/same/base` and `.../same/branch` for a `same` criterion, or into `demo/base` and `demo/branch` of the evidence folder for a `demo` one. `flows.json` lists what to capture, the same file for both sides, its `baseURL` pointing at whichever side is running:
 
 ```json
-{"baseURL": "http://localhost:3000", "viewport": [1440, 900], "time": "2026-01-01T09:00:00Z",
+{"baseURL": "http://localhost:3000", "viewports": [[1440, 900], [375, 812]], "time": "2026-01-01T09:00:00Z",
  "flows": [{"flow": "teams", "screens": [
    {"name": "list", "path": "/teams", "present": "Teams"},
    {"name": "create", "path": "/teams", "steps": [{"click": "text=New team"}], "present": "Create team"}]}]}
 ```
 
-Per screen it writes `<flow>/<screen>.aria.txt` (accessibility tree), `<flow>/<screen>.requests.txt` (method and path of every request, sorted, query strings dropped), and `<flow>/<screen>.png` (viewport). It freezes the clock and `Math.random`, turns animations off, and fails a screen whose `present` text is missing. For a `same` criterion, write `present.txt` from the same markers for `same-compare.sh --present`.
+Per screen it writes `<flow>/<screen>.aria.txt` (accessibility tree), `<flow>/<screen>.requests.txt` (method and path of every request, sorted, query strings dropped), `<flow>/<screen>.layout.txt` (`overflow <px>`, the page's horizontal overflow, then up to five elements past the right edge), and `<flow>/<screen>.png` (viewport). `viewports` lists the sizes, one browser context each, a width under 600 emulating a phone; the first keeps those names and every other adds its width, as `<screen>-<width>.png`; a single `viewport` still works. Overflow is recorded and never fails a capture, since the base may already overflow; it misses content clipped by `overflow: hidden` and inner containers that scroll on purpose. It freezes the clock and `Math.random`, turns animations off, and fails a screen whose `present` text is missing. For a `same` criterion, write `present.txt` from the same markers for `same-compare.sh --present`.
 
 - **The marker** is text present on both sides, never the text that changes (a heading, a label the change leaves alone): one `flows.json` serves both sides, and a marker missing on one side fails that screen.
 - **Size and crop**: the same `viewport` on both sides gives the same size and crop. A pair publishes each image at about half the width of one alone, so give a screen meant for a pair a narrower viewport.
