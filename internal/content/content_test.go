@@ -39,7 +39,9 @@ import (
 // browser call, less the slicing clause that told to write budget: exception for a unit over budget (browser-safety, 2026-12-13).
 // Raised by 38 for the UI reference rule fixing every difference it can and naming the three kinds that reach the user
 // (frontend-design-loop, 2026-12-14).
-const startupBudgetEstimate = 6752
+// Raised by 74 for the bushi-ui description and the lines that load it before the first edit of a user interface
+// and hand it to a writer (frontend-design-loop, 2026-12-14).
+const startupBudgetEstimate = 6826
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})

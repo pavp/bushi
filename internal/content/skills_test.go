@@ -539,3 +539,49 @@ func TestBrowserSafetyGovernsEveryBrowserRun(t *testing.T) {
 		t.Error("the user-interface rule must load bushi-browser-safety before the first browser call")
 	}
 }
+
+func TestUISkillGuidesEveryUIChange(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := skillText(skillByName(t, skills, "bushi-ui"))
+	for _, want := range []string{
+		"Load before the first edit of any change to a user interface",
+		"Load `bushi-browser-safety` before the first browser call",
+		"loading, empty, error and long-content states",
+		"a criterion or declared out of scope with a reason",
+		"a wireframe or a visual target",
+		"a visual target when unsure",
+		"at most eight items per screen",
+		"A value with no project token is a conflict to report",
+		"viewport screenshot at the reference's width",
+		"in viewport-height steps",
+		"compare region by region",
+		"no difference is left, a round fixes nothing, or after three rounds",
+		"Content that differs from the reference's sample data is not a difference",
+		"Only the screens the request names change",
+		"what you cannot fix and why, what conflicts with the project's design system, or what the reference leaves ambiguous",
+		"only the user accepts one",
+		"`### Reference checklist`",
+		"one message before the first edit",
+	} {
+		if !strings.Contains(ui, want) {
+			t.Errorf("bushi-ui lacks %q", want)
+		}
+	}
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(section(t, style, "### Code and conduct"), "and `bushi-ui` before the first edit") {
+		t.Error("the user-interface rule must load bushi-ui before the first edit")
+	}
+	if !strings.Contains(style, "list `bushi-ui` under") {
+		t.Error("a writer building a user interface must get bushi-ui to load")
+	}
+	plan := skillText(skillByName(t, skills, "bushi-slice-plan"))
+	if !strings.Contains(plan, "load `bushi-ui` and write its reference checklist") {
+		t.Error("bushi-slice-plan must hand the reference checklist to bushi-ui")
+	}
+}
