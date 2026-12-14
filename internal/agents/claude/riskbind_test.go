@@ -451,7 +451,7 @@ func TestSettleConcurrentPendingKeepsUnion(t *testing.T) {
 	}
 }
 
-func TestSettleAnOpenCommandThatNeverEndsLetsLaterCommandsTakeItsItems(t *testing.T) {
+func TestSettleAnOpenCommandThatNeverEndsAddsNothingToLaterCommands(t *testing.T) {
 	repo := identityRepo(t)
 	pend(t, repo, 2)
 	later := pend(t, repo)
@@ -466,8 +466,61 @@ func TestSettleAnOpenCommandThatNeverEndsLetsLaterCommandsTakeItsItems(t *testin
 	b := headOf(t, repo)
 	ended(t, repo, last)
 	decls := settled(t, repo)
-	if got := itemsAt(t, decls, b); !slices.Equal(got, []int{2}) || len(decls) != 2 || len(pendingIn(t, repo)) != 1 {
+	if got := itemsAt(t, decls, b); len(got) != 0 || len(decls) != 2 || len(pendingIn(t, repo)) != 1 {
 		t.Errorf("b = %v, store %+v, pending %+v", got, decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleAStaleUndeclaredEntryLetsALaterNoneBind(t *testing.T) {
+	repo := identityRepo(t)
+	pendUndeclared(t, repo)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: base")
+	q := pend(t, repo)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	ended(t, repo, q)
+	decls := settled(t, repo)
+	if d, ok := declOf(t, decls, headOf(t, repo)); !ok || len(d.Items) != 0 || len(pendingIn(t, repo)) != 1 {
+		t.Errorf("b = %+v %v, store %+v, pending %+v", d, ok, decls, pendingIn(t, repo))
+	}
+}
+
+func TestSettleAnAmendUnderAStaleEntryStillReplaces(t *testing.T) {
+	repo := identityRepo(t)
+	p := pend(t, repo, 2)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: a")
+	ended(t, repo, p)
+	settled(t, repo)
+	pend(t, repo, 7)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "feat: b")
+	b := headOf(t, repo)
+	x := pend(t, repo, 5)
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "--amend", "-m", "feat: b reworded")
+	ended(t, repo, x)
+	decls := settled(t, repo)
+	if got := itemsAt(t, decls, headOf(t, repo)); !slices.Equal(got, []int{5}) {
+		t.Errorf("the amend = %v, store %+v", got, decls)
+	}
+	if _, ok := declOf(t, decls, b); ok {
+		t.Errorf("the rewritten commit kept its declaration: %+v", decls)
+	}
+}
+
+func TestNoVerifierIsDueForANoneCommitUnderAStaleEntry(t *testing.T) {
+	repo := riskRepo(t)
+	stale := `echo "Risk: item 2" && git commit -m "feat: stale"`
+	if decision, reason := preBash(t, repo, stale, "toolu_stale", nil); decision != "" {
+		t.Fatalf("%s %s", decision, reason)
+	}
+	runCommand(t, repo, "toolu_a", `echo "Risk: none" && git commit -m "feat: a"`, func() { commitEmpty(t, repo, "feat: a") })
+	runCommand(t, repo, "toolu_b", `echo "Risk: none" && git commit -m "feat: b"`, func() { commitEmpty(t, repo, "feat: b") })
+	if got := itemsAt(t, storeOf(t, repo), headOf(t, repo)); len(got) != 0 {
+		t.Errorf("b = %v", got)
+	}
+	if got := verifierDue(repo); got != "" {
+		t.Errorf("verifierDue = %q", got)
+	}
+	if p := pendingIn(t, repo); len(p) != 1 || p[0].ID != "toolu_stale" {
+		t.Errorf("pending = %+v", p)
 	}
 }
 
