@@ -511,7 +511,9 @@ func TestNoVerifierIsDueForANoneCommitUnderAStaleEntry(t *testing.T) {
 	if decision, reason := preBash(t, repo, stale, "toolu_stale", nil); decision != "" {
 		t.Fatalf("%s %s", decision, reason)
 	}
-	runCommand(t, repo, "toolu_a", `echo "Risk: none" && git commit -m "feat: a"`, func() { commitEmpty(t, repo, "feat: a") })
+	// a takes the stale entry's item 2, since both started at one position; a fixed author time keeps it from
+	// sharing b's author email and second, which the store would union.
+	runCommand(t, repo, "toolu_a", `echo "Risk: none" && git commit -m "feat: a"`, func() { commitAt(t, repo, "feat: a", false) })
 	runCommand(t, repo, "toolu_b", `echo "Risk: none" && git commit -m "feat: b"`, func() { commitEmpty(t, repo, "feat: b") })
 	if got := itemsAt(t, storeOf(t, repo), headOf(t, repo)); len(got) != 0 {
 		t.Errorf("b = %v", got)
