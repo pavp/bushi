@@ -565,6 +565,9 @@ func TestUISkillGuidesEveryUIChange(t *testing.T) {
 		"only the user accepts one",
 		"`### Reference checklist`",
 		"one message before the first edit",
+		"Before the first edit, state in one message",
+		"A difference in position, size, spacing or alignment is always one you can fix",
+		"never add or change a project token yourself",
 	} {
 		if !strings.Contains(ui, want) {
 			t.Errorf("bushi-ui lacks %q", want)
