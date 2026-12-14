@@ -253,7 +253,7 @@ func changeAgent(cfg *config.Config, c AgentChange) error {
 // checkOverrides runs the adapter catalog over every override, in agent order so warnings are stable.
 func checkOverrides(a Adapter, cfg *config.Config) ([]string, error) {
 	var warnings []string
-	for _, name := range content.AgentNames() {
+	for _, name := range config.OverridableAgents() {
 		o, ok := cfg.Agents[name]
 		if !ok {
 			continue
@@ -262,11 +262,32 @@ func checkOverrides(a Adapter, cfg *config.Config) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
+		if err := builtinModel(a.Models(), name, o.Model); err != nil {
+			return nil, err
+		}
 		for _, w := range ws {
 			warnings = append(warnings, name+": "+w)
 		}
 	}
 	return warnings, nil
+}
+
+// builtinModel refuses a built-in agent's model unless it is a catalog alias: its override reaches the
+// runtime as the launch's model parameter, which takes an alias only.
+func builtinModel(catalog []content.Model, name, model string) error {
+	if model == "" || !slices.Contains(config.BuiltinAgents, name) {
+		return nil
+	}
+	var aliases []string
+	for _, m := range catalog {
+		if m.Alias {
+			aliases = append(aliases, m.ID)
+		}
+	}
+	if !slices.Contains(aliases, model) {
+		return fmt.Errorf("%s: model %q is not a model alias; use one of %s", name, model, strings.Join(aliases, ", "))
+	}
+	return nil
 }
 
 func overridesNotApplied(decisions []plan.Decision, cfg *config.Config, changes []AgentChange) []string {

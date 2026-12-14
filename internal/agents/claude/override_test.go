@@ -30,6 +30,9 @@ func TestModelOverrideFindings(t *testing.T) {
 		{"force off keeps the model", `{"bushi-verifier": {"model": "opus", "effort": "high"}}`, `{"env": {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0"}}`, "", check.OK, "bushi-verifier"},
 		{"effort-only override ignores the force", `{"bushi-writer": {"effort": "low"}}`, `{"env": {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"}}`, "", check.OK, "bushi-writer"},
 		{"effort level variable beats the effort", `{"bushi-writer": {"effort": "low"}}`, "{}", `{"env": {"CLAUDE_CODE_EFFORT_LEVEL": "max"}}`, check.Warn, "CLAUDE_CODE_EFFORT_LEVEL"},
+		{"built-in override in effect", `{"general-purpose": {"model": "sonnet", "effort": "high"}}`, "{}", "", check.OK, "general-purpose: model sonnet, effort high"},
+		{"forced subagent model ignores the built-in's model", `{"general-purpose": {"model": "sonnet", "effort": "high"}}`, `{"env": {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"}}`, "", check.Warn, "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"},
+		{"effort level variable beats the built-in's effort", `{"general-purpose": {"effort": "low"}}`, "{}", `{"env": {"CLAUDE_CODE_EFFORT_LEVEL": "max"}}`, check.Warn, "CLAUDE_CODE_EFFORT_LEVEL"},
 		{"model-only override ignores the effort variable", `{"bushi-explorer": {"model": "claude-haiku-4-5"}}`, `{"env": {"CLAUDE_CODE_EFFORT_LEVEL": "max"}}`, "", check.OK, "bushi-explorer"},
 	}
 	for _, tt := range tests {
@@ -40,7 +43,7 @@ func TestModelOverrideFindings(t *testing.T) {
 				f.write(t, filepath.Join(f.project, ".claude", "settings.local.json"), tt.local)
 			}
 			if tt.agents != "" {
-				f.write(t, filepath.Join(f.config, "bushi", "config.json"), `{"schema": 3, "agents": `+tt.agents+`}`)
+				f.write(t, filepath.Join(f.config, "bushi", "config.json"), `{"schema": 7, "agents": `+tt.agents+`}`)
 			}
 			got := modelOverrideOnly(f.adapter(f.project).RuntimeChecks("/opt/bin/bushi"))
 			if tt.mention == "" {

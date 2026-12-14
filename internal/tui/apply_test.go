@@ -447,3 +447,18 @@ func TestTheCompactLeavePromptAndSaveConfirmationFitShortTerminals(t *testing.T)
 		t.Errorf("the leave prompt's catalog warning is not one cut line below the changes:\n%s", v)
 	}
 }
+
+func TestSavingOnlyGeneralPurposeAsksForNoRestart(t *testing.T) {
+	f := modelsFake()
+	f.models.Agents = append(f.models.Agents, ops.Agent{Name: "general-purpose", Role: "Claude Code's built-in agent."})
+	m, _ := models(t, f, "general-purpose").Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	m = pick(t, m, "opus")
+	m, cmd := m.Update(key("s"))
+	m = settle(t, m, cmd)
+	m, cmd = m.Update(key("y"))
+	m = settle(t, m, cmd)
+	view := plain(m)
+	if !strings.Contains(view, "✓ Models updated") || strings.Contains(view, "Restart open Claude Code sessions") {
+		t.Errorf("saving only general-purpose: want the update without the restart line:\n%s", view)
+	}
+}

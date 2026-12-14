@@ -172,8 +172,12 @@ func (cliOps) Models() (ops.Models, error) {
 		return ops.Models{}, err
 	}
 	m := ops.Models{Catalog: adapter.Models()}
-	for _, name := range content.AgentNames() {
-		m.Agents = append(m.Agents, ops.Agent{Name: name, Override: cfg.Agents[name], Role: content.AgentRole(name)})
+	for _, name := range config.OverridableAgents() {
+		role := content.AgentRole(name)
+		if role == "" {
+			role = "Claude Code's built-in agent; a launch that names no model or effort gets these."
+		}
+		m.Agents = append(m.Agents, ops.Agent{Name: name, Override: cfg.Agents[name], Role: role})
 	}
 	for _, f := range adapter.RuntimeChecks(self) {
 		if f.ID == "model-override" && f.Level == check.Warn {

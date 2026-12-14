@@ -47,7 +47,7 @@ func TestTheMenuOffersSwitchInstallInTheDesignsOrder(t *testing.T) {
 		"Target        ~/.claude-bushi  ● installed, current",
 		"this shell uses ~/.claude; Claude Code started here does not load this install",
 		"Install         Repair or re-render Bushi in ~/.claude-bushi",
-		"Models          Model and effort for writer, explorer and verifier",
+		"Models          Model and effort for each agent, general-purpose included",
 		"Doctor          Check this install; a toggle checks all installs",
 		"Uninstall       Remove Bushi from ~/.claude-bushi (shows the plan first)",
 		"Switch install  3 installs recorded; choose another",

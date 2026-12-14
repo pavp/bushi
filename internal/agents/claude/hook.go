@@ -55,6 +55,8 @@ type hookSpecific struct {
 	AdditionalContext        string `json:"additionalContext,omitempty"`
 	PermissionDecision       string `json:"permissionDecision,omitempty"`
 	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
+	// UpdatedInput replaces the whole tool input, so it carries every field of the call.
+	UpdatedInput map[string]json.RawMessage `json:"updatedInput,omitempty"`
 }
 
 type hookOutput struct {

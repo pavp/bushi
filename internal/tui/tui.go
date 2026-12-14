@@ -593,7 +593,7 @@ func (m Model) describe(item string) string {
 		}
 		return fmt.Sprintf("%s → %s%s; the menu reopens on the new version", m.report.Version, m.report.Latest, via)
 	case "Models":
-		return "Model and effort for writer, explorer and verifier"
+		return "Model and effort for each agent, general-purpose included"
 	case "Doctor":
 		return "Check this install; a toggle checks all installs"
 	case "Uninstall":
@@ -751,8 +751,11 @@ func (m Model) runStatus() string {
 	case m.result.summary != "":
 		return s.accent.Render("● ") + s.ink.Render(fitWords(m.result.summary, w-2))
 	case m.running == "models":
-		return s.ok.Render(fitWords(fmt.Sprintf("✓ Models updated in %d s", int(m.elapsed.Seconds())), w)) + "\n" +
-			s.dim.Render(fitWords("Restart open Claude Code sessions so they load the new agent models.", w))
+		done := s.ok.Render(fitWords(fmt.Sprintf("✓ Models updated in %d s", int(m.elapsed.Seconds())), w))
+		if !m.restartNeeded() {
+			return done
+		}
+		return done + "\n" + s.dim.Render(fitWords(restartLine, w))
 	}
 	return s.ok.Render(fitWords(fmt.Sprintf("✓ %s finished in %d s", name, int(m.elapsed.Seconds())), w))
 }

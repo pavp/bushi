@@ -10,6 +10,8 @@ import (
 
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/ops"
 )
 
 // selected is the picker's highlighted line.
@@ -106,5 +108,28 @@ func TestALongPinnedListScrollsToTheSelection(t *testing.T) {
 		if lipgloss.Width(l) > 60 {
 			t.Errorf("a %d-column line: %q", lipgloss.Width(l), l)
 		}
+	}
+}
+
+func TestTheGeneralPurposeRowOffersTheSessionModelAndAliasesOnly(t *testing.T) {
+	f := modelsFake()
+	f.models.Agents = append(f.models.Agents, ops.Agent{Name: "general-purpose", Role: "Claude Code's built-in agent."})
+	m, _ := models(t, f, "general-purpose").Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	if view := plain(m); !strings.Contains(view, "▸ general-purpose") || !strings.Contains(view, "Claude Code's built-in agent.") {
+		t.Errorf("table lacks the selected general-purpose row:\n%s", view)
+	}
+	m, _ = m.Update(key("enter"))
+	view := plain(m)
+	if !strings.Contains(view, "● Session model") || !strings.Contains(view, "○ opus") {
+		t.Errorf("picker lacks the session model or the alias:\n%s", view)
+	}
+	for _, absent := range []string{"Pinned versions", "Other model ID", "open/close pinned"} {
+		if strings.Contains(view, absent) {
+			t.Errorf("picker offers %q, which a general-purpose launch cannot take:\n%s", absent, view)
+		}
+	}
+	m = pick(t, m.(Model).backToModels(), "opus")
+	if got := m.(Model).changes(); len(got) != 1 || got[0] != (install.AgentChange{Name: "general-purpose", Override: config.AgentOverride{Model: "opus", Effort: "high"}}) {
+		t.Errorf("staged changes = %+v, want general-purpose on opus, effort high", got)
 	}
 }

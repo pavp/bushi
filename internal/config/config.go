@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -60,6 +60,15 @@ type Thresholds struct {
 // DefaultAutoCompactWindowK is the window assumed when neither the settings nor Claude Code's cache name one:
 // where Claude Code compacted a native 1M window before 2.1.334 (model-config docs).
 const DefaultAutoCompactWindowK = 967
+
+// BuiltinAgents are the runtime's own agents an override may name; Bushi renders no file for them, so
+// their override is applied when they are launched instead.
+var BuiltinAgents = []string{"general-purpose"}
+
+// OverridableAgents lists Bushi's agents, then the built-in ones.
+func OverridableAgents() []string {
+	return append(slices.Clone(content.AgentNames()), BuiltinAgents...)
+}
 
 // AgentOverride pins an agent's model, effort or both; an empty field inherits.
 type AgentOverride struct {
@@ -165,6 +174,7 @@ func (c *Config) newestKey() (string, int) {
 		{"thresholds.autoCompactWindowTokensK", c.Thresholds.AutoCompactWindowTokensK != nil, 4},
 		{"permissionMode", c.PermissionMode != "", 5},
 		{"thresholds.explorerMaxTurns", c.Thresholds.ExplorerMaxTurns != nil, 6},
+		{"agents.general-purpose", c.Agents["general-purpose"] != (AgentOverride{}), 7},
 	} {
 		if k.set && k.schema > need {
 			key, need = k.name, k.schema
@@ -175,8 +185,8 @@ func (c *Config) newestKey() (string, int) {
 
 // validateAgent checks shape only; whether the runtime knows the model is the adapter catalog's call.
 func validateAgent(name string, o AgentOverride) error {
-	if !slices.Contains(content.AgentNames(), name) {
-		return fmt.Errorf("unknown agent %q (known: %v)", name, content.AgentNames())
+	if !slices.Contains(OverridableAgents(), name) {
+		return fmt.Errorf("unknown agent %q (known: %v)", name, OverridableAgents())
 	}
 	if o == (AgentOverride{}) {
 		return fmt.Errorf("agents.%s sets neither model nor effort", name)
@@ -220,8 +230,8 @@ func (o AgentOverride) Describe() string {
 
 // ResetAgent removes an agent's override so it inherits again.
 func (c *Config) ResetAgent(name string) error {
-	if !slices.Contains(content.AgentNames(), name) {
-		return fmt.Errorf("unknown agent %q (known: %v)", name, content.AgentNames())
+	if !slices.Contains(OverridableAgents(), name) {
+		return fmt.Errorf("unknown agent %q (known: %v)", name, OverridableAgents())
 	}
 	delete(c.Agents, name)
 	return nil
