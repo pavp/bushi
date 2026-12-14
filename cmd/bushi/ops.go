@@ -158,7 +158,8 @@ func (cliOps) Doctor(offline bool) (doctor.Report, error) {
 	}
 	home, _ := os.UserHomeDir()
 	recordDir, _ := globalrecord.Dir(os.Getenv, home)
-	return doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade()})
+	cwd, _ := os.Getwd()
+	return doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade(), Dir: cwd})
 }
 
 // Models reads the overrides and reuses doctor's model-override finding for the warning.

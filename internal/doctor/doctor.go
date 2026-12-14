@@ -23,6 +23,9 @@ type Options struct {
 	// RecordDir locates an engram Bushi downloaded off PATH.
 	RecordDir string
 	Upgrade   Upgrade
+	// Dir is the directory doctor runs in; its repository's worktrees get the pending risk declarations
+	// check, and an empty Dir skips it.
+	Dir string
 }
 
 type Report struct {
@@ -40,6 +43,9 @@ func Run(opts Options) (Report, error) {
 	findings = append(findings, engramFindings(opts)...)
 	if opts.RecordDir != "" {
 		findings = append(findings, staleFinding(opts.RecordDir))
+	}
+	if opts.Dir != "" {
+		findings = append(findings, pendingFindings(opts.Dir)...)
 	}
 	if opts.Upgrade.Resolved != "" {
 		findings = append(findings, upgradeFindings(opts.Upgrade)...)
