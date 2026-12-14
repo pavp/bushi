@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -36,9 +37,20 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
-	// A hook given no cwd must never find this checkout's state through the package directory.
+	// A hook given no cwd must never find this checkout's state through the package directory, and a test's
+	// temporary repository must never resolve into one enclosing the temp dir, as under a TMPDIR inside a
+	// checkout, whose state the hooks would then write.
+	ceilings := []string{os.TempDir()}
 	if wd, err := os.Getwd(); err == nil {
-		os.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(wd))
+		ceilings = append(ceilings, filepath.Dir(wd))
+	}
+	os.Setenv("GIT_CEILING_DIRECTORIES", strings.Join(ceilings, string(os.PathListSeparator)))
+	if probe, err := os.MkdirTemp("", "bushi-ceiling-"); err == nil {
+		out, err := exec.Command("git", "-C", probe, "rev-parse", "--show-toplevel").CombinedOutput()
+		os.RemoveAll(probe)
+		if err == nil {
+			panic("the temp dir " + probe + " resolves into the repository " + strings.TrimSpace(string(out)))
+		}
 	}
 	engramIndex = func(string, int, time.Duration) string { return "" }
 	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }

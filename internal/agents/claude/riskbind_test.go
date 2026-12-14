@@ -1421,6 +1421,13 @@ func TestAMarkedCommitIntoANewSubdirectoryOfTheRepositoryIsLetThrough(t *testing
 	}
 }
 
+func TestATemporaryDirectoryBelongsToNoRepository(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").CombinedOutput(); err == nil {
+		t.Errorf("%s resolves into the repository %s", dir, out)
+	}
+}
+
 func TestAMarkedCommitIntoANewRepositoryOrOutsideAnyIsDenied(t *testing.T) {
 	outside := t.TempDir()
 	for name, build := range map[string]func(repo string) (cwd, cmd string){
