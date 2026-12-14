@@ -85,8 +85,10 @@ Commands:
   doctor [--json] [--offline] [--all]
                                 Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
-                                --offline skips the Context7 reachability check; --all checks
-                                every install the global record lists
+                                --offline skips the Context7 reachability check; also lists the
+                                open pending risk declarations of each worktree of the current
+                                directory's repository, warning once HEAD moved since one; --all
+                                checks every install the global record lists, without that list
   task new <name> [--test <command>]
                                 Write the unfilled task document .bushi/tasks/<name>.md for the
                                 current feature branch and keep .bushi/ out of git; refuses a name
