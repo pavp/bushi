@@ -9,6 +9,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/plan"
 )
 
@@ -189,6 +191,14 @@ func (m Model) viewSummary() string {
 	return m.fitSummary(m.title(m.running, ""), head, p.listed(m.status.ConfigDir, done, m.running != "uninstall"), warns, footer)
 }
 
+const restartLine = "Restart open Claude Code sessions so they load the new agent models."
+
+// restartNeeded is whether a saved change reaches an agent file, which Claude Code reads at start; a
+// built-in agent's override is read on each launch instead.
+func (m Model) restartNeeded() bool {
+	return slices.ContainsFunc(m.changes(), func(c install.AgentChange) bool { return !slices.Contains(config.BuiltinAgents, c.Name) })
+}
+
 // modelsSummary is the Models save result: the changes saved, the files written and the restart line.
 func (m Model) modelsSummary(p planFiles, warns []styledLine, footer string) string {
 	s := m.st
@@ -201,16 +211,19 @@ func (m Model) modelsSummary(p planFiles, warns []styledLine, footer string) str
 	if m.compact() {
 		files = fmt.Sprintf("%d %s updated", n, noun)
 	}
-	restart := "Restart open Claude Code sessions so they load the new agent models."
-	body := slices.Concat([]styledLine{{s.dim, files}}, warns, []styledLine{{s.dim, restart}})
+	body := slices.Concat([]styledLine{{s.dim, files}}, warns)
 	status := fmt.Sprintf("✓ Models updated in %d s", int(m.elapsed.Seconds()))
 	if m.compact() {
 		// The compact layout cuts each line to one, but the restart line wraps between words.
-		body = body[:len(body)-1]
-		for _, l := range strings.Split(fitWords(restart, m.contentWidth()), "\n") {
-			body = append(body, styledLine{s.dim, l})
+		if m.restartNeeded() {
+			for _, l := range strings.Split(fitWords(restartLine, m.contentWidth()), "\n") {
+				body = append(body, styledLine{s.dim, l})
+			}
 		}
 		return m.compactChanges(styledLine{s.ok, status}, body, footer)
+	}
+	if m.restartNeeded() {
+		body = append(body, styledLine{s.dim, restartLine})
 	}
 	return m.fitChanges(s.ok.Render(status), body, footer)
 }

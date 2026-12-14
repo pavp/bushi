@@ -751,8 +751,11 @@ func (m Model) runStatus() string {
 	case m.result.summary != "":
 		return s.accent.Render("● ") + s.ink.Render(fitWords(m.result.summary, w-2))
 	case m.running == "models":
-		return s.ok.Render(fitWords(fmt.Sprintf("✓ Models updated in %d s", int(m.elapsed.Seconds())), w)) + "\n" +
-			s.dim.Render(fitWords("Restart open Claude Code sessions so they load the new agent models.", w))
+		done := s.ok.Render(fitWords(fmt.Sprintf("✓ Models updated in %d s", int(m.elapsed.Seconds())), w))
+		if !m.restartNeeded() {
+			return done
+		}
+		return done + "\n" + s.dim.Render(fitWords(restartLine, w))
 	}
 	return s.ok.Render(fitWords(fmt.Sprintf("✓ %s finished in %d s", name, int(m.elapsed.Seconds())), w))
 }
