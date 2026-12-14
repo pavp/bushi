@@ -5,7 +5,6 @@ import (
 
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
-	"github.com/pavp/bushi/internal/content"
 )
 
 // overrideFindings reports the agent model overrides and the settings env variables that defeat them.
@@ -20,7 +19,7 @@ func overrideFindings(dir string, layers []settingsFile) []check.Finding {
 	}
 	var active []string
 	pinsModel, pinsEffort := false, false
-	for _, name := range content.AgentNames() {
+	for _, name := range config.OverridableAgents() {
 		if o, ok := cfg.Agents[name]; ok {
 			active = append(active, name+": "+o.Describe())
 			pinsModel = pinsModel || o.Model != ""
