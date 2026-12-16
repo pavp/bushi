@@ -157,7 +157,8 @@ func docsPaths(root string, shas []string) []string {
 
 // sourceAttrs runs git check-attr linguist-documentation on paths as source's tree sets it, and nothing else: git also
 // reads $GIT_DIR/info/attributes, core.attributesFile and the system file, which change without a commit, so it
-// runs against an empty repository that borrows root's objects, with those files turned off.
+// runs against an empty repository that borrows root's objects, made without a template (a template can hold
+// info/attributes), with those files turned off.
 func sourceAttrs(root, source string, paths []string) (string, error) {
 	tree, err := gitOutput(root, "rev-parse", "--verify", "--quiet", source+"^{tree}")
 	if err != nil {
@@ -172,7 +173,7 @@ func sourceAttrs(root, source string, paths []string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(empty)
-	if err := exec.Command("git", "init", "-q", "--bare", empty).Run(); err != nil {
+	if err := exec.Command("git", "init", "-q", "--bare", "--template=", empty).Run(); err != nil {
 		return "", err
 	}
 	cmd := exec.Command("git", "--git-dir="+empty, "-c", "core.attributesFile="+os.DevNull, "check-attr", "--source="+tree, "--stdin", "-z", "linguist-documentation")

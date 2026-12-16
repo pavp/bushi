@@ -533,15 +533,17 @@ func gitOutput(dir string, args ...string) (string, error) {
 	key := ""
 	if memoizable(args) {
 		key = dir + "\x00" + strings.Join(args, "\x00")
-		if r, ok := gitMemo.get(key); ok {
-			return r.out, r.err
-		}
 	}
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-	r := gitResult{strings.TrimSpace(string(out)), err}
-	if key != "" {
-		gitMemo.put(key, r)
+	run := func() gitResult {
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+		return gitResult{strings.TrimSpace(string(out)), err}
 	}
+	if e := gitMemo.entry(key); e != nil {
+		// Parallel scans ask the same query at once: the first runs git, the others wait for its answer.
+		e.once.Do(func() { e.r = run() })
+		return e.r.out, e.r.err
+	}
+	r := run()
 	return r.out, r.err
 }
 
@@ -561,28 +563,33 @@ var gitMemo memo
 
 type memo struct {
 	mu  sync.Mutex
-	out map[string]gitResult
+	out map[string]*memoEntry
 }
 
-func (m *memo) get(key string) (gitResult, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	r, ok := m.out[key]
-	return r, ok
+type memoEntry struct {
+	once sync.Once
+	r    gitResult
 }
 
-func (m *memo) put(key string, r gitResult) {
+// entry returns key's entry, created on first use, or nil when key is empty or the memo is off.
+func (m *memo) entry(key string) *memoEntry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.out != nil {
-		m.out[key] = r
+	if key == "" || m.out == nil {
+		return nil
 	}
+	e := m.out[key]
+	if e == nil {
+		e = &memoEntry{}
+		m.out[key] = e
+	}
+	return e
 }
 
 // memoGit turns the memo on for one hook call; the function it returns turns it off.
 func memoGit() func() {
 	gitMemo.mu.Lock()
-	gitMemo.out = map[string]gitResult{}
+	gitMemo.out = map[string]*memoEntry{}
 	gitMemo.mu.Unlock()
 	return func() {
 		gitMemo.mu.Lock()
