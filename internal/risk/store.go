@@ -76,6 +76,21 @@ func write(path, old string, d Declaration) error {
 	})
 }
 
+// Drop removes the declarations stored for the commits shas, under the store's lock: a declaration recorded
+// since the caller read the store stays unless it names one of them. A store it cannot read is left as it is.
+func Drop(path string, shas []string) error {
+	if len(shas) == 0 {
+		return nil
+	}
+	named := map[string]bool{}
+	for _, sha := range shas {
+		named[sha] = true
+	}
+	return updateList(path, func(decls []Declaration) []Declaration {
+		return slices.DeleteFunc(decls, func(d Declaration) bool { return named[d.SHA] })
+	})
+}
+
 // LookupCommit returns the items declared for a commit, ascending: those stored under its author email and
 // time (see Lookup) together with those stored under its sha. Found says the store holds a declaration for it,
 // a none included.

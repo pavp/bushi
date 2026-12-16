@@ -150,6 +150,30 @@ func TestConcurrentRecordsAreAllKept(t *testing.T) {
 	}
 }
 
+func TestDropRemovesOnlyTheNamedCommitsAndKeepsLaterRecords(t *testing.T) {
+	path := storePath(t)
+	for _, sha := range []string{"a", "b", "c"} {
+		if err := Record(path, Declaration{Email: "me@example.com", Time: 1, SHA: sha, Items: []int{2}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, _ := Load(path)
+	if err := Record(path, Declaration{Email: "me@example.com", Time: 2, SHA: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Drop(path, []string{snapshot[0].SHA, snapshot[2].SHA, "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	decls, err := Load(path)
+	var shas []string
+	for _, d := range decls {
+		shas = append(shas, d.SHA)
+	}
+	if err != nil || !slices.Equal(shas, []string{"b", "d"}) {
+		t.Fatalf("after Drop the store holds %v, %v; want [b d]", shas, err)
+	}
+}
+
 func TestACorruptStoreIsReportedAndLeftAlone(t *testing.T) {
 	path := storePath(t)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
