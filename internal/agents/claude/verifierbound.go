@@ -423,6 +423,24 @@ func pruneBranchState(st *verifierState, dir string) {
 	maps.DeleteFunc(st.Told, func(k string, _ time.Time) bool { return !live[k] })
 }
 
+// branchStart is the full sha of the commit ref's own commits start from: from, or its merge-base with the
+// default branch when from lies below it (a task base-commit older than the last landing). On the default
+// branch, or when git cannot say, it is "".
+func branchStart(root, ref, from, def string) string {
+	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", ref); branch == def || branch == "heads/"+def {
+		return ""
+	}
+	start := from
+	if mb, err := gitOutput(root, "merge-base", ref, def); err == nil && mb != "" && isAncestor(root, from, mb) {
+		start = mb
+	}
+	full, err := gitOutput(root, "rev-parse", "--verify", "--quiet", start+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return full
+}
+
 // worktreeBranch names the branch of root's worktree whose HEAD is head, else of the first one holding it,
 // else of root; a detached worktree is "HEAD", as rev-parse --abbrev-ref names it.
 func worktreeBranch(root, head string) string {
@@ -615,10 +633,12 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	if from == "" {
 		from = taskBase(root)
 	}
-	// A pass at or below where the branch's own commits start covers nothing of them, so the branch start is the
-	// boundary: after a verified branch lands by a merge commit, the range a verifier is told to check starts there.
-	if boundary == "" || boundary != from && isAncestor(root, boundary, from) {
+	if boundary == "" {
 		boundary = from
+	} else if start := branchStart(root, ref, from, def); start != "" && isAncestor(root, boundary, start) {
+		// A pass at or below where the branch's own commits start covers nothing of them, so the start is the
+		// boundary: after a verified branch lands by a merge commit, the range a verifier is told to check starts there.
+		boundary = start
 	}
 	inFrom := historyOf(root, from)
 	covered := map[string]bool{}
