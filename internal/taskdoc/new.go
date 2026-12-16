@@ -77,13 +77,17 @@ func New(o NewOptions) (string, error) {
 	return path, EnsureExcluded(o.Repo)
 }
 
+// DefaultBranchGit runs DefaultBranch's read-only git queries; a caller that memoizes git answers for one call
+// replaces it.
+var DefaultBranchGit = git
+
 // DefaultBranch is origin's HEAD branch, else main or master, else "main".
 func DefaultBranch(repo string) string {
-	if ref, err := git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+	if ref, err := DefaultBranchGit(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		return strings.TrimPrefix(ref, "origin/")
 	}
 	for _, b := range []string{"main", "master"} {
-		if _, err := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+b); err == nil {
+		if _, err := DefaultBranchGit(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+b); err == nil {
 			return b
 		}
 	}

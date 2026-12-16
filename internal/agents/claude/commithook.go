@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/pavp/bushi/internal/commitmsg"
 	"github.com/pavp/bushi/internal/content"
@@ -865,6 +867,7 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 			switch sub, args, d := gitSubcommand(w[1:], sc.dir); sub {
 			case "push":
 				settle(d)
+				add(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env)...)
 				add(pushProblems(d, args)...)
 			case "clean":
 				add(problem{ruleGitClean, cleanProblem(d, args)})
@@ -911,6 +914,8 @@ func pushProblems(dir string, args []string) []problem {
 			force = true
 		case a == "--mirror" || a == "--prune":
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s can delete or overwrite any remote branch, the default branch included: push named branches instead, or leave it to the user", a)})
+		case a == "--all" || a == "--branches" || a == "--tags":
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s pushes every local branch or tag, which the hook cannot check in time: push named branches instead", a)})
 		case a == "--repo" || a == "--push-option" || a == "--receive-pack" || a == "--exec":
 			i++
 		case strings.HasPrefix(a, "--"):
@@ -928,8 +933,12 @@ func pushProblems(dir string, args []string) []problem {
 	if len(positional) > 0 {
 		remote, refspecs = positional[0], positional[1:]
 	}
-	var deleted []string
+	var deleted, sources []string
 	pushes := len(refspecs) == 0 && !del
+	if pushes {
+		problems = append(problems, defaultPushProblems(root)...)
+		sources = append(sources, "HEAD")
+	}
 	if pushes && force && branch == def {
 		problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
 	}
@@ -940,11 +949,16 @@ func pushProblems(dir string, args []string) []problem {
 		}
 		plus := strings.HasPrefix(r, "+")
 		src, dst, mapped := strings.Cut(strings.TrimPrefix(r, "+"), ":")
+		if strings.Contains(r, "*") || strings.TrimPrefix(r, "+") == ":" {
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s pushes every branch it matches, which the hook cannot check in time: push named branches instead", r)})
+			continue
+		}
 		if mapped && src == "" {
 			deleted = append(deleted, dst)
 			continue
 		}
 		pushes = true
+		sources = append(sources, src)
 		if !mapped {
 			dst = src
 		}
@@ -973,7 +987,101 @@ func pushProblems(dir string, args []string) []problem {
 		}
 	}
 	if pushes {
-		problems = append(problems, problem{rulePublishUnverified, unverifiedProblem(dir, "HEAD")})
+		problems = append(problems, pushedProblems(dir, root, sources)...)
+	}
+	return problems
+}
+
+// maxPushedRefs bounds the sources besides HEAD one push may name, and pushBudget the time their scans may take:
+// a PreToolUse hook that outlives its timeout lets the command run unchecked, so a slow check denies instead.
+const maxPushedRefs = 20
+
+var pushBudget = 3 * time.Second
+
+// pushConfigProblems denies a push whose own command line or environment sets git config, which can change what
+// it pushes (push.default, remote.<name>.push, push remotes) without the hook seeing it.
+func pushConfigProblems(g gitInvocation, env map[string]string) []problem {
+	set := len(g.config) > 0 || len(g.configEnv) > 0
+	for key := range env {
+		set = set || strings.HasPrefix(key, "GIT_CONFIG")
+	}
+	if !set {
+		return nil
+	}
+	return []problem{{rulePushScope, "git push with git config set on its command line or in its environment can push branches the hook does not see: push named branches without -c, --config-env or GIT_CONFIG variables"}}
+}
+
+// defaultPushProblems denies a push without refspecs that would push more than the current branch:
+// push.default=matching, or any remote's own push refspecs.
+func defaultPushProblems(root string) []problem {
+	mode, _ := gitOutput(root, "config", "--get", "push.default")
+	// Any remote counts: remote.pushDefault, branch.<name>.pushRemote and branch.<name>.remote pick which one.
+	specs, _ := gitOutput(root, "config", "--get-regexp", `^remote\..*\.push$`)
+	if mode != "matching" && specs == "" {
+		return nil
+	}
+	return []problem{{rulePushScope, "git push without a branch pushes what push.default or a remote's push refspecs name, which the hook cannot check in time: push named branches instead"}}
+}
+
+// pushedProblems checks each pushed source on its own commits, HEAD's own way when the source is HEAD's commit
+// (the task base and fork point count there), and denies a source that names no commit.
+func pushedProblems(dir, root string, sources []string) []problem {
+	named := map[string]bool{}
+	for _, src := range sources {
+		if src != "HEAD" && src != "@" {
+			named[src] = true
+		}
+	}
+	if len(named) > maxPushedRefs {
+		return []problem{{rulePushScope, fmt.Sprintf("git push names %d branches or tags, more than the hook can check in time: push named branches, at most %d per command", len(named), maxPushedRefs)}}
+	}
+	head, _ := gitOutput(root, "rev-parse", "HEAD")
+	var problems []problem
+	type scan struct{ src, ref string }
+	var scans []scan
+	seen := map[string]bool{}
+	for _, src := range sources {
+		if src == "@" {
+			src = "HEAD"
+		}
+		sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", src+"^{commit}")
+		if err != nil {
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push names %s, which is no commit here: push named branches instead", src)})
+			continue
+		}
+		if seen[sha] {
+			continue
+		}
+		seen[sha] = true
+		ref := src
+		if sha == head {
+			ref = "HEAD"
+		}
+		scans = append(scans, scan{src, ref})
+	}
+	results := make([]string, len(scans))
+	var wg sync.WaitGroup
+	for i, s := range scans {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = unverifiedProblem(dir, s.ref)
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(pushBudget):
+		return append(problems, problem{rulePushScope, "the push check did not finish in time, so the push was not let through unchecked: push fewer branches per command"})
+	}
+	for i, s := range scans {
+		if p := results[i]; p != "" {
+			if s.ref != "HEAD" {
+				p = "pushing " + s.src + ": " + p
+			}
+			problems = append(problems, problem{rulePublishUnverified, p})
+		}
 	}
 	return problems
 }
