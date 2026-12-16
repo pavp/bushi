@@ -214,13 +214,16 @@ func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 		}
 		face := fs[styleIndex(c.Style)]
 		d := font.Drawer{Dst: img, Src: image.NewUniform(fg), Face: face, Dot: fixed.P(box.Min.X, box.Min.Y+l.ascent)}
-		d.DrawString(c.Text)
+		d.DrawString(runnerMarks.Replace(c.Text))
 		if c.Style.Underline {
 			y := box.Min.Y + l.ascent + 2*scale
 			draw.Draw(img, image.Rect(box.Min.X, y, box.Max.X, y+scale), image.NewUniform(fg), image.Point{}, draw.Src)
 		}
 	}
 }
+
+// runnerMarks swaps the pass and fail marks test runners print, which Go Mono lacks, for one-cell glyphs it has.
+var runnerMarks = strings.NewReplacer("✓", "√", "✔", "√", "✗", "×", "✘", "×", "✖", "×")
 
 func fgOrDefault(c color.Color) color.Color {
 	if c == nil {

@@ -206,3 +206,16 @@ func TestRenderIsDeterministicPNG(t *testing.T) {
 		t.Errorf("two renders of the same card differ")
 	}
 }
+
+func TestRenderDrawsRunnerMarksTheFontLacks(t *testing.T) {
+	pix := func(s string) []byte { return Render(Card{Grid: Parse([]byte(s + " ok"))}).Pix }
+	tofu := pix("\uE000")
+	for _, tc := range []struct{ mark, drawn string }{{"✓", "√"}, {"✔", "√"}, {"✗", "×"}, {"✘", "×"}, {"✖", "×"}} {
+		if bytes.Equal(pix(tc.drawn), tofu) {
+			t.Fatalf("%q itself is missing from the font", tc.drawn)
+		}
+		if !bytes.Equal(pix(tc.mark), pix(tc.drawn)) {
+			t.Errorf("%q is not drawn as %q", tc.mark, tc.drawn)
+		}
+	}
+}

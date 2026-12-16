@@ -1,6 +1,6 @@
 # Media by type of change
 
-Read when choosing what a card shows. Media come from what can be captured today: terminal output through `bushi capture term` and `bushi capture diff`, and web screens through the project's own Playwright per `references/capture-web.md`. A change that is not UI shows the product's own command output, never a test runner's: a red-to-green test run only says that a test changed, not what the user now sees.
+Read when choosing what a card shows. Media come from what can be captured today: terminal output through `bushi capture term` and `bushi capture diff`, and web screens through the project's own Playwright per `references/capture-web.md`. A change that is not UI shows the product's own command output, never a test runner's: a red-to-green test run only says that a test changed, not what the user now sees. The one exception is a suite the ask delivers, below.
 
 ## What each type shows
 
@@ -21,6 +21,7 @@ Read when choosing what a card shows. Media come from what can be captured today
 | Permissions | The same request as the role the rule concerns, before and after, tokens redacted; a rule that splits two roles shows both on the branch, the table header naming each role | `curl -sS -i` per role, `bushi capture diff` | `### A viewer can no longer delete a project`, 200 before and 403 after |
 | Library | When a public function reaches the change: a short driver in the evidence folder's `scratch/` calling it, its code as a code block above the media, its output before and after | The driver's output on both sides, `bushi capture diff` | |
 | Performance | The same workload measured on both sides, more than once | The measuring command's output on both sides, `bushi capture diff`, captioned `Count: <n> runs per side.` | |
+| Test suite the ask delivers | The suite the ask names, run by the project's own script: each new or repaired spec with its result and the runner's summary line; new specs show after alone, a repaired spec shows the base and the branch | The saved output of one run per side, the runner's own filter (a tag or a spec name) selecting the specs so nothing is cut from a larger file, drawn from that saved output with `bushi capture term --file <saved> --command <command>` or `bushi capture diff --command <command>`, never with `-- <command>`, which runs the suite again; captioned `Conditions: one run, retries off.` | `### The checkout suite covers paying with a saved card`, the run, `Conditions: one run, retries off.` |
 | Internal rule that no request, command or job run reaches | No card | No media | Stays in `evidence.md` |
 | Docs | No card | No media | The block holds only `No images or video for this change.` |
 
@@ -28,7 +29,17 @@ Read when choosing what a card shows. Media come from what can be captured today
 - A feature flag: the pair is the flag off and on, the table header naming each side (`| Flag off | Flag on |`).
 - Several locales or variants of one screen: three images per row, one per locale, the header naming each.
 - Concurrency, retries or anything that varies run to run: a loop in `scratch/` that prints one line per run and the total (`<n> of <n> runs`), drawn with `bushi capture term`, never one capture.
-- A CI result is never shown: what CI reports is already on the pull request.
+- A CI result is never shown: what CI reports is already on the pull request. New specs that CI already runs on this pull request get no card; a repaired spec keeps its pair.
+
+## A suite the ask delivers
+
+- Only when the criterion is the suite itself. A test that comes with a behavior change stays in `evidence.md`, and the card shows the product.
+- Run the suite the ask names; the whole suite only when the ask is the whole suite or the change touches what specs share (fixtures, sign-in, configuration).
+- Before any card, each new spec must fail for its own reason on a scratch copy outside the repository with the covered behavior broken. The break and the failure stay in `evidence.md`, never as Before. A spec that still passes leaves the criterion not observed.
+- Run it once, with the runner's retries off. A failed run is stated in the card and goes back to whoever builds; never re-run until it passes.
+- Here the suite's output is the product's output, so spec titles and paths may appear inside the image. The card title stays plain words.
+- Run it through the project's own e2e script without asking, even when it seeds, when that script starts the app it tests; one that targets an app it did not start (a shared or remote URL or database) → ask first. A suite that needs an account, token or seeded data nobody provided gets no card. Records it creates go under State left behind.
+- Terminal output only: no HTML report, trace or video, which carry cookies, storage and payloads that cannot be redacted.
 
 ## When media is withheld
 
