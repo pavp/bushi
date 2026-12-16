@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -95,5 +97,54 @@ func TestWithoutAttributesOnTheDefaultBranchDocsContextStaysStrict(t *testing.T)
 	before, after := contextRebase(t, repo, "docs-plain", "docs/guide.md", nil)
 	if ids := patchIDs(repo, []string{before, after}); ids[before] == "" || ids[before] == ids[after] {
 		t.Errorf("patch-ids %q and %q, want two", ids[before], ids[after])
+	}
+}
+
+func TestLocalAttributeFilesDoNotMarkDocs(t *testing.T) {
+	withBushiConfig(t)
+	repo := docsRepo(t)
+	info, _ := gitOutput(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes")
+	if err := os.MkdirAll(filepath.Dir(info), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(info, []byte("notes/** linguist-documentation\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(t.TempDir(), "attributes")
+	if err := os.WriteFile(global, []byte("more/** linguist-documentation\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "config", "core.attributesFile", global)
+	for _, c := range []struct{ branch, path string }{{"info", "notes/p.md"}, {"global", "more/p.md"}} {
+		before, after := contextRebase(t, repo, c.branch, c.path, nil)
+		if ids := patchIDs(repo, []string{before, after}); ids[before] == "" || ids[before] == ids[after] {
+			t.Errorf("%s marked only by a local attribute file: patch-ids %q and %q, want two", c.path, ids[before], ids[after])
+		}
+	}
+}
+
+func TestABlockedVerdictFollowsADocsContextRebaseAndIdsUseTheNewCacheFile(t *testing.T) {
+	withBushiConfig(t)
+	repo := docsRepo(t)
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, repo, "docs/guide.md", tenLines, "docs: guide")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/b")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a\n\nRisk: item 2 (auth)")
+	commitFile(t, repo, "docs/guide.md", strings.Replace(tenLines, "5\n", "five\n", 1), "docs: five\n\nRisk: item 2 (auth docs)")
+	verifierReported(t, repo, "agent_1", "S1: unmet\n\nVerdict: blocked")
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, repo, "docs/guide.md", strings.Replace(tenLines, "3\n", "three\n", 1), "docs: three")
+	gitIn(t, repo, "switch", "-q", "feat/b")
+	gitIn(t, repo, "rebase", "-q", "main")
+	head := shortHead(t, repo)
+	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, "blocker found at "+head) {
+		t.Errorf("the blocked verdict does not follow the rebased commit %s: %q", head, got)
+	}
+	file, _ := patchIDFile(repo)
+	if filepath.Base(file) != "patch-ids-v2.json" {
+		t.Errorf("patch-ids cache file = %s", file)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("the patch-ids cache was not written: %v", err)
 	}
 }

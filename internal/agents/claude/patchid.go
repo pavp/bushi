@@ -106,8 +106,8 @@ func computePatchIDs(root string, shas []string) (map[string]string, error) {
 // follows, and testDirs the paths of tests: none of those is passive documentation, whatever its attributes.
 var (
 	proseExts        = map[string]bool{".md": true, ".markdown": true, ".mdx": true, ".txt": true, ".rst": true, ".adoc": true}
-	instructionNames = map[string]bool{"SKILL.md": true, "CLAUDE.md": true, "AGENTS.md": true, "GEMINI.md": true}
-	instructionDirs  = map[string]bool{"agents": true, "skills": true, "prompts": true, "commands": true, "output-styles": true, ".claude": true}
+	instructionNames = map[string]bool{"SKILL.md": true, "CLAUDE.md": true, "CLAUDE.local.md": true, "AGENTS.md": true, "GEMINI.md": true, "copilot-instructions.md": true}
+	instructionDirs  = map[string]bool{"agents": true, "skills": true, "prompts": true, "commands": true, "output-styles": true, ".claude": true, ".cursor": true, ".github": true}
 	testDirs         = map[string]bool{"test": true, "tests": true, "testdata": true, "__tests__": true}
 )
 
@@ -141,7 +141,7 @@ func docsPaths(root string, shas []string) []string {
 	if len(candidates) == 0 {
 		return nil
 	}
-	out, err := gitInput(root, strings.Join(candidates, "\x00")+"\x00", "check-attr", "--source="+source, "--stdin", "-z", "linguist-documentation")
+	out, err := sourceAttrs(root, source, candidates)
 	if err != nil {
 		return nil
 	}
@@ -153,6 +153,33 @@ func docsPaths(root string, shas []string) []string {
 		}
 	}
 	return docs
+}
+
+// sourceAttrs runs git check-attr linguist-documentation on paths as source's tree sets it, and nothing else: git also
+// reads $GIT_DIR/info/attributes, core.attributesFile and the system file, which change without a commit, so it
+// runs against an empty repository that borrows root's objects, with those files turned off.
+func sourceAttrs(root, source string, paths []string) (string, error) {
+	tree, err := gitOutput(root, "rev-parse", "--verify", "--quiet", source+"^{tree}")
+	if err != nil {
+		return "", err
+	}
+	objects, err := gitOutput(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	if err != nil {
+		return "", err
+	}
+	empty, err := os.MkdirTemp("", "bushi-attrs-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(empty)
+	if err := exec.Command("git", "init", "-q", "--bare", empty).Run(); err != nil {
+		return "", err
+	}
+	cmd := exec.Command("git", "--git-dir="+empty, "-c", "core.attributesFile="+os.DevNull, "check-attr", "--source="+tree, "--stdin", "-z", "linguist-documentation")
+	cmd.Env = append(os.Environ(), "GIT_ALTERNATE_OBJECT_DIRECTORIES="+objects, "GIT_ATTR_NOSYSTEM=1", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	out, err := cmd.Output()
+	return string(out), err
 }
 
 // patchIDsOf runs git patch-id --verbatim over the diffs of shas with context lines of the given -U option,
