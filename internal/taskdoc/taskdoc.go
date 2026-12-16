@@ -328,6 +328,9 @@ func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
 		case inFence || strings.HasPrefix(l, "```"):
 		case strings.HasPrefix(l, "<!--") && strings.HasSuffix(l, "-->"):
 			continue
+		case unclosedComment(l):
+			// Markdown hides everything after an open comment up to the next -->, while this parser reads on.
+			r.errorf(n, "%q opens an HTML comment that never closes on this line, so markdown hides everything below it; a comment is one whole line ending in -->: delete the leading \"<!-- \" if the line is content, or end the line with \" -->\" if it is a template hint", clip(strings.TrimSpace(l), 60))
 		case strings.HasPrefix(l, "## "):
 			title := strings.TrimSpace(l[3:])
 			idx := slices.Index(Sections, title)
@@ -371,6 +374,18 @@ func checkBody(r *Result, lines []string, first int) map[string][]bodyLine {
 		}
 	}
 	return body
+}
+
+func unclosedComment(l string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimLeft(l, " \t"), "<!--")
+	return ok && !strings.Contains(rest, "-->")
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 func sectionOrder() string {
