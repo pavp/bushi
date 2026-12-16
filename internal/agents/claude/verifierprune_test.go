@@ -85,6 +85,24 @@ func TestADetachedWorktreeStillBlocksOnceAfterAVerdictElsewhere(t *testing.T) {
 	}
 }
 
+func TestABranchNamedLikeATagKeepsItsBlockedState(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "v1")
+	gitIn(t, repo, "tag", "v1")
+	for _, name := range []string{"go.mod", "go.sum", "internal/auth/a.go"} {
+		commitFile(t, repo, name, "x\n", "feat: "+name)
+	}
+	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") {
+		t.Fatalf("branch v1: %q", got)
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt, "main")
+	verifierRan(t, wt, "v1-run")
+	if got := stopReason(t, repo); got != "" {
+		t.Errorf("a verdict elsewhere made the branch named like a tag block again: %q", got)
+	}
+}
+
 func TestBranchStateStaysWhenGitCannotListBranches(t *testing.T) {
 	st := verifierState{Blocked: map[string]string{"gone": "a"}, Told: map[string]time.Time{"gone": {}}}
 	pruneBranchState(&st, t.TempDir())

@@ -409,12 +409,14 @@ func pruneBranchState(st *verifierState, dir string) {
 		return
 	}
 	live := map[string]bool{"HEAD": true}
+	// rev-parse --abbrev-ref, which names the keys, prints heads/<name> for a branch whose name a tag or remote shares.
 	for _, ref := range strings.Split(refs, "\n") {
 		live[strings.TrimPrefix(ref, "refs/heads/")] = true
+		live[strings.TrimPrefix(ref, "refs/")] = true
 	}
 	for _, line := range strings.Split(trees, "\n") {
 		if ref, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
-			live[ref] = true
+			live[ref], live["heads/"+ref] = true, true
 		}
 	}
 	maps.DeleteFunc(st.Blocked, func(k, _ string) bool { return !live[k] })
