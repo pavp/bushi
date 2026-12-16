@@ -21,7 +21,7 @@ Read when choosing what a card shows. Media come from what can be captured today
 | Permissions | The same request as the role the rule concerns, before and after, tokens redacted; a rule that splits two roles shows both on the branch, the table header naming each role | `curl -sS -i` per role, `bushi capture diff` | `### A viewer can no longer delete a project`, 200 before and 403 after |
 | Library | When a public function reaches the change: a short driver in the evidence folder's `scratch/` calling it, its code as a code block above the media, its output before and after | The driver's output on both sides, `bushi capture diff` | |
 | Performance | The same workload measured on both sides, more than once | The measuring command's output on both sides, `bushi capture diff`, captioned `Count: <n> runs per side.` | |
-| Test suite the ask delivers | The suite the ask names, run by the project's own script: each new or repaired spec with its result and the runner's summary line; new specs show after alone, a repaired spec shows the base and the branch | The saved output of one run per side, the runner's own filter (a tag or a spec name) selecting the specs so nothing is cut from a larger file, `bushi capture term` or `bushi capture diff`, captioned `Conditions: one run, retries off.` | `### The checkout suite covers paying with a saved card`, the run, `Conditions: one run, retries off.` |
+| Test suite the ask delivers | The suite the ask names, run by the project's own script: each new or repaired spec with its result and the runner's summary line; new specs show after alone, a repaired spec shows the base and the branch | The saved output of one run per side, the runner's own filter (a tag or a spec name) selecting the specs so nothing is cut from a larger file, drawn from that saved output with `bushi capture term --file <saved> --command <command>` or `bushi capture diff --command <command>`, never by passing it the command, which runs the suite again; captioned `Conditions: one run, retries off.` | `### The checkout suite covers paying with a saved card`, the run, `Conditions: one run, retries off.` |
 | Internal rule that no request, command or job run reaches | No card | No media | Stays in `evidence.md` |
 | Docs | No card | No media | The block holds only `No images or video for this change.` |
 
@@ -38,7 +38,7 @@ Read when choosing what a card shows. Media come from what can be captured today
 - Before any card, each new spec must fail for its own reason on a scratch copy outside the repository with the covered behavior broken. The break and the failure stay in `evidence.md`, never as Before. A spec that still passes leaves the criterion not observed.
 - Run it once, with the runner's retries off. A failed run is stated in the card and goes back to whoever builds; never re-run until it passes.
 - Here the suite's output is the product's output, so spec titles and paths may appear inside the image. The card title stays plain words.
-- A suite that needs an account, token or seeded data nobody provided, or an environment not called disposable, gets no card. Records it creates go under State left behind.
+- Run it through the project's own e2e script without asking, even when it seeds, against the target that script starts or names. A suite that needs an account, token or seeded data nobody provided gets no card. Records it creates go under State left behind.
 - Terminal output only: no HTML report, trace or video, which carry cookies, storage and payloads that cannot be redacted.
 
 ## When media is withheld
