@@ -43,7 +43,7 @@ func TestAPushWhoseRefsTheHookCannotNameIsDenied(t *testing.T) {
 	withBushiConfig(t)
 	repo, _, _ := twoBranches(t)
 	gitIn(t, repo, "switch", "-q", "feat/a")
-	for _, cmd := range []string{"git push origin feat/typo", "git push --all origin", "git push --branches", "git push origin 'refs/heads/*:refs/heads/*'", "git push origin :"} {
+	for _, cmd := range []string{"git push origin feat/typo", "git push --all origin", "git push --branches", "git push origin 'refs/heads/*:refs/heads/*'", "git push origin :", "git push --tags origin", "git push origin feat/a feat/b v1 main", "git -c push.default=matching push origin", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "push named branches") {
 			t.Errorf("%s: %q", cmd, got)
 		}
@@ -53,8 +53,9 @@ func TestAPushWhoseRefsTheHookCannotNameIsDenied(t *testing.T) {
 		t.Errorf("a default push with push.default=matching: %q", got)
 	}
 	gitIn(t, repo, "config", "--unset", "push.default")
-	gitIn(t, repo, "config", "remote.origin.push", "refs/heads/*:refs/heads/*")
+	gitIn(t, repo, "config", "remote.fork.push", "refs/heads/feat/b:refs/heads/feat/b")
+	gitIn(t, repo, "config", "remote.pushDefault", "fork")
 	if got := runPreToolUseBash(t, repo, "git push", ""); !strings.Contains(got, "push named branches") {
-		t.Errorf("a default push with remote.origin.push set: %q", got)
+		t.Errorf("a default push to a remote with push refspecs set: %q", got)
 	}
 }
