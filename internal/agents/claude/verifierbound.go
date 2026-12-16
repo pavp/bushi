@@ -615,7 +615,9 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	if from == "" {
 		from = taskBase(root)
 	}
-	if boundary == "" {
+	// A pass at or below where the branch's own commits start covers nothing of them, so the branch start is the
+	// boundary: after a verified branch lands by a merge commit, the range a verifier is told to check starts there.
+	if boundary == "" || boundary != from && isAncestor(root, boundary, from) {
 		boundary = from
 	}
 	inFrom := historyOf(root, from)
