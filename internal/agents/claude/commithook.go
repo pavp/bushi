@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/pavp/bushi/internal/commitmsg"
 	"github.com/pavp/bushi/internal/content"
@@ -990,9 +992,11 @@ func pushProblems(dir string, args []string) []problem {
 	return problems
 }
 
-// maxPushedRefs bounds the sources besides HEAD one push may name: each costs a full unverified-commit scan, and
-// the hook must decide within its timeout.
-const maxPushedRefs = 3
+// maxPushedRefs bounds the sources besides HEAD one push may name, and pushBudget the time their scans may take:
+// a PreToolUse hook that outlives its timeout lets the command run unchecked, so a slow check denies instead.
+const maxPushedRefs = 20
+
+var pushBudget = 3 * time.Second
 
 // pushConfigProblems denies a push whose own command line or environment sets git config, which can change what
 // it pushes (push.default, remote.<name>.push, push remotes) without the hook seeing it.
@@ -1033,6 +1037,8 @@ func pushedProblems(dir, root string, sources []string) []problem {
 	}
 	head, _ := gitOutput(root, "rev-parse", "HEAD")
 	var problems []problem
+	type scan struct{ src, ref string }
+	var scans []scan
 	seen := map[string]bool{}
 	for _, src := range sources {
 		if src == "@" {
@@ -1051,9 +1057,28 @@ func pushedProblems(dir, root string, sources []string) []problem {
 		if sha == head {
 			ref = "HEAD"
 		}
-		if p := unverifiedProblem(dir, ref); p != "" {
-			if ref != "HEAD" {
-				p = "pushing " + src + ": " + p
+		scans = append(scans, scan{src, ref})
+	}
+	results := make([]string, len(scans))
+	var wg sync.WaitGroup
+	for i, s := range scans {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = unverifiedProblem(dir, s.ref)
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(pushBudget):
+		return append(problems, problem{rulePushScope, "the push check did not finish in time, so the push was not let through unchecked: push fewer branches per command"})
+	}
+	for i, s := range scans {
+		if p := results[i]; p != "" {
+			if s.ref != "HEAD" {
+				p = "pushing " + s.src + ": " + p
 			}
 			problems = append(problems, problem{rulePublishUnverified, p})
 		}

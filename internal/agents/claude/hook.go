@@ -550,6 +550,10 @@ type gitResult struct {
 	err error
 }
 
+func init() {
+	taskdoc.DefaultBranchGit = gitOutput
+}
+
 // gitMemo keeps the answers to repeated git queries for the hook call in progress, whose checks each
 // look up the same repository paths, HEAD, branch, refs and worktrees; it is off outside a hook call,
 // so nothing else sees a stale answer.
@@ -593,10 +597,17 @@ var memoRevParseArgs = map[string]bool{"--show-toplevel": true, "--git-common-di
 	"--git-dir": true, "--path-format=absolute": true, "--path-format=relative": true,
 	"--verify": true, "--quiet": true, "--abbrev-ref": true, "--short": true, "HEAD": true}
 
+// memoQueries are the read-only git subcommands whose answers depend only on the repository's refs, objects and
+// config, which no hook changes: the push check runs them for every ref it scans.
+var memoQueries = map[string]bool{"rev-list": true, "merge-base": true, "log": true, "symbolic-ref": true, "for-each-ref": true}
+
 func memoizable(args []string) bool {
 	switch {
 	case slices.Equal(args, []string{"symbolic-ref", "--quiet", "--short", "HEAD"}),
 		slices.Equal(args, []string{"worktree", "list", "--porcelain"}):
+		return true
+	case len(args) > 0 && memoQueries[args[0]],
+		len(args) > 1 && args[0] == "config" && (args[1] == "--get" || args[1] == "--get-all" || args[1] == "--get-regexp"):
 		return true
 	case len(args) < 2 || args[0] != "rev-parse":
 		return false
