@@ -364,6 +364,7 @@ func recordOwnVerdict(cwd, file, id, report string) []foreignVerdict {
 		v.Pass, v.At, v.Blockers = pass, at, blockers
 		branch, _ := gitOutput(cwd, "rev-parse", "--abbrev-ref", "HEAD")
 		addVerdict(&st, cwd, v, why, branch)
+		pruneBranchState(&st, cwd)
 	}
 	saveVerifier(file, st)
 	return foreign
@@ -389,6 +390,35 @@ func addVerdict(st *verifierState, dir string, v verdict, why uncreditedReason, 
 		v.Branch = branch
 		st.Verdicts = keepVerdicts(append(st.Verdicts, v), checkedOutBranches(dir))
 	}
+}
+
+// pruneBranchState drops the blocked and told entries of branches that no longer exist. A key stays while it is
+// HEAD (a detached or unborn worktree's), a local branch, or a branch a worktree has checked out (an orphan
+// branch has no ref before its first commit): dropping a live key would make Stop block again at the same
+// boundary. When git cannot list the branches or worktrees, nothing is dropped.
+func pruneBranchState(st *verifierState, dir string) {
+	if len(st.Blocked) == 0 && len(st.Told) == 0 {
+		return
+	}
+	refs, err := gitOutput(dir, "for-each-ref", "--format=%(refname)", "refs/heads/")
+	if err != nil {
+		return
+	}
+	trees, err := gitOutput(dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return
+	}
+	live := map[string]bool{"HEAD": true}
+	for _, ref := range strings.Split(refs, "\n") {
+		live[strings.TrimPrefix(ref, "refs/heads/")] = true
+	}
+	for _, line := range strings.Split(trees, "\n") {
+		if ref, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+			live[ref] = true
+		}
+	}
+	maps.DeleteFunc(st.Blocked, func(k, _ string) bool { return !live[k] })
+	maps.DeleteFunc(st.Told, func(k string, _ time.Time) bool { return !live[k] })
 }
 
 // worktreeBranch names the branch of root's worktree whose HEAD is head, else of the first one holding it,
