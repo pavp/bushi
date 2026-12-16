@@ -19,6 +19,25 @@ func TestACommitLandingWhileAVerifierRunsSaysItsPassWillNotCreditIt(t *testing.T
 			t.Errorf("the commit hook leaves out %q: %q", want, got)
 		}
 	}
+	if strings.Contains(got, "resume it naming") {
+		t.Errorf("the notice tells to resume the verifier for new code: %q", got)
+	}
+	commitFile(t, repo, "c.go", "package x\n", "fix: c")
+	if later := shortHead(t, repo); !strings.Contains(commitHook(t, repo), "Commit "+later+" landed after a bushi-verifier started on "+started) {
+		t.Errorf("a second commit while the verifier runs gets no notice")
+	}
+}
+
+func TestAnAmendOfTheStartHeadWhileAVerifierRunsSaysItsPassWillNotCreditIt(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "package x\n", "feat(auth): a")
+	started := shortHead(t, repo)
+	recordVerifierStart(repo, "v1")
+	gitIn(t, repo, "commit", "-q", "--amend", "-m", "feat(auth): a, reworded")
+	if got := commitHook(t, repo); !strings.Contains(got, "landed after a bushi-verifier started on "+started) {
+		t.Errorf("an amend of the start head gets no notice: %q", got)
+	}
 }
 
 func TestACommitWithNoVerifierRunningSaysNothingAboutALateCommit(t *testing.T) {

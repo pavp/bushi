@@ -916,24 +916,55 @@ func verifierDue(cwd string) string {
 // worktree's HEAD when it started or resumed, and a verifier that already passed reads new work with that pass in mind.
 const verifierTiming = "commit before starting or resuming a bushi-verifier and name that commit in its prompt; resume the same verifier only to recheck its own blockers after a fix, and launch a fresh one for new commits after a pass, a new base or a new scope."
 
-// lateCommit says, when HEAD's parent is a start HEAD of a bushi-verifier still recorded as running, that HEAD
-// landed after it started, so its pass will not credit HEAD.
+func firstLine(s string) string {
+	first, _, _ := strings.Cut(s, "\n")
+	return first
+}
+
+// lateWindow bounds how far below HEAD lateCommit looks for a running verifier's start HEAD.
+const lateWindow = 50
+
+// lateCommit says, when a bushi-verifier still recorded as running started on a commit below HEAD, or on a commit
+// HEAD replaced by an amend (the same parent), that HEAD landed after it started, so its pass will not credit HEAD.
 func lateCommit(cwd string) string {
 	file, ok := verifierFile(cwd)
-	parent, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", "HEAD^")
-	if !ok || err != nil {
+	if !ok {
 		return ""
 	}
 	st := loadVerifier(file)
-	if !slices.ContainsFunc(st.Started, func(s startedVerifier) bool { return slices.Contains(s.heads(), parent) }) {
+	var heads []string
+	for _, s := range st.Started {
+		heads = append(heads, s.heads()...)
+	}
+	full, err := gitOutput(cwd, "rev-parse", "HEAD")
+	if len(heads) == 0 || err != nil {
 		return ""
 	}
-	head, err1 := gitOutput(cwd, "rev-parse", "--short", "HEAD")
-	start, err2 := gitOutput(cwd, "rev-parse", "--short", parent)
+	below, err1 := gitOutput(cwd, "rev-list", "--max-count="+fmt.Sprint(lateWindow), "HEAD^@")
+	parents, err2 := gitOutput(cwd, slices.Concat([]string{"rev-list", "--no-walk", "--parents", "--ignore-missing"}, heads)...)
 	if err1 != nil || err2 != nil {
 		return ""
 	}
-	return stamp("Commit %s landed after a bushi-verifier started on %s, so its pass will not credit %s: once it reports, resume it naming %s in its prompt. Next time, %s", head, start, head, head, verifierTiming)
+	start := ""
+	for _, line := range strings.Split(parents, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || f[0] == full {
+			continue
+		}
+		if slices.Contains(strings.Fields(below), f[0]) || len(f) > 1 && f[1] == firstLine(below) {
+			start = f[0]
+			break
+		}
+	}
+	if start == "" {
+		return ""
+	}
+	head, err1 := gitOutput(cwd, "rev-parse", "--short", full)
+	short, err2 := gitOutput(cwd, "rev-parse", "--short", start)
+	if err1 != nil || err2 != nil {
+		return ""
+	}
+	return stamp("Commit %s landed after a bushi-verifier started on %s, so its pass will not credit %s: %s stays unverified until a later bushi-verifier checks it. Next time, commit before starting or resuming a bushi-verifier.", head, short, head, head)
 }
 
 func verifierDueNow(cwd string) string {
@@ -973,7 +1004,7 @@ func unverifiedProblem(dir, ref string) string {
 	if len(commits) == 0 {
 		return blocker
 	}
-	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend keeps a verified commit covered only while its patch stays the same: a rewrite that changes a commit's patch makes it count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix(uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
+	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend keeps a verified commit covered only while its patch stays the same: a rewrite that changes a commit's patch makes it count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix("Before launching, "+verifierTiming+"\n"+uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
 }
 
 // UnverifiedReport describes, for HEAD of dir's repository and without writing any state, the baseline a
@@ -1031,7 +1062,7 @@ func uncreditedHint(st verifierState) string {
 	case uncreditedOtherRepo:
 		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit this repository does not hold, such as one in another repository. A verifier credits another repository only when its launch prompt names that repository's absolute path, or when it runs from a session there; launch it again so.\n"
 	case uncreditedNotAtStart:
-		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit at or below no worktree's HEAD when it started, such as one made while it ran. Launch it again on the current HEAD; never switch the user's checkout.\n"
+		return "The last passing bushi-verifier credited no commit: its `Verified: <sha>` line named a commit at or below no worktree's HEAD when it started, such as one made while it ran. Commit first, then launch it again on the current HEAD; never switch the user's checkout.\n"
 	}
 	return ""
 }
