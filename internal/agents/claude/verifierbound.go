@@ -109,6 +109,8 @@ type startedVerifier struct {
 	Heads []string `json:"heads,omitempty"`
 	// Foreign holds the other repositories its launch prompt named, with their worktree HEADs at the launch.
 	Foreign []foreignStart `json:"foreign,omitempty"`
+	// At is when it started; a start recorded before At existed has none.
+	At time.Time `json:"at,omitempty"`
 }
 
 type foreignStart struct {
@@ -141,7 +143,7 @@ func recordVerifierStart(cwd, id string) {
 	}
 	defer lockState(file)()
 	st := loadVerifier(file)
-	st.Started = lastN(append(st.Started, startedVerifier{ID: id, Head: head, Heads: worktreeHeads(cwd, head)}), startsKept)
+	st.Started = lastN(append(st.Started, startedVerifier{ID: id, Head: head, Heads: worktreeHeads(cwd, head), At: time.Now()}), startsKept)
 	saveVerifier(file, st)
 }
 
@@ -430,6 +432,10 @@ func branchStart(root, ref, from, def string) string {
 	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", ref); branch == def || branch == "heads/"+def {
 		return ""
 	}
+	// A detached HEAD or a branch with no own commits at the default branch's tip has nothing of its own either.
+	if refSha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil && defaultHistory(root, def).holds(refSha) {
+		return ""
+	}
 	start := from
 	if mb, err := gitOutput(root, "merge-base", ref, def); err == nil && mb != "" && isAncestor(root, from, mb) {
 		start = mb
@@ -546,6 +552,16 @@ func (h *history) holds(sha string) bool {
 	return slices.ContainsFunc(h.refs, func(r string) bool { return isAncestor(h.root, sha, r) })
 }
 
+// aheadDefault returns origin's ref of the default branch def when the local default branch holds commits it
+// does not, else "": those commits are not published yet, so publishing counts them.
+func aheadDefault(root, def string) string {
+	remote := "refs/remotes/origin/" + def
+	if n, err := gitOutput(root, "rev-list", "--count", remote+"..refs/heads/"+def); err != nil || n == "0" {
+		return ""
+	}
+	return remote
+}
+
 // defaultHistory is the history of the default branch def, local and on origin, as onDefault reads it.
 func defaultHistory(root, def string) *history {
 	var refs []string
@@ -617,6 +633,12 @@ func (c riskCommit) due() bool {
 // first; with an unreadable store, every such commit counts as possibly declaring item 1 or 2 there.
 // blocker names a blocked verdict in ref's history with no passing verdict at or above it within ref.
 func unverified(root string, st verifierState, ref string) (boundary string, commits []riskCommit, blocker string) {
+	return unverifiedFor(root, st, ref, false)
+}
+
+// unverifiedFor is unverified; publishing, it also counts the own commits that only the local default branch
+// holds, measured against origin's copy of it (see aheadDefault), since a push or pull request publishes them.
+func unverifiedFor(root string, st verifierState, ref string, publishing bool) (boundary string, commits []riskCommit, blocker string) {
 	stored := loadStored(root)
 	all := st.verdicts()
 	inRef := historyOf(root, ref)
@@ -632,6 +654,15 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 	}
 	if from == "" {
 		from = taskBase(root)
+	}
+	landed := ""
+	if publishing {
+		landed = aheadDefault(root, def)
+	}
+	if landed != "" && !isAncestor(root, from, landed) {
+		if mb, err := gitOutput(root, "merge-base", ref, landed); err == nil && mb != "" {
+			from = mb
+		}
 	}
 	if boundary == "" {
 		boundary = from
@@ -663,6 +694,9 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 		}
 	}
 	ownArgs := ownCommits(root, from, ref)
+	if landed != "" {
+		ownArgs = []string{"--no-merges", from + ".." + ref, "^" + landed}
+	}
 	carried := carry(root, ownArgs, moved, covered)
 	blocker = openBlocker(root, all, ref, from, def, inRef)
 	own := ownEmail(root)
@@ -921,8 +955,12 @@ func firstLine(s string) string {
 	return first
 }
 
-// lateWindow bounds how far below HEAD lateCommit looks for a running verifier's start HEAD.
-const lateWindow = 50
+// lateWindow bounds how far below HEAD lateCommit looks for a running verifier's start HEAD, and lateStartTTL
+// how long after its start a verifier still counts as running for it; verifiers take minutes.
+const (
+	lateWindow   = 50
+	lateStartTTL = time.Hour
+)
 
 // lateCommit says, when a bushi-verifier still recorded as running started on a commit below HEAD, or on a commit
 // HEAD replaced by an amend (the same parent), that HEAD landed after it started, so its pass will not credit HEAD.
@@ -934,7 +972,10 @@ func lateCommit(cwd string) string {
 	st := loadVerifier(file)
 	var heads []string
 	for _, s := range st.Started {
-		heads = append(heads, s.heads()...)
+		// A start older than lateStartTTL is taken for a verifier that died without stopping.
+		if s.At.IsZero() || time.Since(s.At) <= lateStartTTL {
+			heads = append(heads, s.heads()...)
+		}
 	}
 	full, err := gitOutput(cwd, "rev-parse", "HEAD")
 	if len(heads) == 0 || err != nil {
@@ -1000,7 +1041,7 @@ func unverifiedProblem(dir, ref string) string {
 		return ""
 	}
 	st := loadVerifier(file)
-	_, commits, blocker := unverified(root, st, ref)
+	_, commits, blocker := unverifiedFor(root, st, ref, true)
 	if len(commits) == 0 {
 		return blocker
 	}
