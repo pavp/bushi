@@ -3,12 +3,14 @@ package claude
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 // headMove is one move of HEAD, as its reflog records it: Prev is where HEAD was before it.
@@ -249,7 +251,105 @@ func settleRisk(dir string) error {
 			return err
 		}
 	}
-	return risk.MarkBound(pendingPath, mark, reset, settled)
+	if err := risk.MarkBound(pendingPath, mark, reset, settled); err != nil {
+		return err
+	}
+	if len(binds) > 0 {
+		pruneRisk(dir, storePath)
+	}
+	return nil
+}
+
+// pruneRisk drops the declarations no reader needs any more: every guard reads only own commits the default
+// branch does not hold, so a declaration goes once its commit is on origin's default branch (the local one
+// when origin has none) or its object is gone. It stays while it is a worktree's HEAD, which the post-check
+// reads right after a settle, or while a live commit off the default branch shares its author email and time,
+// since a rebased or cherry-picked copy finds it only by that key. The drop set is computed outside the
+// store's lock, a leaf lock; with no default branch, or when any git call fails, nothing is dropped.
+func pruneRisk(dir, path string) {
+	decls, err := risk.Load(path)
+	landed := landedRef(dir)
+	if err != nil || len(decls) == 0 || landed == "" {
+		return
+	}
+	var shas []string
+	for _, d := range decls {
+		shas = append(shas, d.SHA)
+	}
+	out, err := gitInput(dir, strings.Join(shas, "\n")+"\n", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return
+	}
+	var gone, commits []string
+	for _, line := range strings.Split(out, "\n") {
+		if sha, kind, ok := strings.Cut(line, " "); ok && kind == "missing" {
+			gone = append(gone, sha)
+		} else if ok && kind == "commit" {
+			commits = append(commits, sha)
+		}
+	}
+	candidates := gone
+	if len(commits) > 0 {
+		out, err := gitInput(dir, strings.Join(commits, "\n")+"\n", "rev-list", "--stdin", "^"+landed)
+		if err != nil {
+			return
+		}
+		off := map[string]bool{}
+		for _, sha := range strings.Fields(out) {
+			off[sha] = true
+		}
+		for _, sha := range commits {
+			if !off[sha] {
+				candidates = append(candidates, sha)
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	candidate := map[string]bool{}
+	for _, sha := range candidates {
+		candidate[sha] = true
+	}
+	heads, err := gitOutput(dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return
+	}
+	live, err := gitOutput(dir, "log", "--all", "--format=%ae %at", "^"+landed)
+	if err != nil {
+		return
+	}
+	keys := map[string]bool{}
+	for _, key := range strings.Split(strings.ToLower(live), "\n") {
+		keys[key] = true
+	}
+	var drop []string
+	for _, d := range decls {
+		key := strings.ToLower(d.Email) + " " + strconv.FormatInt(d.Time, 10)
+		if candidate[d.SHA] && !strings.Contains(heads, "HEAD "+d.SHA) && !keys[key] {
+			drop = append(drop, d.SHA)
+		}
+	}
+	_ = risk.Drop(path, drop)
+}
+
+// landedRef is the ref whose commits no guard reads: origin's default branch, else the local one, else "".
+func landedRef(dir string) string {
+	def := taskdoc.DefaultBranch(dir)
+	for _, ref := range []string{"refs/remotes/origin/" + def, "refs/heads/" + def} {
+		if _, err := gitOutput(dir, "rev-parse", "--verify", "--quiet", ref); err == nil {
+			return ref
+		}
+	}
+	return ""
+}
+
+// gitInput runs git in dir with input on its standard input, for argument lists too long for a command line.
+func gitInput(dir, input string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
 }
 
 // bindings computes what to store for the commit entries of the reflog from index from on. An open entry is
