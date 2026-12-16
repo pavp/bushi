@@ -897,18 +897,43 @@ func verifierReason(root string, background bool) string {
 	}
 	st.Blocked[branch] = boundary
 	saveVerifier(file, st)
+	timingLine := "Before launching, " + verifierTiming + "\n"
 	if len(commits) < verifierBound {
 		plural := map[bool]string{true: "s", false: ""}[len(commits) > 1]
-		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), plural, listCommits(commits, "- "), uncreditedHint(st)+unreadLine(commits))
+		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
 	}
-	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s", len(commits), listCommits(commits, "- "), uncreditedHint(st)+unreadLine(commits))
+	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
 }
 
 // verifierDue says, when HEAD is an unverified commit naming item 1 or 2, that a bushi-verifier is due at
 // the slice's close and from which baseline; it only reads the state, so Stop keeps its one block. It settles
 // the worktree's pending risk declarations first, and a settle that failed adds its warning.
 func verifierDue(cwd string) string {
-	return joinLines(settleWarning(cwd), verifierDueNow(cwd))
+	return joinLines(settleWarning(cwd), lateCommit(cwd), verifierDueNow(cwd))
+}
+
+// verifierTiming is when to commit, resume and start a bushi-verifier: a pass credits only commits at or below a
+// worktree's HEAD when it started or resumed, and a verifier that already passed reads new work with that pass in mind.
+const verifierTiming = "commit before starting or resuming a bushi-verifier and name that commit in its prompt; resume the same verifier only to recheck its own blockers after a fix, and launch a fresh one for new commits after a pass, a new base or a new scope."
+
+// lateCommit says, when HEAD's parent is a start HEAD of a bushi-verifier still recorded as running, that HEAD
+// landed after it started, so its pass will not credit HEAD.
+func lateCommit(cwd string) string {
+	file, ok := verifierFile(cwd)
+	parent, err := gitOutput(cwd, "rev-parse", "--verify", "--quiet", "HEAD^")
+	if !ok || err != nil {
+		return ""
+	}
+	st := loadVerifier(file)
+	if !slices.ContainsFunc(st.Started, func(s startedVerifier) bool { return slices.Contains(s.heads(), parent) }) {
+		return ""
+	}
+	head, err1 := gitOutput(cwd, "rev-parse", "--short", "HEAD")
+	start, err2 := gitOutput(cwd, "rev-parse", "--short", parent)
+	if err1 != nil || err2 != nil {
+		return ""
+	}
+	return stamp("Commit %s landed after a bushi-verifier started on %s, so its pass will not credit %s: once it reports, resume it naming %s in its prompt. Next time, %s", head, start, head, head, verifierTiming)
 }
 
 func verifierDueNow(cwd string) string {
@@ -924,12 +949,12 @@ func verifierDueNow(cwd string) string {
 	}
 	if u := commits[len(commits)-1].unread; u != nil {
 		base, _ := gitOutput(root, "rev-parse", "--short", boundary)
-		return stamp("Commit %s may declare item 1 or 2, so a bushi-verifier may be due at this slice's close: the risk declarations in %s could not be read (%v); repair or remove that file, or launch a bushi-verifier with baseline %s, HEAD %s; its launch prompt names no git command and no cleanup.", head, u.path, u.err, base, head)
+		return stamp("Commit %s may declare item 1 or 2, so a bushi-verifier may be due at this slice's close: the risk declarations in %s could not be read (%v); repair or remove that file, or launch a bushi-verifier with baseline %s, HEAD %s; its launch prompt names no git command and no cleanup; %s", head, u.path, u.err, base, head, verifierTiming)
 	}
 	for _, item := range []int{content.RiskData, content.RiskSecurity} {
 		if slices.Contains(commits[len(commits)-1].items, item) {
 			base, _ := gitOutput(root, "rev-parse", "--short", boundary)
-			return stamp("Commit %s names item %d, so a bushi-verifier is due at this slice's close: baseline %s, HEAD %s; its launch prompt names no git command and no cleanup.", head, item, base, head)
+			return stamp("Commit %s names item %d, so a bushi-verifier is due at this slice's close: baseline %s, HEAD %s; its launch prompt names no git command and no cleanup; %s", head, item, base, head, verifierTiming)
 		}
 	}
 	return ""
