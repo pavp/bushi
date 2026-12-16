@@ -128,7 +128,12 @@ func TestUnverifiedWorkOnlyTheLocalDefaultBranchHoldsWaitsForTheVerifierToPublis
 		t.Errorf("gh pr create after the local merge: %q", got)
 	}
 	gitIn(t, repo, "switch", "-q", "main")
+	gitIn(t, repo, "update-ref", "refs/remotes/upstream/main", "refs/remotes/origin/main")
 	gitIn(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
+	if got := runPreToolUseBash(t, repo, "git push upstream main", ""); !strings.Contains(got, b) {
+		t.Errorf("a remote other than origin lets the unverified %s through: %q", b, got)
+	}
+	gitIn(t, repo, "update-ref", "-d", "refs/remotes/upstream/main")
 	if got := runPreToolUseBash(t, repo, "git push origin main", ""); got != "" {
 		t.Errorf("without origin's main the default branch is not checked as before: %q", got)
 	}

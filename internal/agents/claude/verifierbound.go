@@ -552,14 +552,19 @@ func (h *history) holds(sha string) bool {
 	return slices.ContainsFunc(h.refs, func(r string) bool { return isAncestor(h.root, sha, r) })
 }
 
-// aheadDefault returns origin's ref of the default branch def when the local default branch holds commits it
-// does not, else "": those commits are not published yet, so publishing counts them.
-func aheadDefault(root, def string) string {
-	remote := "refs/remotes/origin/" + def
-	if n, err := gitOutput(root, "rev-list", "--count", remote+"..refs/heads/"+def); err != nil || n == "0" {
-		return ""
+// aheadDefault returns every remote's ref of the default branch def when the local default branch holds commits
+// none of them does, else nil: those commits are not published yet, so publishing counts them.
+func aheadDefault(root, def string) []string {
+	out, err := gitOutput(root, "for-each-ref", "--format=%(refname)", "refs/remotes/*/"+def)
+	remotes := strings.Fields(out)
+	if err != nil || len(remotes) == 0 {
+		return nil
 	}
-	return remote
+	n, err := gitOutput(root, slices.Concat([]string{"rev-list", "--count", "refs/heads/" + def, "--not"}, remotes)...)
+	if err != nil || n == "0" {
+		return nil
+	}
+	return remotes
 }
 
 // defaultHistory is the history of the default branch def, local and on origin, as onDefault reads it.
@@ -637,7 +642,7 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 }
 
 // unverifiedFor is unverified; publishing, it also counts the own commits that only the local default branch
-// holds, measured against origin's copy of it (see aheadDefault), since a push or pull request publishes them.
+// holds, measured against the remotes' copies of it (see aheadDefault), since a push or pull request publishes them.
 func unverifiedFor(root string, st verifierState, ref string, publishing bool) (boundary string, commits []riskCommit, blocker string) {
 	stored := loadStored(root)
 	all := st.verdicts()
@@ -655,12 +660,13 @@ func unverifiedFor(root string, st verifierState, ref string, publishing bool) (
 	if from == "" {
 		from = taskBase(root)
 	}
-	landed := ""
+	var landed []string
 	if publishing {
 		landed = aheadDefault(root, def)
 	}
-	if landed != "" && !isAncestor(root, from, landed) {
-		if mb, err := gitOutput(root, "merge-base", ref, landed); err == nil && mb != "" {
+	if len(landed) > 0 && !slices.ContainsFunc(landed, func(r string) bool { return isAncestor(root, from, r) }) {
+		// merge-base of ref and several refs is the best common ancestor of ref and what any of them holds.
+		if mb, err := gitOutput(root, slices.Concat([]string{"merge-base", ref}, landed)...); err == nil && mb != "" {
 			from = mb
 		}
 	}
@@ -694,8 +700,11 @@ func unverifiedFor(root string, st verifierState, ref string, publishing bool) (
 		}
 	}
 	ownArgs := ownCommits(root, from, ref)
-	if landed != "" {
-		ownArgs = []string{"--no-merges", from + ".." + ref, "^" + landed}
+	if len(landed) > 0 {
+		ownArgs = []string{"--no-merges", from + ".." + ref}
+		for _, r := range landed {
+			ownArgs = append(ownArgs, "^"+r)
+		}
 	}
 	carried := carry(root, ownArgs, moved, covered)
 	blocker = openBlocker(root, all, ref, from, def, inRef)
