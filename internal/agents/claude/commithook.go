@@ -911,6 +911,8 @@ func pushProblems(dir string, args []string) []problem {
 			force = true
 		case a == "--mirror" || a == "--prune":
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s can delete or overwrite any remote branch, the default branch included: push named branches instead, or leave it to the user", a)})
+		case a == "--all" || a == "--branches":
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s pushes every local branch, which the hook cannot check in time: push named branches instead", a)})
 		case a == "--repo" || a == "--push-option" || a == "--receive-pack" || a == "--exec":
 			i++
 		case strings.HasPrefix(a, "--"):
@@ -928,8 +930,12 @@ func pushProblems(dir string, args []string) []problem {
 	if len(positional) > 0 {
 		remote, refspecs = positional[0], positional[1:]
 	}
-	var deleted []string
+	var deleted, sources []string
 	pushes := len(refspecs) == 0 && !del
+	if pushes {
+		problems = append(problems, defaultPushProblems(root, remote)...)
+		sources = append(sources, "HEAD")
+	}
 	if pushes && force && branch == def {
 		problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
 	}
@@ -940,11 +946,16 @@ func pushProblems(dir string, args []string) []problem {
 		}
 		plus := strings.HasPrefix(r, "+")
 		src, dst, mapped := strings.Cut(strings.TrimPrefix(r, "+"), ":")
+		if strings.Contains(r, "*") || strings.TrimPrefix(r, "+") == ":" {
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s pushes every branch it matches, which the hook cannot check in time: push named branches instead", r)})
+			continue
+		}
 		if mapped && src == "" {
 			deleted = append(deleted, dst)
 			continue
 		}
 		pushes = true
+		sources = append(sources, src)
 		if !mapped {
 			dst = src
 		}
@@ -973,7 +984,51 @@ func pushProblems(dir string, args []string) []problem {
 		}
 	}
 	if pushes {
-		problems = append(problems, problem{rulePublishUnverified, unverifiedProblem(dir, "HEAD")})
+		problems = append(problems, pushedProblems(dir, root, sources)...)
+	}
+	return problems
+}
+
+// defaultPushProblems denies a push without refspecs that would push more than the current branch:
+// push.default=matching, or remote's own push refspecs.
+func defaultPushProblems(root, remote string) []problem {
+	mode, _ := gitOutput(root, "config", "--get", "push.default")
+	specs, _ := gitOutput(root, "config", "--get-all", "remote."+remote+".push")
+	if mode != "matching" && specs == "" {
+		return nil
+	}
+	return []problem{{rulePushScope, "git push without a branch pushes what push.default or remote." + remote + ".push names, which the hook cannot check in time: push named branches instead"}}
+}
+
+// pushedProblems checks each pushed source on its own commits, HEAD's own way when the source is HEAD's commit
+// (the task base and fork point count there), and denies a source that names no commit.
+func pushedProblems(dir, root string, sources []string) []problem {
+	head, _ := gitOutput(root, "rev-parse", "HEAD")
+	var problems []problem
+	seen := map[string]bool{}
+	for _, src := range sources {
+		if src == "@" {
+			src = "HEAD"
+		}
+		sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", src+"^{commit}")
+		if err != nil {
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push names %s, which is no commit here: push named branches instead", src)})
+			continue
+		}
+		if seen[sha] {
+			continue
+		}
+		seen[sha] = true
+		ref := src
+		if sha == head {
+			ref = "HEAD"
+		}
+		if p := unverifiedProblem(dir, ref); p != "" {
+			if ref != "HEAD" {
+				p = "pushing " + src + ": " + p
+			}
+			problems = append(problems, problem{rulePublishUnverified, p})
+		}
 	}
 	return problems
 }
