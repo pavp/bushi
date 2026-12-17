@@ -57,11 +57,12 @@ func (s Server) where() string {
 }
 
 // staleRemedy names the stop command only for a local TCP port, the one case where the listener is
-// found by port; the next session's Engram hook then starts the new version.
+// found by port. Only the next session's Engram hook starts the new version, and Engram denies memory
+// writes in every open session while no server answers.
 func staleRemedy(s Server) string {
 	u, err := url.Parse(s.URL)
 	if s.Socket == "" && err == nil && u.Port() != "" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") {
-		return fmt.Sprintf("stop it with kill $(lsof -tiTCP:%s -sTCP:LISTEN); the next Claude Code session starts the new one", u.Port())
+		return fmt.Sprintf("finish the sessions that are saving memory, stop it with kill $(lsof -tiTCP:%s -sTCP:LISTEN), then start a new Claude Code session, which starts the new one; until then open sessions cannot save memory", u.Port())
 	}
 	return "restart it with the tool that started it"
 }

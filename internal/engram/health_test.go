@@ -35,6 +35,9 @@ func TestServerFindingWarnsWhenTheServerRunsAnotherVersion(t *testing.T) {
 	if !strings.Contains(f.Remedy, "lsof -tiTCP:"+port+" -sTCP:LISTEN") {
 		t.Errorf("remedy = %q; want the stop command for port %s", f.Remedy, port)
 	}
+	if !strings.Contains(f.Remedy, "open sessions cannot save memory") || !strings.Contains(f.Remedy, "finish the sessions that are saving memory") {
+		t.Errorf("remedy = %q; want the memory gap and what to do before stopping", f.Remedy)
+	}
 }
 
 func TestServerFindingIsOKWhenVersionsMatch(t *testing.T) {
