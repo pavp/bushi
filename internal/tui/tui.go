@@ -233,9 +233,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lines = append(m.lines, string(msg))
 		return m, m.op.next()
 	case engramMsg:
+		// The probe can add or remove an item: keep the cursor on the item the user chose.
+		was := m.items()[m.cursor]
 		m.restart = msg.plan
 		if !m.moved {
 			m.cursor = m.suggestedIndex()
+		} else if i := slices.Index(m.items(), was); i >= 0 {
+			m.cursor = i
+		} else {
+			m.cursor = min(m.cursor, len(m.items())-1)
 		}
 	case doctorMsg:
 		return m.doctorDone(msg), nil

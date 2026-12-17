@@ -59,6 +59,19 @@ func TestTheMenuOffersToRestartAStaleEngramServer(t *testing.T) {
 	}
 }
 
+func TestALateProbeKeepsTheCursorOnTheChosenItem(t *testing.T) {
+	f := installed()
+	var m tea.Model = New(&f)
+	m, _ = press(t, m, "down", "down", "down", "down", "down", "down")
+	if got := m.(Model).items()[m.(Model).cursor]; got != "Quit" {
+		t.Fatalf("cursor on %s before the probe, want Quit", got)
+	}
+	m, _ = m.Update(engramMsg{staleEngram()})
+	if got := m.(Model).items()[m.(Model).cursor]; got != "Quit" {
+		t.Errorf("cursor on %s after the probe, want Quit", got)
+	}
+}
+
 func TestTheMenuDeclinedRestartChangesNothing(t *testing.T) {
 	f := installed()
 	f.restartPlan = staleEngram()
