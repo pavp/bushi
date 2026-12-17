@@ -268,6 +268,13 @@ Commands:
                                 keeps in the PNG; images it did not draw are skipped. Prints each
                                 changed one with the printed text and exits 1, or the count of
                                 images checked and exits 0; exits 1 when an image is missing
+  capture html <pr-block.md> --out <file.html>
+                                Write the evidence block as one HTML page for a pull request's
+                                Artifacts tab: its cards in order, images embedded as PNGs, no
+                                scripts, event handlers, links or external requests; prints one
+                                JSON line with file, bytes and cards; exits 1, writing nothing,
+                                when a line is outside the block's format, an image is missing,
+                                not a PNG or outside the block's folder, or the page is over 8 MiB
   evidence prune [--yes] [--all] [--older-than <days>] [--closed] [--repo <dir>]
                                 List the evidence folders under <git common dir>/bushi/evidence
                                 that may be pruned, each with its reason and what would go, and
