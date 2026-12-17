@@ -103,7 +103,7 @@ main{padding:20px 28px 36px}
 <p class="video">Video in the pull request description.</p>
 {{- else if eq .Kind "toggle"}}
 <div class="toggle">
-<input type="radio" name="t{{.N}}" id="t{{.N}}b" class="tv tv-b" autocomplete="off"><input type="radio" name="t{{.N}}" id="t{{.N}}a" class="tv tv-a" checked autocomplete="off"><input type="radio" name="t{{.N}}" id="t{{.N}}2" class="tv tv-2" autocomplete="off">
+<input type="radio" name="t{{.N}}" id="t{{.N}}b" class="tv tv-b" autocomplete="off"><input type="radio" name="t{{.N}}" id="t{{.N}}a" class="tv tv-a" autocomplete="off"><input type="radio" name="t{{.N}}" id="t{{.N}}2" class="tv tv-2" checked autocomplete="off">
 <div class="seg" role="group" aria-label="Show before, after or both"><label for="t{{.N}}b">Before</label><label for="t{{.N}}a">After</label><label for="t{{.N}}2">Both</label></div>
 <div class="stage">{{range .Panels}}{{template "panel" .}}{{end}}</div>
 </div>
