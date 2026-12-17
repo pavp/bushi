@@ -234,6 +234,37 @@ func TestIndexWaitsForALateServer(t *testing.T) {
 	}
 }
 
+// Engram 3.8 binds its port first and answers 503 "starting" until its store opens.
+func TestIndexWaitsForAStartingServer(t *testing.T) {
+	ready := time.Now().Add(500 * time.Millisecond)
+	engram := fakeEngram(t, "/w/tally", "tally", []fakeObs{{1, "decision", "CSV only", "2026-11-29 09:00:00"}})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if time.Now().Before(ready) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"starting"}`))
+			return
+		}
+		engram.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	got, err := Server{URL: srv.URL}.Index(context.Background(), "/w/tally", 9500, 2*time.Second)
+	if err != nil || !strings.Contains(got, "#1 CSV only") {
+		t.Errorf("index = %q, %v", got, err)
+	}
+}
+
+func TestIndexFailsOpenWhenTheServerNeverFinishesStarting(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	start := time.Now()
+	got, err := Server{URL: srv.URL}.Index(context.Background(), "/w/tally", 9500, 300*time.Millisecond)
+	if got != "" || err == nil || time.Since(start) < 300*time.Millisecond || time.Since(start) > 2*time.Second {
+		t.Errorf("index = %q, %v after %v; want an error after about 300ms", got, err, time.Since(start))
+	}
+}
+
 func TestIndexFailsOpenWhenNoServerComes(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

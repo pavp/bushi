@@ -37,6 +37,8 @@ func ServerFromEnv(getenv func(string) string) Server {
 	return Server{URL: fmt.Sprintf("http://127.0.0.1:%d", port)}
 }
 
+var errStarting = errors.New("server is starting")
+
 // fetchLimit bounds the rows read from GET /observations, which returns every type with full content
 // and cannot filter by type, so it must cover a whole project for old decisions to be seen.
 const fetchLimit = 20000
@@ -53,7 +55,8 @@ type indexEntry struct {
 
 // Index lists the decision and architecture titles of the project Engram resolves for cwd, newest
 // first, in at most max bytes, ending with an overflow line when titles do not fit. It retries for up
-// to wait while the server refuses connections: Engram's own SessionStart hook may still be starting it.
+// to wait while the server refuses connections or answers 503: Engram's own SessionStart hook may still
+// be starting it, and Engram 3.8 binds its port before its store opens.
 // Once the server accepts, both requests share responseBudget, so a hung server costs that, not wait.
 func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Duration) (string, error) {
 	client := &http.Client{}
@@ -76,7 +79,7 @@ func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Durati
 		}
 		cancel()
 		var op *net.OpError
-		if !errors.As(err, &op) || !time.Now().Before(deadline) {
+		if !errors.As(err, &op) && !errors.Is(err, errStarting) || !time.Now().Before(deadline) {
 			return "", err
 		}
 		select {
@@ -133,6 +136,9 @@ func (s Server) get(ctx context.Context, client *http.Client, path string, v any
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		return fmt.Errorf("engram %s: %w", path, errStarting)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("engram %s: %s", path, resp.Status)
 	}
