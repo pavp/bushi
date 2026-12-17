@@ -611,6 +611,8 @@ func TestPRDescriptionGroupsStackedSlicePRs(t *testing.T) {
 		"group them with `gh stack link <bottom-pr> … <top-pr>`",
 		"read back each PR's base and diff",
 		"never delete a branch another open PR targets",
+		"every branch lives in one repository",
+		"When the user asks to merge, merge through the stack (`gh stack merge`), or bottom-up after `gh stack unstack <stack>`",
 	} {
 		if !strings.Contains(text, w) {
 			t.Errorf("bushi-pr-description lacks %q", w)
@@ -635,10 +637,11 @@ func TestPRDescriptionPublishesTheEvidenceArtifactFromTheBlock(t *testing.T) {
 		"Never publish it unbound, rebind older evidence to a newer head, or delete an artifact.",
 		"under a name other than `Evidence`",
 		"--jq 'map({name,number,type,commit_oid})'",
-		"No artifact's body, this one's or any other, ever enters the session",
+		"No artifact's body, this one's or any other, is ever read back into the session",
 		"its Evidence artifact, and a free artifact the user asked for",
 		"with step 7's PUT under its own name, bound to the PR's remote head",
-		"each PR's read-back carries its own Evidence artifact number or its failure line",
+		"each PR's read-back carries its own Evidence artifact number, its failure line, or the first gate row's reason for no artifact",
+		"change no PR's base, except as Bushi task documents allows: grouping a stack, and a merge the user asked for",
 	} {
 		if !strings.Contains(text, w) {
 			t.Errorf("bushi-pr-description lacks %q", w)
