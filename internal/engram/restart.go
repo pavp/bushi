@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -17,11 +18,22 @@ type Plan struct {
 	ServerVersion, CLIVersion string
 	PID                       int
 	Executable                string
+	// Engram is the installed engram that starts the new server; InstanceID the data directory both share.
+	Engram, InstanceID string
 	// Nothing says why there is nothing to restart; Refusal why a restart is not safe. Either means no change.
 	Nothing, Refusal string
 }
 
 const probeTimeout = 5 * time.Second
+
+var stopWait, startWait, pollEvery = 10 * time.Second, 10 * time.Second, 200 * time.Millisecond
+
+// startTimeout covers engram run -d waiting for its child's readiness; the child runs in its own
+// session, so a timeout that kills run's process group never reaches the new server.
+const startTimeout = 30 * time.Second
+
+// Terminate asks pid to shut down; Engram's server drains for up to 5 seconds on SIGTERM.
+func Terminate(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
 
 type health struct {
 	Service    string `json:"service"`
@@ -64,7 +76,7 @@ func PlanRestart(ctx context.Context, d Deps, getenv func(string) string, uid in
 		p.Refusal = "could not read the installed engram version"
 		return p
 	}
-	p.CLIVersion = cli.Version
+	p.CLIVersion, p.Engram = cli.Version, cli.Path
 	h, err := p.Server.health(ctx)
 	if err != nil {
 		p.Nothing = "no Engram server answered at " + p.Server.URL + "; the next Claude Code session starts one"
@@ -88,6 +100,7 @@ func PlanRestart(ctx context.Context, d Deps, getenv func(string) string, uid in
 		p.Refusal = "the server at " + p.Server.URL + " serves another data directory than this engram"
 		return p
 	}
+	p.InstanceID = h.InstanceID
 	lsof, err := d.LookPath("lsof")
 	if err != nil {
 		p.Refusal = "lsof is not on PATH, so the server's process cannot be confirmed"
@@ -127,6 +140,73 @@ func executable(ctx context.Context, d Deps, lsof string, pid int) string {
 		}
 	}
 	return ""
+}
+
+// Restart stops the planned server with signal (SIGTERM, never a kill) and starts the installed engram on
+// its port. It counts as done once health shows the installed version for the same data directory,
+// whoever started that server: a session's Engram hook may win the port first.
+func Restart(ctx context.Context, d Deps, p Plan, signal func(pid int) error) error {
+	if p.Nothing != "" || p.Refusal != "" || p.PID == 0 {
+		return fmt.Errorf("nothing to restart: %s%s", p.Nothing, p.Refusal)
+	}
+	// The plan may be minutes old: a PID reused since then must not be signalled.
+	if lsof, err := d.LookPath("lsof"); err != nil {
+		return fmt.Errorf("lsof is not on PATH; changed nothing")
+	} else {
+		res, err := d.Run(ctx, []string{lsof, "-nP", "-iTCP:" + p.Port, "-sTCP:LISTEN", "-Fpu"}, probeTimeout)
+		procs := lsofFields(string(res.Stdout))
+		if err != nil || len(procs) != 1 || procs[0].pid != p.PID || executable(ctx, d, lsof, p.PID) != p.Executable {
+			return fmt.Errorf("the listener on port %s changed since the plan; changed nothing", p.Port)
+		}
+	}
+	if err := signal(p.PID); err != nil {
+		return fmt.Errorf("could not stop pid %d (%v); changed nothing", p.PID, err)
+	}
+	if !p.waitFor(ctx, stopWait, func(h health, err error) bool { return err != nil || p.current(h) }) {
+		return fmt.Errorf("the Engram server (pid %d) did not stop within %s; it still runs %s", p.PID, stopWait, p.ServerVersion)
+	}
+	if p.answers(ctx) {
+		return nil
+	}
+	start := p.StartCommand()
+	_, startErr := d.Run(ctx, start, startTimeout)
+	if p.waitFor(ctx, startWait, func(h health, err error) bool { return err == nil && p.current(h) }) {
+		return nil
+	}
+	return fmt.Errorf("the new Engram server did not start (%v): start it with %s; until a server runs, open sessions cannot save memory",
+		startErr, strings.Join(start[1:], " "))
+}
+
+// StartCommand starts the installed engram as a daemon on the plan's port, with cloud autosync as the
+// Engram plugin starts its server.
+func (p Plan) StartCommand() []string {
+	return []string{"/usr/bin/env", "ENGRAM_CLOUD_AUTOSYNC=1", p.Engram, "run", "-d", "-p", p.Port}
+}
+
+func (p Plan) current(h health) bool {
+	return h.Service == "engram" && h.Version == p.CLIVersion && h.InstanceID == p.InstanceID
+}
+
+func (p Plan) answers(ctx context.Context) bool {
+	h, err := p.Server.health(ctx)
+	return err == nil && p.current(h)
+}
+
+func (p Plan) waitFor(ctx context.Context, limit time.Duration, done func(health, error) bool) bool {
+	deadline := time.Now().Add(limit)
+	for {
+		if done(p.Server.health(ctx)) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(pollEvery):
+		}
+	}
 }
 
 type listener struct{ pid, uid int }
