@@ -26,9 +26,11 @@ Do not load to prove the change works (→ `bushi-evidence`), to comment on a PR
 - **A security fix states impact only**: no reproduction, payload, input, or path that triggers it.
 - **No attribution footer** ("Generated with…", AI co-author lines) unless the template asks for one.
 - **Updating an open PR**: read its current description first; keep what a person wrote that still holds, replace what the new commits made stale, and swap only the content between the evidence markers, rebuilt from the package every time, never kept from the published text; an older marker pair from an earlier evidence tool counts as them and is replaced by the current pair. Never wipe it.
-- **Publish only the description.** Never push, rebase, or merge; a branch missing on the remote → ask before anything else.
+- **Publish only the description and its Evidence artifact.** Never push, rebase, or merge; a branch missing on the remote → ask before anything else.
 - **Media are never replaced by words.** Before publishing a block with media, check the forge can upload them (Commands); it cannot → do not publish: name the media, the blocker and the command to run where upload works, and stop. Never drop a medium or write `screenshots` in its place.
 - **Language**: the one the repo's template and recent PRs use; none → English.
+- **The Evidence artifact repeats the block, never replaces it.** On github.com, once the description is published and read back, a block with at least one card is also published as one artifact named `Evidence`, built only by `bushi capture html` from that `pr-block.md`, bound to the full commit it was checked on, and only while that commit is the PR's head on the remote. Its body never enters the session: build the request with `jq --rawfile` and read back only number, type, commit and a hash. Any failure → one line, `Evidence artifact not published: <reason>.`, and the PR stays as it is. Never publish it unbound, rebind older evidence to a newer head, or delete an artifact.
+- **A free HTML artifact only on request.** When the user asks for an artifact of their own, publish it under a name other than `Evidence`, holding no evidence cards; it is never the evidence.
 
 ## Decision Gates
 
@@ -65,6 +67,14 @@ Publish:
 | Says to open, create, or update the PR | Publish, then read back |
 | Asks only for the description | Show the draft and the command; stop |
 
+Evidence artifact, first row that matches:
+
+| Found | Action |
+|---|---|
+| Not github.com, nothing published, or the block holds only its single line or an `Evidence in` line | No artifact |
+| The block's commit (`git rev-parse <short commit>`) is not the PR's remote head (`gh pr view <n> --json headRefOid`) | No artifact; the failure line says the evidence is for an older commit |
+| Otherwise | Publish it per step 7 |
+
 ## Execution Steps
 
 1. Find the template per the gate; read the title convention (template comments, CONTRIBUTING, recent merged PR titles); none → a Conventional Commit title.
@@ -73,12 +83,24 @@ Publish:
 4. Fill each template section where it stands, top to bottom, never reordering: the problem in its summary, the evidence block with its markers in its evidence section, the changes, the checklist ticked only where true. Details (trade-offs, migrations, what did not work, what is left) only when a reviewer needs them; nothing to say → delete that section, never fill it with `None`. ELI5 goes in when the template has a slot for it, or with the own template.
 5. A slice of a stack: the summary names the PR it builds on (`Builds on #<n>`) when that PR exists, and the PR targets that slice's branch. Opening a PR that carries the evidence other open PRs point to → update each of those lines to `Evidence in #<N>.`
 6. Publish or show per the gate. Publishing, in two passes: from the evidence folder, publish with every medium attached: an image written `![<alt>](./<file>)` (never `<img src="./…">`, which the upload does not rewrite) and attached as `--attach './<image>#<alt>'`; a video attached as `--attach './<video>'` with no alt text (the upload refuses one), its `./<video>` line left in place, since the upload appends its URL after the body instead. Then read the body back, turn each image into its `<img … width="<w>">` per Evidence shape, move each video's URL from the end of the body to its own paragraph in place of its `./<video>` line, and update the body once more with nothing attached. Then read the description back.
+7. The Evidence artifact, per its gate, from the evidence folder; a step that fails ends it with the failure line:
+
+   ```bash
+   mkdir -p scratch
+   bushi capture html pr-block.md --out scratch/evidence.html
+   jq -n --rawfile b scratch/evidence.html --arg c <full commit> '{type:"embedded_html",commit_oid:$c,body:$b}' \
+     | gh api -X PUT repos/{owner}/{repo}/pulls/<n>/artifacts/Evidence --input - --jq '{number,type,commit_oid}'
+   gh api repos/{owner}/{repo}/pulls/<n>/artifacts/<number> --jq '.artifact.body' | shasum -a 256
+   { cat scratch/evidence.html; echo; } | shasum -a 256
+   ```
+
+   The read-back holds: type `embedded_html`, the full commit, both hashes equal. A name already holding another type (409), a body over the cap, or any other error, a hash mismatch included → the failure line, never a second attempt. A tracker PR's artifact comes from its own base-to-tip block.
 
 ## Output Contract
 
 The draft: a title line, then the description, then the command that publishes it.
 
-After publishing, reply with the PR URL and the read-back, each observed: evidence markers present · every sentence, before, after and result, and every command and media reference in `pr-block.md` found literally in the published description, checked one by one with a search, never by eye (a `\|` escaped for a table matches `|` outside it) · no `./` reference left · every image or video URL loads, every image has the width of its place ({{.ImageWidths.Pair}} in a pair, {{.ImageWidths.Triple}} in three, {{.ImageWidths.Single}} stacked or alone), no video after the evidence block or in a table, each alone in its paragraph where the block references it, and every video renders as a player, never a bare link (the rendered body holds one `<video>` per video) · placeholders and template comments gone. A failed check → say which and fix it with one update, never claim it done.
+After publishing, reply with the PR URL and the read-back, each observed: evidence markers present · every sentence, before, after and result, and every command and media reference in `pr-block.md` found literally in the published description, checked one by one with a search, never by eye (a `\|` escaped for a table matches `|` outside it) · no `./` reference left · every image or video URL loads, every image has the width of its place ({{.ImageWidths.Pair}} in a pair, {{.ImageWidths.Triple}} in three, {{.ImageWidths.Single}} stacked or alone), no video after the evidence block or in a table, each alone in its paragraph where the block references it, and every video renders as a player, never a bare link (the rendered body holds one `<video>` per video) · placeholders and template comments gone · the Evidence artifact's number, type, commit and equal hashes, or its failure line. A failed check → say which and fix it with one update, never claim it done.
 
 Commands:
 
