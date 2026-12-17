@@ -4,6 +4,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/selfupdate"
@@ -31,6 +33,9 @@ func tick() tea.Cmd {
 
 // spinner is the run screen's braille spinner, one frame per tick.
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// engramMsg carries the Engram restart probe, run beside the update check so the menu never waits on it.
+type engramMsg struct{ plan engram.Plan }
 
 type updateMsg struct {
 	report selfupdate.Report
@@ -92,7 +97,9 @@ type Model struct {
 	check        context.Context
 	cancelCheck  context.CancelFunc
 	update       updateState
-	report       selfupdate.Report
+	// restart is the latest Engram restart probe; Restart Engram shows only while it targets a stale server.
+	restart engram.Plan
+	report  selfupdate.Report
 	// handoff is the running upgrade's, set when it replaced the binary.
 	handoff *handoff
 	// afterUpgrade marks the replaced binary's run: the menu opens under the start-up rules once its
@@ -176,9 +183,9 @@ func (m Model) Init() tea.Cmd {
 		return updateMsg{r, err}
 	}
 	if m.op != nil {
-		return tea.Batch(check, tea.RequestBackgroundColor, m.op.next(), tick())
+		return tea.Batch(check, m.probeEngram(), tea.RequestBackgroundColor, m.op.next(), tick())
 	}
-	return tea.Batch(check, tea.RequestBackgroundColor)
+	return tea.Batch(check, m.probeEngram(), tea.RequestBackgroundColor)
 }
 
 // Handoff is set when an upgrade replaced the binary: the caller runs it once the terminal is restored,
@@ -225,6 +232,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case lineMsg:
 		m.lines = append(m.lines, string(msg))
 		return m, m.op.next()
+	case engramMsg:
+		m.restart = msg.plan
+		if !m.moved {
+			m.cursor = m.suggestedIndex()
+		}
 	case doctorMsg:
 		return m.doctorDone(msg), nil
 	case tickMsg:
@@ -297,6 +309,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m = m.backToModels()
 			}
 			m.leaveAfter = false
+			// An upgrade can install a new engram and a restart replaces the server: probe again.
+			if m.running == "upgrade" || m.running == "restart engram" {
+				m.moved = false
+				return m, m.probeEngram()
+			}
 		}
 		return m, nil
 	case uninstallScreen:
@@ -351,6 +368,8 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	case "Uninstall":
 		m.screen, m.removeEngram = uninstallScreen, false
 		return m, nil
+	case "Restart Engram":
+		return m.restartEngram(true)
 	case "Install":
 		return m.install(true)
 	case "Doctor":
@@ -373,6 +392,9 @@ func (m Model) items() []string {
 	items := menu
 	if m.ownInstalls() > 1 {
 		items = slices.DeleteFunc(slices.Clone(menu), func(item string) bool { return item == "Upgrade" })
+	}
+	if m.staleEngram() {
+		items = append(slices.Clone(items[:len(items)-1]), "Restart Engram", "Quit")
 	}
 	if m.recorded() < 2 {
 		return items
@@ -567,6 +589,8 @@ func (m Model) suggestion() (label, item string, ok bool) {
 		return fmt.Sprintf("Upgrade to %s", m.report.Latest), "Upgrade", true
 	case m.engramOnly() && slices.Contains(m.items(), "Upgrade"):
 		return fmt.Sprintf("Upgrade engram to %s", m.report.Engram.To), "Upgrade", true
+	case m.staleEngram():
+		return fmt.Sprintf("Restart Engram: %s → %s", m.restart.ServerVersion, m.restart.CLIVersion), "Restart Engram", true
 	}
 	return "", "", false
 }
@@ -608,6 +632,8 @@ func (m Model) describe(item string) string {
 		return "Remove Bushi from " + dir + " (shows the plan first)"
 	case "Switch install":
 		return installsRecorded(m.recorded()) + "; choose another"
+	case "Restart Engram":
+		return fmt.Sprintf("Server %s → %s; open sessions cannot save memory for seconds", m.restart.ServerVersion, m.restart.CLIVersion)
 	}
 	return ""
 }
@@ -736,7 +762,30 @@ func (m Model) viewUninstall() string {
 }
 
 // verbs names what each operation is doing while it runs.
-var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "models": "Applying", "upgrade": "Upgrading"}
+var verbs = map[string]string{"install": "Installing", "uninstall": "Uninstalling", "models": "Applying", "upgrade": "Upgrading", "restart engram": "Restarting"}
+
+// staleEngram is a probe that found a local Engram server on another version and no reason to refuse.
+func (m Model) staleEngram() bool {
+	return m.restart.PID != 0 && m.restart.Nothing == "" && m.restart.Refusal == ""
+}
+
+func (m Model) probeEngram() tea.Cmd {
+	return func() tea.Msg { return engramMsg{m.ops.EngramRestartPlan(context.Background())} }
+}
+
+// restartEngram shows the plan and asks first, as uninstall does, then restarts the server it planned.
+func (m Model) restartEngram(plan bool) (tea.Model, tea.Cmd) {
+	p := m.restart
+	if plan {
+		m.planning, m.question = true, "Restart the Engram server? [y/N]"
+		m.onYes = func(m Model) (tea.Model, tea.Cmd) { return m.restartEngram(false) }
+		return m.run("restart engram", func(w *lineWriter) (string, error) {
+			_, err := io.WriteString(w, p.Describe())
+			return "", err
+		})
+	}
+	return m.run("restart engram", func(w *lineWriter) (string, error) { return "", m.ops.RestartEngram(p, w) })
+}
 
 // runStatus is the line, or lines, between the run screen's title and its output box, fitted to the width.
 func (m Model) runStatus() string {

@@ -8,6 +8,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/selfupdate"
 )
@@ -99,6 +100,10 @@ type Ops interface {
 	// current, writing its progress to out; an error carries the last line it wrote.
 	Upgrade(out io.Writer) (Upgraded, error)
 	Models() (Models, error)
+	// EngramRestartPlan checks, read-only, whether the running Engram server can be restarted;
+	// RestartEngram restarts it per p, writing its progress to out.
+	EngramRestartPlan(ctx context.Context) engram.Plan
+	RestartEngram(p engram.Plan, out io.Writer) error
 	// Select points every later call, and the programs they start, at another config directory.
 	Select(configDir string) error
 }

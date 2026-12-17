@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 
 	"github.com/pavp/bushi/internal/agents/claude"
@@ -195,6 +197,16 @@ func (cliOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
 		r.Engram = &selfupdate.EngramUpdate{From: from, To: to}
 	}
 	return r, err
+}
+
+func (cliOps) EngramRestartPlan(ctx context.Context) engram.Plan { return planEngramRestart(ctx) }
+
+func (cliOps) RestartEngram(p engram.Plan, out io.Writer) error {
+	if err := restartEngram(context.Background(), p); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "restarted the Engram server: %s -> %s on port %s\n", p.ServerVersion, p.CLIVersion, p.Port)
+	return nil
 }
 
 // engramNewer is replaced in tests, which must not reach engram's release server.
