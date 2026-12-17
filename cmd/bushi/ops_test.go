@@ -18,6 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/manifest"
@@ -61,6 +62,11 @@ func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	f.calls = append(f.calls, call{op: "doctor-all", offline: offline})
 	return ops.DoctorAll{}, nil
 }
+
+func (f *fakeOps) EngramRestartPlan(context.Context) engram.Plan {
+	return engram.Plan{Nothing: "no Engram server answered"}
+}
+func (f *fakeOps) RestartEngram(engram.Plan, io.Writer) error { return nil }
 
 func (f *fakeOps) Upgrade(io.Writer) (ops.Upgraded, error) {
 	f.calls = append(f.calls, call{op: "upgrade"})

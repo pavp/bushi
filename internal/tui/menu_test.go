@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/selfupdate"
@@ -43,6 +44,10 @@ type fakeOps struct {
 	upgraded   ops.Upgraded
 	upgradeErr error
 	upgradeOut []string
+	// restartPlan is what the Engram probe returns; probes counts the probes, restarts the plans restarted.
+	restartPlan engram.Plan
+	probes      int
+	restarts    []engram.Plan
 }
 
 func (f *fakeOps) Status() (ops.Status, error) {
@@ -99,6 +104,18 @@ func (f *fakeOps) Select(configDir string) error {
 	}
 	return nil
 }
+func (f *fakeOps) EngramRestartPlan(context.Context) engram.Plan {
+	f.probes++
+	return f.restartPlan
+}
+
+func (f *fakeOps) RestartEngram(p engram.Plan, out io.Writer) error {
+	f.restarts = append(f.restarts, p)
+	fmt.Fprintln(out, "restarted the Engram server")
+	f.restartPlan = engram.Plan{Nothing: "already current"}
+	return nil
+}
+
 func (f *fakeOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
 	f.calls = append(f.calls, "check-update")
 	f.checkCtx = ctx
