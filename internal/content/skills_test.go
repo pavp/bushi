@@ -612,6 +612,8 @@ func TestPRDescriptionGroupsStackedSlicePRs(t *testing.T) {
 		"read back each PR's base and diff",
 		"never delete a branch another open PR targets",
 		"every branch lives in one repository",
+		"read back each PR's base and diff (Commands)",
+		"`gh pr view <n> --json baseRefName,additions,deletions,changedFiles`",
 		"When the user asks to merge, merge through the stack (`gh stack merge`), or bottom-up after `gh stack unstack <stack>`",
 	} {
 		if !strings.Contains(text, w) {
@@ -640,6 +642,8 @@ func TestPRDescriptionPublishesTheEvidenceArtifactFromTheBlock(t *testing.T) {
 		"No artifact's body, this one's or any other, is ever read back into the session",
 		"its Evidence artifact, and a free artifact the user asked for",
 		"with step 7's PUT under its own name, bound to the PR's remote head",
+		"list the PR's artifacts first and ask the user when that name is taken",
+		"any failure → one line, `Artifact not published: <reason>.`",
 		"each PR's read-back carries its own Evidence artifact number, its failure line, or the first gate row's reason for no artifact",
 		"change no PR's base, except as Bushi task documents allows: grouping a stack, and a merge the user asked for",
 	} {
