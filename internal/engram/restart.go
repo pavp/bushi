@@ -136,7 +136,8 @@ func executable(ctx context.Context, d Deps, lsof string, pid int) string {
 	}
 	for _, line := range strings.Split(string(res.Stdout), "\n") {
 		if strings.HasPrefix(line, "n") {
-			return strings.TrimPrefix(line, "n")
+			// On Linux an upgrade that removed the running binary leaves lsof naming it "<path> (deleted)".
+			return strings.TrimSuffix(strings.TrimPrefix(line, "n"), " (deleted)")
 		}
 	}
 	return ""

@@ -74,6 +74,15 @@ func TestPlanRestartTargetsAStaleLocalServer(t *testing.T) {
 	}
 }
 
+func TestPlanRestartTargetsAServerWhoseExecutableAnUpgradeDeleted(t *testing.T) {
+	w := goodWorld()
+	w.exe = "p7552\nftxt\nn/home/linuxbrew/.linuxbrew/Cellar/engram/3.7.2/bin/engram (deleted)\n"
+	p := w.plan(t)
+	if p.Refusal != "" || p.PID != 7552 || p.Executable != "/home/linuxbrew/.linuxbrew/Cellar/engram/3.7.2/bin/engram" {
+		t.Errorf("plan = %+v; want the deleted engram planned", p)
+	}
+}
+
 func TestPlanRestartFindsNothingToRestart(t *testing.T) {
 	none := goodWorld()
 	none.noServer = true
