@@ -609,7 +609,8 @@ func TestPRDescriptionPublishesTheEvidenceArtifactFromTheBlock(t *testing.T) {
 	text := skillText(skillByName(t, skills, "bushi-pr-description"))
 	for _, w := range []string{
 		"one artifact named `Evidence`",
-		"bushi capture html pr-block.md --out scratch/evidence.html",
+		"mkdir -p scratch\n   bushi capture html pr-block.md --out scratch/evidence.html",
+		"a hash mismatch included → the failure line, never a second attempt",
 		"--rawfile",
 		"--json headRefOid",
 		"--jq '.artifact.body' | shasum -a 256",

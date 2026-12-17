@@ -26,7 +26,7 @@ Do not load to prove the change works (→ `bushi-evidence`), to comment on a PR
 - **A security fix states impact only**: no reproduction, payload, input, or path that triggers it.
 - **No attribution footer** ("Generated with…", AI co-author lines) unless the template asks for one.
 - **Updating an open PR**: read its current description first; keep what a person wrote that still holds, replace what the new commits made stale, and swap only the content between the evidence markers, rebuilt from the package every time, never kept from the published text; an older marker pair from an earlier evidence tool counts as them and is replaced by the current pair. Never wipe it.
-- **Publish only the description.** Never push, rebase, or merge; a branch missing on the remote → ask before anything else.
+- **Publish only the description and its Evidence artifact.** Never push, rebase, or merge; a branch missing on the remote → ask before anything else.
 - **Media are never replaced by words.** Before publishing a block with media, check the forge can upload them (Commands); it cannot → do not publish: name the media, the blocker and the command to run where upload works, and stop. Never drop a medium or write `screenshots` in its place.
 - **Language**: the one the repo's template and recent PRs use; none → English.
 - **The Evidence artifact repeats the block, never replaces it.** On github.com, once the description is published and read back, a block with at least one card is also published as one artifact named `Evidence`, built only by `bushi capture html` from that `pr-block.md`, bound to the full commit it was checked on, and only while that commit is the PR's head on the remote. Its body never enters the session: build the request with `jq --rawfile` and read back only number, type, commit and a hash. Any failure → one line, `Evidence artifact not published: <reason>.`, and the PR stays as it is. Never publish it unbound, rebind older evidence to a newer head, or delete an artifact.
@@ -86,6 +86,7 @@ Evidence artifact, first row that matches:
 7. The Evidence artifact, per its gate, from the evidence folder; a step that fails ends it with the failure line:
 
    ```bash
+   mkdir -p scratch
    bushi capture html pr-block.md --out scratch/evidence.html
    jq -n --rawfile b scratch/evidence.html --arg c <full commit> '{type:"embedded_html",commit_oid:$c,body:$b}' \
      | gh api -X PUT repos/{owner}/{repo}/pulls/<n>/artifacts/Evidence --input - --jq '{number,type,commit_oid}'
@@ -93,7 +94,7 @@ Evidence artifact, first row that matches:
    { cat scratch/evidence.html; echo; } | shasum -a 256
    ```
 
-   The read-back holds: type `embedded_html`, the full commit, both hashes equal. A name already holding another type (409), a body over the cap, or any other error → the failure line.
+   The read-back holds: type `embedded_html`, the full commit, both hashes equal. A name already holding another type (409), a body over the cap, or any other error, a hash mismatch included → the failure line, never a second attempt. A tracker PR's artifact comes from its own base-to-tip block.
 
 ## Output Contract
 
