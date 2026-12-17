@@ -600,3 +600,28 @@ func TestUISkillGuidesEveryUIChange(t *testing.T) {
 		t.Error("bushi-slice-plan must hand the reference checklist to bushi-ui")
 	}
 }
+
+func TestPRDescriptionPublishesTheEvidenceArtifactFromTheBlock(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-pr-description"))
+	for _, w := range []string{
+		"one artifact named `Evidence`",
+		"bushi capture html pr-block.md --out scratch/evidence.html",
+		"--rawfile",
+		"--json headRefOid",
+		"--jq '.artifact.body' | shasum -a 256",
+		"Evidence artifact not published: <reason>.",
+		"Never publish it unbound, rebind older evidence to a newer head, or delete an artifact.",
+		"under a name other than `Evidence`",
+	} {
+		if !strings.Contains(text, w) {
+			t.Errorf("bushi-pr-description lacks %q", w)
+		}
+	}
+	if !strings.Contains(skillText(skillByName(t, skills, "bushi-evidence")), "as PR text or artifact") {
+		t.Error("bushi-evidence does not say the artifact is published by bushi-pr-description")
+	}
+}
