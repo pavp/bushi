@@ -210,7 +210,7 @@ func writePNG(path string, img image.Image, alt string) error {
 	}
 	encoded := b.Bytes()
 	// The signature (8 bytes) and IHDR (25) come first; ancillary chunks may follow IHDR.
-	out := slices.Concat(encoded[:33], pngChunk("iTXt", slices.Concat([]byte(altKeyword+"\x00\x00\x00\x00\x00"), []byte(alt))), encoded[33:])
+	out := slices.Concat(encoded[:33], pngChunk("iTXt", slices.Concat([]byte(capture.AltKeyword+"\x00\x00\x00\x00\x00"), []byte(alt))), encoded[33:])
 	return os.WriteFile(path, out, 0o644)
 }
 
