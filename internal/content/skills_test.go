@@ -601,6 +601,23 @@ func TestUISkillGuidesEveryUIChange(t *testing.T) {
 	}
 }
 
+func TestPRDescriptionGroupsStackedSlicePRs(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-pr-description"))
+	for _, w := range []string{
+		"group them with `gh stack link <bottom-pr> … <top-pr>`",
+		"read back each PR's base and diff",
+		"never delete a branch another open PR targets",
+	} {
+		if !strings.Contains(text, w) {
+			t.Errorf("bushi-pr-description lacks %q", w)
+		}
+	}
+}
+
 func TestPRDescriptionPublishesTheEvidenceArtifactFromTheBlock(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
 	if err != nil {
@@ -617,6 +634,11 @@ func TestPRDescriptionPublishesTheEvidenceArtifactFromTheBlock(t *testing.T) {
 		"Evidence artifact not published: <reason>.",
 		"Never publish it unbound, rebind older evidence to a newer head, or delete an artifact.",
 		"under a name other than `Evidence`",
+		"--jq 'map({name,number,type,commit_oid})'",
+		"No artifact's body, this one's or any other, ever enters the session",
+		"its Evidence artifact, and a free artifact the user asked for",
+		"with step 7's PUT under its own name, bound to the PR's remote head",
+		"each PR's read-back carries its own Evidence artifact number or its failure line",
 	} {
 		if !strings.Contains(text, w) {
 			t.Errorf("bushi-pr-description lacks %q", w)
