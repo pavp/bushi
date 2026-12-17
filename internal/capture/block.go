@@ -1,0 +1,287 @@
+package capture
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Block is an evidence block: its cards in order, or the one note line a block without cards holds.
+type Block struct {
+	Cards []EvidenceCard
+	Note  string
+}
+
+// Layout says how a card's panels sit.
+type Layout int
+
+const (
+	LayoutSingle Layout = iota
+	LayoutRow
+)
+
+// EvidenceCard is one criterion of an evidence block: its title, the text input shown above its media, its panels
+// and at most one caption line.
+type EvidenceCard struct {
+	Title   string
+	Code    string
+	Layout  Layout
+	Panels  []Panel
+	Caption string
+}
+
+// Panel is one image of a card; Label is its column or heading (Before, After, Reference), empty when alone.
+type Panel struct {
+	Label string
+	Alt   string
+	Path  string
+}
+
+const (
+	blockStart = "<!-- evidence:start -->"
+	blockEnd   = "<!-- evidence:end -->"
+)
+
+var (
+	captionPrefixes = []string{"Input: ", "Conditions: ", "Count: ", "Identical output: "}
+	columnLabels    = map[string]bool{"Reference": true, "Before": true, "After": true}
+	evidenceIn      = regexp.MustCompile(`^Evidence in #[1-9]\d*\.$`)
+	tableRule       = regexp.MustCompile(`^:?-{3,}:?$`)
+	// ImageRef matches the end of an image written `![<alt>](./<file>.png)`; its alt is found by ImageAlt.
+	ImageRef    = regexp.MustCompile(`\]\(\./([^)\s]+\.png)\)`)
+	wholeImage  = regexp.MustCompile(ImageRef.String() + "$")
+	markdownEsc = regexp.MustCompile(`\\([[:punct:]])`)
+	noteLines   = map[string]bool{"No images or video for this change.": true, "Evidence in a later pull request that builds on this one, not open yet.": true}
+)
+
+// ImageAlt returns the alt text that ends at s[end], a "]", back to the "![" that opens it; it walks back since an
+// alt bushi capture prints may hold balanced brackets, which Markdown allows.
+func ImageAlt(s string, end int) (string, bool) {
+	depth := 0
+	for i := end - 1; i >= 0; i-- {
+		if escaped(s, i) {
+			continue
+		}
+		switch s[i] {
+		case ']':
+			depth++
+		case '[':
+			if depth > 0 {
+				depth--
+				continue
+			}
+			if i > 0 && s[i-1] == '!' && !escaped(s, i-1) {
+				return s[i+1 : end], true
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+func escaped(s string, i int) bool {
+	n := 0
+	for j := i - 1; j >= 0 && s[j] == '\\'; j-- {
+		n++
+	}
+	return n%2 == 1
+}
+
+// UnescapeMarkdown drops the backslash before each escaped punctuation character.
+func UnescapeMarkdown(s string) string {
+	return markdownEsc.ReplaceAllString(s, "$1")
+}
+
+// blockImage reads s when all of it is one image written `![<alt>](./<file>.png)`.
+func blockImage(s string) (alt, path string, ok bool) {
+	at := wholeImage.FindStringSubmatchIndex(s)
+	if at == nil {
+		return "", "", false
+	}
+	raw, found := ImageAlt(s, at[0])
+	if !found || len("![")+len(raw) != at[0] {
+		return "", "", false
+	}
+	return UnescapeMarkdown(raw), s[at[2]:at[3]], true
+}
+
+// ParseBlock reads the evidence block in src, refusing any line outside its grammar.
+func ParseBlock(src string) (Block, error) {
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	start, end := -1, -1
+	for i, l := range lines {
+		switch strings.TrimSpace(l) {
+		case blockStart:
+			if start >= 0 {
+				return Block{}, fmt.Errorf("line %d: a second %s", i+1, blockStart)
+			}
+			start = i
+		case blockEnd:
+			if end >= 0 {
+				return Block{}, fmt.Errorf("line %d: a second %s", i+1, blockEnd)
+			}
+			end = i
+		}
+	}
+	if start < 0 || end < start {
+		return Block{}, fmt.Errorf("no block between %s and %s", blockStart, blockEnd)
+	}
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	p := &parser{lines: lines, i: start + 1, end: end}
+	return p.block()
+}
+
+type parser struct {
+	lines  []string
+	i, end int
+}
+
+func (p *parser) line() string { return p.lines[p.i] }
+
+func (p *parser) skipBlank() {
+	for p.i < p.end && strings.TrimSpace(p.line()) == "" {
+		p.i++
+	}
+}
+
+func (p *parser) fail(format string, args ...any) error {
+	return fmt.Errorf("line %d: "+format, append([]any{p.i + 1}, args...)...)
+}
+
+func (p *parser) block() (Block, error) {
+	var b Block
+	p.skipBlank()
+	if p.i == p.end {
+		return b, p.fail("the block is empty")
+	}
+	if l := p.line(); !strings.HasPrefix(l, "### ") {
+		if !noteLines[l] && !evidenceIn.MatchString(l) {
+			return b, p.fail("expected a card title (### ) or a note line, got %q", l)
+		}
+		b.Note = l
+		p.i++
+		p.skipBlank()
+		if p.i < p.end {
+			return b, p.fail("nothing may follow %q", b.Note)
+		}
+		return b, nil
+	}
+	for p.i < p.end {
+		c, err := p.card()
+		if err != nil {
+			return Block{}, err
+		}
+		b.Cards = append(b.Cards, c)
+	}
+	return b, nil
+}
+
+func (p *parser) card() (EvidenceCard, error) {
+	c := EvidenceCard{Title: strings.TrimSpace(strings.TrimPrefix(p.line(), "### "))}
+	if c.Title == "" {
+		return c, p.fail("a card title is empty")
+	}
+	p.i++
+	p.skipBlank()
+	if p.i < p.end && strings.HasPrefix(p.line(), "```") {
+		open := p.i
+		var code []string
+		for p.i++; p.i < p.end && p.line() != "```"; p.i++ {
+			code = append(code, p.lines[p.i])
+		}
+		if p.i == p.end {
+			p.i = open
+			return c, p.fail("a code block is not closed")
+		}
+		c.Code = strings.Join(code, "\n")
+		p.i++
+		p.skipBlank()
+	}
+	if p.i == p.end {
+		return c, p.fail("card %q has no image", c.Title)
+	}
+	if strings.HasPrefix(p.line(), "|") {
+		if err := p.table(&c); err != nil {
+			return c, err
+		}
+	} else if alt, path, ok := blockImage(p.line()); ok {
+		c.Layout, c.Panels = LayoutSingle, []Panel{{Alt: alt, Path: path}}
+		p.i++
+	} else {
+		return c, p.fail("card %q has no image: expected one, got %q", c.Title, p.line())
+	}
+	p.skipBlank()
+	if p.i < p.end && !strings.HasPrefix(p.line(), "### ") {
+		for _, prefix := range captionPrefixes {
+			if strings.HasPrefix(p.line(), prefix) {
+				c.Caption = p.line()
+				p.i++
+				p.skipBlank()
+				break
+			}
+		}
+	}
+	if p.i < p.end && !strings.HasPrefix(p.line(), "### ") {
+		return c, p.fail("unexpected line in card %q: %q", c.Title, p.line())
+	}
+	return c, nil
+}
+
+// table reads a header of column labels, its rule and one row of images.
+func (p *parser) table(c *EvidenceCard) error {
+	if p.i+2 >= p.end {
+		return p.fail("a table needs a header, a rule and one row of images")
+	}
+	header, ok := cells(p.line())
+	if !ok || len(header) < 2 {
+		return p.fail("expected a table header of column labels, got %q", p.line())
+	}
+	for _, h := range header {
+		if !columnLabels[h] {
+			return p.fail("unknown column %q: a column is Reference, Before or After", h)
+		}
+	}
+	p.i++
+	rule, ok := cells(p.line())
+	if !ok || len(rule) != len(header) {
+		return p.fail("expected a table rule of %d columns, got %q", len(header), p.line())
+	}
+	for _, r := range rule {
+		if !tableRule.MatchString(r) {
+			return p.fail("expected a table rule, got %q", p.line())
+		}
+	}
+	p.i++
+	row, ok := cells(p.line())
+	if !ok || len(row) != len(header) {
+		return p.fail("expected a row of %d images, got %q", len(header), p.line())
+	}
+	c.Layout = LayoutRow
+	for k, cell := range row {
+		alt, path, ok := blockImage(cell)
+		if !ok {
+			return p.fail("the %s cell is not an image: %q", header[k], cell)
+		}
+		c.Panels = append(c.Panels, Panel{Label: header[k], Alt: alt, Path: path})
+	}
+	p.i++
+	return nil
+}
+
+// cells splits a table line on its unescaped pipes, trimming each cell; the escaped pipes stay for UnescapeMarkdown.
+func cells(line string) ([]string, bool) {
+	if len(line) < 2 || line[0] != '|' || line[len(line)-1] != '|' || escaped(line, len(line)-1) {
+		return nil, false
+	}
+	var out []string
+	from := 1
+	for i := 1; i < len(line); i++ {
+		if line[i] == '|' && !escaped(line, i) {
+			out = append(out, strings.TrimSpace(line[from:i]))
+			from = i + 1
+		}
+	}
+	return out, true
+}
