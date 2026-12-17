@@ -3,6 +3,9 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +77,21 @@ func TestEngramFindingsWhenEverythingIsInPlace(t *testing.T) {
 	}
 	if !strings.Contains(got["engram-plugin"].Message, "0.1.28") {
 		t.Errorf("plugin message = %q", got["engram-plugin"].Message)
+	}
+}
+
+func TestEngramFindingsWarnWhenTheServerRunsAnotherVersion(t *testing.T) {
+	dir := t.TempDir()
+	pluginAt(t, dir, false)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"service":"engram","version":"3.7.0"}`)
+	}))
+	defer srv.Close()
+	opts := engramOpts(dir, engramWorld{mode: "slim"})
+	opts.Engram.Server = &engram.Server{URL: srv.URL}
+	f := findingsByID(engramFindings(opts))["engram-server"]
+	if f.Level != check.Warn || !strings.Contains(f.Message, "runs 3.7.0 while engram is 3.7.2") || f.Remedy == "" {
+		t.Errorf("engram-server = %+v", f)
 	}
 }
 

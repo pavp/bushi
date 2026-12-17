@@ -39,6 +39,9 @@ func engramFindings(opts Options) []check.Finding {
 	out := []check.Finding{b.Finding()}
 	if b.Status == engram.Current || b.Status == engram.BelowFloor {
 		out = append(out, modeFinding(ctx, opts, b.Path))
+		if opts.Engram.Server != nil {
+			out = append(out, opts.Engram.Server.Finding(ctx, b.Version))
+		}
 	}
 	return append(out, pluginFinding(opts), toolsFinding(opts), duplicateFinding(opts))
 }

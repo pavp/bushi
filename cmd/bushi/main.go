@@ -1178,8 +1178,9 @@ func resolve() (claude.Adapter, string, error) {
 }
 
 func engramDeps(home string) engram.Deps {
+	server := engram.ServerFromEnv(os.Getenv)
 	return engram.Deps{Run: execrun.Exec, LookPath: exec.LookPath, HTTP: http.DefaultClient, ReleaseURL: engram.LatestRelease,
-		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH"), ModeFile: engram.ModeFilePath(os.Getenv, home)}
+		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH"), ModeFile: engram.ModeFilePath(os.Getenv, home), Server: &server}
 }
 
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {

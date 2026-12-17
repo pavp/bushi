@@ -38,6 +38,8 @@ type Deps struct {
 	PathEnv    string
 	// ModeFile is Engram's protocol-mode file; empty skips restoring the mode on uninstall.
 	ModeFile string
+	// Server is the running Engram server whose version is compared with the CLI; nil skips the check.
+	Server *Server
 }
 
 type Acquired struct {

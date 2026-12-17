@@ -59,12 +59,7 @@ type indexEntry struct {
 // be starting it, and Engram 3.8 binds its port before its store opens.
 // Once the server accepts, both requests share responseBudget, so a hung server costs that, not wait.
 func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Duration) (string, error) {
-	client := &http.Client{}
-	if s.Socket != "" {
-		client.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", s.Socket)
-		}}
-	}
+	client := s.client()
 	var current struct {
 		Project string `json:"project"`
 	}
@@ -124,6 +119,16 @@ func (s Server) Index(ctx context.Context, cwd string, max int, wait time.Durati
 		out += more(len(entries) - shown)
 	}
 	return out, nil
+}
+
+func (s Server) client() *http.Client {
+	client := &http.Client{}
+	if s.Socket != "" {
+		client.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", s.Socket)
+		}}
+	}
+	return client
 }
 
 func (s Server) get(ctx context.Context, client *http.Client, path string, v any) error {
