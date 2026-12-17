@@ -76,6 +76,7 @@ func TestRenderHTMLShowsEveryCardInOrder(t *testing.T) {
 		`src="` + dataURI(before) + `" width="100" height="40" alt="Before: x"`,
 		`src="` + dataURI(after) + `" width="100" height="40" alt="After: x"`,
 		`class="tv tv-b"`,
+		`class="tv tv-2" checked`,
 		"not run on main",
 		"Video in the pull request description.",
 	} {

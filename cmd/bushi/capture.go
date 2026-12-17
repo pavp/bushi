@@ -17,7 +17,8 @@ import (
 const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<arg>...]\n" +
 	"       bushi capture term --out <file.png> --file <saved> (--command <text> | --title <text>)\n" +
 	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>\n" +
-	"       bushi capture check <pr-block.md>"
+	"       bushi capture check <pr-block.md>\n" +
+	"       bushi capture html <pr-block.md> --out <file.html>"
 
 // The layout words bushi capture diff reports; the bushi-evidence skill names them.
 const (
@@ -59,6 +60,8 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 			return captureSaved(a.out, a.file, a.head, stdout, stderr)
 		case args[0] == "diff" && oneHead && a.file == "" && !a.dashed && len(a.files) == 2:
 			return captureDiff(a.out, a.head, a.files[0], a.files[1], stdout, stderr)
+		case args[0] == "html" && a.file == "" && a.head.Command == "" && a.head.Title == "" && !a.dashed && len(a.files) == 1:
+			return captureHTML(a.files[0], a.out, stdout, stderr)
 		}
 	}
 	fmt.Fprintln(stderr, captureUsage)
