@@ -58,7 +58,7 @@ func staleRemedy(s Server) string {
 
 func (s Server) local() bool {
 	u, err := url.Parse(s.URL)
-	return s.Socket == "" && err == nil && u.Port() != "" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost")
+	return !s.External && s.Socket == "" && err == nil && u.Port() != "" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost")
 }
 
 // ManualSteps restarts the server by hand: the stop command only for a local TCP port, the one case where

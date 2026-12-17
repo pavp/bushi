@@ -19,16 +19,19 @@ import (
 type Server struct {
 	URL    string
 	Socket string
+	// External is set for an address from ENGRAM_URL or ENGRAM_SOCKET, which the Engram plugin never
+	// starts or stops, so Bushi never offers to restart it either.
+	External bool
 }
 
 // ServerFromEnv picks the server the way Engram's own hooks do: ENGRAM_URL, else ENGRAM_SOCKET, else
 // 127.0.0.1 on ENGRAM_PORT (7437 when unset or invalid), so a trial run's private server is the one read.
 func ServerFromEnv(getenv func(string) string) Server {
 	if u := strings.TrimSpace(getenv("ENGRAM_URL")); u != "" {
-		return Server{URL: u}
+		return Server{URL: u, External: true}
 	}
 	if s := strings.TrimSpace(getenv("ENGRAM_SOCKET")); s != "" {
-		return Server{URL: "http://localhost", Socket: s}
+		return Server{URL: "http://localhost", Socket: s, External: true}
 	}
 	port := 7437
 	if p, err := strconv.Atoi(strings.TrimSpace(getenv("ENGRAM_PORT"))); err == nil && p > 0 && p < 65536 {
