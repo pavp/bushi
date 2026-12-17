@@ -41,8 +41,8 @@ func TestDetect(t *testing.T) {
 	}{
 		{"missing", "", "", nil, Missing, ""},
 		{"current", "/b/engram", "engram 3.7.2\n", nil, Current, "3.7.2"},
-		{"at the floor", "/b/engram", "engram v1.4.0\n", nil, Current, "1.4.0"},
-		{"below the floor", "/b/engram", "engram 1.3.9\n", nil, BelowFloor, "1.3.9"},
+		{"at the floor", "/b/engram", "engram v3.7.0\n", nil, Current, "3.7.0"},
+		{"below the floor", "/b/engram", "engram 3.6.2\n", nil, BelowFloor, "3.6.2"},
 		{"not a clean version", "/b/engram", "engram 1.5.0-rc1\n", nil, Unknown, ""},
 		{"version fails", "/b/engram", "", errors.New("exit 1"), Unknown, ""},
 	}
@@ -57,7 +57,7 @@ func TestDetect(t *testing.T) {
 }
 
 func TestFindingWarnsWithARemedyAndNeverFails(t *testing.T) {
-	cases := map[Status]string{Missing: "engram is not on PATH", BelowFloor: "older than 1.4.0", Unknown: "could not read the engram version"}
+	cases := map[Status]string{Missing: "engram is not on PATH", BelowFloor: "older than 3.7.0", Unknown: "could not read the engram version"}
 	for status, msg := range cases {
 		f := Binary{Path: "/b/engram", Version: "1.3.9", Status: status, Detail: "exit 1"}.Finding()
 		if f.Level != check.Warn || !strings.Contains(f.Message, msg) || f.Remedy == "" || f.ID != "engram-version" {
