@@ -22,6 +22,7 @@ import (
 const (
 	Formula       = "gentleman-programming/tap/engram"
 	LatestRelease = "https://api.github.com/repos/Gentleman-Programming/engram/releases/latest"
+	Repo          = "https://github.com/Gentleman-Programming/engram"
 
 	brewTimeout     = 10 * time.Minute
 	downloadTimeout = 2 * time.Minute
@@ -38,6 +39,8 @@ type Deps struct {
 	PathEnv    string
 	// ModeFile is Engram's protocol-mode file; empty skips restoring the mode on uninstall.
 	ModeFile string
+	// Repo is engram's GitHub repository, whose latest-release redirect names the newest tag.
+	Repo string
 	// Server is the running Engram server whose version is compared with the CLI; nil skips the check.
 	Server *Server
 }

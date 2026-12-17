@@ -35,7 +35,12 @@ type Deps struct {
 	GOARCH   string
 }
 
+// EngramUpdate is a newer engram release that bushi upgrade would install.
+type EngramUpdate struct{ From, To string }
+
 type Report struct {
+	// Engram is set when engram has a newer release, whether or not bushi has one.
+	Engram    *EngramUpdate
 	Version   string
 	Installed Installed
 	Latest    Version
@@ -114,6 +119,9 @@ func WriteCheck(w io.Writer, r Report, err error) int {
 		fmt.Fprintln(w, newerLine(r))
 	case r.Installed.Method != Manual:
 		fmt.Fprintf(w, "bushi %s is the latest release\n", r.Version)
+	}
+	if r.Engram != nil {
+		fmt.Fprintf(w, "engram %s is available (installed %s): run bushi upgrade\n", r.Engram.To, r.Engram.From)
 	}
 	return finalCode(r)
 }

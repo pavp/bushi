@@ -42,6 +42,33 @@ func TestTheMenuChecksForAnUpdateWithoutWaitingForIt(t *testing.T) {
 	}
 }
 
+func TestTheMenuOffersANewerEngramWhenBushiIsCurrent(t *testing.T) {
+	f := installed()
+	f.update = selfupdate.Report{Version: "0.3.0", Latest: selfupdate.Version{Minor: 3}, Installed: selfupdate.Installed{Method: selfupdate.Brew},
+		Engram: &selfupdate.EngramUpdate{From: "3.8.0", To: "3.9.0"}}
+	var m tea.Model = New(&f)
+	m = settle(t, m, m.Init())
+	view := plain(m)
+	for _, want := range []string{"engram 3.9.0 available", "Suggested\n    ▸ Upgrade engram to 3.9.0   enter"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("home lacks %q:\n%s", want, view)
+		}
+	}
+	if got := menu[m.(Model).cursor]; got != "Upgrade" {
+		t.Errorf("cursor on %s, want Upgrade", got)
+	}
+	m = openUpgrade(t, &f, true, 0, 0)
+	v := plain(m)
+	for _, want := range []string{"Engram      3.8.0 → 3.9.0", "▸ Upgrade engram", "Bushi is up to date. Upgrade engram installs engram 3.9.0 and refreshes installs here."} {
+		if !strings.Contains(strings.Join(strings.Fields(v), " "), strings.Join(strings.Fields(want), " ")) {
+			t.Errorf("upgrade screen lacks %q:\n%s", want, v)
+		}
+	}
+	if m2, _ := press(t, m, "enter"); m2.(Model).screen != runScreen {
+		t.Errorf("enter did not run the upgrade:\n%s", plain(m2))
+	}
+}
+
 func TestQuittingCancelsThePendingCheck(t *testing.T) {
 	f := &fakeOps{}
 	m := New(f)
