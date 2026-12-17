@@ -149,20 +149,26 @@ func Restart(ctx context.Context, d Deps, p Plan, signal func(pid int) error) er
 	if p.Nothing != "" || p.Refusal != "" || p.PID == 0 {
 		return fmt.Errorf("nothing to restart: %s%s", p.Nothing, p.Refusal)
 	}
-	// The plan may be minutes old: a PID reused since then must not be signalled.
-	if lsof, err := d.LookPath("lsof"); err != nil {
+	lsof, err := d.LookPath("lsof")
+	if err != nil {
 		return fmt.Errorf("lsof is not on PATH; changed nothing")
-	} else {
+	}
+	listeners := func() []listener {
 		res, err := d.Run(ctx, []string{lsof, "-nP", "-iTCP:" + p.Port, "-sTCP:LISTEN", "-Fpu"}, probeTimeout)
-		procs := lsofFields(string(res.Stdout))
-		if err != nil || len(procs) != 1 || procs[0].pid != p.PID || executable(ctx, d, lsof, p.PID) != p.Executable {
-			return fmt.Errorf("the listener on port %s changed since the plan; changed nothing", p.Port)
+		if err != nil && len(res.Stdout) == 0 {
+			return nil
 		}
+		return lsofFields(string(res.Stdout))
+	}
+	// The plan may be minutes old: a PID reused since then must not be signalled.
+	if procs := listeners(); len(procs) != 1 || procs[0].pid != p.PID || executable(ctx, d, lsof, p.PID) != p.Executable {
+		return fmt.Errorf("the listener on port %s changed since the plan; changed nothing", p.Port)
 	}
 	if err := signal(p.PID); err != nil {
 		return fmt.Errorf("could not stop pid %d (%v); changed nothing", p.PID, err)
 	}
-	if !p.waitFor(ctx, stopWait, func(h health, err error) bool { return err != nil || p.current(h) }) {
+	// A health error alone is not a stop: a draining or hung server can miss a health call and still hold the port.
+	if !p.waitFor(ctx, stopWait, func(h health, err error) bool { return p.current(h) || err != nil && len(listeners()) == 0 }) {
 		return fmt.Errorf("the Engram server (pid %d) did not stop within %s; it still runs %s", p.PID, stopWait, p.ServerVersion)
 	}
 	if p.answers(ctx) {
@@ -173,8 +179,18 @@ func Restart(ctx context.Context, d Deps, p Plan, signal func(pid int) error) er
 	if p.waitFor(ctx, startWait, func(h health, err error) bool { return err == nil && p.current(h) }) {
 		return nil
 	}
-	return fmt.Errorf("the new Engram server did not start (%v): start it with %s; until a server runs, open sessions cannot save memory",
-		startErr, strings.Join(start[1:], " "))
+	why := ""
+	if startErr != nil {
+		why = fmt.Sprintf(" (%v)", startErr)
+	}
+	return fmt.Errorf("the new Engram server did not start%s: start it with %s; until a server runs, open sessions cannot save memory",
+		why, strings.Join(start[1:], " "))
+}
+
+// Describe says what a restart of p would do, for a dry run or a confirmation.
+func (p Plan) Describe() string {
+	return fmt.Sprintf("would stop the Engram server %s (pid %d, %s) on port %s with SIGTERM and start engram %s with %s\nopen Claude Code sessions cannot save memory until the new server answers, usually a few seconds\n",
+		p.ServerVersion, p.PID, p.Executable, p.Port, p.CLIVersion, strings.Join(p.StartCommand()[1:], " "))
 }
 
 // StartCommand starts the installed engram as a daemon on the plan's port, with cloud autosync as the

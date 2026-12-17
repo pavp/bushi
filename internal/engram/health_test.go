@@ -32,11 +32,11 @@ func TestServerFindingWarnsWhenTheServerRunsAnotherVersion(t *testing.T) {
 	if f.ID != "engram-server" || f.Level != check.Warn || !strings.Contains(f.Message, "3.7.2") || !strings.Contains(f.Message, "3.8.0") {
 		t.Errorf("finding = %+v", f)
 	}
-	if !strings.Contains(f.Remedy, "lsof -tiTCP:"+port+" -sTCP:LISTEN") {
-		t.Errorf("remedy = %q; want the stop command for port %s", f.Remedy, port)
+	if !strings.Contains(f.Remedy, "run bushi engram restart") || !strings.Contains(f.Remedy, "finish the sessions that are saving memory") || !strings.Contains(f.Remedy, "cannot save memory") {
+		t.Errorf("remedy = %q; want the restart command and the memory gap", f.Remedy)
 	}
-	if !strings.Contains(f.Remedy, "open sessions cannot save memory") || !strings.Contains(f.Remedy, "finish the sessions that are saving memory") {
-		t.Errorf("remedy = %q; want the memory gap and what to do before stopping", f.Remedy)
+	if m := ManualSteps(s); !strings.Contains(m, "lsof -tiTCP:"+port+" -sTCP:LISTEN") || !strings.Contains(m, "open sessions cannot save memory") {
+		t.Errorf("manual steps = %q; want the stop command for port %s and the memory gap", m, port)
 	}
 }
 
