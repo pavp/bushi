@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +19,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv(globalrecord.HomeEnv, dir)
 	os.Setenv("ENGRAM_DATA_DIR", filepath.Join(dir, "engram-data"))
+	// Port 1 refuses at once, so no test reads the developer's running Engram server.
+	os.Setenv("ENGRAM_URL", "http://127.0.0.1:1")
+	engramNewer = func(context.Context) (string, string, bool) { return "", "", false }
 	bin := filepath.Join(dir, "fakebin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		panic(err)

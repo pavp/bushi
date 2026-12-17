@@ -115,7 +115,7 @@ func (m Model) selectKey(k string) (tea.Model, tea.Cmd) {
 		}
 		m.pick = order[max(at, 0)]
 	case "u":
-		m.screen, m.upgradeCancel, m.upgradeFrom = upgradeScreen, m.update == updateCurrent, selectScreen
+		m.screen, m.upgradeCancel, m.upgradeFrom = upgradeScreen, m.update == updateCurrent && !m.engramOnly(), selectScreen
 	case "enter":
 		if m.pick >= len(cands) || !opens(cands[m.pick]) {
 			return m, nil

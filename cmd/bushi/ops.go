@@ -9,6 +9,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/manifest"
@@ -189,7 +190,17 @@ func (cliOps) Models() (ops.Models, error) {
 }
 
 func (cliOps) CheckUpdate(ctx context.Context) (selfupdate.Report, error) {
-	return selfupdate.Check(ctx, upgradeDeps())
+	r, err := selfupdate.Check(ctx, upgradeDeps())
+	if from, to, ok := engramNewer(ctx); ok {
+		r.Engram = &selfupdate.EngramUpdate{From: from, To: to}
+	}
+	return r, err
+}
+
+// engramNewer is replaced in tests, which must not reach engram's release server.
+var engramNewer = func(ctx context.Context) (from, to string, ok bool) {
+	home, _ := os.UserHomeDir()
+	return engram.Newer(ctx, engramDeps(home))
 }
 
 // DoctorAll checks every install the global record lists, each with its own config directory.

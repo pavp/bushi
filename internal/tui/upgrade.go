@@ -58,7 +58,10 @@ func (m Model) viewUpgrade() string {
 		return s.dim.Width(field).Render(label) + ansi.Truncate(v, valueWidth, "…")
 	}
 	action, note := "Upgrade now", "Bushi upgrades here and reopens this menu on the new version."
-	if m.update == updateCurrent {
+	switch {
+	case m.engramOnly():
+		action, note = "Upgrade engram", fmt.Sprintf("Bushi is up to date. Upgrade engram installs engram %s and refreshes installs here.", m.report.Engram.To)
+	case m.update == updateCurrent:
 		action, note = "Refresh installs", "Bushi is up to date. Refresh installs runs here and shows its result in this menu."
 	}
 	var refreshes, skips []string
@@ -75,7 +78,11 @@ func (m Model) viewUpgrade() string {
 	if len(refreshes) == 0 {
 		refreshed = s.dim.Render("none")
 	}
-	rows := []string{line("Installed", installed), line("Latest", latest), line("Refreshes", refreshed)}
+	rows := []string{line("Installed", installed), line("Latest", latest)}
+	if m.report.Engram != nil {
+		rows = append(rows, line("Engram", s.ink.Render(m.report.Engram.From+" → "+m.report.Engram.To)))
+	}
+	rows = append(rows, line("Refreshes", refreshed))
 	if len(skips) > 0 {
 		rows = append(rows, line("Skips", strings.Join(skips, ", ")))
 	}

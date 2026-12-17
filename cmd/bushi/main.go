@@ -287,10 +287,11 @@ Commands:
   upgrade [--check | --dry-run] Replace bushi with the latest release (with brew, or from the
                                 release download), then converge every install the global record
                                 lists whose hooks run this bushi, naming those of another bushi it
-                                skips; --check reports the running and latest bushi and how this
-                                one would be replaced; --dry-run also lists the installs it would
-                                converge; both change nothing; exit 3 when the latest release
-                                cannot be verified (offline or rate limited), 4 when bushi must
+                                skips; --check reports the running and latest bushi, how this
+                                one would be replaced and any newer engram release; --dry-run
+                                also lists the installs it would converge; both change nothing;
+                                exit 3 when the latest release cannot be verified (offline or
+                                rate limited), 4 when bushi must
                                 be upgraded by hand (the command is printed; --check and
                                 --dry-run exit 4 too)
   help                          Show this help
@@ -1178,8 +1179,9 @@ func resolve() (claude.Adapter, string, error) {
 }
 
 func engramDeps(home string) engram.Deps {
+	server := engram.ServerFromEnv(os.Getenv)
 	return engram.Deps{Run: execrun.Exec, LookPath: exec.LookPath, HTTP: http.DefaultClient, ReleaseURL: engram.LatestRelease,
-		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH"), ModeFile: engram.ModeFilePath(os.Getenv, home)}
+		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, PathEnv: os.Getenv("PATH"), ModeFile: engram.ModeFilePath(os.Getenv, home), Repo: engram.Repo, Server: &server}
 }
 
 func runOperation(cmd string, op func(install.Options) error, opts install.Options, stdout, stderr io.Writer) int {

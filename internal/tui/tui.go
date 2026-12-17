@@ -346,7 +346,7 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 		m.models, m.modelsErr = m.ops.Models()
 		return m, nil
 	case "Upgrade":
-		m.screen, m.upgradeCancel, m.upgradeFrom = upgradeScreen, m.update == updateCurrent, menuScreen
+		m.screen, m.upgradeCancel, m.upgradeFrom = upgradeScreen, m.update == updateCurrent && !m.engramOnly(), menuScreen
 		return m, nil
 	case "Uninstall":
 		m.screen, m.removeEngram = uninstallScreen, false
@@ -491,6 +491,9 @@ func (m Model) updateBadge() string {
 	case updateAvailable:
 		return s.warn.Render(fmt.Sprintf("%s available", m.report.Latest))
 	case updateCurrent:
+		if m.report.Engram != nil {
+			return s.warn.Render(fmt.Sprintf("engram %s available", m.report.Engram.To))
+		}
 		return s.dim.Render("up to date")
 	}
 	return s.dim.Render("checking for updates")
@@ -562,9 +565,14 @@ func (m Model) suggestion() (label, item string, ok bool) {
 		return "Re-install: written by another bushi version", "Install", true
 	case m.update == updateAvailable && slices.Contains(m.items(), "Upgrade"):
 		return fmt.Sprintf("Upgrade to %s", m.report.Latest), "Upgrade", true
+	case m.engramOnly() && slices.Contains(m.items(), "Upgrade"):
+		return fmt.Sprintf("Upgrade engram to %s", m.report.Engram.To), "Upgrade", true
 	}
 	return "", "", false
 }
+
+// engramOnly is an engram release while bushi itself is current, which bushi upgrade also installs.
+func (m Model) engramOnly() bool { return m.update == updateCurrent && m.report.Engram != nil }
 
 // suggestedIndex is where the cursor starts: on the suggestion, if any.
 func (m Model) suggestedIndex() int {

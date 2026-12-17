@@ -13,8 +13,9 @@ import (
 	"github.com/pavp/bushi/internal/execrun"
 )
 
-// Floor is the oldest engram Bushi works with; below it install warns and continues.
-const Floor = "1.4.0"
+// Floor is the oldest engram Bushi works with; below it install warns and continues. 3.7.0 is the
+// first release whose setup accepts --allow-memory-writes, which the Claude adapter passes.
+const Floor = "3.7.0"
 
 const versionTimeout = 5 * time.Second
 

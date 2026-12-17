@@ -25,8 +25,19 @@ type Upgraded struct {
 type ReplacedBinary struct{ Path, Hash string }
 
 // Upgrade brings the first engram on PATH, else the one Bushi downloaded into binDir, to its latest
-// version, whoever installed it, and never installs one. It warns about engrams that PATH shadows.
+// version, whoever installed it, and never installs one. It warns about engrams that PATH shadows and
+// about a running server left on another version, since nothing restarts it.
 func Upgrade(ctx context.Context, d Deps, binDir string) Upgraded {
+	u := upgrade(ctx, d, binDir)
+	if d.Server != nil && u.To != "" {
+		if n := d.Server.StaleNote(ctx, u.To); n != "" {
+			u.Notes = append(u.Notes, n)
+		}
+	}
+	return u
+}
+
+func upgrade(ctx context.Context, d Deps, binDir string) Upgraded {
 	b := Detect(ctx, d.Run, d.LookPath)
 	if b.Status == Missing && binDir != "" {
 		if dl, ok := Downloaded(ctx, d.Run, binDir); ok {

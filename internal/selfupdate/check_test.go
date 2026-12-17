@@ -23,6 +23,15 @@ func TestCheckReportsAnAvailableUpgrade(t *testing.T) {
 	}
 }
 
+func TestWriteCheckReportsANewerEngramAndKeepsTheExitCode(t *testing.T) {
+	r, err := Check(context.Background(), checkDeps(t, "1.4.0", "/home/u/.local/bin/bushi", http.StatusFound, ""))
+	r.Engram = &EngramUpdate{From: "3.8.0", To: "3.9.0"}
+	var out bytes.Buffer
+	if code := WriteCheck(&out, r, err); code != ExitOK || !strings.Contains(out.String(), "bushi 1.4.0 is the latest release") || !strings.Contains(out.String(), "engram 3.9.0 is available (installed 3.8.0): run bushi upgrade") {
+		t.Errorf("exit %d, output:\n%s", code, out.String())
+	}
+}
+
 func TestCheckReportsUpToDate(t *testing.T) {
 	r, err := Check(context.Background(), checkDeps(t, "1.4.0", "/home/u/.local/bin/bushi", http.StatusFound, ""))
 	var out bytes.Buffer
