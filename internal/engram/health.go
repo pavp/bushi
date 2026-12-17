@@ -4,22 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"strings"
 
 	"github.com/pavp/bushi/internal/check"
 )
 
 // version reads the running server's version from /health within responseBudget.
 func (s Server) version(ctx context.Context) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, responseBudget)
-	defer cancel()
-	var h struct {
-		Version string `json:"version"`
-	}
-	if err := s.get(ctx, s.client(), "/health", &h); err != nil {
-		return "", err
-	}
-	return strings.TrimPrefix(strings.TrimSpace(h.Version), "v"), nil
+	h, err := s.health(ctx)
+	return h.Version, err
 }
 
 // Finding compares the running Engram server's version with the engram CLI's. The plugin starts a
