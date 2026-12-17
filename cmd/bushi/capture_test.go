@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/pavp/bushi/internal/capture"
 	"image"
 	"image/png"
 	"os"
@@ -275,7 +276,7 @@ func TestCaptureOldFormsUnchanged(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The alt text chunk after IHDR is the only addition: without it the bytes are the old ones.
-		if len(b) < 41 || string(b[37:41]) != "iTXt" || !bytes.HasPrefix(b[41:], []byte(altKeyword+"\x00")) {
+		if len(b) < 41 || string(b[37:41]) != "iTXt" || !bytes.HasPrefix(b[41:], []byte(capture.AltKeyword+"\x00")) {
 			t.Fatalf("%s has no alt text chunk after IHDR", name)
 		}
 		b = append(b[:33:33], b[33+12+int(binary.BigEndian.Uint32(b[33:37])):]...)

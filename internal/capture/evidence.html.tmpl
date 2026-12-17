@@ -1,0 +1,55 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Evidence</title>
+<style>
+{{- range .Cards}}
+#v{{.N}}:checked~main .card:not(.c{{.N}}){display:none}
+#v{{.N}}:checked~.top .cur .c{{.N}}{display:inline}
+#v{{.N}}:checked~.top label[for=v{{.N}}]{background:var(--chip);color:var(--fg);box-shadow:inset 0 -2px 0 var(--accent)}
+#v{{.N}}:focus-visible~.top label[for=v{{.N}}]{outline:2px solid var(--accent);outline-offset:2px}
+{{- end}}
+</style>
+</head>
+<body>
+<input type="radio" name="view" id="vall" class="view" checked autocomplete="off">
+{{- range .Cards}}
+<input type="radio" name="view" id="v{{.N}}" class="view" autocomplete="off">
+{{- end}}
+<header class="top"><div class="bar">
+<h1>Evidence <span class="count">{{len .Cards}} checks</span></h1>
+<nav class="strip" aria-label="Checks"><label for="vall" class="all">All</label>{{range .Cards}}<label for="v{{.N}}" title="{{.Title}}"><span class="n">{{.N}}</span><span class="t">{{.Title}}</span></label>{{end}}</nav>
+<p class="cur" aria-hidden="true"><span class="call">All {{len .Cards}} checks</span>{{range .Cards}}<span class="c{{.N}}">{{.N}}. {{.Title}}</span>{{end}}</p>
+</div></header>
+<main>
+{{- range .Cards}}
+<article class="card c{{.N}}">
+<p class="kicker">Check {{.N}} of {{$.Total}}</p>
+<h2>{{.Title}}</h2>
+{{- if .Code}}
+<pre class="input"><code>{{.Code}}</code></pre>
+{{- end}}
+{{- if eq .Kind "video"}}
+<p class="video">Video in the pull request description.</p>
+{{- else if eq .Kind "toggle"}}
+<div class="toggle">
+<input type="radio" name="t{{.N}}" id="t{{.N}}b" class="tv tv-b" autocomplete="off"><input type="radio" name="t{{.N}}" id="t{{.N}}a" class="tv tv-a" checked autocomplete="off"><input type="radio" name="t{{.N}}" id="t{{.N}}2" class="tv tv-2" autocomplete="off">
+<div class="seg" role="group" aria-label="Show before, after or both"><label for="t{{.N}}b">Before</label><label for="t{{.N}}a">After</label><label for="t{{.N}}2">Both</label></div>
+<div class="stage">{{range .Panels}}{{template "panel" .}}{{end}}</div>
+</div>
+{{- else}}
+<div class="{{.Kind}}">{{range .Panels}}{{template "panel" .}}{{end}}</div>
+{{- end}}
+{{- if .CaptionLabel}}
+<p class="caption"><b>{{.CaptionLabel}}</b> {{.CaptionText}}</p>
+{{- end}}
+</article>
+{{- end}}
+</main>
+</body>
+</html>
+{{define "panel"}}<figure class="panel{{if .Class}} p-{{.Class}}{{end}}">
+{{- if .Label}}<figcaption class="tag {{.Class}}">{{.Label}}</figcaption>{{end}}
+{{- if .NotRun}}<p class="notrun">{{.NotRun}}</p>
+{{- else}}<input type="checkbox" id="{{.ID}}" class="zoom" autocomplete="off" aria-label="Enlarge: {{.Alt}}"><label for="{{.ID}}" class="zoomable"><span class="frame"><img {{.Src}} width="{{.Width}}" height="{{.Height}}" alt="{{.Alt}}"></span><span class="enl" aria-hidden="true">Enlarge</span><span class="hint">Actual size. Click or press Space to close</span></label>
+{{- end}}</figure>{{end}}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,11 +11,6 @@ import (
 
 	"github.com/pavp/bushi/internal/capture"
 )
-
-// altKeyword names the iTXt chunk where bushi capture keeps the alt text it printed.
-const altKeyword = "bushi:alt"
-
-var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 
 func pngChunk(kind string, data []byte) []byte {
 	chunk := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
@@ -30,25 +24,14 @@ func storedAlt(path string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	if !bytes.HasPrefix(data, pngSignature) {
+	alt, ok, err := capture.AltInPNG(data)
+	if errors.Is(err, capture.ErrNotPNG) {
 		return "", false, fmt.Errorf("%s is not a PNG", path)
 	}
-	prefix := []byte(altKeyword + "\x00\x00\x00\x00\x00")
-	for rest := data[len(pngSignature):]; len(rest) >= 12; {
-		n := binary.BigEndian.Uint32(rest)
-		if uint64(n)+12 > uint64(len(rest)) {
-			return "", false, fmt.Errorf("%s: truncated PNG chunk", path)
-		}
-		kind, body := string(rest[4:8]), rest[8:8+n]
-		if kind == "iTXt" && bytes.HasPrefix(body, prefix) {
-			return string(body[len(prefix):]), true, nil
-		}
-		if kind == "IDAT" {
-			break
-		}
-		rest = rest[12+n:]
+	if err != nil {
+		return "", false, fmt.Errorf("%s: %w", path, err)
 	}
-	return "", false, nil
+	return alt, ok, nil
 }
 
 // captureCheck compares each image of the evidence block at path with the alt text bushi capture kept in it;
