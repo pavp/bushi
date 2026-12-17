@@ -48,12 +48,24 @@ func (s Server) where() string {
 	return s.URL
 }
 
-// staleRemedy names the stop command only for a local TCP port, the one case where the listener is
-// found by port. Only the next session's Engram hook starts the new version, and Engram denies memory
-// writes in every open session while no server answers.
+// staleRemedy points a local TCP server to bushi engram restart; servers reached otherwise get ManualSteps.
 func staleRemedy(s Server) string {
+	if s.local() {
+		return "finish the sessions that are saving memory, then run bushi engram restart; until the new server answers, open sessions cannot save memory"
+	}
+	return ManualSteps(s)
+}
+
+func (s Server) local() bool {
 	u, err := url.Parse(s.URL)
-	if s.Socket == "" && err == nil && u.Port() != "" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") {
+	return !s.External && s.Socket == "" && err == nil && u.Port() != "" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost")
+}
+
+// ManualSteps restarts the server by hand: the stop command only for a local TCP port, the one case where
+// the listener is found by port. Only the next session's Engram hook starts the new version, and Engram
+// denies memory writes in every open session while no server answers.
+func ManualSteps(s Server) string {
+	if u, _ := url.Parse(s.URL); s.local() {
 		return fmt.Sprintf("finish the sessions that are saving memory, stop it with kill $(lsof -tiTCP:%s -sTCP:LISTEN), then start a new Claude Code session, which starts the new one; until then open sessions cannot save memory", u.Port())
 	}
 	return "restart it with the tool that started it"

@@ -32,11 +32,11 @@ func TestServerFindingWarnsWhenTheServerRunsAnotherVersion(t *testing.T) {
 	if f.ID != "engram-server" || f.Level != check.Warn || !strings.Contains(f.Message, "3.7.2") || !strings.Contains(f.Message, "3.8.0") {
 		t.Errorf("finding = %+v", f)
 	}
-	if !strings.Contains(f.Remedy, "lsof -tiTCP:"+port+" -sTCP:LISTEN") {
-		t.Errorf("remedy = %q; want the stop command for port %s", f.Remedy, port)
+	if !strings.Contains(f.Remedy, "run bushi engram restart") || !strings.Contains(f.Remedy, "finish the sessions that are saving memory") || !strings.Contains(f.Remedy, "cannot save memory") {
+		t.Errorf("remedy = %q; want the restart command and the memory gap", f.Remedy)
 	}
-	if !strings.Contains(f.Remedy, "open sessions cannot save memory") || !strings.Contains(f.Remedy, "finish the sessions that are saving memory") {
-		t.Errorf("remedy = %q; want the memory gap and what to do before stopping", f.Remedy)
+	if m := ManualSteps(s); !strings.Contains(m, "lsof -tiTCP:"+port+" -sTCP:LISTEN") || !strings.Contains(m, "open sessions cannot save memory") {
+		t.Errorf("manual steps = %q; want the stop command for port %s and the memory gap", m, port)
 	}
 }
 
@@ -54,6 +54,21 @@ func TestServerFindingIsOKWithoutAServer(t *testing.T) {
 	f := Server{URL: "http://" + addr}.Finding(context.Background(), "3.8.0")
 	if f.ID != "engram-server" || f.Level != check.OK || !strings.Contains(f.Message, "no Engram server") {
 		t.Errorf("finding = %+v", f)
+	}
+}
+
+func TestAServerFromEngramURLGetsNoLocalSteps(t *testing.T) {
+	for _, env := range []map[string]string{{"ENGRAM_URL": "http://127.0.0.1:7437"}, {"ENGRAM_SOCKET": "/tmp/engram.sock"}} {
+		s := ServerFromEnv(func(k string) string { return env[k] })
+		if r := staleRemedy(s); strings.Contains(r, "bushi engram restart") || strings.Contains(r, "lsof") {
+			t.Errorf("%v: remedy = %q; want the tool that started it", env, r)
+		}
+		if m := ManualSteps(s); strings.Contains(m, "lsof") {
+			t.Errorf("%v: manual steps = %q; want the tool that started it", env, m)
+		}
+	}
+	if r := staleRemedy(ServerFromEnv(func(string) string { return "" })); !strings.Contains(r, "bushi engram restart") {
+		t.Errorf("default server remedy = %q; want the restart command", r)
 	}
 }
 

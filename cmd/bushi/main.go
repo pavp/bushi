@@ -294,6 +294,15 @@ Commands:
                                 rate limited), 4 when bushi must
                                 be upgraded by hand (the command is printed; --check and
                                 --dry-run exit 4 too)
+  engram restart [--dry-run] [--yes]
+                                Restart a local Engram server that still runs another version than
+                                the installed engram: only this data directory's server, one
+                                listener you own whose executable is engram; it stops it with
+                                SIGTERM and starts engram run -d on the same port; open sessions
+                                cannot save memory for those seconds; asks first unless --yes;
+                                --dry-run shows the plan; exit 0 when restarted or nothing to
+                                restart, 1 when a check refuses (the manual steps are printed) or
+                                the restart fails, 2 without a terminal and without --yes
   help                          Show this help
   version                       Print the Bushi version
 `
@@ -340,6 +349,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runUpgrade(args[1:], stdout, stderr)
 	case "trial":
 		return runTrial(args[1:], stdout, stderr)
+	case "engram":
+		return runEngram(args[1:], stdout, stderr)
 	case "evidence":
 		return runEvidence(args[1:], stdout, stderr)
 	case "capture":
@@ -475,7 +486,11 @@ func runDoctorAll(flags map[string]bool, stdout, stderr io.Writer) int {
 }
 
 func confirm(in io.Reader, out io.Writer) (bool, error) {
-	fmt.Fprint(out, "Proceed with this uninstall? [y/N] ")
+	return confirmTo(in, out, "Proceed with this uninstall?")
+}
+
+func confirmTo(in io.Reader, out io.Writer, question string) (bool, error) {
+	fmt.Fprint(out, question+" [y/N] ")
 	answer, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err

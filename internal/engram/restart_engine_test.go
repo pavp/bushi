@@ -21,6 +21,7 @@ type engineWorld struct {
 	ignoresSignal       bool
 	startFails          bool
 	othersStartOnSignal bool
+	hangsOnSignal       bool
 	listenerPID         int
 	signals             []int
 	starts              [][]string
@@ -52,6 +53,12 @@ func (w *engineWorld) plan(t *testing.T) (Deps, Plan) {
 		line := strings.Join(argv, " ")
 		switch {
 		case strings.Contains(line, "-sTCP:LISTEN"):
+			w.mu.Lock()
+			state := w.state
+			w.mu.Unlock()
+			if state == "down" && !w.hangsOnSignal {
+				return execrun.Result{}, nil
+			}
 			return execrun.Result{Stdout: []byte(fmt.Sprintf("p%d\nu501\n", w.listenerPID))}, nil
 		case strings.Contains(line, "-d txt"):
 			return execrun.Result{Stdout: []byte("p7552\nftxt\nn/opt/homebrew/Cellar/engram/3.7.2/bin/engram\n")}, nil
@@ -78,6 +85,8 @@ func (w *engineWorld) signal(pid int) error {
 	case w.ignoresSignal:
 	case w.othersStartOnSignal:
 		w.set("new")
+	case w.hangsOnSignal:
+		w.set("down")
 	default:
 		w.set("down")
 	}
@@ -141,12 +150,34 @@ func TestRestartGivesUpWhenTheServerDoesNotStop(t *testing.T) {
 	}
 }
 
+func TestRestartWaitsForThePortNotOnlyForHealth(t *testing.T) {
+	fastWaits(t)
+	w := &engineWorld{hangsOnSignal: true}
+	d, p := w.plan(t)
+	err := Restart(context.Background(), d, p, w.signal)
+	if err == nil || !strings.Contains(err.Error(), "did not stop") || len(w.starts) != 0 {
+		t.Errorf("err %v, starts %v; want a stop failure while the old listener holds the port", err, w.starts)
+	}
+}
+
+func TestPlanDescribesWhatARestartDoes(t *testing.T) {
+	w := &engineWorld{}
+	_, p := w.plan(t)
+	got := p.Describe()
+	for _, want := range []string{"would stop the Engram server 3.7.2 (pid 7552, /opt/homebrew/Cellar/engram/3.7.2/bin/engram) on port 7437",
+		"start engram 3.8.0 with ENGRAM_CLOUD_AUTOSYNC=1 /opt/homebrew/bin/engram run -d -p 7437", "cannot save memory"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("describe lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestRestartNamesTheStartCommandWhenNoServerComesBack(t *testing.T) {
 	fastWaits(t)
 	w := &engineWorld{startFails: true}
 	d, p := w.plan(t)
 	err := Restart(context.Background(), d, p, w.signal)
-	if err == nil || !strings.Contains(err.Error(), "ENGRAM_CLOUD_AUTOSYNC=1 /opt/homebrew/bin/engram run -d -p 7437") || !strings.Contains(err.Error(), "cannot save memory") {
+	if err == nil || !strings.Contains(err.Error(), "ENGRAM_CLOUD_AUTOSYNC=1 /opt/homebrew/bin/engram run -d -p 7437") || !strings.Contains(err.Error(), "cannot save memory") || strings.Contains(err.Error(), "<nil>") {
 		t.Errorf("err = %v", err)
 	}
 }
