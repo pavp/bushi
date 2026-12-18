@@ -739,6 +739,37 @@ func runCommand(t *testing.T, repo, id, cmd string, run func()) {
 	postBash(t, repo, cmd, id)
 }
 
+// The pre hook keeps the entry of a commit in a repository the command creates in the enclosing one, since that
+// directory does not exist yet; the post hook, which runs in the directory the command left, closes it there.
+func TestACommitInARepositoryTheCommandCreatesLeavesNothingOpen(t *testing.T) {
+	for _, tc := range []struct{ cmd, made string }{
+		{`git init -q %[1]s && cd %[1]s && git commit -m "feat: a" --allow-empty`, "sub"},
+		{`mkdir -p %[1]s && cd %[1]s && git init -q && git commit -m "feat: a" --allow-empty`, "a/b"},
+	} {
+		repo := identityRepo(t)
+		before := headOf(t, repo)
+		made := filepath.Join(repo, tc.made)
+		cmd := fmt.Sprintf(tc.cmd, made)
+		if decision, reason := preBash(t, repo, cmd, "toolu_new", nil); decision != "" {
+			t.Fatalf("%s: %s %s", cmd, decision, reason)
+		}
+		if err := os.MkdirAll(made, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, made, "init", "-q")
+		gitIn(t, made, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "--allow-empty", "-m", "feat: a")
+		postBash(t, made, cmd, "toolu_new")
+		for _, p := range pendingIn(t, repo) {
+			if p.Until == 0 {
+				t.Errorf("%s: entry %+v left open in the enclosing repository", cmd, p)
+			}
+		}
+		if headOf(t, repo) != before {
+			t.Errorf("%s: the enclosing repository's HEAD moved", cmd)
+		}
+	}
+}
+
 func TestSettleAfterReflogExpiry(t *testing.T) {
 	for _, shrink := range [][]string{{"reflog", "expire", "--expire=now", "--all"}, {"gc", "-q"}} {
 		t.Run(shrink[0], func(t *testing.T) {

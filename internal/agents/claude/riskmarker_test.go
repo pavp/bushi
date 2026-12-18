@@ -128,6 +128,25 @@ func TestAScratchCommitLeavesNothingPending(t *testing.T) {
 	}
 }
 
+// When the step creating the repository can fail and the command carries on, the commit may land in the
+// enclosing repository, so its entry is kept there.
+func TestACommitAfterACreateStepThatCanFailStaysPending(t *testing.T) {
+	for _, cmd := range []string{
+		`git clone -q /nonexistent cl; cd cl; ` + markedCommit,
+		`git init -q sub || true && cd sub && ` + markedCommit,
+		`git init -q sub | cat && cd sub && ` + markedCommit,
+		"git init -q sub\ncd sub\n" + markedCommit,
+	} {
+		repo := identityRepo(t)
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Fatalf("%q: %q", cmd, got)
+		}
+		if p := pendingIn(t, repo); len(p) != 1 || !p[0].Undeclared || p[0].Until != 0 {
+			t.Errorf("%q: pending %+v", cmd, p)
+		}
+	}
+}
+
 func TestARiskMarkerTheHookCannotReadIsRefused(t *testing.T) {
 	for _, cmd := range []string{
 		`echo "Risk: item $N (guard)" && ` + markedCommit,
