@@ -103,6 +103,20 @@ func TestTheRepositoryMarksItsDocumentation(t *testing.T) {
 	}
 }
 
+func TestMeasureSkipsTheLockfilesOfOtherEcosystems(t *testing.T) {
+	dir, git := repo(t)
+	base := git("rev-parse", "HEAD")
+	writeFile(t, dir, "main.py", lines(10))
+	for _, name := range []string{"poetry.lock", "uv.lock", "Pipfile.lock", "Gemfile.lock", "composer.lock", "pubspec.lock", "Package.resolved", "Podfile.lock", "mix.lock", "flake.lock", "bun.lock", "packages.lock.json", "gradle.lockfile"} {
+		writeFile(t, dir, "pkg/"+name, lines(50))
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "one")
+	if got, err := Measure(dir, base); err != nil || got != 10 {
+		t.Errorf("Measure = %d, %v; want 10 (main.py alone)", got, err)
+	}
+}
+
 func TestLockfilesMatchTheSlicingSkill(t *testing.T) {
 	src, err := os.ReadFile("../content/skills/bushi-slice-diff/references/slicing-details.md")
 	if err != nil {
@@ -112,9 +126,16 @@ func TestLockfilesMatchTheSlicingSkill(t *testing.T) {
 	if m == nil {
 		t.Fatal("slicing-details.md no longer lists its lockfiles")
 	}
+	var named []string
 	for _, name := range regexp.MustCompile("`([^`]+)`").FindAllSubmatch(m[1], -1) {
 		if !slices.Contains(lockfiles, string(name[1])) {
 			t.Errorf("the skill skips %s but Measure counts it", name[1])
+		}
+		named = append(named, string(name[1]))
+	}
+	for _, name := range lockfiles {
+		if !slices.Contains(named, name) {
+			t.Errorf("Measure skips %s but the skill does not list it", name)
 		}
 	}
 }
