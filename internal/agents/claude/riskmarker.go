@@ -202,10 +202,14 @@ func positionals(args []string, valued ...string) []string {
 
 // recordPending keeps what the hook let through for a command that runs commits, per worktree, until the
 // command's post hook closes it: its echoed risk, or, when it echoed none, a mark that its commits are
-// nobody else's.
+// nobody else's. A commit in a repository the command creates is skipped: it never lands in the enclosing
+// repository, whose post hook would never close the entry.
 func recordPending(id string, calls []commitCall, items []int, marked bool) error {
 	seen := map[string]bool{}
 	for _, c := range calls {
+		if !c.inExistingRepository() {
+			continue
+		}
 		gitDir, err := gitOutput(existingDir(c.dir), "rev-parse", "--absolute-git-dir")
 		if err != nil || seen[gitDir] {
 			continue

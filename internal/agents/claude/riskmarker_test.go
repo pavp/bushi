@@ -128,6 +128,23 @@ func TestAScratchCommitLeavesNothingPending(t *testing.T) {
 	}
 }
 
+// A commit in a repository the same command creates never lands in the enclosing one, whose post hook would
+// never close an entry kept there.
+func TestACommitInARepositoryTheCommandCreatesLeavesNothingPending(t *testing.T) {
+	for _, cmd := range []string{
+		`git init -q -b main sub && cd sub && ` + markedCommit + ` --allow-empty`,
+		`mkdir -p a/b && cd a/b && git init -q -b main && ` + markedCommit + ` --allow-empty`,
+	} {
+		repo := identityRepo(t)
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Fatalf("%s: %q", cmd, got)
+		}
+		if _, err := os.Stat(risk.PendingPath(filepath.Join(repo, ".git"))); err == nil {
+			t.Errorf("%s: the enclosing repository got a pending file", cmd)
+		}
+	}
+}
+
 func TestARiskMarkerTheHookCannotReadIsRefused(t *testing.T) {
 	for _, cmd := range []string{
 		`echo "Risk: item $N (guard)" && ` + markedCommit,
