@@ -373,9 +373,25 @@ func TestSizeHookWithReflogsOffStaysSilentUnderBudgetAndReportsOverBudget(t *tes
 	if got := f.hook("git commit -m a", ""); got != "" {
 		t.Errorf("a commit under budget reported with reflogs off: %q", got)
 	}
-	f.commit(400, 0)
+	f.commit(420, 0)
 	if got := f.hook("git commit -m b", ""); !strings.Contains(got, "over its budget of 400") || !strings.Contains(got, "bushi-slice-diff") {
 		t.Errorf("a commit over budget lacks the over-budget report: %q", got)
+	}
+}
+
+func TestSizeHookReportsAnOverrunWithinFivePercentWithoutTheSplitHint(t *testing.T) {
+	f := newSizeFixture(t, func(base string) string {
+		return "budget: 400\nbudget-source: default\nslices:\n  - 1 first T1 " + base + "\n"
+	})
+	f.commit(410, 0)
+	got := f.hook("git commit -m a", "")
+	if !strings.Contains(got, "410 changed lines") || !strings.Contains(got, "budget 400, over it by 10.") || strings.Contains(got, "bushi-slice-diff") {
+		t.Errorf("410 lines against a default budget of 400: %q", got)
+	}
+	f.commit(11, 0)
+	got = f.hook("git commit -m b", "")
+	if !strings.Contains(got, "421 changed lines") || !strings.Contains(got, "over its budget of 400") || !strings.Contains(got, "bushi-slice-diff") {
+		t.Errorf("421 lines against a default budget of 400: %q", got)
 	}
 }
 

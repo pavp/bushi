@@ -72,10 +72,10 @@ func TestPreToolUseBashDeniesASliceOverBudgetOnTheStagedDiff(t *testing.T) {
 	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: b"`, ""); got != "" {
 		t.Errorf("5 lines against a budget of 5: %q", got)
 	}
-	stage(t, repo, "b.txt", "1\n2\n3\n")
+	stage(t, repo, "b.txt", "1\n2\n3\n4\n")
 	stage(t, repo, "go.sum", "x\ny\nz\n")
 	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: b"`, "bushi-writer")
-	for _, want := range []string{"6 changed lines", "budget of 5", path, "bushi-slice-diff", "budget: exception"} {
+	for _, want := range []string{"7 changed lines", "budget of 5", path, "bushi-slice-diff", "budget: exception"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason lacks %q: %q", want, got)
 		}
@@ -83,6 +83,39 @@ func TestPreToolUseBashDeniesASliceOverBudgetOnTheStagedDiff(t *testing.T) {
 	sizedDoc(t, repo, "exception")
 	if got := runPreToolUseBash(t, repo, `echo "Risk: item 5 (go.sum)" && git commit -m "feat: b"`, ""); got != "" {
 		t.Errorf("under budget: exception: %q", got)
+	}
+}
+
+func TestPreToolUseBashToleratesFivePercentOverADefaultDocumentBudget(t *testing.T) {
+	repo := repoOnBranch(t, "feat/demo")
+	path := sizedDoc(t, repo, "20")
+	commit := `echo "Risk: none" && git commit -m "feat: a"`
+	stage(t, repo, "a.txt", strings.Repeat("x\n", 21))
+	if got := runPreToolUseBash(t, repo, commit, ""); got != "" {
+		t.Errorf("21 lines against a default budget of 20: %q", got)
+	}
+	stage(t, repo, "a.txt", strings.Repeat("x\n", 22))
+	if got := runPreToolUseBash(t, repo, commit, ""); !strings.Contains(got, "22 changed lines") || !strings.Contains(got, "over its budget of 20") {
+		t.Errorf("22 lines against a default budget of 20: %q", got)
+	}
+	stage(t, repo, "a.txt", strings.Repeat("x\n", 21))
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, src := range map[string]string{
+		"a budget the user named":  strings.Replace(string(doc), "budget-source: default", "budget-source: user", 1),
+		"a slice row's own budget": strings.Replace(string(doc), "slices:\n", "slices:\n  - 1 first T1 budget=20\n", 1),
+	} {
+		if src == string(doc) {
+			t.Fatalf("%s: the document did not change", name)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := runPreToolUseBash(t, repo, commit, ""); !strings.Contains(got, "21 changed lines") || !strings.Contains(got, "over its budget of 20") {
+			t.Errorf("21 lines against %s of 20: %q", name, got)
+		}
 	}
 }
 
