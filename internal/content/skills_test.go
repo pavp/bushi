@@ -370,6 +370,18 @@ func TestEvidenceSkillBodyStaysUnderTheTokenCap(t *testing.T) {
 	}
 }
 
+// bushi-slice-plan stays in context for every later request of a planning session, so its
+// body may not regrow the duplicated text it shed.
+func TestSlicePlanSkillBodyStaysUnderItsTrimmedSize(t *testing.T) {
+	b, err := os.ReadFile("skills/bushi-slice-plan/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCount(b); n/4 > 7000 {
+		t.Errorf("bushi-slice-plan SKILL.md is %d characters, about %d tokens; the cap is 7000", n, n/4)
+	}
+}
+
 func TestEvidenceSkillNeverBansWhatItsTemplateAsks(t *testing.T) {
 	b, err := os.ReadFile("skills/bushi-evidence/SKILL.md")
 	if err != nil {
