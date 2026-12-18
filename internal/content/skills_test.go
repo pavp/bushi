@@ -112,6 +112,7 @@ func TestSkillsKeepTheUpstreamInvariants(t *testing.T) {
 			"Gate on the high end of a range, never the average — for the total and for each slice alike. Over budget means **strictly above** the active number; landing exactly on it passes.",
 			"The review budget defaults to **" + budget + " changed lines** (binaries and generated files excluded — lockfiles, snapshots, codegen output; forecast them as their own item, outside the total)",
 			"Each slice is one deliverable work unit that builds and passes tests on its own",
+			"- Fill each task's `Route` by applying the writer trigger to the forecast you just made, never by copying an example: two or more independent tasks on disjoint surfaces of about 100+ changed lines each are `Route: delegated`, and a spec they both cite or `Stacked` delivery does not make them dependent; every other task is `Route: inline`.",
 			"Label the two options literally `Stacked` and `Chain`",
 		},
 		"bushi-slice-diff": {

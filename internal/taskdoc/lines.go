@@ -36,7 +36,7 @@ func taskFields(line string) []string {
 // checkKinds say how a spec's criterion is checked; same, demo and walk need an evidence entry.
 var checkKinds = map[string]bool{"none": true, "test": true, "same": true, "demo": true, "walk": true}
 
-const taskForm = "write each task as \"- [ ] T1 S1,S2 <name>: <what>. Route: inline.\" (or Route: delegated.), one line per task"
+const taskForm = "write each task as \"- [ ] T1 S1,S2 <name>: <what>. Route: <inline|delegated>.\", one line per task"
 
 func checkSpecs(r *Result, lines []bodyLine) map[string]bool {
 	specs := map[string]bool{}
@@ -102,7 +102,7 @@ func checkTasks(r *Result, lines []bodyLine, specs map[string]bool) (map[string]
 			}
 		}
 		if !routeField.MatchString(rest) {
-			r.errorf(l.n, "%s has no route; end the line with Route: inline. or Route: delegated.", id)
+			r.errorf(l.n, "%s has no route; end the line with Route: <inline|delegated>.", id)
 		}
 		commit, ran := commitList.MatchString(rest), noCommit.FindStringSubmatch(rest)
 		switch {

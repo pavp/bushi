@@ -12,10 +12,10 @@ func TestSpecAndTaskLines(t *testing.T) {
 	}{
 		{"spec line malformed", "- S1 [test]: \"the user's words\"", "- Spec 1: words", "- S<n> [test]: <criterion>"},
 		{"duplicate spec", "- S1 [test]: \"the user's words\"", "- S1: a\n- S1: b", "S1 is defined more than once"},
-		{"task line malformed", "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [ ] parse the document", "- [ ] T1 S1,S2 <name>: <what>. Route: inline."},
+		{"task line malformed", "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [ ] parse the document", "- [ ] T1 S1,S2 <name>: <what>. Route: <inline|delegated>."},
 		{"unknown status", "- [ ] T1", "- [~] T1", "[ ] or [x]"},
 		{"sub-bullet under a task", "Route: inline.\n", "Route: inline.\n  - detail\n", "no sub-bullets"},
-		{"missing route", " Route: inline.", "", "Route: inline. or Route: delegated."},
+		{"missing route", " Route: inline.", "", "end the line with Route: <inline|delegated>."},
 		{"done without commit", "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [x] T1 S1 parse: parse the document. Route: inline.", "Commit <sha>."},
 		{"uncommitted is not a commit", "- [ ] T1 S1 parse: parse the document. Route: inline.", "- [x] T1 S1 parse: parse the document. Route: inline. Commit uncommitted.", "Commit <sha>."},
 		{"duplicate task", "Route: inline.\n", "Route: inline.\n- [ ] T1 S1 again: again. Route: inline.\n", "T1 is defined more than once"},

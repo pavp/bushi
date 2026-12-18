@@ -394,7 +394,7 @@ func TestTaskCheck(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"task", "check"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "bad.md") || !strings.Contains(stderr.String(), "Route: inline.") {
+	if code := run([]string{"task", "check"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "bad.md") || !strings.Contains(stderr.String(), "Route: <inline|delegated>.") {
 		t.Fatalf("invalid document: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
