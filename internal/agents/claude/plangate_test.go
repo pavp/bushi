@@ -802,3 +802,39 @@ func TestAWaitingStateWithoutAcceptedStaysRefusedAfterARevert(t *testing.T) {
 		t.Errorf("a waiting state without accepted was restored: %q", got)
 	}
 }
+
+func TestAOneSlicePlanDoesNotWaitAndGrowingToTwoSlicesDoes(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	one := strings.Replace(strings.Replace(gateDoc, "DELIVERY", "", 1), "  - 1 one T1\n  - 2 two T2\n", "  - 1 one T1,T2\n", 1)
+	writeGateDoc(t, repo, doc, one)
+	src := filepath.Join(repo, "a.go")
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Errorf("one slice row: %q", got)
+	}
+	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "", 1))
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "waits for the user's approval") {
+		t.Errorf("after growing to two slices: %q", got)
+	}
+}
+
+func TestAnApprovedPlanTrimmedToOneSliceStillWaits(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	approve(t, repo, doc, "stacked", "si, stacked")
+	src := filepath.Join(repo, "a.go")
+	if got := editRefusal(t, repo, "Edit", src); got != "" {
+		t.Fatalf("approved: %q", got)
+	}
+	trimmed := strings.Replace(withLog("stacked", approval(2, "si, stacked")), "  - 1 one T1\n  - 2 two T2\n", "  - 1 one T1,T2\n", 1)
+	writeGateDoc(t, repo, doc, trimmed)
+	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "changed since the user approved it") {
+		t.Errorf("after trimming to one slice: %q", got)
+	}
+}
+
+func TestTheWaitingPlanAsksForATypedReply(t *testing.T) {
+	repo, _ := gateRepo(t, "")
+	got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go"))
+	if !strings.Contains(got, "ask them in plain text, not the question tool,") || !strings.Contains(got, "only a reply the user types counts") {
+		t.Errorf("refusal: %q", got)
+	}
+}

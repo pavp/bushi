@@ -725,6 +725,9 @@ func planWaits(cwd, session, again, event string) (string, error) {
 	switch {
 	case !keep:
 		return "", nil
+	case len(taskdoc.SliceRows(src)) < 2 && !a.Approved && a.Delivery == "":
+		// One slice has no Stacked or Chain to pick; a plan approved with more slices and trimmed to one still waits.
+		return "", nil
 	case finished(src) && (a.Approved || a.Delivery == "" || a.Skip == a.Fingerprint):
 		// A plan that changed since its approval still waits, done or not: its new tasks may be marked done.
 		// Its last substack has nothing left to refuse.
@@ -740,7 +743,7 @@ func planWaits(cwd, session, again, event string) (string, error) {
 	case a.Delivery != "":
 		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, entry, again, release), nil
 	default:
-		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
+		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
 	}
 	if sub, waits := substackWaits(a); waits {
 		if told, err := substackTold(session, doc, sub); err != nil {
