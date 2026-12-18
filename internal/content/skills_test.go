@@ -213,7 +213,7 @@ func TestSlicePlanForecastsTestsApartFromSource(t *testing.T) {
 		"ratio line":        "the ratio line `bushi task new` and `bushi task status` print (`Forecast tests at <q1>-<q3> times the source lines`)",
 		"quartile rule":     "the test range runs from the source low times the first quartile to the source high times the third quartile",
 		"own ratio":         "A refactor or deletion item states its own test ratio and the basis for it",
-		"unmeasured":        "When the line says the ratio is not measured, state your own ratio and mark the item `unmeasured`",
+		"unmeasured":        "When the line says the ratio is not measured, use the fallback ratio it gives and mark the item `unmeasured`",
 		"forecast on a row": "Write each slice's forecast on its row as `<low>-<high>`, the sum of its items' source, test and docs ranges",
 		"docs range":        "An item that changes passive docs (paths marked `linguist-documentation` in `.gitattributes`, such as a guide or a README) also takes a docs range with its own basis, never multiplied by the ratio",
 		"docs stay source":  "Help text, skills and prompts are behaviour: they stay in the source range",
