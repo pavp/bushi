@@ -143,7 +143,7 @@ func TestSessionStartReportsValidationErrors(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/demo")
 	putDoc(t, repo, "demo", strings.Replace(hookDoc, " Route: inline.", "", 1))
-	if got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"}); !strings.Contains(got, "Route: inline.") {
+	if got := runSessionStart(t, map[string]any{"cwd": repo, "source": "startup"}); !strings.Contains(got, "Route: <inline|delegated>.") {
 		t.Errorf("context lacks the validation error: %q", got)
 	}
 }

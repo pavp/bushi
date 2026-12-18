@@ -85,7 +85,7 @@ func TestPostToolUseBlocksAnInvalidTaskDocument(t *testing.T) {
 		t.Fatalf("decision = %v, want block", got["decision"])
 	}
 	reason, _ := got["reason"].(string)
-	if !strings.Contains(reason, "demo.md") || !strings.Contains(reason, "Route: inline.") {
+	if !strings.Contains(reason, "demo.md") || !strings.Contains(reason, "Route: <inline|delegated>.") {
 		t.Errorf("reason does not name the file and the fix: %q", reason)
 	}
 }
