@@ -182,6 +182,12 @@ func createdDir(sub string, args []string, dir string) string {
 	return ""
 }
 
+// andStepsOnly reports whether command's steps are joined by && alone: no ;, ||, pipe, lone & or line
+// break, even quoted, so a step runs only when every step before it succeeded.
+func andStepsOnly(command string) bool {
+	return !strings.ContainsAny(strings.ReplaceAll(command, "&&", ""), ";|&\n\r")
+}
+
 // positionals returns the words of args that are no option nor the value of one of valued, which take the
 // next word as theirs.
 func positionals(args []string, valued ...string) []string {
@@ -202,12 +208,14 @@ func positionals(args []string, valued ...string) []string {
 
 // recordPending keeps what the hook let through for a command that runs commits, per worktree, until the
 // command's post hook closes it: its echoed risk, or, when it echoed none, a mark that its commits are
-// nobody else's. A commit in a repository the command creates is skipped: it never lands in the enclosing
-// repository, whose post hook would never close the entry.
-func recordPending(id string, calls []commitCall, items []int, marked bool) error {
+// nobody else's. In a command of && steps alone, a commit in a repository the command creates is skipped: it
+// runs only once that repository exists, so it never lands in the enclosing one, whose post hook would never
+// close the entry; any other separator lets the commit run after a failed create step, in the enclosing one.
+func recordPending(id, command string, calls []commitCall, items []int, marked bool) error {
 	seen := map[string]bool{}
+	chained := andStepsOnly(command)
 	for _, c := range calls {
-		if !c.inExistingRepository() {
+		if chained && !c.inExistingRepository() {
 			continue
 		}
 		gitDir, err := gitOutput(existingDir(c.dir), "rev-parse", "--absolute-git-dir")
