@@ -99,6 +99,7 @@ func TestResolvingAMergeConflictWithOneSidePasses(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	commitFile(t, repo, "a.go", "package a\n", "feat: add a")
+	commitFile(t, repo, "b.go", "package a\n", "feat: add b")
 	run := func(args ...string) {
 		t.Helper()
 		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
@@ -116,6 +117,26 @@ func TestResolvingAMergeConflictWithOneSidePasses(t *testing.T) {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s: %q", cmd, got)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "b.go"), []byte("package a\n\nvar kept = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"git checkout --ours -- b.go", "git restore --ours .", "git checkout --theirs -- ."} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "would discard uncommitted changes in b.go,") {
+			t.Errorf("%s overwrites b.go, which is not in conflict: %q", cmd, got)
+		}
+	}
+}
+
+func TestPickingASideOutsideAMergeStillCounts(t *testing.T) {
+	repo := dirtyRepo(t)
+	for _, cmd := range []string{"git checkout --theirs -- .", "git restore --ours a.go", "git checkout -m -- a.go", "git checkout --conflict=merge a.go"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "would discard uncommitted changes in a.go") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	if got := runPreToolUseBash(t, repo, "git checkout -m feat/x", ""); got != "" {
+		t.Errorf("a merging branch switch keeps local changes: %q", got)
 	}
 }
 

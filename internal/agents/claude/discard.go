@@ -25,6 +25,14 @@ func discardProblem(dir, sub string, args []string) string {
 		return ""
 	}
 	files := slices.Compact(strings.Split(out, "\n"))
+	if slices.ContainsFunc(args, resolvesConflict) {
+		// Picking a side settles a conflicted file; the same option still overwrites every other path it names.
+		conflicted, _ := gitOutput(dir, "diff", "--name-only", "--diff-filter=U")
+		files = slices.DeleteFunc(files, func(f string) bool { return slices.Contains(strings.Split(conflicted, "\n"), f) })
+		if len(files) == 0 {
+			return ""
+		}
+	}
 	list := strings.Join(files, ", ")
 	if len(files) > 5 {
 		list = strings.Join(files[:5], ", ") + fmt.Sprintf(" and %d more", len(files)-5)
@@ -54,9 +62,6 @@ func checkoutPaths(dir string, args []string) ([]string, bool, bool) {
 	before, after, dashed := args, []string(nil), false
 	if i := slices.Index(args, "--"); i >= 0 {
 		before, after, dashed = args[:i], args[i+1:], true
-	}
-	if slices.ContainsFunc(args, resolvesConflict) {
-		return nil, false, false
 	}
 	force := false
 	var words []string
@@ -89,9 +94,6 @@ func checkoutPaths(dir string, args []string) ([]string, bool, bool) {
 func restorePaths(args []string) ([]string, bool, bool) {
 	staged, worktree, source, all := false, false, false, false
 	var paths []string
-	if slices.ContainsFunc(args, resolvesConflict) {
-		return nil, false, false
-	}
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--":
@@ -120,8 +122,7 @@ func restorePaths(args []string) ([]string, bool, bool) {
 	return paths, !staged && !source, len(paths) > 0
 }
 
-// resolvesConflict reports whether a picks one side of a merge conflict, which settles the conflicted
-// file rather than throwing away work.
+// resolvesConflict reports whether a picks one side of a merge conflict or recreates it.
 func resolvesConflict(a string) bool {
 	return longFlag(a, "--ours", 1) || longFlag(a, "--theirs", 1) || longFlag(a, "--merge", 1) || longFlag(a, "--conflict", 1) || a == "-m"
 }
