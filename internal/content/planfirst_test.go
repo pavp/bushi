@@ -1,6 +1,7 @@
 package content
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -75,5 +76,26 @@ func TestThePlanStopFollowsTheSliceCount(t *testing.T) {
 		if !strings.Contains(text, w) {
 			t.Errorf("bushi-slice-plan lacks %q", w)
 		}
+	}
+}
+
+func TestTheWriterTriggerCountsChangedLinesAndPastZoneHighIsAJudgment(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor := fmt.Sprint(DefaultThresholds.InlineWriteFloorLines)
+	for _, w := range []string{
+		"each needs about " + floor + "+ changed lines, launch one `bushi-writer` per unit, all in one turn, in any zone, once a plan that waits is approved.",
+		"size alone, a large task, file count or cost is never a reason to delegate a writer.",
+		"From zone high on, delegating a single unit is a judgment, not a trigger.",
+		"keep working inline when the rest is short or depends on what you hold.",
+	} {
+		if !strings.Contains(style, w) {
+			t.Errorf("output style lacks %q", w)
+		}
+	}
+	if strings.Contains(style, "several files or about") {
+		t.Error("the writer trigger still counts files")
 	}
 }

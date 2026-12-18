@@ -44,7 +44,9 @@ import (
 // Raised by 10 for the bushi-ui description naming the mobile and desktop width check (frontend-design-loop, 2026-12-14).
 // Raised by 70 for the plan stop that follows the slice count (one slice shown, two or more asked in plain text)
 // and the one-question rule scoped to the agent's own questions (plan-gate-alignment, 2026-12-18).
-const startupBudgetEstimate = 6906
+// Raised by 104 for the writer trigger's two regimes: the parallel trigger in any zone, and a single unit from zone
+// high on as a judgment stating the writer's cost (plan-gate-alignment, 2026-12-18).
+const startupBudgetEstimate = 7010
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
