@@ -60,12 +60,12 @@ func TestARowBudgetReachesOnlyTheCurrentSliceAndNeverTheTracker(t *testing.T) {
 		rows                   []string
 		lines, want            int
 	}{
-		{"slice 2 after slice 1's exception", "2", "", []string{"1 a T1 BASE budget=exception", "2 b T2 C1"}, 3, 2},
+		{"slice 2 after slice 1's exception", "1", "", []string{"1 a T1 BASE budget=exception", "2 b T2 C1"}, 3, 1},
 		{"slice 2's budget under the document's exception", "exception", "", []string{"1 a T1 BASE", "2 b T2 C1 budget=2"}, 3, 2},
 		{"slice 2's budget under a larger document budget", "100", "", []string{"1 a T1 BASE", "2 b T2 C1 budget=2"}, 3, 2},
 		{"the chain tracker with a row exception", "2", "chain", []string{"1 a T1 BASE budget=exception"}, 9, 2},
-		{"two slices without budgets", "2", "", []string{"1 a T1 BASE", "2 b T2 C1"}, 3, 2},
-		{"one slice without a budget", "8", "", []string{"1 a T1 BASE"}, 9, 8},
+		{"two slices without budgets", "1", "", []string{"1 a T1 BASE", "2 b T2 C1"}, 3, 1},
+		{"one slice without a budget", "7", "", []string{"1 a T1 BASE"}, 9, 7},
 		{"no slices", "2", "", nil, 9, 2},
 	} {
 		src := strings.NewReplacer("BASE", base, "C1", c1, "delivery:\n", "delivery: "+tt.delivery+"\n").Replace(string(doc(tt.budget, tt.rows...)))

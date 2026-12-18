@@ -75,9 +75,9 @@ func TestPreCompactInALinkedWorktreeKeepsTheMainCheckoutsDocument(t *testing.T) 
 
 func TestTheCommitHookMeasuresASliceInALinkedWorktreeAgainstTheMainCheckoutsDocument(t *testing.T) {
 	_, doc, wt := linkedWorktreeWithoutDocument(t)
-	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
+	stage(t, wt, "a.go", strings.Repeat("x\n", 421))
 	got := runPreToolUseBash(t, wt, `echo "Risk: none" && git commit -m "feat: a"`, "")
-	for _, want := range []string{"410 changed lines", "budget of 400", realPath(doc), "bushi-slice-diff"} {
+	for _, want := range []string{"421 changed lines", "budget of 400", realPath(doc), "bushi-slice-diff"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason lacks %q: %q", want, got)
 		}
@@ -86,11 +86,11 @@ func TestTheCommitHookMeasuresASliceInALinkedWorktreeAgainstTheMainCheckoutsDocu
 
 func TestTheSizeReportInALinkedWorktreeNamesTheMainCheckoutsDocument(t *testing.T) {
 	_, doc, wt := linkedWorktreeWithoutDocument(t)
-	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
+	stage(t, wt, "a.go", strings.Repeat("x\n", 421))
 	recordPreCheck(wt, false)
 	gitIn(t, wt, "commit", "-q", "-m", "feat: a")
 	got := runSizeHook(t, map[string]any{"cwd": wt, "tool_name": "Bash", "tool_input": map[string]any{"command": "git commit -m a"}})
-	for _, want := range []string{"410 changed lines", "budget of 400", realPath(doc)} {
+	for _, want := range []string{"421 changed lines", "budget of 400", realPath(doc)} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report lacks %q: %q", want, got)
 		}

@@ -355,6 +355,16 @@ func advanced(repo, prev, head string) bool {
 	return err == nil && out != ""
 }
 
+// Ceiling is the most changed lines a slice measured against budget holds before it counts as over: a
+// document's default budget tolerates 5% more, rounded up, since a forecast landing a few lines past it
+// is not worth a split; a slice row's own budget, or one the user named, is exact.
+func Ceiling(doc []byte, row taskdoc.SliceRow, budget int) int {
+	if row.Budget != "" || taskdoc.FrontmatterValue(doc, "budget-source") == "user" {
+		return budget
+	}
+	return budget + (budget*5+99)/100
+}
+
 // measureReport measures the current slice; it is not ok when the budget is neither a positive number
 // nor exception, or no slice has a start.
 func measureReport(repo string, doc []byte, branch string, done []warned) (Report, bool, error) {
@@ -369,7 +379,7 @@ func measureReport(repo string, doc []byte, branch string, done []warned) (Repor
 		return Report{}, false, err
 	}
 	r := Report{Slice: row.Number, Name: row.Name, Start: row.Start, Lines: lines.Total, Tests: lines.Tests, Budget: budget, Exception: exception, Forecast: row.Forecast}
-	r.New = !exception && lines.Total > budget && !slices.Contains(done, warned{row.Start, budget})
+	r.New = !exception && lines.Total > Ceiling(doc, row, budget) && !slices.Contains(done, warned{row.Start, budget})
 	return r, true, nil
 }
 

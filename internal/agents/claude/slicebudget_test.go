@@ -42,9 +42,9 @@ func TestTheCommitHookMeasuresTheSliceAgainstItsRowBudget(t *testing.T) {
 func TestTheCommitHookUsesTheDocumentBudgetForARowWithout(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	rowBudgetDoc(t, repo, "")
-	stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n")
+	stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n7\n")
 	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); !strings.Contains(got, "budget of 5") {
-		t.Errorf("6 lines against the document's budget of 5: %q", got)
+		t.Errorf("7 lines against the document's budget of 5: %q", got)
 	}
 }
 
@@ -91,9 +91,9 @@ func TestTheCommitHookMeasuresADocumentWithoutABudgetAgainstTheDefault(t *testin
 		if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); got != "" {
 			t.Errorf("%s budget, 6 lines: %q", name, got)
 		}
-		stage(t, repo, "b.txt", strings.Repeat("x\n", 400))
+		stage(t, repo, "b.txt", strings.Repeat("x\n", 415))
 		if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); !strings.Contains(got, "budget of 400") {
-			t.Errorf("%s budget, 406 lines: %q", name, got)
+			t.Errorf("%s budget, 421 lines: %q", name, got)
 		}
 	}
 }
@@ -124,9 +124,9 @@ func TestTheCommitHookMeasuresADocumentWithoutABudgetAgainstTheConfigBudget(t *t
 	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); got != "" {
 		t.Errorf("10 lines against the config's budget of 10: %q", got)
 	}
-	stage(t, repo, "b.txt", "x\n")
+	stage(t, repo, "b.txt", "x\nx\n")
 	if got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, ""); !strings.Contains(got, "budget of 10") {
-		t.Errorf("11 lines against the config's budget of 10: %q", got)
+		t.Errorf("12 lines against the config's budget of 10: %q", got)
 	}
 }
 

@@ -72,7 +72,7 @@ func TestBornBranchCommitOverBudgetIsRefused(t *testing.T) {
 	repo, doc := gateRepo(t, "")
 	approve(t, repo, doc, "stacked", approvedReply)
 	gitIn(t, repo, "switch", "-q", "-c", "other")
-	stage(t, repo, "a.go", strings.Repeat("x\n", 410))
+	stage(t, repo, "a.go", strings.Repeat("x\n", 421))
 	got := runPreToolUseBash(t, repo, "echo \"Risk: none\" && git commit -m \"feat: a\"", "")
 	if !strings.Contains(got, "budget of 400") || !strings.Contains(got, realPath(doc)) {
 		t.Errorf("born branch over budget: %q", got)
@@ -89,7 +89,7 @@ func TestBoundBranchSizeReport(t *testing.T) {
 	if gd := gateDocument(repo); gd != realPath(doc) {
 		t.Fatalf("fixture: gate document %q", gd)
 	}
-	stage(t, repo, "a.go", strings.Repeat("x\n", 410))
+	stage(t, repo, "a.go", strings.Repeat("x\n", 421))
 	recordPreCheck(repo, false)
 	gitIn(t, repo, "commit", "-q", "-m", "feat: a")
 	got := runSizeHook(t, map[string]any{"cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": "git commit -m a"}})
@@ -115,7 +115,7 @@ func TestOwnCopyBudgetWinsInALinkedWorktree(t *testing.T) {
 	if err := os.WriteFile(wdoc, []byte(strings.Replace(string(src), "budget: 400", "budget: exception", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
+	stage(t, wt, "a.go", strings.Repeat("x\n", 421))
 	if got := runPreToolUseBash(t, wt, "echo \"Risk: none\" && git commit -m \"feat: a\"", ""); strings.Contains(got, "budget of") {
 		t.Errorf("main checkout's budget applied over the worktree's own exception: %q", got)
 	}
@@ -127,7 +127,7 @@ func TestDetachedLinkedWorktreeGetsNoBudget(t *testing.T) {
 	approve(t, repo, doc, "stacked", approvedReply)
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "--detach", wt, "feat/x")
-	stage(t, wt, "a.go", strings.Repeat("x\n", 410))
+	stage(t, wt, "a.go", strings.Repeat("x\n", 421))
 	if got := runPreToolUseBash(t, wt, "echo \"Risk: none\" && git commit -m \"feat: a\"", ""); strings.Contains(got, "budget of") {
 		t.Errorf("detached HEAD resolved a budget: %q", got)
 	}
