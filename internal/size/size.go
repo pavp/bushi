@@ -20,7 +20,9 @@ import (
 )
 
 // lockfiles are the lockfiles bushi-slice-diff names; TestLockfilesMatchTheSlicingSkill keeps them in step.
-var lockfiles = []string{"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock", "go.sum"}
+var lockfiles = []string{
+	"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock", "go.sum", "poetry.lock", "uv.lock", "Pipfile.lock", "Gemfile.lock", "composer.lock", "pubspec.lock", "Package.resolved", "Podfile.lock", "mix.lock", "flake.lock", "bun.lock", "packages.lock.json", "gradle.lockfile",
+}
 
 type Report struct {
 	Slice     int // the row's number, 0 when the document has no started slice row
