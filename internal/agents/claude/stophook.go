@@ -147,7 +147,7 @@ func planNotice(root, session string) (string, error) {
 		return "", nil
 	}
 	a, keep := settle(prev, known, src)
-	if !keep || a.Approved || a.Skip == a.Fingerprint || finished(src) && a.Delivery == "" {
+	if !keep || a.Approved || a.Skip == a.Fingerprint || finished(src) && a.Delivery == "" || oneSliceUnapproved(a, src) {
 		return "", nil
 	}
 	dir, err := configDir()

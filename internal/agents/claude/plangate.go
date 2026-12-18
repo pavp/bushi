@@ -664,6 +664,12 @@ func planRefusal(cwd, session, path string) (string, error) {
 	return planWaits(cwd, session, "edit", "pre-tool-use-edit")
 }
 
+// oneSliceUnapproved reports a never-approved plan of one slice row: it has no Stacked or Chain to pick, so it
+// never waits, while a plan approved with more slices and trimmed to one still does.
+func oneSliceUnapproved(a planApproval, src []byte) bool {
+	return len(taskdoc.SliceRows(src)) < 2 && !a.Approved && a.Delivery == ""
+}
+
 // planWaits names the next step, ending with "then <again> again", while the current branch's plan waits
 // for the user, the delivery value differs from the strategy the user picked, or a finished substack waits
 // for the user's answer, deliver now or later; empty lets the action run, as does the plan gate opt-out. A
@@ -725,8 +731,7 @@ func planWaits(cwd, session, again, event string) (string, error) {
 	switch {
 	case !keep:
 		return "", nil
-	case len(taskdoc.SliceRows(src)) < 2 && !a.Approved && a.Delivery == "":
-		// One slice has no Stacked or Chain to pick; a plan approved with more slices and trimmed to one still waits.
+	case oneSliceUnapproved(a, src):
 		return "", nil
 	case finished(src) && (a.Approved || a.Delivery == "" || a.Skip == a.Fingerprint):
 		// A plan that changed since its approval still waits, done or not: its new tasks may be marked done.
