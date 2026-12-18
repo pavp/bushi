@@ -48,7 +48,9 @@ import (
 // high on as a judgment stating the writer's cost (plan-gate-alignment, 2026-12-18).
 // Raised by 41 for the memory rule that saves a finding whose fix is blocked and wins over Engram's grouping
 // (plan-gate-alignment, 2026-12-18).
-const startupBudgetEstimate = 7051
+// Raised by 7 for the edit-surfaces wording that writes one path per line and a new-file directory as a path entry,
+// which the launch guard reads, instead of a prose line it refuses (edit-surfaces-wording, 2026-12-18).
+const startupBudgetEstimate = 7058
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -613,6 +615,21 @@ func TestInstructionsTeachNoMilestoneCodes(t *testing.T) {
 		if m := code.FindString(text); m != "" {
 			t.Errorf("%s names the milestone code %q; name milestones by their plain title", name, m)
 		}
+	}
+}
+
+func TestWriterPromptListsNewFileDirectoriesAsPathEntries(t *testing.T) {
+	got, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegation := section(t, got, "### Delegation prompt")
+	want := "(exact repository-relative paths or narrow globs, one per line, notes in parentheses, untracked targets included; a directory such as `pkg/` allows new files under it)"
+	if !strings.Contains(delegation, want) {
+		t.Errorf("delegation prompt lacks %q", want)
+	}
+	if strings.Contains(delegation, "the directories where new files are allowed") {
+		t.Error("delegation prompt still asks for new-file directories without saying how to write them")
 	}
 }
 
