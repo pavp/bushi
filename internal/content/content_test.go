@@ -46,7 +46,9 @@ import (
 // and the one-question rule scoped to the agent's own questions (plan-gate-alignment, 2026-12-18).
 // Raised by 104 for the writer trigger's two regimes: the parallel trigger in any zone, and a single unit from zone
 // high on as a judgment stating the writer's cost (plan-gate-alignment, 2026-12-18).
-const startupBudgetEstimate = 7010
+// Raised by 41 for the memory rule that saves a finding whose fix is blocked and wins over Engram's grouping
+// (plan-gate-alignment, 2026-12-18).
+const startupBudgetEstimate = 7051
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})

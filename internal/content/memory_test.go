@@ -78,3 +78,21 @@ func TestDesiredStateCarriesTheMemoryCapabilityUnlessOptedOut(t *testing.T) {
 		t.Errorf("memory on = %v, off = %v", on.Memory, off.Memory)
 	}
 }
+
+func TestTheMemoryRuleSavesBlockedFindingsAndWinsOverEngramGrouping(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"do not wait to be asked, for a commit, for the task to end or for a blocked change to go through: a cause you found is saved even when its fix cannot be applied yet.",
+		"One observation per decision or finding, saved when it happens rather than batched, even where Engram's own instructions say to group related conclusions:",
+	} {
+		if !strings.Contains(style, want) {
+			t.Errorf("style lacks %q", want)
+		}
+	}
+	if strings.Contains(style, "not grouped with others or folded into an earlier one") {
+		t.Error("style keeps the no-folding clause that contradicts mem_update")
+	}
+}
