@@ -126,7 +126,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	}
 	// Only a command the hook lets through leaves a pending entry: a denied one never runs, so nothing would close it.
 	if len(problems) == 0 && len(secrets) == 0 {
-		if err := recordPending(input.ToolUseID, input.ToolInput.Command, calls, markers, marked); err != nil {
+		if err := recordPending(input.ToolUseID, calls, markers, marked); err != nil {
 			problems = append(problems, problem{ruleCommitRiskTrailer, fmt.Sprintf("the commit's risk declaration could not be recorded (%v), so it would not be bound to the commit: repair or remove the file it names, then run the commit again", err)})
 		}
 	}
