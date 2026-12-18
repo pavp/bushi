@@ -69,7 +69,8 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 
 // PreToolUseBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
 // a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
-// delete .bushi/, and a git commit that follows a staging command in the same Bash command, whose staged
+// delete .bushi/, a git reset --hard, checkout, switch or restore that would discard uncommitted changes to
+// tracked files outside a scratch repository, and a git commit that follows a staging command in the same Bash command, whose staged
 // diff adds conflict markers or secrets or takes the slice over budget, that leaves the changed tests of
 // its code unstaged or skips or deletes tests without an item 6 risk declaration, that has no echo risk
 // declaration or puts a Risk line in its message, whose -m subject is not a Conventional Commit, that lands
@@ -843,7 +844,7 @@ func shellScript(args []string) (string, bool) {
 }
 
 // publishProblems returns the problems of each git push, git clean, gh pr create and gh pr merge in a Bash
-// command, and the warnings for the risk declarations it could not settle before the publish check read the
+// command, and of each git reset, checkout, switch or restore that would discard uncommitted changes, and the warnings for the risk declarations it could not settle before the publish check read the
 // commits' risk.
 func publishProblems(command, cwd string) (out []problem, warnings []string) {
 	settle := func(dir string) {
@@ -871,6 +872,10 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 				add(pushProblems(d, args)...)
 			case "clean":
 				add(problem{ruleGitClean, cleanProblem(d, args)})
+			case "reset", "checkout", "switch", "restore":
+				if gitDirRedirect.MatchString(command) || !scratchRepository(cwd, d) {
+					add(problem{ruleGitDiscard, discardProblem(d, sub, args)})
+				}
 			}
 		case "gh":
 			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" {
