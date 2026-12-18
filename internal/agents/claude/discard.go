@@ -24,7 +24,7 @@ func discardProblem(dir, sub string, args []string) string {
 	if err != nil || out == "" {
 		return ""
 	}
-	files := strings.Split(out, "\n")
+	files := slices.Compact(strings.Split(out, "\n"))
 	list := strings.Join(files, ", ")
 	if len(files) > 5 {
 		list = strings.Join(files[:5], ", ") + fmt.Sprintf(" and %d more", len(files)-5)
@@ -37,9 +37,11 @@ func discardProblem(dir, sub string, args []string) string {
 func discardedPaths(dir, sub string, args []string) (paths []string, fromIndex, ok bool) {
 	switch sub {
 	case "reset":
-		return nil, false, slices.Contains(args, "--hard")
+		return nil, false, slices.ContainsFunc(args, func(a string) bool { return longFlag(a, "--hard", 2) })
 	case "switch":
-		return nil, false, slices.ContainsFunc(args, func(a string) bool { return a == "-f" || a == "--force" || a == "--discard-changes" })
+		return nil, false, slices.ContainsFunc(args, func(a string) bool {
+			return shortFlag(a, 'f') || longFlag(a, "--force", 2) || longFlag(a, "--discard-changes", 2)
+		})
 	case "checkout":
 		return checkoutPaths(dir, args)
 	case "restore":
@@ -53,14 +55,17 @@ func checkoutPaths(dir string, args []string) ([]string, bool, bool) {
 	if i := slices.Index(args, "--"); i >= 0 {
 		before, after, dashed = args[:i], args[i+1:], true
 	}
+	if slices.ContainsFunc(args, resolvesConflict) {
+		return nil, false, false
+	}
 	force := false
 	var words []string
 	for _, a := range before {
 		switch {
-		case a == "-f" || a == "--force":
+		case shortFlag(a, 'f') || longFlag(a, "--force", 2):
 			force = true
-		case a == "-b" || a == "-B" || a == "--orphan":
-			return nil, false, false
+		case a == "-b" || a == "-B" || longFlag(a, "--orphan", 2):
+			return nil, false, force
 		case strings.HasPrefix(a, "-"):
 		default:
 			words = append(words, a)
@@ -84,23 +89,24 @@ func checkoutPaths(dir string, args []string) ([]string, bool, bool) {
 func restorePaths(args []string) ([]string, bool, bool) {
 	staged, worktree, source, all := false, false, false, false
 	var paths []string
+	if slices.ContainsFunc(args, resolvesConflict) {
+		return nil, false, false
+	}
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--":
 			paths = append(paths, args[i+1:]...)
 			i = len(args)
-		case a == "--staged" || a == "-S":
-			staged = true
-		case a == "--worktree" || a == "-W":
-			worktree = true
-		case a == "-s" || a == "--source":
+		case a == "-s" || longFlag(a, "--source", 2) && !strings.Contains(a, "="):
 			source = true
 			i++
-		case strings.HasPrefix(a, "--source=") || strings.HasPrefix(a, "-s") && len(a) > 2:
+		case strings.HasPrefix(a, "-s") && !strings.HasPrefix(a, "--") || longFlag(a, "--source", 2):
 			source = true
-		case strings.HasPrefix(a, "--pathspec-from-file"):
+		case longFlag(a, "--pathspec-from-file", 2):
 			all = true
 		case strings.HasPrefix(a, "-"):
+			staged = staged || shortFlag(a, 'S') || longFlag(a, "--staged", 3)
+			worktree = worktree || shortFlag(a, 'W') || longFlag(a, "--worktree", 1)
 		default:
 			paths = append(paths, a)
 		}
@@ -112,6 +118,24 @@ func restorePaths(args []string) ([]string, bool, bool) {
 		return nil, false, true
 	}
 	return paths, !staged && !source, len(paths) > 0
+}
+
+// resolvesConflict reports whether a picks one side of a merge conflict, which settles the conflicted
+// file rather than throwing away work.
+func resolvesConflict(a string) bool {
+	return longFlag(a, "--ours", 1) || longFlag(a, "--theirs", 1) || longFlag(a, "--merge", 1) || longFlag(a, "--conflict", 1) || a == "-m"
+}
+
+// shortFlag reports whether a is a cluster of one-letter options, such as -qf, holding letter.
+func shortFlag(a string, letter byte) bool {
+	return len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.IndexByte(a[1:], letter) >= 0
+}
+
+// longFlag reports whether a names the long option full, whole or cut to at least min letters after the
+// dashes, since git accepts any unambiguous prefix.
+func longFlag(a, full string, min int) bool {
+	name, _, _ := strings.Cut(a, "=")
+	return len(name) >= 2+min && strings.HasPrefix(full, name) && strings.HasPrefix(name, "--")
 }
 
 func isCommit(dir, word string) bool {

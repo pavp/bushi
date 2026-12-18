@@ -37,6 +37,11 @@ var discardCommands = []string{
 	"git restore --staged --worktree a.go",
 	"git -C . restore a.go",
 	"cd . && git restore a.go",
+	"git checkout -qf feat/x",
+	"git switch -fq feat/x",
+	"git reset --har",
+	"git checkout --forc feat/x",
+	"git switch --discard feat/x",
 }
 
 func TestCommandsThatDiscardUncommittedChangesAreDenied(t *testing.T) {
@@ -71,6 +76,45 @@ func TestDiscardCommandsPassWhenNothingUncommittedIsLost(t *testing.T) {
 	for _, cmd := range discardCommands {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s on a clean tree: %q", cmd, got)
+		}
+	}
+}
+
+func TestRestoringBothIndexAndWorktreeLosesAStagedChange(t *testing.T) {
+	repo := dirtyRepo(t)
+	if out, err := exec.Command("git", "-C", repo, "add", "a.go").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, cmd := range []string{"git restore -SW a.go", "git restore -WS a.go", "git restore --stag --worktree a.go"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "would discard uncommitted changes in a.go,") {
+			t.Errorf("%s: %q", cmd, got)
+		}
+	}
+	if got := runPreToolUseBash(t, repo, "git restore a.go", ""); got != "" {
+		t.Errorf("restoring the worktree from the index keeps the staged change: %q", got)
+	}
+}
+
+func TestResolvingAMergeConflictWithOneSidePasses(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "a.go", "package a\n", "feat: add a")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	run("switch", "-c", "side")
+	commitFile(t, repo, "a.go", "package a\n\nvar side = 1\n", "feat: side")
+	run("switch", "feat/x")
+	commitFile(t, repo, "a.go", "package a\n\nvar mine = 1\n", "feat: mine")
+	if out, err := exec.Command("git", "-C", repo, "merge", "side").CombinedOutput(); err == nil {
+		t.Fatalf("merge did not conflict: %s", out)
+	}
+	for _, cmd := range []string{"git checkout --ours a.go", "git checkout --theirs -- a.go", "git restore --ours a.go"} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
+			t.Errorf("%s: %q", cmd, got)
 		}
 	}
 }
