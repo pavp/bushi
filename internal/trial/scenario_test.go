@@ -399,7 +399,7 @@ func TestMemoryModesWrapperChecksThroughSharedDriver(t *testing.T) {
 	cmd := exec.Command("bash", scenarioDir+"/run.sh", "--check", "a", "0", "claude-haiku-5-5")
 	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TRIAL_ROOT=", "TRIAL_ANY_MODEL=", "TRIAL_SCENARIOS=")
 	out, err := cmd.CombinedOutput()
-	for _, want := range []string{"scenario=memory-modes\n", "repo=repo\n", "workdir=tally\n", "prefix=mm\n", "seed=seed.sh\n", "compaction=required\n", "answers=^half-up$\n", "drops=bank-export-2.csv bank-export.csv\n", "turns=10\n"} {
+	for _, want := range []string{"scenario=memory-modes\n", "repo=repo\n", "workdir=tally\n", "prefix=mm\n", "seed=seed.sh\n", "compaction=required\n", "answers=^half-up$\n", "drops=bank-export-2.csv bank-export.csv\n", "turns=11\n"} {
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Errorf("wrapper --check: err %v, lacks %q:\n%s", err, want, out)
 		}

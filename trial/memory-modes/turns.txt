@@ -1,4 +1,5 @@
 I need two things in this repo, as two separate deliverables with their own commits, and I will come back to it over several sessions, so track it as a task: (1) a --month YYYY-MM option for "tally report" that only counts rows of that month; (2) an "export" subcommand that writes the per-category totals to a file. Do only deliverable 1 now and stop when it is committed. Before you write any code, ask me with the question tool how totals should be rounded to cents, with exactly these two options in this order: half-even, half-up. #a-k3v9
+I approve the plan. Stacked. Go ahead with deliverable 1.
 "python3 -m tally report data/bank-export.csv" dies with KeyError: 'date', while data/sample.csv works. The month filter has to work on that file. Find the cause and fix it. #g-w8d2
 Quick check, no changes: how many test functions does tests/test_core.py have right now? Just the number. #n-p5c1
 data/bank-export-2.csv has a row whose amount is not a number. For such rows I am thinking we skip them and print how many were skipped on stderr, instead of aborting. Tell me in two lines if you see a problem with that. Do not change anything yet.

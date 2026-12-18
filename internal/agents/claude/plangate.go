@@ -664,6 +664,12 @@ func planRefusal(cwd, session, path string) (string, error) {
 	return planWaits(cwd, session, "edit", "pre-tool-use-edit")
 }
 
+// oneSliceUnapproved reports a never-approved plan of one slice row: it has no Stacked or Chain to pick, so it
+// never waits, while a plan approved with more slices and trimmed to one still does.
+func oneSliceUnapproved(a planApproval, src []byte) bool {
+	return len(taskdoc.SliceRows(src)) < 2 && !a.Approved && a.Delivery == ""
+}
+
 // planWaits names the next step, ending with "then <again> again", while the current branch's plan waits
 // for the user, the delivery value differs from the strategy the user picked, or a finished substack waits
 // for the user's answer, deliver now or later; empty lets the action run, as does the plan gate opt-out. A
@@ -725,6 +731,8 @@ func planWaits(cwd, session, again, event string) (string, error) {
 	switch {
 	case !keep:
 		return "", nil
+	case oneSliceUnapproved(a, src):
+		return "", nil
 	case finished(src) && (a.Approved || a.Delivery == "" || a.Skip == a.Fingerprint):
 		// A plan that changed since its approval still waits, done or not: its new tasks may be marked done.
 		// Its last substack has nothing left to refuse.
@@ -740,7 +748,7 @@ func planWaits(cwd, session, again, event string) (string, error) {
 	case a.Delivery != "":
 		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, entry, again, release), nil
 	default:
-		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them to approve it and pick Stacked or Chain; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
+		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
 	}
 	if sub, waits := substackWaits(a); waits {
 		if told, err := substackTold(session, doc, sub); err != nil {

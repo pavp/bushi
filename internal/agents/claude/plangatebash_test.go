@@ -88,3 +88,11 @@ func TestStopNeverTellsAboutAWaitingPlanInSubagentsOrWithTheGateOff(t *testing.T
 		t.Errorf("stop with the plan gate off: %+v", got)
 	}
 }
+
+func TestStopDoesNotTellAboutAOneSlicePlan(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	writeGateDoc(t, repo, doc, strings.Replace(strings.Replace(gateDoc, "DELIVERY", "", 1), "  - 1 one T1\n  - 2 two T2\n", "  - 1 one T1,T2\n", 1))
+	if got := stopNotice(t, repo, "s1"); strings.Contains(got.SystemMessage, "waits for your approval") {
+		t.Errorf("stop with a one-slice plan: %+v", got)
+	}
+}
