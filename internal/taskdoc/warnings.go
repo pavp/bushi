@@ -230,6 +230,7 @@ slices:
 
 ## Tasks
 
+<!-- Tasks in slice order; a task added later takes the next free ID and goes where its slice falls, never renumbered. -->
 <!-- - [ ] T1 S1 <name>: <what>. Route: <inline|delegated>. Mark [x] only after its checks were observed, appending Commit <sha>. (or No commit: evidence L<n>. for a run-only task). A dropped task is [-] with a decision [T1] or user [T1] Log entry saying why. -->
 
 ## Notes
