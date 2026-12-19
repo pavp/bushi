@@ -38,6 +38,9 @@ func Write(w io.Writer, in Input) {
 	}
 	if next, ok := taskdoc.NextTask(in.Src); ok {
 		fmt.Fprintf(w, "; next: %s %s", next.ID, next.Name)
+		if row, ok := taskdoc.TaskSlice(in.Src, next.ID); ok {
+			fmt.Fprintf(w, " (slice %d %s)", row.Number, row.Name)
+		}
 	}
 	fmt.Fprintln(w)
 	writeSlice(w, in)

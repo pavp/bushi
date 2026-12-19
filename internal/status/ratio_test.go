@@ -52,7 +52,7 @@ func TestWritePrintsTheRatioLineAfterTheSliceLine(t *testing.T) {
 	var out bytes.Buffer
 	Write(&out, Input{Repo: dir, Path: "x.md", Branch: "feat/x-1-a", Src: ratioSrc(base), Base: "main"})
 	want := "x.md (branch feat/x-1-a)\n" +
-		"tasks: 0 of 1 done; next: T1 a\n" +
+		"tasks: 0 of 1 done; next: T1 a (slice 1 a)\n" +
 		"slice: 1 a since " + base + ": 3 of 400 committed changed lines\n" +
 		"Forecast tests at 1.2-1.6 times the source lines (test:source ratio over the last 20 commits of main, median 1.4); give each item a source range and a test range, plus a docs range for passive docs, not multiplied by the ratio.\n" +
 		"backup: missing\n" +

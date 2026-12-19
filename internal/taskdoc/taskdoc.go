@@ -71,6 +71,7 @@ func CheckWith(name string, src []byte, lim Limits) Result {
 	checkCitations(&r, cited, index)
 	checkMisplaced(&r, body)
 	checkWarnings(&r, body)
+	checkSliceOrder(&r, src, body["Tasks"])
 	checkForecasts(&r, src, lines[1:end], body["Tasks"])
 	checkSize(&r, name, src, withoutKept(body, index), lim)
 	return r

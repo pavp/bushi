@@ -37,7 +37,7 @@ func TestWrite(t *testing.T) {
 	var out bytes.Buffer
 	Write(&out, Input{Repo: dir, Path: "x.md", Branch: "feat/x-2-b", Src: src, Result: taskdoc.Result{Warnings: []taskdoc.Finding{{Line: 1, Text: "w"}}}})
 	want := "x.md (branch feat/x-2-b)\n" +
-		"tasks: 1 of 3 done; next: T2 b\n" +
+		"tasks: 1 of 3 done; next: T2 b (slice 2 b)\n" +
 		"slice: 2 b since " + base + ": 3 of 400 committed changed lines\n" +
 		"backup: missing\n" +
 		"check: ok, 1 warning (run bushi task check)\n"
@@ -60,7 +60,7 @@ func TestNextFollowsTheSliceOrder(t *testing.T) {
 		"- [x] T1 S1 a: done. Route: inline.\n- [ ] T2 S1 b: later. Route: inline.\n- [ ] T3 S1 c: next. Route: inline.\n- [ ] T4 S1 d: unsliced. Route: inline.\n")
 	var out bytes.Buffer
 	Write(&out, Input{Repo: t.TempDir(), Path: "x.md", Branch: "feat/x", Src: src})
-	if !strings.Contains(out.String(), "tasks: 1 of 4 done; next: T3 c\n") {
+	if !strings.Contains(out.String(), "tasks: 1 of 4 done; next: T3 c (slice 2 c)\n") {
 		t.Errorf("status:\n%s", out.String())
 	}
 	done := []byte(strings.NewReplacer("- [ ] T2", "- [x] T2", "- [ ] T3", "- [x] T3").Replace(string(src)))
