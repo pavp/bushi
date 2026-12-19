@@ -27,7 +27,8 @@ func Substacks(src []byte) (subs []Substack, ok bool) {
 }
 
 // ReadySubstack returns, when the task publishes by substack, the last substack whose tasks, and
-// every earlier one's, are done.
+// every earlier one's, are done. A task no slices row lists is built last, so while one is not done
+// the last substack is not ready.
 func ReadySubstack(src []byte) (ready Substack, ok bool) {
 	subs, cut := Substacks(src)
 	if !cut || Publish(src) != "substack" {
@@ -38,7 +39,20 @@ func ReadySubstack(src []byte) (ready Substack, ok bool) {
 		done[t.ID] = t.Done
 	}
 	rows := SliceTasks(src)
+	listed := map[string]bool{}
+	for _, ids := range rows {
+		for _, id := range ids {
+			listed[id] = true
+		}
+	}
 	for _, s := range subs {
+		if s.Last == len(rows) {
+			for id, d := range done {
+				if !d && !listed[id] {
+					return ready, ok
+				}
+			}
+		}
 		for _, ids := range rows[s.First-1 : s.Last] {
 			for _, id := range ids {
 				if !done[id] {
