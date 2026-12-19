@@ -72,6 +72,7 @@ func CheckWith(name string, src []byte, lim Limits) Result {
 	checkMisplaced(&r, body)
 	checkWarnings(&r, body)
 	checkSliceOrder(&r, src, body["Tasks"])
+	checkSliceCoverage(&r, src, lines[1:end], body["Tasks"])
 	checkForecasts(&r, src, lines[1:end], body["Tasks"])
 	checkSize(&r, name, src, withoutKept(body, index), lim)
 	return r

@@ -102,7 +102,8 @@ Commands:
   task check [<path>]           Validate the task documents in .bushi/tasks, or the given file;
                                 exits 1 when a document has errors; warns when a spec's check kind
                                 sits below what the branch changed (instruction text needs walk,
-                                UI files same or above) and when ## Tasks is out of slice order
+                                UI files same or above), when ## Tasks is out of slice order and
+                                when a task not dropped is in no slices row
   task status [<path>]          Show the progress of the current branch's task document, or the given
                                 file: tasks done, the next task and its slice, the current slice's committed size
                                 against its budget, the test:source ratio line task new prints
