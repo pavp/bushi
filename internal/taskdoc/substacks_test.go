@@ -120,6 +120,11 @@ func TestReadySubstack(t *testing.T) {
 		{"all done", "", "1", "xxx", Substack{2, 3}, true},
 		{"publish end", "publish: end\n", "1", "xxx", Substack{}, false},
 		{"publish slice", "publish: slice\n", "1", "x  ", Substack{}, false},
+		{"open task in no row holds the last substack", "", "1", "xxx ", Substack{1, 1}, true},
+		{"parked task in no row holds the last substack", "", "1", "xxx?", Substack{1, 1}, true},
+		{"done task in no row", "", "1", "xxxx", Substack{2, 3}, true},
+		{"dropped task in no row", "", "1", "xxx-", Substack{2, 3}, true},
+		{"open task in no row, first substack open", "", "1", " xx ", Substack{}, false},
 	} {
 		got, ok := ReadySubstack(readyDoc(c.publish, c.substacks, c.done))
 		if got != c.want || ok != c.ok {
