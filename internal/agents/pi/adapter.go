@@ -12,6 +12,10 @@ import (
 // RuntimeID names the Pi coding agent in install records and on the command line.
 const RuntimeID = "pi"
 
+// PackageSource is the packages entry Bushi adds to settings.json, in the form pi install writes: the
+// package directory relative to the settings file.
+const PackageSource = "bushi/package"
+
 // RenderVersion versions what this adapter renders, as claude.RenderVersion does for Claude Code.
 const RenderVersion = 1
 
@@ -35,10 +39,6 @@ func (a Adapter) RenderVersion() int                             { return Render
 func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding { return nil }
 func (a Adapter) Models() []content.Model                        { return nil }
 func (a Adapter) Features() content.Features                     { return content.Features{} }
-
-func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
-	return nil, nil
-}
 
 // PermissionMode is zero: Pi has no permission mode setting.
 func (a Adapter) PermissionMode(mode string) (plan.Desired, error) { return plan.Desired{}, nil }
