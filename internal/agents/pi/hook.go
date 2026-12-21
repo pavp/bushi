@@ -3,12 +3,13 @@ package pi
 import (
 	"encoding/json"
 	"io"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/agents"
+	"github.com/pavp/bushi/internal/hooklog"
 )
 
 // hookNames maps the events Bushi's extension relays, named after Pi's own, to the neutral ones.
@@ -83,27 +84,21 @@ var unicodeSpaces = regexp.MustCompile("[\u00A0\u2000-\u200A\u202F\u205F\u3000]"
 func toolPath(path string) string {
 	home, _ := os.UserHomeDir()
 	path = expandTilde(strings.TrimPrefix(unicodeSpaces.ReplaceAllString(path, " "), "@"), home)
-	if rest, ok := strings.CutPrefix(path, "file://"); ok {
-		return fileURLPath(rest, path)
-	}
 	return path
 }
 
-// fileURLPath is the path of a file URL, rest being what follows file://, read by the WHATWG rules Node
-// follows: net/url refuses or keeps characters Node drops. Any host counts as this machine, since Pi
-// refuses the others. An escape Node cannot decode fails Pi's call, so raw stands.
-func fileURLPath(rest, raw string) string {
-	rest = strings.TrimRightFunc(rest, func(r rune) bool { return r <= ' ' })
-	rest = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(rest)
-	if i := strings.IndexAny(rest, "?#"); i >= 0 {
-		rest = rest[:i]
+// RefuseFileURL refuses an edit whose path is a file URL, and ok reports whether it did: Pi resolves those by
+// Node's URL rules, which name one file in too many ways for the guards to follow. It matches more than Pi's
+// own test, any case and leading spaces.
+func RefuseFileURL(e agents.Event) (d agents.Decision, ok bool) {
+	if e.Name != agents.PreToolUse || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.Tool.FilePath)), "file:") {
+		return agents.Decision{}, false
 	}
-	_, path, _ := strings.Cut(strings.ReplaceAll(rest, "\\", "/"), "/")
-	path, err := url.PathUnescape(path)
-	if err != nil {
-		return raw
+	denial := hooklog.Denial{Time: time.Now().UTC(), Session: e.SessionID, Event: "tool-call", Rule: "file-url-path"}
+	if err := hooklog.AppendDenials(e.StateDir, []hooklog.Denial{denial}); err != nil {
+		_ = hooklog.Append(e.StateDir, denial.Time, denial.Event, "denial ledger: "+err.Error())
 	}
-	return "/" + path
+	return agents.Decision{Deny: true, DenyReason: "bushi: this edit was not run: its path is a file URL; run it again with a plain path"}, true
 }
 
 func field(input map[string]json.RawMessage, key string) (string, error) {

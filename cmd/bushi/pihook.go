@@ -20,6 +20,9 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 	if err != nil || !ok {
 		return err
 	}
+	if d, refused := pi.RefuseFileURL(e); refused {
+		return pi.EncodeDecision(d, out)
+	}
 	d, err := piHandler(e)(e)
 	if err != nil {
 		return err

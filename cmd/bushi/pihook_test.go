@@ -85,6 +85,24 @@ func TestPiToolCallsMeetBushisGuards(t *testing.T) {
 	}
 }
 
+func TestAPiEditNamedByAFileURLIsRefused(t *testing.T) {
+	repo, agentDir, relay := piSession(t)
+	for _, tool := range []string{"edit", "write"} {
+		for _, path := range []string{"file://" + repo + "/a.go", "@file://" + repo + "/a.go", "FILE://" + repo + "/a.go", "\u00a0file://" + repo + "/a.go",
+			"file://" + repo + "/.git//%2e%2e/bushi/plan-gate.json"} {
+			if r := relay("tool-call", fileCall(tool, path)); !r.Block || !strings.Contains(r.Reason, "plain path") {
+				t.Errorf("%s %q: %+v", tool, path, r)
+			}
+		}
+	}
+	if r := relay("tool-call", fileCall("write", filepath.Join(repo, "docs", "file:notes.md"))); r.Block {
+		t.Errorf("a plain path was refused: %+v", r)
+	}
+	if got, err := os.ReadFile(hooklog.DenialsPath(agentDir)); err != nil || !strings.Contains(string(got), "file-url-path") {
+		t.Errorf("denials in the agent directory: %q, %v", got, err)
+	}
+}
+
 func TestATypedReplyInPiApprovesAWaitingPlan(t *testing.T) {
 	repo, _, relay := piSession(t)
 	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
