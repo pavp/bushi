@@ -83,12 +83,27 @@ var unicodeSpaces = regexp.MustCompile("[\u00A0\u2000-\u200A\u202F\u205F\u3000]"
 func toolPath(path string) string {
 	home, _ := os.UserHomeDir()
 	path = expandTilde(strings.TrimPrefix(unicodeSpaces.ReplaceAllString(path, " "), "@"), home)
-	if strings.HasPrefix(path, "file://") {
-		if u, err := url.Parse(path); err == nil {
-			return u.Path
-		}
+	if rest, ok := strings.CutPrefix(path, "file://"); ok {
+		return fileURLPath(rest, path)
 	}
 	return path
+}
+
+// fileURLPath is the path of a file URL, rest being what follows file://, read by the WHATWG rules Node
+// follows: net/url refuses or keeps characters Node drops. Any host counts as this machine, since Pi
+// refuses the others. An escape Node cannot decode fails Pi's call, so raw stands.
+func fileURLPath(rest, raw string) string {
+	rest = strings.TrimRightFunc(rest, func(r rune) bool { return r <= ' ' })
+	rest = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(rest)
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	_, path, _ := strings.Cut(strings.ReplaceAll(rest, "\\", "/"), "/")
+	path, err := url.PathUnescape(path)
+	if err != nil {
+		return raw
+	}
+	return "/" + path
 }
 
 func field(input map[string]json.RawMessage, key string) (string, error) {

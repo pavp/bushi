@@ -61,6 +61,8 @@ func TestAFilePathIsReadAsPisToolsReadIt(t *testing.T) {
 	for path, want := range map[string]string{
 		"a.go": "a.go", "@a.go": "a.go", "@/w/a.go": "/w/a.go", "~/a.go": "/home/u/a.go", "@~/a.go": "/home/u/a.go", "~": "/home/u",
 		"file:///w/a%20b.go": "/w/a b.go", "@file:///w/a.go": "/w/a.go", "/w/a\u00a0b.go": "/w/a b.go", "~u/a.go": "~u/a.go",
+		"file://localhost/w/a.go?q#L3": "/w/a.go", "file:///w/a.go#%zz": "/w/a.go", "file:///w\\b\\a.go": "/w/b/a.go", "file:///w/\ta\n.go": "/w/a.go",
+		"file:///w/a.go \n": "/w/a.go", "file://local%68ost/w/a.go": "/w/a.go", "file:///w/%2e%2e/a%23.go": "/w/../a#.go",
 	} {
 		payload, _ := json.Marshal(map[string]any{"toolName": "write", "input": map[string]any{"path": path}})
 		got, ok, err := DecodeEvent("tool-call", bytes.NewReader(payload), "/agent")
