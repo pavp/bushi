@@ -37,9 +37,11 @@ type Status struct {
 
 // Candidate is one install the selector offers. A Recorded candidate that is not Installed has lost its
 // manifest; Shell marks the shell's own target. Foreign is the other bushi binary its hooks run, empty
-// when they run this bushi or a bushi that is gone.
+// when they run this bushi or a bushi that is gone. Runtime is the runtime the record lists for it, or
+// this bushi's own for the shell's unrecorded target.
 type Candidate struct {
 	Dir                string
+	Runtime            string
 	Installed, Current bool
 	Recorded, Shell    bool
 	Foreign            string

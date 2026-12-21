@@ -53,7 +53,7 @@ func Stop(in io.Reader, out io.Writer) error {
 		rules = append(rules, ruleStopVerifier)
 	}
 	// A broken gate state must not cost the blocks already built above.
-	ask, err := substackAsk(root, input.SessionID)
+	ask, err := substackAsk(root, input.StateDir, input.SessionID)
 	if err != nil {
 		logGate("stop", err)
 	}
@@ -61,7 +61,7 @@ func Stop(in io.Reader, out io.Writer) error {
 		block = strings.TrimPrefix(block+"\n"+stamp("%s", ask), "\n")
 		rules = append(rules, ruleStopSubstack)
 	}
-	waiting, err := planNotice(root, input.SessionID)
+	waiting, err := planNotice(root, input.StateDir, input.SessionID)
 	if err != nil {
 		logGate("stop", err)
 	}
@@ -118,9 +118,9 @@ func blockedNotice(root string) string {
 // planNotice tells the user, once per session and plan fingerprint, that the current branch's plan waits for
 // their approval, since the gate's refusal reaches only the model and only at its next edit; Stop never blocks
 // for it, so a plan the reply already asked about is not asked again.
-func planNotice(root, session string) (string, error) {
+func planNotice(root, dir, session string) (string, error) {
 	file, found := planGateFile(root)
-	if optedOut(config.OptOutPlanGate) || !found {
+	if optedOut(dir, config.OptOutPlanGate) || !found {
 		return "", nil
 	}
 	st, err := loadPlanGate(file)
@@ -143,9 +143,8 @@ func planNotice(root, session string) (string, error) {
 	if !keep || a.Approved || a.Skip == a.Fingerprint || finished(src) && a.Delivery == "" || oneSliceUnapproved(a, src) {
 		return "", nil
 	}
-	dir, err := configDir()
-	if err != nil {
-		return "", err
+	if dir == "" {
+		return "", errNoStateDir
 	}
 	told := doc + " " + a.Fingerprint
 	if prev, _, err := sessionstate.Get(dir, "plan", session); err != nil || prev == told {
@@ -166,7 +165,7 @@ func planNotice(root, session string) (string, error) {
 // uncommitted paths answer to the reply's Risk line alone.
 func riskLine(root string, input agents.Event) (block, notice string, err error) {
 	base := taskBase(root)
-	changed, err := workChanged(root, base, input.SessionID)
+	changed, err := workChanged(root, base, input.StateDir, input.SessionID)
 	if err != nil || !changed {
 		return "", "", err
 	}
@@ -256,12 +255,12 @@ func ownCommits(root, from, to string) []string {
 // substackAsk returns the request to ask the user about the finished substack that waits for their answer,
 // once per session and substack, however often other substacks are asked in between: the plan gate refuses the next action until the answer, and asking here
 // brings the question into the turn that finished it, the last substack included, which the gate never refuses.
-func substackAsk(root, session string) (string, error) {
-	doc, sub, waits, err := waitingSubstack(root)
+func substackAsk(root, dir, session string) (string, error) {
+	doc, sub, waits, err := waitingSubstack(root, dir)
 	if err != nil || !waits {
 		return "", err
 	}
-	if told, err := substackTold(session, doc, sub); err != nil || told {
+	if told, err := substackTold(dir, session, doc, sub); err != nil || told {
 		return "", err
 	}
 	return fmt.Sprintf("Substack %s is finished: run its evidence pass, then ask the user in one line whether to deliver it now or later, and stop.", sub), nil
@@ -269,10 +268,9 @@ func substackAsk(root, session string) (string, error) {
 
 // substackTold records in session that the user is asked about substack sub of doc and reports whether
 // they already were; Stop and the plan gate share the record, so neither asks again what the other asked.
-func substackTold(session, doc string, sub taskdoc.Substack) (bool, error) {
-	dir, err := configDir()
-	if err != nil {
-		return false, err
+func substackTold(dir, session, doc string, sub taskdoc.Substack) (bool, error) {
+	if dir == "" {
+		return false, errNoStateDir
 	}
 	told := doc + " " + sub.String()
 	prev, _, err := sessionstate.Get(dir, "substack", session)
@@ -290,10 +288,9 @@ func substackTold(session, doc string, sub taskdoc.Substack) (bool, error) {
 
 // workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
 // session with none stored (no SessionStart seed) records it and stays silent.
-func workChanged(root, base, session string) (bool, error) {
-	dir, err := configDir()
-	if err != nil {
-		return false, err
+func workChanged(root, base, dir, session string) (bool, error) {
+	if dir == "" {
+		return false, errNoStateDir
 	}
 	fp, err := risk.Fingerprint(root, base)
 	if err != nil {
@@ -372,9 +369,8 @@ func remoteRef(root, name string) bool {
 	return slices.ContainsFunc(strings.Fields(remotes), func(r string) bool { return strings.HasPrefix(name, r+"/") })
 }
 
-func seedFingerprint(root, session string, docs []string) {
-	dir, err := configDir()
-	if err != nil {
+func seedFingerprint(root, dir, session string, docs []string) {
+	if dir == "" {
 		return
 	}
 	if fp, err := risk.Fingerprint(root, risk.Base(root, docs...)); err == nil {

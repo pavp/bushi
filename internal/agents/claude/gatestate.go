@@ -17,8 +17,8 @@ type stateArea struct {
 }
 
 // stateAreas are the state directories as seen from dir: the git common directory's bushi/ but its evidence
-// folder, the worktree's own git directory's bushi/, and the config directory's bushi/ but config.json.
-func stateAreas(dir string) []stateArea {
+// folder, the worktree's own git directory's bushi/, and stateDir's bushi/ but config.json.
+func stateAreas(dir, stateDir string) []stateArea {
 	var areas []stateArea
 	if out, err := gitOutput(dir, "rev-parse", "--path-format=absolute", "--git-common-dir", "--absolute-git-dir"); err == nil {
 		if dirs := strings.Split(out, "\n"); len(dirs) == 2 {
@@ -29,8 +29,8 @@ func stateAreas(dir string) []stateArea {
 			}
 		}
 	}
-	if cfg, err := configDir(); err == nil {
-		cfg = resolveMissing(cfg)
+	if stateDir != "" {
+		cfg := resolveMissing(stateDir)
 		areas = append(areas, stateArea{filepath.Join(cfg, "bushi"), []string{config.Path(cfg)}})
 	}
 	return areas
@@ -54,12 +54,12 @@ func stateRefusal(path string) string {
 }
 
 // editStateRefusal is stateRefusal for an Edit or Write of path from cwd, empty when path is not state.
-func editStateRefusal(cwd, path string) string {
+func editStateRefusal(cwd, stateDir, path string) string {
 	if path == "" {
 		return ""
 	}
 	abs := resolveMissing(joinDir(cwd, path))
-	if !isState(stateAreas(cwd), abs) {
+	if !isState(stateAreas(cwd, stateDir), abs) {
 		return ""
 	}
 	return "this edit was not run: " + stateRefusal(path)
@@ -68,7 +68,7 @@ func editStateRefusal(cwd, path string) string {
 // stateProblems returns a problem for each path a Bash command writes into Bushi's state: redirect targets
 // and the files of rm, mv, cp, tee, sed -i and truncate. Words holding a variable or command substitution
 // are not evaluated, so this is a tripwire, not a boundary.
-func stateProblems(command, cwd string) []problem {
+func stateProblems(command, cwd, stateDir string) []problem {
 	var out []problem
 	areas := map[string][]stateArea{}
 	for _, sc := range shellCommands(command, cwd) {
@@ -84,7 +84,7 @@ func stateProblems(command, cwd string) []problem {
 				target = filepath.Join(home, rest)
 			}
 			if _, ok := areas[sc.dir]; !ok {
-				areas[sc.dir] = stateAreas(sc.dir)
+				areas[sc.dir] = stateAreas(sc.dir, stateDir)
 			}
 			if isState(areas[sc.dir], resolveMissing(joinDir(sc.dir, target))) {
 				p := problem{ruleBushiState, stateRefusal(target)}

@@ -40,9 +40,9 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	if err != nil || !ok {
 		return err
 	}
-	dir, err := configDir()
-	if err != nil {
-		return err
+	dir := input.StateDir
+	if dir == "" {
+		return errNoStateDir
 	}
 	cfg := hookConfig(dir)
 	now := time.Now()
@@ -188,9 +188,8 @@ func lastAssistant(f *os.File, start, end int64) (last *transcriptEntry, compact
 }
 
 // docLimits are the task-document size limits from the Bushi config, else the defaults.
-func docLimits() taskdoc.Limits {
-	dir, err := configDir()
-	if err != nil {
+func docLimits(dir string) taskdoc.Limits {
+	if dir == "" {
 		return taskdoc.DefaultLimits()
 	}
 	return taskdoc.LimitsFrom(hookConfig(dir).Resolve(nil))
@@ -206,9 +205,8 @@ func hookConfig(dir string) *config.Config {
 	return cfg
 }
 
-func configWarning() string {
-	dir, err := configDir()
-	if err != nil {
+func configWarning(dir string) string {
+	if dir == "" {
 		return ""
 	}
 	if _, err := config.Load(dir); err != nil {
@@ -216,6 +214,9 @@ func configWarning() string {
 	}
 	return ""
 }
+
+// errNoStateDir is a hook's error when its event carries no state directory.
+var errNoStateDir = errors.New("cannot locate Bushi's state directory")
 
 func configDir() (string, error) {
 	home, _ := os.UserHomeDir()

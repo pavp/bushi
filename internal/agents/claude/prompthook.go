@@ -32,7 +32,7 @@ func UserPromptSubmit(in io.Reader, out io.Writer) error {
 			logGate("user-prompt-submit", err)
 		}
 		if typedByUser(input.Prompt) {
-			if err := recordTyped(input.SessionID); err != nil {
+			if err := recordTyped(input.StateDir, input.SessionID); err != nil {
 				logGate("user-prompt-submit", err)
 			}
 		}
@@ -40,9 +40,9 @@ func UserPromptSubmit(in io.Reader, out io.Writer) error {
 	if input.AgentType != "" {
 		return nil
 	}
-	dir, err := configDir()
-	if err != nil {
-		return err
+	dir := input.StateDir
+	if dir == "" {
+		return errNoStateDir
 	}
 	// Unreadable state restarts the count; returning its error would stall the counter until pruning.
 	count, _, _ := Prompts(dir, input.SessionID)
@@ -63,10 +63,9 @@ func typedByUser(prompt string) bool {
 	return p != "" && !strings.HasPrefix(p, "<")
 }
 
-func recordTyped(session string) error {
-	dir, err := configDir()
-	if err != nil {
-		return err
+func recordTyped(dir, session string) error {
+	if dir == "" {
+		return errNoStateDir
 	}
 	now := time.Now()
 	return sessionstate.Put(dir, typedKind, session, strconv.FormatInt(now.Unix(), 10), now)

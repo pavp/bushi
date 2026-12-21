@@ -98,7 +98,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		markers, marked, markerProblems = riskMarkers(input.Tool.Command, input.Cwd)
 	}
 	for _, c := range calls {
-		p, s := commitProblems(c, input.SessionID, markers, marked)
+		p, s := commitProblems(c, input.StateDir, input.SessionID, markers, marked)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
 	if len(calls) > 0 {
@@ -119,7 +119,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		}
 	}
 	published, warnings := publishProblems(input.Tool.Command, input.Cwd)
-	for _, p := range append(published, stateProblems(input.Tool.Command, input.Cwd)...) {
+	for _, p := range append(published, stateProblems(input.Tool.Command, input.Cwd, input.StateDir)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)
 		}
@@ -200,7 +200,7 @@ func scratchRepository(cwd, dir string) bool {
 }
 
 // commitProblems returns the problems that deny the commit and its secret findings.
-func commitProblems(c commitCall, session string, markers []int, marked bool) ([]problem, []string) {
+func commitProblems(c commitCall, dir, session string, markers []int, marked bool) ([]problem, []string) {
 	var problems []problem
 	// GIT_DIR and --git-dir name a repository other than the one c.dir resolves to, so no later check or
 	// the author lookup would read the repository the commit lands in.
@@ -220,7 +220,7 @@ func commitProblems(c commitCall, session string, markers []int, marked bool) ([
 		if markers := conflictMarkers(added); len(markers) > 0 {
 			problems = append(problems, problem{ruleCommitConflictMarkers, fmt.Sprintf("the commit adds conflict markers at %s: resolve the conflict, remove the markers and stage the files again", strings.Join(markers, ", "))})
 		}
-		if p := sizeProblem(root, c); p != "" {
+		if p := sizeProblem(root, dir, c); p != "" {
 			problems = append(problems, problem{ruleCommitSliceBudget, p})
 		}
 		if p := unstagedTestsProblem(root, c); p != "" {
@@ -263,7 +263,7 @@ func commitProblems(c commitCall, session string, markers []int, marked bool) ([
 			problems = append(problems, problem{ruleCommitDefaultBranchRisk, p})
 		}
 	}
-	if p := planProblem(root, c, blind, session); p != "" {
+	if p := planProblem(root, dir, c, blind, session); p != "" {
 		problems = append(problems, problem{rulePlanGate, p})
 	}
 	return problems, secrets
@@ -312,7 +312,7 @@ func emailProblem(own string, overrides []emailOverride) string {
 
 // planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
 // user; a commit of task documents alone under .bushi/ passes.
-func planProblem(root string, c commitCall, blind bool, session string) string {
+func planProblem(root, dir string, c commitCall, blind bool, session string) string {
 	// Without an absolute directory the root is resolved from the process's own, not the session's.
 	if !filepath.IsAbs(c.dir) {
 		return ""
@@ -323,7 +323,7 @@ func planProblem(root string, c commitCall, blind bool, session string) string {
 			return ""
 		}
 	}
-	reason, err := planWaits(root, session, "commit", "pre-tool-use-bash")
+	reason, err := planWaits(root, dir, session, "commit", "pre-tool-use-bash")
 	if err != nil {
 		logGate("pre-tool-use-bash", err)
 	}
@@ -332,15 +332,14 @@ func planProblem(root string, c commitCall, blind bool, session string) string {
 
 // defaultSliceBudget is the slice budget a task document without one is measured against: the Bushi
 // config's, else the built-in default.
-func defaultSliceBudget() int {
-	dir, err := configDir()
-	if err != nil {
+func defaultSliceBudget(dir string) int {
+	if dir == "" {
 		return content.DefaultThresholds.SliceBudget
 	}
 	return hookConfig(dir).Resolve(nil).SliceBudget
 }
 
-func sizeProblem(root string, c commitCall) string {
+func sizeProblem(root, dir string, c commitCall) string {
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return ""
@@ -356,7 +355,7 @@ func sizeProblem(root string, c commitCall) string {
 		}
 		value := taskdoc.SliceBudget(src, row)
 		if value == "" {
-			value = strconv.Itoa(defaultSliceBudget())
+			value = strconv.Itoa(defaultSliceBudget(dir))
 		}
 		if !taskdoc.ValidBudget(value) {
 			given := "budget: " + value

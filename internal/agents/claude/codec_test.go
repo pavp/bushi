@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,6 +12,9 @@ import (
 )
 
 func TestDecodeEventReadsEveryField(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", stateDir)
+	stateDir, _ = filepath.EvalSymlinks(stateDir)
 	payload := `{"cwd":"/w","agent_type":"bushi-writer","agent_id":"a1","session_id":"s1","transcript_path":"/t.jsonl",
 		"tool_use_id":"tu1","source":"compact","prompt":"hi","stop_hook_active":true,"last_assistant_message":"done",
 		"background_tasks":[{"id":"b1"}],
@@ -26,6 +30,7 @@ func TestDecodeEventReadsEveryField(t *testing.T) {
 		Tool: agents.ToolInput{FilePath: "/w/a.go", NotebookPath: "/w/n.ipynb", Command: "ls", RunInBackground: true,
 			SubagentType: "bushi-explorer", Prompt: "map it"},
 		StopActive: true, LastMessage: "done", BackgroundTasks: []any{map[string]any{"id": "b1"}},
+		StateDir: stateDir,
 	}
 	raw := e.RawTool
 	e.RawTool = nil

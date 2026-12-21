@@ -55,6 +55,9 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 			return agents.Event{}, err
 		}
 	}
+	// The payload names no config directory; the hook runs with the environment of the Claude Code that
+	// started it, so this process's config root is that install's.
+	stateDir, _ := configDir()
 	return agents.Event{
 		Name: name, Cwd: w.Cwd, SessionID: w.SessionID, AgentID: w.AgentID, AgentType: w.AgentType,
 		TranscriptPath: w.TranscriptPath, ToolUseID: w.ToolUseID, Source: w.Source, Prompt: w.Prompt,
@@ -63,6 +66,7 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 			RunInBackground: tool.RunInBackground, SubagentType: tool.SubagentType, Prompt: tool.Prompt,
 		},
 		RawTool: w.ToolInput, StopActive: w.StopHookActive, LastMessage: w.LastAssistantMessage, BackgroundTasks: w.BackgroundTasks,
+		StateDir: stateDir,
 	}, nil
 }
 

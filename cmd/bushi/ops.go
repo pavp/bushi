@@ -34,11 +34,11 @@ func (cliOps) Status() (ops.Status, error) {
 	}
 	s.Binary = self
 	s.ConfigDir = adapter.ConfigDir()
-	var recorded []string
+	var recorded []globalrecord.Install
 	s.RecordPath, recorded = recordedInstalls()
-	for _, d := range recorded {
-		if !globalrecord.SameDir(d, s.ConfigDir) {
-			s.Recorded = append(s.Recorded, d)
+	for _, i := range recorded {
+		if !globalrecord.SameDir(i.ConfigDir, s.ConfigDir) {
+			s.Recorded = append(s.Recorded, i.ConfigDir)
 		}
 	}
 	home, _ := os.UserHomeDir()
@@ -55,7 +55,7 @@ func (cliOps) Status() (ops.Status, error) {
 	s.Installed = len(m.Artifacts) > 0
 	s.Current = digestErr == nil && digest == m.Digest
 	s.Foreign = install.ForeignHooks(s.ConfigDir, self)
-	s.Candidates = candidates(recorded, s.ShellDir, func(dir string) (c ops.Candidate) {
+	s.Candidates = candidates(recorded, s.ShellDir, adapter.RuntimeID(), func(dir string) (c ops.Candidate) {
 		m, err := manifest.Load(dir)
 		if err != nil {
 			return c
@@ -67,20 +67,20 @@ func (cliOps) Status() (ops.Status, error) {
 	return s, nil
 }
 
-// candidates lists every recorded install, then the shell's target unless the record holds it; state
-// fills each one's install state.
-func candidates(recorded []string, shellDir string, state func(dir string) ops.Candidate) []ops.Candidate {
+// candidates lists every recorded install, then the shell's target, of runtime shellRuntime, unless the
+// record holds it; state fills each one's install state.
+func candidates(recorded []globalrecord.Install, shellDir, shellRuntime string, state func(dir string) ops.Candidate) []ops.Candidate {
 	var list []ops.Candidate
 	shellListed := false
-	for _, d := range recorded {
-		c := state(d)
-		c.Dir, c.Recorded, c.Shell = d, true, globalrecord.SameDir(d, shellDir)
+	for _, i := range recorded {
+		c := state(i.ConfigDir)
+		c.Dir, c.Runtime, c.Recorded, c.Shell = i.ConfigDir, i.Runtime, true, globalrecord.SameDir(i.ConfigDir, shellDir)
 		shellListed = shellListed || c.Shell
 		list = append(list, c)
 	}
 	if !shellListed {
 		c := state(shellDir)
-		c.Dir, c.Shell = shellDir, true
+		c.Dir, c.Runtime, c.Shell = shellDir, shellRuntime, true
 		list = append(list, c)
 	}
 	return list
@@ -119,7 +119,7 @@ func restoreShellConfigDir() {
 
 // recordedInstalls is the global record's file and the installs it lists. It reads without the lock and
 // lists none when the record is unreadable, so home still shows the target's own state.
-func recordedInstalls() (path string, dirs []string) {
+func recordedInstalls() (path string, installs []globalrecord.Install) {
 	home, _ := os.UserHomeDir()
 	dir, err := globalrecord.Dir(os.Getenv, home)
 	if err != nil {
@@ -129,10 +129,7 @@ func recordedInstalls() (path string, dirs []string) {
 	if err != nil {
 		return globalrecord.Path(dir), nil
 	}
-	for _, i := range record.Installs {
-		dirs = append(dirs, i.ConfigDir)
-	}
-	return globalrecord.Path(dir), dirs
+	return globalrecord.Path(dir), record.Installs
 }
 
 func (cliOps) Install(opts install.Options) error   { return wired(install.Install, opts) }
@@ -233,7 +230,7 @@ func (cliOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	}
 	all := ops.DoctorAll{RecordPath: globalrecord.Path(recordDir)}
 	for _, i := range record.Installs {
-		a, err := newAdapter(base.RuntimeID(), recordedEnv(i.ConfigDir), home, !offline)
+		a, err := adapterFor(base, i, home, !offline)
 		if err != nil {
 			return ops.DoctorAll{}, err
 		}

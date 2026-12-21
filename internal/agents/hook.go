@@ -35,6 +35,9 @@ type Event struct {
 	StopActive      bool
 	LastMessage     string
 	BackgroundTasks []any
+	// StateDir is the directory that holds Bushi's state for the install the event came from, empty when
+	// it cannot be located.
+	StateDir string
 }
 
 // ToolInput is the part of a tool call Bushi's guards read.
