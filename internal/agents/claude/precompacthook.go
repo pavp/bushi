@@ -11,7 +11,7 @@ import (
 // OnPreCompact prints summary instructions that keep the branch's task document, its current task and
 // an open checkpoint through compaction; its stdout reaches the summary. It never blocks.
 func OnPreCompact(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}

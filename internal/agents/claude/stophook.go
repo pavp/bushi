@@ -26,7 +26,7 @@ import (
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
 // since most delegated turns end with one.
 func OnStop(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	if input.StopActive || input.AgentType != "" {
 		return agents.Decision{}, nil
 	}

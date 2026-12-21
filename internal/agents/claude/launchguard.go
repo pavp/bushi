@@ -63,7 +63,7 @@ var definitionRules = map[string][2]definitionRule{
 // agent's launch gets its configured model and effort (see fillOverride). Other agents pass.
 // Each deny is also written to the zone log.
 func GuardAgent(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	agent := input.Tool.SubagentType
 	if slices.Contains(config.BuiltinAgents, agent) {
 		return fillOverride(input, agent), nil

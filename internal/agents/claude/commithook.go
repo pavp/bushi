@@ -77,7 +77,7 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // (stateProblems). It runs in every agent, subagents included, since a subagent's commit lands on the same
 // branch. It never asks.
 func GuardBash(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	var problems []problem
 	var secrets []string
 	calls := commitCalls(input.Tool.Command, input.Cwd)
@@ -102,7 +102,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 			problems = addProblem(problems, "a git push in the same command as a commit whose risk declaration names an item would publish it unverified, since the push check reads only commits that already landed: run the commit with its echo declaration alone, then the push as its own command")
 		}
 		if input.Tool.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
-			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without run_in_background or a trailing &")
+			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without "+backgroundWays(hostOf(input)))
 		}
 		for _, c := range calls {
 			if reflogDisabled(c.dir) {
@@ -114,6 +114,13 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		}
 	}
 	published, warnings := publishProblems(input.Tool.Command, input.Cwd)
+	if note := hostOf(input).NoVerifier; note != "" {
+		for i := range published {
+			if published[i].rule == rulePublishUnverified {
+				published[i].text += ". " + note
+			}
+		}
+	}
 	for _, p := range append(published, stateProblems(input.Tool.Command, input.Cwd, input.StateDir)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)

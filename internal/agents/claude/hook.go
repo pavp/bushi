@@ -48,7 +48,7 @@ type hookOutput struct {
 
 // AfterEdit validates a task document after a Write or Edit; any other file produces no output.
 func AfterEdit(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	path := input.Tool.FilePath
 	if path != "" && !filepath.IsAbs(path) {
 		path = filepath.Join(input.Cwd, path)
@@ -102,19 +102,22 @@ func AfterEdit(input agents.Event) (agents.Decision, error) {
 // so a fresh, resumed or compacted session knows it exists, and warns the user on startup and resume
 // about settings that keep Bushi from loading. Sessions started as an agent get nothing.
 func OnSessionStart(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}
+	host := hostOf(input)
 	var d agents.Decision
 	if input.Source == "startup" || input.Source == "resume" {
-		d.UserMessage = sessionWarnings(input.Cwd)
+		if host.SessionWarnings != nil {
+			d.UserMessage = host.SessionWarnings(input.Cwd)
+		}
 		if s := configWarning(input.StateDir); s != "" {
 			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 		}
 	}
 	if input.Source == "startup" || input.Source == "resume" {
-		if s := skewWarning(); s != "" {
+		if s := skewWarning(host, input.StateDir); s != "" {
 			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 		}
 	}
@@ -125,7 +128,7 @@ func OnSessionStart(input agents.Event) (agents.Decision, error) {
 			offer = evidenceOffer(s)
 		}
 	}
-	line := instanceLine(input.StateDir)
+	line := instanceLine(host, input.StateDir)
 	announcement, err := announce(input, len(line)+len(offer))
 	if err != nil {
 		return agents.Decision{}, err
@@ -153,11 +156,11 @@ func OnSessionStart(input agents.Event) (agents.Decision, error) {
 }
 
 // instanceLine names this instance's config directory, since instances sharing an Engram store see each other's prompts.
-func instanceLine(dir string) string {
+func instanceLine(h agents.Host, dir string) string {
 	if dir == "" {
 		return ""
 	}
-	return fmt.Sprintf("This instance's Claude Code config directory is %s; recent prompts that memory tools show may belong to another instance.\n", dir)
+	return fmt.Sprintf("This instance's %s config directory is %s; recent prompts that memory tools show may belong to another instance.\n", h.Product, dir)
 }
 
 // engramIndex lists the project's Engram decisions within max bytes, or nothing when Engram cannot answer.
@@ -258,7 +261,7 @@ func announce(input agents.Event, reserve int) (string, error) {
 // a pending zone change and, for a commit naming item 1 or 2, the verifier it makes due, on the call where
 // a commit landed.
 func AfterBash(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	settleShellWrite(input.Cwd)
 	if !strings.Contains(input.Tool.Command, "git") {
 		return agents.Decision{}, nil
@@ -285,6 +288,9 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 				msgs = append(msgs, zone)
 			}
 			if s := verifierDue(input.Cwd); s != "" {
+				if note := hostOf(input).NoVerifier; note != "" && strings.Contains(s, "bushi-verifier") {
+					s += " " + note
+				}
 				msgs = append(msgs, s)
 			}
 		}
@@ -603,21 +609,19 @@ func limitTo(s string, n int) string {
 
 // skewWarning compares the digest this binary would install with the manifest's, reading only the
 // manifest: hooks never converge and take no lock.
-func skewWarning() string {
-	home, _ := os.UserHomeDir()
-	root, err := ResolveRoot(os.Getenv, home)
-	if err != nil {
+func skewWarning(h agents.Host, dir string) string {
+	if dir == "" {
 		return ""
 	}
-	m, err := manifest.Load(root.Dir)
+	m, err := manifest.Load(dir)
 	if errors.Is(err, manifest.ErrNewerSchema) {
 		return "Bushi: this install was written by a newer bushi: upgrade bushi"
 	}
 	if err != nil || len(m.Artifacts) == 0 {
 		return ""
 	}
-	if digest, err := content.Digest(Adapter{}.RenderVersion()); err == nil && digest != m.Digest {
-		return "Bushi: this install was written by another bushi version: run bushi install"
+	if digest, err := content.Digest(h.RenderVersion); err == nil && digest != m.Digest {
+		return "Bushi: this install was written by another bushi version: run " + h.Install
 	}
 	return ""
 }

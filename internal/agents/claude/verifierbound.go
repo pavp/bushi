@@ -1139,7 +1139,7 @@ func listCommits(commits []riskCommit, prefix string) string {
 // OnSubagentStart records HEAD as a bushi-verifier starts, foreground or background, with the other repositories
 // its session's launch named; other agents pass. It never writes output.
 func OnSubagentStart(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	if input.AgentType == "bushi-verifier" {
 		recordVerifierStart(input.Cwd, input.AgentID)
 		claimLaunch(input.Cwd, input.AgentID, input.SessionID)
@@ -1150,7 +1150,7 @@ func OnSubagentStart(input agents.Event) (agents.Decision, error) {
 // OnSubagentStop records a bushi-verifier's verdict once it finishes; PostToolUse cannot, because it fires
 // at launch for a background agent. Other agents pass. It never writes output.
 func OnSubagentStop(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	if input.AgentType == "bushi-verifier" {
 		recordVerdict(input.Cwd, input.AgentID, input.LastMessage)
 	}

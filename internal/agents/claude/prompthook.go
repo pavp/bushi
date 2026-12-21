@@ -20,7 +20,7 @@ const (
 // OnPrompt counts the main thread's prompts per session, with the time of the last one, keeps when
 // the user last typed one, and delivers a pending zone change; otherwise it prints nothing.
 func OnPrompt(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	// A claude --agent session's main thread carries agent_type but no agent_id; it may answer the plan.
 	if input.AgentID == "" {
 		if err := answerPlan(input.Cwd, input.Prompt); err != nil {

@@ -253,7 +253,7 @@ func shortPrint(fp string) string {
 }
 
 func journalLine(file, event, msg string) {
-	dir, _ := configDir()
+	dir, _ := logDir()
 	path := filepath.Join(filepath.Dir(file), "plan-gate.log")
 	_ = hooklog.AppendTo(path, time.Now(), event, fmt.Sprintf("plan gate (bushi %s, config %s): %s", Version, dir, msg))
 }
@@ -766,7 +766,7 @@ func planWaits(cwd, dir, session, again, event string) (string, error) {
 // documents under .bushi/ stay editable.
 // An internal error lets the edit run and is logged.
 func GuardEdit(input agents.Event) (agents.Decision, error) {
-	defer memoGit()()
+	defer begin(input)()
 	path := input.Tool.FilePath
 	if path == "" {
 		path = input.Tool.NotebookPath
@@ -805,7 +805,7 @@ func resolveMissing(path string) string {
 }
 
 func logGate(event string, err error) {
-	if dir, derr := configDir(); derr == nil {
+	if dir, derr := logDir(); derr == nil {
 		_ = hooklog.Append(dir, time.Now(), event, "plan gate: "+err.Error())
 	}
 }
