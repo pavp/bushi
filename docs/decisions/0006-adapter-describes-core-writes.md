@@ -13,7 +13,7 @@ ADR 0004 modeled the adapter on the base project's interface: path getters, inje
 - The adapter renders the runtime-neutral desired state into a pure, ordered list of artifacts (whole files and JSON entries with ownership policies). Core plans, classifies, writes, verifies and records them. The adapter never writes files.
 - The adapter also supplies typed runtime pieces: config root resolution, the Engram slug and plugin probes, runtime checks, and a separate hook event codec.
 - Bushi does not detect or special-case any other harness or product.
-  - Exception (2026-12-21): on Pi, install looks for an existing `pi-web-access` package entry and, when the user already has one, leaves it alone instead of adding the pinned version Bushi would install; two entries of one package would replace each other.
+  - Exception (2026-12-21): on Pi, install looks for an existing `pi-web-access` package entry and, when the user already has one, leaves it alone instead of adding and updating its own copy (always the latest version, so new releases reach users without a Bushi release or test); two entries of one package would replace each other.
 - Details: `docs/feature-decisions.md`, section Adapters.
 
 ## Consequences

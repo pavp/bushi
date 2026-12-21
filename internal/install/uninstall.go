@@ -96,6 +96,7 @@ func Uninstall(opts Options) error {
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", action, e.ID, e.File)
 	}
 	planEngramUninstall(opts, m, record)
+	planCompanionUninstall(opts, m)
 	planBushiDir(opts)
 	if opts.DryRun {
 		return nil
@@ -121,8 +122,9 @@ func Uninstall(opts Options) error {
 		}
 	}
 	uninstallEngram(opts, m, record)
-	if m.Engram != nil {
-		// Engram entries kept some of Bushi's containers non-empty during the first pass; prune them again now.
+	uninstallCompanions(opts, m)
+	if m.Engram != nil || len(m.Companions) > 0 {
+		// Engram and companion entries kept some of Bushi's containers non-empty during the first pass; prune them again now.
 		if err := applyJSON(existingFiles(prunes)); err != nil {
 			return err
 		}

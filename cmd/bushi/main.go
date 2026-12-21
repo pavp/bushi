@@ -71,7 +71,7 @@ Commands:
                                 Install or converge Bushi in the Claude Code config directory, or
                                 with --runtime pi as a package in Pi's agent directory, where
                                 --permission-mode and --no-plan-gate do not apply (runtimes:
-                                claude-code, the default, and pi);
+                                claude-code, the default, and pi, which also gets web access);
                                 --no-context7 skips the Context7 docs server, --no-engram
                                 skips Engram memory and --no-plan-gate lets edits, writer
                                 launches and commits run before the user approves the task's

@@ -33,3 +33,28 @@ func TestOnPiDoctorChecksOnlyTheEngramPartsPiHas(t *testing.T) {
 		t.Errorf("with the package = %s %s, want ok with its version", f.Level, f.Text())
 	}
 }
+
+func TestOnPiDoctorReportsWebAccess(t *testing.T) {
+	for _, tc := range []struct {
+		settings string
+		level    check.Level
+		want     string
+	}{
+		{`{"packages":["npm:pi-web-access@0.49.0"]}`, check.OK, "pi-web-access is installed"},
+		{`{}`, check.Warn, "run bushi install --runtime pi"},
+		{`{"packages":[{"source":"npm:pi-web-access@0.40.0"}]}`, check.OK, "pi-web-access is installed"},
+		{`{"packages":["npm:pi-web-access"]}`, check.OK, "pi-web-access is installed"},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.settings), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		report, err := Run(Options{Adapter: pi.Adapter{Dir: dir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f := findingsByID(report.Findings)["pi-web-access"]; f.Level != tc.level || !strings.Contains(f.Text(), tc.want) {
+			t.Errorf("%s = %s %s, want %s naming %q", tc.settings, f.Level, f.Text(), tc.level, tc.want)
+		}
+	}
+}
