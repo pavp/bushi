@@ -54,6 +54,14 @@ type Adapter interface {
 // DefaultRuntime is the runtime the commands target without --runtime.
 const DefaultRuntime = "claude-code"
 
+// Command is the install command that targets runtimeID.
+func Command(runtimeID string) string {
+	if runtimeID == DefaultRuntime {
+		return "bushi install"
+	}
+	return "bushi install --runtime " + runtimeID
+}
+
 // AgentChange replaces one agent's override; a zero Override resets the agent to inherit.
 type AgentChange struct {
 	Name     string

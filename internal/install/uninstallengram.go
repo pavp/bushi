@@ -19,9 +19,13 @@ func ownsPlugin(opts Options, m *manifest.Manifest) bool {
 	return opts.Engram.Run != nil && m.Engram != nil && m.Engram.PluginOwned
 }
 
-// lastInstall reports whether no other install with a manifest remains in the record.
-func lastInstall(opts Options, record *globalrecord.Record) bool {
+// lastInstall reports whether no other install with a manifest remains in the record; a non-empty
+// runtimeID ignores the installs of other runtimes.
+func lastInstall(opts Options, record *globalrecord.Record, runtimeID string) bool {
 	for _, i := range record.Installs {
+		if runtimeID != "" && i.Runtime != "" && i.Runtime != runtimeID {
+			continue
+		}
 		if !globalrecord.SameDir(i.ConfigDir, opts.Adapter.ConfigDir()) && manifestExists(i.ConfigDir) {
 			return false
 		}
@@ -29,9 +33,9 @@ func lastInstall(opts Options, record *globalrecord.Record) bool {
 	return true
 }
 
-// modeToRestore returns the previous mode when this uninstall is the last one and the record holds it.
+// modeToRestore returns the previous mode when this uninstall is its runtime's last one and the record holds it.
 func modeToRestore(opts Options, record *globalrecord.Record) (string, bool) {
-	if opts.Engram.Run == nil || opts.Engram.ModeFile == "" || record == nil || !lastInstall(opts, record) {
+	if opts.Engram.Run == nil || opts.Engram.ModeFile == "" || record == nil || !lastInstall(opts, record, opts.Adapter.RuntimeID()) {
 		return "", false
 	}
 	prev, ok := record.Engram.PreviousProtocolMode[opts.Adapter.RuntimeID()]

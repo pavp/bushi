@@ -55,11 +55,8 @@ func Run(opts Options) (Report, error) {
 
 // nameRuntime adds --runtime to the install commands the findings suggest, for a runtime other than the default.
 func nameRuntime(findings []check.Finding, runtimeID string) []check.Finding {
-	if runtimeID == install.DefaultRuntime {
-		return findings
-	}
 	for i := range findings {
-		findings[i].Remedy = strings.ReplaceAll(findings[i].Remedy, "bushi install", "bushi install --runtime "+runtimeID)
+		findings[i].Remedy = strings.ReplaceAll(findings[i].Remedy, "bushi install", install.Command(runtimeID))
 	}
 	return findings
 }

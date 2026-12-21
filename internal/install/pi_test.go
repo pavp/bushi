@@ -255,3 +255,56 @@ func TestAPiInstallWarnsBelowPisEngramFloor(t *testing.T) {
 		t.Errorf("install did not warn about the floor:\n%s", out)
 	}
 }
+
+func TestAFailedEngramSetupOnPiNamesThePiInstallCommand(t *testing.T) {
+	dir := t.TempDir()
+	out := &bytes.Buffer{}
+	if err := Install(Options{
+		Adapter:   pi.Adapter{Dir: dir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+		BushiPath: "/opt/bin/bushi",
+		Out:       out,
+		RecordDir: filepath.Join(t.TempDir(), "record"),
+		Engram: engram.Deps{
+			Run: func(_ context.Context, argv []string, _ time.Duration) (execrun.Result, error) {
+				if argv[len(argv)-1] == "version" {
+					return execrun.Result{Stdout: []byte("engram 3.8.0\n")}, nil
+				}
+				return execrun.Result{}, errors.New("offline")
+			},
+			LookPath: func(string) (string, error) { return "/b/engram", nil },
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "until it succeeds: run bushi install --runtime pi again\n") {
+		t.Errorf("install output:\n%s", out)
+	}
+}
+
+func TestTheLastClaudeCodeUninstallRestoresItsModeWhilePiStaysInstalled(t *testing.T) {
+	fake := &fakeEngram{present: true, mode: "full"}
+	opts := withRecord(t, setup(t))
+	opts.Engram = fake.deps()
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	piDir := t.TempDir()
+	if err := Install(Options{
+		Adapter:   pi.Adapter{Dir: piDir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+		BushiPath: "/opt/bin/bushi",
+		Out:       &bytes.Buffer{},
+		RecordDir: opts.RecordDir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	withModeFile(t, &opts, "slim")
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if mode, err := engram.ReadMode(opts.Engram.ModeFile, "claude-code"); err != nil || mode != "full" {
+		t.Errorf("mode after the last Claude Code uninstall = %q, %v, want full", mode, err)
+	}
+	if r := loadRecord(t, opts.RecordDir); len(r.Engram.PreviousProtocolMode) != 0 || len(r.Installs) != 1 {
+		t.Errorf("record = %+v, want only the Pi install and no saved mode", r)
+	}
+}

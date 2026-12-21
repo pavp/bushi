@@ -24,7 +24,7 @@ func removeBlocked(opts Options, record *globalrecord.Record) string {
 	switch {
 	case record == nil || record.Engram.Binary == nil:
 		return "Bushi did not install it; remove it with the tool that installed it"
-	case !lastInstall(opts, record):
+	case !lastInstall(opts, record, ""):
 		return "Bushi is still installed in other config directories; remove it after the last uninstall, or by hand: " + manualRemove(*record.Engram.Binary)
 	}
 	return ""

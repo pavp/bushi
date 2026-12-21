@@ -141,7 +141,7 @@ func runSetup(ctx context.Context, opts Options, b engram.Binary, m *manifest.Ma
 		}
 	}
 	if _, err := opts.Engram.Run(ctx, opts.Adapter.EngramSetup(b.Path), setupTimeout); err != nil {
-		fmt.Fprintf(opts.Out, "warning: engram setup failed (%v); memory tools stay unavailable until it succeeds: run bushi install again\n", err)
+		fmt.Fprintf(opts.Out, "warning: engram setup failed (%v); memory tools stay unavailable until it succeeds: run %s again\n", err, Command(opts.Adapter.RuntimeID()))
 		return
 	}
 	if m.Engram == nil {
