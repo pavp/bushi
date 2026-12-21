@@ -162,3 +162,14 @@ func TestOnlyTheExplorerHasATurnCap(t *testing.T) {
 		t.Error("explorer body does not state its turn cap")
 	}
 }
+
+// When the verifier runs, a deviation from the task's placement rules blocks instead of being
+// filtered out as a finding no user could reach.
+func TestVerifierBlocksOnPlacementDeviations(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, w := range []string{"Check every file and top-level declaration the range adds against the task document's `### Placement` lines", "for a kind with no line, or with no task document, against what the project wrote about its conventions, then what its tooling enforces, then what most existing files of that kind do", "Report each deviation with the rule's source", "a lost qualifier, a placement deviation or an out-of-scope change", "a deviation from a `### Placement` line"} {
+		if !strings.Contains(body, w) {
+			t.Errorf("bushi-verifier lacks %q", w)
+		}
+	}
+}

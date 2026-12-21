@@ -668,3 +668,55 @@ func TestPRDescriptionPublishesTheEvidenceArtifactFromTheBlock(t *testing.T) {
 		t.Error("bushi-evidence does not say the artifact is published by bushi-pr-description")
 	}
 }
+
+// Planning records where each kind of file or declaration goes, from the project's own sources, so
+// the build and the close-time check compare against written rules instead of one sibling.
+func TestSlicePlanRecordsWhereEachKindGoes(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := skillByName(t, skills, "bushi-slice-plan")
+	for path, want := range map[string][]string{
+		"SKILL.md":                {"Before forecasting, write `### Placement` per `references/placement.md`"},
+		"references/placement.md": {"What the project wrote about its conventions or architecture, wherever it lives", "open the document; cite `path:line`", "What its tooling enforces", "What most existing files of that kind do", "One sibling is never a rule", "ask once, at the plan's stop", "Written beats siblings: a sibling that contradicts 1 is a deviation, never an exemplar", "`### Placement`", "`- <kind>: <path pattern>[; <form>], e.g. <exemplar path> (<source>)`", "A kind that appears while building gets its line before its first file"},
+	} {
+		var text string
+		for _, f := range s.Files {
+			if f.Path == path {
+				text = f.Content
+			}
+		}
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("bushi-slice-plan %s lacks %q", path, w)
+			}
+		}
+	}
+}
+
+// Every code change is checked against where the project keeps each kind before it is called done,
+// small tasks and tasks with no task document included, and a deviation ends the pass.
+func TestEvidenceChecksPlacementBeforePreparing(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := skillByName(t, skills, "bushi-evidence")
+	for path, want := range map[string][]string{
+		"SKILL.md":                {"Then check placement per `references/placement.md`, before anything is prepared.", "a placement deviation, ", "- `references/placement.md`"},
+		"references/placement.md": {"list every file and every top-level declaration (constant, type, schema, helper) the diff adds", "the task document's `### Placement` line for its kind", "for a kind with no line, or with no task document", "opened, cited `path:line`", "what its tooling enforces", "what most existing files of that kind do", "Written beats siblings", "A deviation ends the pass like a criterion not met", "with the rule's source and one exemplar path", "`Placement: <n> added, <deviations or none>`", "never in the block"},
+	} {
+		var text string
+		for _, f := range s.Files {
+			if f.Path == path {
+				text = f.Content
+			}
+		}
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("bushi-evidence %s lacks %q", path, w)
+			}
+		}
+	}
+}

@@ -1,3 +1,4 @@
 - Write the minimal code the task needs: no speculative abstractions, no handling for cases that cannot happen, no compatibility shims. Delete code your change leaves unused.
 - Comment only a non-obvious why, such as a hidden constraint or a workaround and its cause. Never restate the code or mention the task, ticket or change.
+- Before adding a file or a top-level declaration (constant, type, schema, helper), place it by the task document's `### Placement` lines, else what the project wrote about it (opened), else what its tooling enforces, else what most files of that kind do, never one sibling; when nothing decides, ask once.
 - Never introduce injection-class vulnerabilities (command, SQL, path, template or script injection); treat external input as untrusted.

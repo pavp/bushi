@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "4fa86ce9198a022e0e4cae9928144a621ab9888620ceed590e72e7092203a4a0",
+    "Hash": "5e4b746ecc7946f7b22203237798618812465970c0af37afc2a3c2ce935ee316",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -14,7 +14,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-writer.md",
     "Match": "",
-    "Hash": "ad04dcf4193fabc0a3ac159fcdb41027f9b5b40d95a852b7ffecb26b945d9d67",
+    "Hash": "d7c8100d4113888c2ba36d9c182f1ad80e8f5414e8e5a5a4d4ac61ce693c2e34",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -34,7 +34,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-verifier.md",
     "Match": "",
-    "Hash": "08ed1169e5ca7999337a7d1493cbc10eb5562ff9a61425959b7d49e71cbd289f",
+    "Hash": "ab8742c8fd6c71c8e37854551ee381c3319bbdb659e45c5c1e699f0e495d3a4e",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -75,6 +75,16 @@
     "File": "/cfg/skills/bushi-evidence/references/media-by-type.md",
     "Match": "",
     "Hash": "96b4dc72a4961d3bcf9928b7fe594c66798c374db25b4b65ca387056f4b0fe57",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-evidence/references/placement.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-evidence/references/placement.md",
+    "Match": "",
+    "Hash": "493fb5fd77cc302f06d36b5fc3a06c63ec671592e33b1c346bf2ae6ac89afbf3",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -134,7 +144,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-evidence/SKILL.md",
     "Match": "",
-    "Hash": "25ba5b8b1a3b009e402ac9a942720545430a9852d64284bd5bf30459de36bb45",
+    "Hash": "cd2a91ce6ed033eb632ab936072dda4070fa981a59fcc086f2174e7bb5db6502",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -180,11 +190,21 @@
     "Content": ""
   },
   {
+    "ID": "skill.bushi-slice-plan/references/placement.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-slice-plan/references/placement.md",
+    "Match": "",
+    "Hash": "65a4265e7e50689f84bb75837d704b049afd92a718be805a673e4997295f7ca0",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "skill.bushi-slice-plan/SKILL.md",
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
     "Match": "",
-    "Hash": "b010fb65d21fc36980a2f427aa4e6d953536841ed3310e4eadf30d4b9453755d",
+    "Hash": "ddff62b86ac0f48770df4864724c773f89a33731a3254081ae4d7d06aecdf70e",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

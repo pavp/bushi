@@ -59,6 +59,7 @@ var wantIDs = []string{
 	"skill.bushi-evidence/SKILL.md",
 	"skill.bushi-evidence/references/capture-web.md",
 	"skill.bushi-evidence/references/media-by-type.md",
+	"skill.bushi-evidence/references/placement.md",
 	"skill.bushi-evidence/references/same.md",
 	"skill.bushi-evidence/references/walking.md",
 	"skill.bushi-evidence/scripts/capture-web.mjs",
@@ -69,6 +70,7 @@ var wantIDs = []string{
 	"skill.bushi-slice-diff/SKILL.md",
 	"skill.bushi-slice-diff/references/slicing-details.md",
 	"skill.bushi-slice-plan/SKILL.md",
+	"skill.bushi-slice-plan/references/placement.md",
 	"skill.bushi-ui/SKILL.md",
 	"skill.bushi-work-unit-commits/SKILL.md",
 }
