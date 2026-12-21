@@ -22,6 +22,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/agents/pi"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/engram"
@@ -1220,6 +1221,12 @@ func newAdapter(runtimeID string, getenv func(string) string, home string, probe
 			a.Probe = claude.HTTPProbe
 		}
 		return a, nil
+	case pi.RuntimeID:
+		dir, err := pi.ResolveDir(getenv, home)
+		if err != nil {
+			return nil, err
+		}
+		return pi.Adapter{Dir: dir, Version: pi.CommandVersion}, nil
 	}
 	return nil, fmt.Errorf("%w %q", errUnknownRuntime, runtimeID)
 }
@@ -1328,8 +1335,11 @@ func recordedEnv(runtimeID, configDir string) func(string) string {
 
 // dirEnv is the variable that names runtimeID's config directory, empty for a runtime this bushi does not know.
 func dirEnv(runtimeID string) string {
-	if runtimeID == claude.RuntimeID {
+	switch runtimeID {
+	case claude.RuntimeID:
 		return "CLAUDE_CONFIG_DIR"
+	case pi.RuntimeID:
+		return "PI_CODING_AGENT_DIR"
 	}
 	return ""
 }
