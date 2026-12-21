@@ -15,4 +15,6 @@ func DocsServer() DocsLookup { return context7 }
 type Features struct {
 	NoDocsLookup bool
 	NoMemory     bool
+	// Vocabulary is the runtime's wording for its tools and product.
+	Vocabulary Vocabulary
 }
