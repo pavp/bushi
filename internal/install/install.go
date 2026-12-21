@@ -47,6 +47,9 @@ type Adapter interface {
 	EngramPluginShipsMCP() bool
 }
 
+// DefaultRuntime is the runtime the commands target without --runtime.
+const DefaultRuntime = "claude-code"
+
 // AgentChange replaces one agent's override; a zero Override resets the agent to inherit.
 type AgentChange struct {
 	Name     string
