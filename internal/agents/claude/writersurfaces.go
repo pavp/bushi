@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/content"
 )
 
@@ -80,7 +81,7 @@ func surfaceCovers(entry, rel string) bool {
 // not cover; an entry covering the whole repository grants nothing there, and a refusal under a section the
 // launch check would refuse tells the writer to have the parent fix it. Both come from the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
 // when it or its section cannot be read, the edit passes.
-func surfaceRefusal(input hookInput, file string) string {
+func surfaceRefusal(input agents.Event, file string) string {
 	if input.AgentType != "bushi-writer" || file == "" || input.TranscriptPath == "" || !agentIDForm.MatchString(input.AgentID) {
 		return ""
 	}
