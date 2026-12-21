@@ -116,7 +116,7 @@ var ImageWidths = imageWidths{Pair: 400, Triple: 260, Single: 760}
 
 // newTemplateData holds the fields every renderer fills, so none can omit one a template reads.
 func newTemplateData(th Thresholds, v Vocabulary) templateData {
-	return templateData{Thresholds: th, Sections: Sections, SubstackSlices: SubstackSlices, ImageWidths: ImageWidths, Vocab: v.resolved()}
+	return templateData{Thresholds: th, Sections: Sections, SubstackSlices: SubstackSlices, ImageWidths: ImageWidths, Vocab: v.Resolved()}
 }
 
 func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error) {

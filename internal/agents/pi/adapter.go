@@ -3,7 +3,6 @@ package pi
 import (
 	"context"
 
-	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
@@ -31,13 +30,16 @@ type Adapter struct {
 	Dir string
 	// Version reads the installed Pi version.
 	Version func(context.Context) (string, error)
+	// Home holds the skills Pi shares with other agents.
+	Home string
+	// Cwd is the project doctor checks for entries that override Bushi's; empty skips those checks.
+	Cwd string
 }
 
-func (a Adapter) RuntimeID() string                              { return RuntimeID }
-func (a Adapter) ConfigDir() string                              { return a.Dir }
-func (a Adapter) RenderVersion() int                             { return RenderVersion }
-func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding { return nil }
-func (a Adapter) Models() []content.Model                        { return nil }
+func (a Adapter) RuntimeID() string       { return RuntimeID }
+func (a Adapter) ConfigDir() string       { return a.Dir }
+func (a Adapter) RenderVersion() int      { return RenderVersion }
+func (a Adapter) Models() []content.Model { return nil }
 
 // vocabulary names Pi's tools. Pi loads a skill by reading its file, and has no tool to delegate or to
 // ask the user: subagent and ask_user are the names reserved for the ones Bushi's package will register.
@@ -49,6 +51,7 @@ var vocabulary = content.Vocabulary{
 	Ask:          "ask_user",
 	FileEdit:     "edit, write",
 	GeneralAgent: "general-purpose",
+	Style:        "instructions",
 }
 
 // Features leaves the Memory section out: Engram's own Pi setup teaches its protocol.

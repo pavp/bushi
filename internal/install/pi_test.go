@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +81,9 @@ func TestAPiInstallAddsThePackageBesideTheUsersAndUninstallRestoresThem(t *testi
 	got.Packages = nil
 	if err := json.Unmarshal(data, &got); err != nil || len(got.Packages) != 1 || got.Packages[0] != "npm:pi-claude-bridge@0.13.3" || got.DefaultProvider != "claude-bridge" {
 		t.Errorf("settings after uninstall = %s (%v)", data, err)
+	}
+	if out := opts.Out.(*bytes.Buffer).String(); !strings.Contains(out, "Restart running Pi sessions so they drop Bushi's settings and instructions.") || strings.Contains(out, "Claude Code") {
+		t.Errorf("uninstall output:\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bushi")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("uninstall left the package directory (%v)", err)

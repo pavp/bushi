@@ -39,20 +39,8 @@ func resolve(path string) (string, error) {
 
 // Preflight refuses an install when Pi is missing, unreadable or older than MinVersion; Bushi never installs Pi.
 func (a Adapter) Preflight() error {
-	out, err := a.Version(context.Background())
-	if errors.Is(err, exec.ErrNotFound) {
-		return fmt.Errorf("pi is not installed or not on PATH; install it with %s, then run this install again", InstallCommand)
-	}
-	if err != nil {
-		return fmt.Errorf("cannot read the Pi version (pi --version: %v); check that pi runs, then run this install again", err)
-	}
-	have, ok := parseVersion(out)
-	if !ok {
-		return fmt.Errorf("cannot read the Pi version from %q; check that pi runs, then run this install again", out)
-	}
-	floor, _ := parseVersion(MinVersion)
-	if less(have, floor) {
-		return fmt.Errorf("pi %d.%d.%d is older than %s, the oldest version Bushi supports; run pi update, then run this install again", have[0], have[1], have[2], MinVersion)
+	if problem, remedy := a.versionProblem(); problem != "" {
+		return fmt.Errorf("%s; %s, then run this install again", problem, remedy)
 	}
 	return nil
 }

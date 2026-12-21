@@ -11,6 +11,8 @@ type Vocabulary struct {
 	FileEdit string
 	// GeneralAgent is the built-in subagent that takes reviews, consultations and blind walks.
 	GeneralAgent string
+	// Style is what the runtime calls the instructions Bushi installs.
+	Style string
 }
 
 var claudeCode = Vocabulary{
@@ -21,9 +23,11 @@ var claudeCode = Vocabulary{
 	Ask:          "AskUserQuestion",
 	FileEdit:     "Edit, Write",
 	GeneralAgent: "general-purpose",
+	Style:        "output style",
 }
 
-func (v Vocabulary) resolved() Vocabulary {
+// Resolved fills the zero value with Claude Code's names.
+func (v Vocabulary) Resolved() Vocabulary {
 	if v == (Vocabulary{}) {
 		return claudeCode
 	}
