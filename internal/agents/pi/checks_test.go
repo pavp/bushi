@@ -99,6 +99,10 @@ func TestDoctorWarnsWhenTheEntryFiltersThePackage(t *testing.T) {
 	if f := findingOf(t, a, "pi-package"); f.Level != check.Warn || !strings.Contains(f.Message, "extensions") {
 		t.Errorf("finding = %s %s, want a warning naming the filtered extensions", f.Level, f.Text())
 	}
+	put(t, filepath.Join(a.Dir, "settings.json"), `{"packages": [{"source": "bushi/package", "autoload": false}]}`)
+	if f := findingOf(t, a, "pi-package"); f.Level != check.Warn || !strings.Contains(f.Message, "autoload") {
+		t.Errorf("finding = %s %s, want a warning naming autoload", f.Level, f.Text())
+	}
 }
 
 func TestDoctorWarnsWhenAProjectEntryReplacesThePackage(t *testing.T) {
@@ -107,6 +111,11 @@ func TestDoctorWarnsWhenAProjectEntryReplacesThePackage(t *testing.T) {
 	put(t, settings, `{"packages": [{"source": "`+filepath.Join(a.Dir, "bushi", "package")+`", "skills": []}]}`)
 	if f := findingOf(t, a, "pi-project-package"); f.Level != check.Warn || !strings.Contains(f.Message, settings) {
 		t.Errorf("finding = %s %s, want a warning naming %s", f.Level, f.Text(), settings)
+	}
+	a.Home = filepath.Dir(a.Dir)
+	put(t, settings, `{"packages": ["~/`+filepath.Base(a.Dir)+`/bushi/package"]}`)
+	if f := findingOf(t, a, "pi-project-package"); f.Level != check.Warn {
+		t.Errorf("a ~ entry: %s %s, want a warning", f.Level, f.Text())
 	}
 	put(t, settings, `{"packages": ["bushi/package"]}`)
 	if f := findingOf(t, a, "pi-project-package"); f.Level != check.OK {

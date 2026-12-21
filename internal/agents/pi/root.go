@@ -8,13 +8,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // ResolveDir returns the absolute, symlink-resolved Pi agent directory, read as Pi reads it.
 func ResolveDir(getenv func(string) string, home string) (string, error) {
 	if dir := getenv("PI_CODING_AGENT_DIR"); dir != "" {
-		return resolve(dir)
+		return resolve(expandTilde(dir, home))
 	}
 	if home == "" {
 		return "", errors.New("cannot locate the Pi agent directory: PI_CODING_AGENT_DIR is unset and the home directory is unknown")
@@ -24,6 +25,14 @@ func ResolveDir(getenv func(string) string, home string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(realHome, ".pi", "agent"), nil
+}
+
+// expandTilde reads a leading ~ as Pi does in PI_CODING_AGENT_DIR and in package paths.
+func expandTilde(path, home string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		return filepath.Join(home, path[1:])
+	}
+	return path
 }
 
 func resolve(path string) (string, error) {

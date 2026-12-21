@@ -25,7 +25,17 @@ var operations ops.Ops = cliOps{}
 // shellConfigDir is CLAUDE_CONFIG_DIR as the shell set it, read before Select can change it.
 var shellConfigDir = os.Getenv("CLAUDE_CONFIG_DIR")
 
-type cliOps struct{}
+type cliOps struct {
+	// runtime is what install, uninstall and doctor target; empty means Claude Code.
+	runtime string
+}
+
+func (o cliOps) resolve() (install.Adapter, string, error) {
+	if o.runtime == "" {
+		return resolve()
+	}
+	return resolveRuntime(o.runtime)
+}
 
 func (cliOps) Status() (ops.Status, error) {
 	s := ops.Status{Version: version}
@@ -141,11 +151,11 @@ func recordedInstalls() (path string, installs []globalrecord.Install) {
 	return globalrecord.Path(dir), record.Installs
 }
 
-func (cliOps) Install(opts install.Options) error   { return wired(install.Install, opts) }
-func (cliOps) Uninstall(opts install.Options) error { return wired(install.Uninstall, opts) }
+func (o cliOps) Install(opts install.Options) error   { return o.wired(install.Install, opts) }
+func (o cliOps) Uninstall(opts install.Options) error { return o.wired(install.Uninstall, opts) }
 
-func wired(op func(install.Options) error, opts install.Options) error {
-	adapter, self, err := resolve()
+func (o cliOps) wired(op func(install.Options) error, opts install.Options) error {
+	adapter, self, err := o.resolve()
 	home, _ := os.UserHomeDir()
 	if err == nil {
 		opts.RecordDir, err = globalrecord.Dir(os.Getenv, home)
@@ -157,8 +167,8 @@ func wired(op func(install.Options) error, opts install.Options) error {
 	return op(opts)
 }
 
-func (cliOps) Doctor(offline bool) (doctor.Report, error) {
-	base, self, err := resolve()
+func (o cliOps) Doctor(offline bool) (doctor.Report, error) {
+	base, self, err := o.resolve()
 	if err != nil {
 		return doctor.Report{}, err
 	}

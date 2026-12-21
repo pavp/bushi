@@ -67,8 +67,11 @@ Run bushi with no command in a terminal to open the menu.
 
 Commands:
   install [--dry-run] [--no-context7] [--no-engram] [--permission-mode <mode>]
-          [--no-plan-gate]
-                                Install or converge Bushi in the Claude Code config directory;
+          [--no-plan-gate] [--runtime <runtime>]
+                                Install or converge Bushi in the Claude Code config directory, or
+                                with --runtime pi as a package in Pi's agent directory, where
+                                --permission-mode and --no-plan-gate do not apply (runtimes:
+                                claude-code, the default, and pi);
                                 --no-context7 skips the Context7 docs server, --no-engram
                                 skips Engram memory and --no-plan-gate lets edits, writer
                                 launches and commits run before the user approves the task's
@@ -78,13 +81,15 @@ Commands:
                                 change made by hand, or to the mode --permission-mode chose (default,
                                 acceptEdits, plan, auto, dontAsk or bypassPermissions), which later
                                 installs keep; uninstall restores the value from before the first install
-  uninstall [--dry-run] [--yes] [--remove-engram]
-                                Remove what Bushi installed, restoring overwritten values;
+  uninstall [--dry-run] [--yes] [--remove-engram] [--runtime <runtime>]
+                                Remove what Bushi installed, restoring overwritten values, from
+                                Claude Code or the runtime --runtime names;
                                 asks before changing anything unless --yes is given;
                                 --remove-engram also removes an engram binary Bushi installed,
                                 when this is the last Bushi install (never implied by --yes)
-  doctor [--json] [--offline] [--all]
-                                Report, without changing anything, whether Bushi works as installed;
+  doctor [--json] [--offline] [--all] [--runtime <runtime>]
+                                Report, without changing anything, whether Bushi works as installed
+                                in Claude Code or the runtime --runtime names;
                                 exits 1 when a check fails; --json prints a versioned report;
                                 --offline skips the Context7 reachability check; also lists the
                                 open pending risk declarations of each worktree of the current
@@ -432,7 +437,38 @@ func logHookError(event, msg string) {
 	}
 }
 
+// takeRuntime takes --runtime <runtime> out of args; without it the runtime is Claude Code.
+func takeRuntime(cmd string, args []string, stderr io.Writer) (runtimeID string, rest []string, ok bool) {
+	known := []string{claude.RuntimeID, pi.RuntimeID}
+	runtimeID = claude.RuntimeID
+	for i := 0; i < len(args); i++ {
+		if args[i] != "--runtime" {
+			rest = append(rest, args[i])
+			continue
+		}
+		if i+1 == len(args) || !slices.Contains(known, args[i+1]) {
+			fmt.Fprintf(stderr, "bushi %s: --runtime takes one of %s\n", cmd, strings.Join(known, ", "))
+			return "", nil, false
+		}
+		i++
+		runtimeID = args[i]
+	}
+	return runtimeID, rest, true
+}
+
+// operationsFor targets runtimeID; Claude Code is what operations targets.
+func operationsFor(runtimeID string) ops.Ops {
+	if runtimeID == claude.RuntimeID {
+		return operations
+	}
+	return cliOps{runtime: runtimeID}
+}
+
 func runInstall(args []string, stdout, stderr io.Writer) int {
+	runtimeID, args, ok := takeRuntime("install", args, stderr)
+	if !ok {
+		return 2
+	}
 	var mode string
 	var rest []string
 	for i := 0; i < len(args); i++ {
@@ -451,10 +487,23 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, stdout, stderr)
+	if runtimeID != claude.RuntimeID {
+		flags["--permission-mode"] = mode != ""
+		for _, flag := range []string{"--permission-mode", "--no-plan-gate"} {
+			if flags[flag] {
+				fmt.Fprintf(stderr, "bushi install: %s applies only to %s\n", flag, claude.RuntimeID)
+				return 2
+			}
+		}
+	}
+	return runOperation("install", operationsFor(runtimeID).Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, stdout, stderr)
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
+	runtimeID, args, ok := takeRuntime("uninstall", args, stderr)
+	if !ok {
+		return 2
+	}
 	flags, ok := parseFlags("uninstall", args, stderr, "--dry-run", "--yes", "--remove-engram")
 	if !ok {
 		return 2
@@ -467,7 +516,7 @@ func runUninstall(args []string, stdout, stderr io.Writer) int {
 		}
 		opts.Confirm = func() (bool, error) { return confirm(stdin, stdout) }
 	}
-	return runOperation("uninstall", operations.Uninstall, opts, stdout, stderr)
+	return runOperation("uninstall", operationsFor(runtimeID).Uninstall, opts, stdout, stderr)
 }
 
 func runDoctorAll(flags map[string]bool, stdout, stderr io.Writer) int {
@@ -526,14 +575,22 @@ func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) 
 }
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("doctor", args, stderr, "--json", "--offline", "--all")
+	runtimeID, rest, ok := takeRuntime("doctor", args, stderr)
+	if !ok {
+		return 2
+	}
+	flags, ok := parseFlags("doctor", rest, stderr, "--json", "--offline", "--all")
 	if !ok {
 		return 2
 	}
 	if flags["--all"] {
+		if len(rest) != len(args) {
+			fmt.Fprintln(stderr, "bushi doctor: --all checks every recorded install; give it without --runtime")
+			return 2
+		}
 		return runDoctorAll(flags, stdout, stderr)
 	}
-	report, err := operations.Doctor(flags["--offline"])
+	report, err := operationsFor(runtimeID).Doctor(flags["--offline"])
 	if err == nil && flags["--json"] {
 		err = report.WriteJSON(stdout)
 	} else if err == nil {
@@ -1193,9 +1250,11 @@ func repoRoot() string {
 	return cwd
 }
 
-func resolve() (install.Adapter, string, error) {
+func resolve() (install.Adapter, string, error) { return resolveRuntime(claude.RuntimeID) }
+
+func resolveRuntime(runtimeID string) (install.Adapter, string, error) {
 	home, _ := os.UserHomeDir()
-	a, err := newAdapter(claude.RuntimeID, os.Getenv, home, false)
+	a, err := newAdapter(runtimeID, os.Getenv, home, false)
 	if err != nil {
 		return nil, "", err
 	}

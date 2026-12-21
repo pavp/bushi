@@ -40,6 +40,16 @@ func TestResolveDirDefaultsToTheHomeAgentDir(t *testing.T) {
 	}
 }
 
+func TestResolveDirExpandsATildeAsPiDoes(t *testing.T) {
+	home := t.TempDir()
+	real, _ := filepath.EvalSymlinks(home)
+	for value, want := range map[string]string{"~": real, "~/pix": filepath.Join(home, "pix")} {
+		if got, err := ResolveDir(func(string) string { return value }, home); err != nil || got != want {
+			t.Errorf("ResolveDir(%q) = %q, %v, want %q", value, got, err, want)
+		}
+	}
+}
+
 func TestResolveDirNeedsAHomeWithoutTheVariable(t *testing.T) {
 	if _, err := ResolveDir(func(string) string { return "" }, ""); err == nil || !strings.Contains(err.Error(), "PI_CODING_AGENT_DIR") {
 		t.Fatalf("err = %v, want one naming PI_CODING_AGENT_DIR", err)

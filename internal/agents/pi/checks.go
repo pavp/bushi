@@ -63,7 +63,7 @@ func (a Adapter) packageFinding() check.Finding {
 		return finding("pi-package", check.Fail, fmt.Sprintf("%s lists Bushi's package, but %s is missing or incomplete and Pi skips it silently", settings, a.packageDir()), "run bushi install")
 	}
 	if len(entry.filters) > 0 {
-		return finding("pi-package", check.Warn, fmt.Sprintf("%s filters Bushi's %s, so Pi may load only part of Bushi", settings, strings.Join(entry.filters, " and ")), "remove the filters from that entry to load all of Bushi")
+		return finding("pi-package", check.Warn, fmt.Sprintf("%s sets %s on Bushi's package, so Pi may load only part of Bushi", settings, strings.Join(entry.filters, " and ")), "leave only the source in that entry to load all of Bushi")
 	}
 	return finding("pi-package", check.OK, "Pi loads "+a.packageDir(), "")
 }
@@ -106,6 +106,7 @@ func (a Adapter) bushiEntry(settings string) (packageEntry, bool) {
 		if source == "" {
 			continue
 		}
+		source = expandTilde(source, a.Home)
 		if !filepath.IsAbs(source) {
 			source = filepath.Join(filepath.Dir(settings), filepath.FromSlash(source))
 		}
@@ -117,6 +118,9 @@ func (a Adapter) bushiEntry(settings string) (packageEntry, bool) {
 			if _, ok := object[kind]; ok {
 				entry.filters = append(entry.filters, kind)
 			}
+		}
+		if object["autoload"] == false {
+			entry.filters = append(entry.filters, "autoload")
 		}
 		return entry, true
 	}

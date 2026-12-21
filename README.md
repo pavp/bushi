@@ -22,6 +22,8 @@ The script installs to `~/.local/bin` (`BUSHI_INSTALL_DIR` changes it), verifies
 bushi install
 ```
 
+For the Pi coding agent (1.10.0 or later), `bushi install --runtime pi` adds Bushi to Pi's agent directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) as a local package; `doctor` and `uninstall` take the same `--runtime pi`. Bushi never installs Pi itself.
+
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 
 To show command output in a pull request as an image, `bushi capture term --out out.png -- <command>` draws it as a terminal card (`--file <saved>` with `--command` or `--title` draws output saved earlier instead), and `bushi capture diff` draws a before and an after with the changed lines marked; both print a JSON line with the files and their alt text. With `--command`, a saved file that already starts with a `$ ` command line is refused, since `--command` draws that line. Each card keeps its alt text in the PNG, and `bushi capture check pr-block.md` reports every image of an evidence block whose alt text is not the one printed. `bushi capture html pr-block.md --out evidence.html` writes the same block as one inert HTML page, images embedded, for a pull request's Artifacts tab; it refuses a block outside the evidence format or a page over 8 MiB.
