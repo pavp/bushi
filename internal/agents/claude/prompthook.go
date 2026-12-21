@@ -2,7 +2,6 @@ package claude
 
 import (
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -18,14 +17,10 @@ const (
 	typedKind = "typed"
 )
 
-// UserPromptSubmit counts the main thread's prompts per session, with the time of the last one, keeps when
+// OnPrompt counts the main thread's prompts per session, with the time of the last one, keeps when
 // the user last typed one, and delivers a pending zone change; otherwise it prints nothing.
-func UserPromptSubmit(in io.Reader, out io.Writer) error {
+func OnPrompt(input agents.Event) (agents.Decision, error) {
 	defer memoGit()()
-	input, err := DecodeEvent(agents.UserPromptSubmit, in)
-	if err != nil {
-		return err
-	}
 	// A claude --agent session's main thread carries agent_type but no agent_id; it may answer the plan.
 	if input.AgentID == "" {
 		if err := answerPlan(input.Cwd, input.Prompt); err != nil {
@@ -38,23 +33,23 @@ func UserPromptSubmit(in io.Reader, out io.Writer) error {
 		}
 	}
 	if input.AgentType != "" {
-		return nil
+		return agents.Decision{}, nil
 	}
 	dir := input.StateDir
 	if dir == "" {
-		return errNoStateDir
+		return agents.Decision{}, errNoStateDir
 	}
 	// Unreadable state restarts the count; returning its error would stall the counter until pruning.
 	count, _, _ := Prompts(dir, input.SessionID)
 	now := time.Now()
 	if err := sessionstate.Put(dir, promptKind, input.SessionID, fmt.Sprintf("%d %d", count+1, now.Unix()), now); err != nil {
-		return err
+		return agents.Decision{}, err
 	}
 	s := zoneMessage(zones.TakePending(dir, input.SessionID))
 	if s == "" {
-		return nil
+		return agents.Decision{}, nil
 	}
-	return EncodeDecision(input.Name, agents.Decision{UserMessage: s, Context: s}, out)
+	return agents.Decision{UserMessage: s, Context: s}, nil
 }
 
 // typedByUser reports whether the user typed prompt: a turn Claude Code starts itself opens with a tag.

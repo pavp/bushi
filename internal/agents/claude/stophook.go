@@ -2,7 +2,6 @@ package claude
 
 import (
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -19,30 +18,26 @@ import (
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
-// Stop settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the declarations (echo or Risk trailer) of the branch's commits for committed
+// OnStop settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the declarations (echo or Risk trailer) of the branch's commits for committed
 // work, when the work changed since the last check. It blocks when the changed paths raise an item nobody declares, and once
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
 // a bushi-verifier started on HEAD still runs in the background. It also blocks once per session when a
 // finished substack waits for the user's answer, deliver now or later; a missing declaration only tells the user,
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
 // since most delegated turns end with one.
-func Stop(in io.Reader, out io.Writer) error {
+func OnStop(input agents.Event) (agents.Decision, error) {
 	defer memoGit()()
-	input, err := DecodeEvent(agents.Stop, in)
-	if err != nil {
-		return err
-	}
 	if input.StopActive || input.AgentType != "" {
-		return nil
+		return agents.Decision{}, nil
 	}
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil
+		return agents.Decision{}, nil
 	}
 	warning := settleWarning(root)
 	block, notice, err := riskLine(root, input)
 	if err != nil {
-		return err
+		return agents.Decision{}, err
 	}
 	var rules []rule
 	if block != "" {
@@ -67,12 +62,12 @@ func Stop(in io.Reader, out io.Writer) error {
 	}
 	told := blockedNotice(root)
 	if block != "" {
-		return deny(out, input, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, told)})
+		return deny(input, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, told)})
 	}
 	if msg := joinNotices(warning, notice, waiting, told); msg != "" {
-		return EncodeDecision(input.Name, agents.Decision{UserMessage: msg}, out)
+		return agents.Decision{UserMessage: msg}, nil
 	}
-	return nil
+	return agents.Decision{}, nil
 }
 
 func joinNotices(notices ...string) string {
