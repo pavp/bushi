@@ -1286,7 +1286,7 @@ func newAdapter(runtimeID string, getenv func(string) string, home string, probe
 			return nil, err
 		}
 		cwd, _ := os.Getwd()
-		return pi.Adapter{Dir: dir, Version: pi.CommandVersion, Home: home, Cwd: cwd}, nil
+		return pi.Adapter{Dir: dir, Version: pi.CommandVersion, Home: home, Cwd: cwd, EnvDir: getenv(dirEnv(runtimeID)), WebSettings: pi.WebSettingsPath(getenv, home, dir)}, nil
 	}
 	return nil, fmt.Errorf("%w %q", errUnknownRuntime, runtimeID)
 }
@@ -1385,12 +1385,29 @@ func adapterFor(base install.Adapter, i globalrecord.Install, home string, probe
 
 // recordedEnv is the process environment as if the variable that names runtimeID's directory named configDir.
 func recordedEnv(runtimeID, configDir string) func(string) string {
+	value := configDir
+	if runtimeID == pi.RuntimeID {
+		value = piDirEnv(configDir)
+	}
 	return func(k string) string {
 		if k == dirEnv(runtimeID) {
-			return configDir
+			return value
 		}
 		return os.Getenv(k)
 	}
+}
+
+// piDirEnv is the value of PI_CODING_AGENT_DIR with which Pi uses configDir, preferring the environment's
+// own and then none: pi-web-access looks for its settings elsewhere when the variable is unset.
+func piDirEnv(configDir string) string {
+	home, _ := os.UserHomeDir()
+	for _, value := range []string{os.Getenv(dirEnv(pi.RuntimeID)), ""} {
+		dir, err := pi.ResolveDir(func(string) string { return value }, home)
+		if err == nil && globalrecord.SameDir(dir, configDir) {
+			return value
+		}
+	}
+	return configDir
 }
 
 // dirEnv is the variable that names runtimeID's config directory, empty for a runtime this bushi does not know.

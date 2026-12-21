@@ -18,7 +18,7 @@ import (
 // RuntimeChecks reports what keeps Pi from loading Bushi as installed; all are doctor's, since Preflight
 // already refuses the install that could not work.
 func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
-	return []check.Finding{a.versionFinding(), a.packageFinding(), a.projectPackageFinding(), a.skillCollisionFinding()}
+	return append([]check.Finding{a.versionFinding(), a.packageFinding(), a.projectPackageFinding(), a.skillCollisionFinding()}, a.webLimitsFindings()...)
 }
 
 func finding(id string, level check.Level, message, remedy string) check.Finding {
@@ -107,7 +107,7 @@ func packageEntries(settings string) []packageEntry {
 			e.source = v
 		case map[string]any:
 			e.source, _ = v["source"].(string)
-			for _, kind := range []string{"extensions", "skills"} {
+			for _, kind := range []string{"extensions", "skills", "prompts", "themes"} {
 				if _, ok := v[kind]; ok {
 					e.filters = append(e.filters, kind)
 				}

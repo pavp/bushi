@@ -36,6 +36,9 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 			out = append(out, file("skill."+s.Name+"/"+f.Path, filepath.Join(pkg, "skills", s.Name, filepath.FromSlash(f.Path)), f.Content))
 		}
 	}
+	if a.limitsWeb() {
+		out = append(out, a.webSettingsSeed())
+	}
 	entry, err := jsonElement("settings.packages.bushi", filepath.Join(a.Dir, "settings.json"), []string{"packages"}, PackageSource)
 	if err != nil {
 		return nil, err
