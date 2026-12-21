@@ -16,7 +16,7 @@ var extension string
 // Render lays Bushi out as a local Pi package under the agent directory, files first, so settings.json
 // never names a package that is not yet on disk.
 func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
-	pkg := filepath.Join(a.Dir, filepath.FromSlash(PackageSource))
+	pkg := a.packageDir()
 	manifestJSON, err := json.MarshalIndent(map[string]any{
 		"name":     "bushi",
 		"private":  true,

@@ -1226,7 +1226,8 @@ func newAdapter(runtimeID string, getenv func(string) string, home string, probe
 		if err != nil {
 			return nil, err
 		}
-		return pi.Adapter{Dir: dir, Version: pi.CommandVersion}, nil
+		cwd, _ := os.Getwd()
+		return pi.Adapter{Dir: dir, Version: pi.CommandVersion, Home: home, Cwd: cwd}, nil
 	}
 	return nil, fmt.Errorf("%w %q", errUnknownRuntime, runtimeID)
 }

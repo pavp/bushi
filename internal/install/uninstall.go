@@ -133,7 +133,8 @@ func Uninstall(opts Options) error {
 	if err := os.RemoveAll(filepath.Dir(manifest.Path(opts.Adapter.ConfigDir()))); err != nil {
 		return err
 	}
-	fmt.Fprintln(opts.Out, "Restart running Claude Code sessions so they drop Bushi's settings and output style.")
+	names := opts.Adapter.Features().Vocabulary.Resolved()
+	fmt.Fprintf(opts.Out, "Restart running %s sessions so they drop Bushi's settings and %s.\n", names.Product, names.Style)
 	return recordUninstall(opts, record)
 }
 
