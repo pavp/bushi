@@ -31,26 +31,6 @@ import (
 // fieldLimit keeps each output field under Claude Code's 10,000-character cap on hook output fields.
 const fieldLimit = 9500
 
-type hookInput struct {
-	Cwd            string `json:"cwd"`
-	AgentType      string `json:"agent_type"`
-	AgentID        string `json:"agent_id"`
-	SessionID      string `json:"session_id"`
-	TranscriptPath string `json:"transcript_path"`
-	ToolUseID      string `json:"tool_use_id"`
-	Source         string `json:"source"`
-	Prompt         string `json:"prompt"`
-	ToolInput      struct {
-		FilePath     string `json:"file_path"`
-		NotebookPath string `json:"notebook_path"`
-		Command      string `json:"command"`
-		// RunInBackground is Bash's run_in_background: the call returns before the command finishes.
-		RunInBackground bool   `json:"run_in_background"`
-		SubagentType    string `json:"subagent_type"`
-		Prompt          string `json:"prompt"`
-	} `json:"tool_input"`
-}
-
 type hookSpecific struct {
 	HookEventName            string `json:"hookEventName"`
 	AdditionalContext        string `json:"additionalContext,omitempty"`
@@ -128,29 +108,29 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 // about settings that keep Bushi from loading. Sessions started as an agent get nothing.
 func SessionStart(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.SessionStart, in)
+	if err != nil {
 		return err
 	}
 	if input.AgentType != "" {
 		return nil
 	}
-	var o hookOutput
+	var d agents.Decision
 	if input.Source == "startup" || input.Source == "resume" {
-		o.SystemMessage = sessionWarnings(input.Cwd)
+		d.UserMessage = sessionWarnings(input.Cwd)
 		if s := configWarning(); s != "" {
-			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 		}
 	}
 	if input.Source == "startup" || input.Source == "resume" {
 		if s := skewWarning(); s != "" {
-			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 		}
 	}
 	offer := ""
 	if input.Source == "startup" {
 		if s := evidenceWarning(input.Cwd, time.Now()); s != "" {
-			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 			offer = evidenceOffer(s)
 		}
 	}
@@ -162,7 +142,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	announcement += offer
 	if input.Source == "compact" {
 		if s := takeZone(input.SessionID, zones.TakeCurrent); s != "" {
-			o.SystemMessage = s
+			d.UserMessage = s
 			announcement += s + "\n"
 		}
 	}
@@ -176,12 +156,9 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	}
 	if announcement != "" {
 		announcement = line + announcement
-		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
+		d.Context = announcement
 	}
-	if o.SystemMessage == "" && o.HookSpecificOutput == nil {
-		return nil
-	}
-	return json.NewEncoder(out).Encode(o)
+	return EncodeDecision(input.Name, d, out)
 }
 
 // instanceLine names this instance's config directory, since instances sharing an Engram store see each other's prompts.
@@ -229,7 +206,7 @@ func sessionWarnings(cwd string) string {
 }
 
 // announce reports the branch's task documents within the field limit less reserve bytes.
-func announce(input hookInput, reserve int) (string, error) {
+func announce(input agents.Event, reserve int) (string, error) {
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", nil

@@ -1,11 +1,11 @@
 package claude
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
@@ -13,8 +13,8 @@ import (
 // an open checkpoint through compaction; its stdout reaches the summary. It never blocks.
 func PreCompact(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.PreCompact, in)
+	if err != nil {
 		return err
 	}
 	if input.AgentType != "" {
@@ -46,8 +46,7 @@ func PreCompact(in io.Reader, out io.Writer) error {
 		if id, text, open := taskdoc.OpenCheckpoint(src); open {
 			checkpoint = fmt.Sprintf("the open checkpoint %s: %s (the user asked to stop there: wait for the user's next message before continuing)", id, text)
 		}
-		_, err = fmt.Fprintf(out, "Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)
-		return err
+		return EncodeDecision(input.Name, agents.Decision{Text: fmt.Sprintf("Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)}, out)
 	}
 	return nil
 }

@@ -1,13 +1,13 @@
 package claude
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/sessionstate"
 	"github.com/pavp/bushi/internal/zones"
 )
@@ -22,8 +22,8 @@ const (
 // the user last typed one, and delivers a pending zone change; otherwise it prints nothing.
 func UserPromptSubmit(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.UserPromptSubmit, in)
+	if err != nil {
 		return err
 	}
 	// A claude --agent session's main thread carries agent_type but no agent_id; it may answer the plan.
@@ -54,7 +54,7 @@ func UserPromptSubmit(in io.Reader, out io.Writer) error {
 	if s == "" {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: s, HookSpecificOutput: &hookSpecific{HookEventName: "UserPromptSubmit", AdditionalContext: s}})
+	return EncodeDecision(input.Name, agents.Decision{UserMessage: s, Context: s}, out)
 }
 
 // typedByUser reports whether the user typed prompt: a turn Claude Code starts itself opens with a tag.

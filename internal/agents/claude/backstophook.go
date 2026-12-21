@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -28,8 +29,8 @@ const (
 // A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the zones.
 func PostToolBatch(in io.Reader, out io.Writer) error {
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.PostToolBatch, in)
+	if err != nil {
 		return err
 	}
 	if input.AgentType != "" {
@@ -58,7 +59,7 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 	if s == "" {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: s, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: s}})
+	return EncodeDecision(input.Name, agents.Decision{UserMessage: s, Context: s}, out)
 }
 
 // backstopK is the configured backstop, zone high's absolute floor, else one derived from the window.
@@ -69,7 +70,7 @@ func backstopK(cfg *config.Config, window zones.Window) int {
 	return zones.DefaultBackstop(window, cfg.Resolve(nil).ContextBackstopTokensK*1000) / 1000
 }
 
-func resolveWindow(dir string, cfg *config.Config, input hookInput, model string) zones.Window {
+func resolveWindow(dir string, cfg *config.Config, input agents.Event, model string) zones.Window {
 	files := []string{filepath.Join(dir, "settings.json")}
 	project := cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), input.Cwd)
 	if project != "" {
@@ -78,7 +79,7 @@ func resolveWindow(dir string, cfg *config.Config, input hookInput, model string
 	return zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: model, FallbackTokens: cfg.AutoCompactWindowTokens(), GlobalConfig: globalConfigPath(dir)})
 }
 
-func recordZone(dir string, input hookInput, u usage, window zones.Window, backstopK int, now time.Time) (zones.Zone, error) {
+func recordZone(dir string, input agents.Event, u usage, window zones.Window, backstopK int, now time.Time) (zones.Zone, error) {
 	zone := zones.Classify(u.tokens, zones.Limits{Window: window.Tokens, Backstop: backstopK * 1000})
 	_, err := zones.Record(dir, zones.Observation{Time: now, Session: input.SessionID, Used: u.tokens, Window: window, Zone: zone})
 	return zone, err

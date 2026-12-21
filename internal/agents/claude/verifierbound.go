@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
@@ -1136,27 +1137,16 @@ func listCommits(commits []riskCommit, prefix string) string {
 	return b.String()
 }
 
-type subagentInput struct {
-	Cwd                  string `json:"cwd"`
-	SessionID            string `json:"session_id"`
-	AgentID              string `json:"agent_id"`
-	AgentType            string `json:"agent_type"`
-	LastAssistantMessage string `json:"last_assistant_message"`
-}
-
-func decodeVerifier(in io.Reader) (subagentInput, bool, error) {
-	var input subagentInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
-		return input, false, err
-	}
-	return input, input.AgentType == "bushi-verifier", nil
+func decodeVerifier(name string, in io.Reader) (agents.Event, bool, error) {
+	input, err := DecodeEvent(name, in)
+	return input, err == nil && input.AgentType == "bushi-verifier", err
 }
 
 // SubagentStart records HEAD as a bushi-verifier starts, foreground or background, with the other repositories
 // its session's launch named; other agents pass. It never writes output.
 func SubagentStart(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	input, ok, err := decodeVerifier(in)
+	input, ok, err := decodeVerifier(agents.SubagentStart, in)
 	if ok {
 		recordVerifierStart(input.Cwd, input.AgentID)
 		claimLaunch(input.Cwd, input.AgentID, input.SessionID)
@@ -1168,9 +1158,9 @@ func SubagentStart(in io.Reader, out io.Writer) error {
 // at launch for a background agent. Other agents pass. It never writes output.
 func SubagentStop(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	input, ok, err := decodeVerifier(in)
+	input, ok, err := decodeVerifier(agents.SubagentStop, in)
 	if ok {
-		recordVerdict(input.Cwd, input.AgentID, input.LastAssistantMessage)
+		recordVerdict(input.Cwd, input.AgentID, input.LastMessage)
 	}
 	return err
 }
