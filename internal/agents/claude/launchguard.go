@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -64,17 +65,13 @@ var definitionRules = map[string][2]definitionRule{
 // Each deny is also written to the zone log.
 func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	raw, err := io.ReadAll(in)
+	input, err := DecodeEvent(agents.PreToolUse, in)
 	if err != nil {
 		return err
 	}
-	var input hookInput
-	if err := json.Unmarshal(raw, &input); err != nil {
-		return err
-	}
-	agent := input.ToolInput.SubagentType
+	agent := input.Tool.SubagentType
 	if slices.Contains(config.BuiltinAgents, agent) {
-		return fillOverride(raw, agent, out)
+		return fillOverride(input, agent, out)
 	}
 	if _, linted := definitionRules[agent]; !linted {
 		return nil
@@ -87,8 +84,8 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	var problems []problem
 	if agent == "bushi-writer" {
 		doc := gateDocument(input.Cwd)
-		problems = problemsOf(ruleLaunchPrompt, promptProblems(input.ToolInput.Prompt, doc)...)
-		if body, ok := surfacesSection(input.ToolInput.Prompt); ok {
+		problems = problemsOf(ruleLaunchPrompt, promptProblems(input.Tool.Prompt, doc)...)
+		if body, ok := surfacesSection(input.Tool.Prompt); ok {
 			problems = append(problems, problemsOf(ruleLaunchSurfaces, surfacesProblems(body)...)...)
 		}
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
@@ -105,10 +102,10 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 			problems = append(problems, problem{ruleVerifierRecheckLimit, p})
 		}
 	}
-	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.ToolInput.Prompt)...)...)
+	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.Tool.Prompt)...)...)
 	if len(problems) == 0 {
 		if agent == "bushi-verifier" {
-			recordVerifierLaunch(input.Cwd, input.SessionID, input.ToolInput.Prompt)
+			recordVerifierLaunch(input.Cwd, input.SessionID, input.Tool.Prompt)
 		}
 		return nil
 	}
@@ -122,7 +119,7 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 // fillOverride rewrites a built-in agent's launch to carry the configured model and effort the call does not
 // name; a value the call names wins. It leaves the permission decision to the user's rules, and lets the call
 // run unchanged when the config is unreadable or adds nothing.
-func fillOverride(raw []byte, agent string, out io.Writer) error {
+func fillOverride(input agents.Event, agent string, out io.Writer) error {
 	dir, err := configDir()
 	if err != nil {
 		return nil
@@ -132,25 +129,20 @@ func fillOverride(raw []byte, agent string, out io.Writer) error {
 		return nil
 	}
 	o := cfg.Agents[agent]
-	var call struct {
-		ToolInput map[string]json.RawMessage `json:"tool_input"`
-	}
-	if json.Unmarshal(raw, &call) != nil {
-		return nil
-	}
+	tool := input.RawTool
 	changed := false
 	for _, f := range [][2]string{{"model", o.Model}, {"effort", o.Effort}} {
 		key, value := f[0], f[1]
-		if v := string(call.ToolInput[key]); value == "" || v != "" && v != "null" && v != `""` {
+		if v := string(tool[key]); value == "" || v != "" && v != "null" && v != `""` {
 			continue
 		}
-		call.ToolInput[key], _ = json.Marshal(value)
+		tool[key], _ = json.Marshal(value)
 		changed = true
 	}
 	if !changed {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PreToolUse", UpdatedInput: call.ToolInput}})
+	return EncodeDecision(input.Name, agents.Decision{UpdatedInput: tool}, out)
 }
 
 // recheckProblem refuses a bushi-verifier launch while cwd's branch has verifierRechecks or more blocked verdicts

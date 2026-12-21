@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/hooklog"
@@ -767,13 +768,13 @@ func planWaits(cwd, session, again, event string) (string, error) {
 // An internal error lets the edit run and is logged.
 func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.PreToolUse, in)
+	if err != nil {
 		return err
 	}
-	path := input.ToolInput.FilePath
+	path := input.Tool.FilePath
 	if path == "" {
-		path = input.ToolInput.NotebookPath
+		path = input.Tool.NotebookPath
 	}
 	if reason := editStateRefusal(input.Cwd, path); reason != "" {
 		return deny(out, input, "pre-tool-use-edit", []rule{ruleBushiState}, refusal(stamp("%s", reason)))

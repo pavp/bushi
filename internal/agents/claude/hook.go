@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
@@ -69,11 +70,11 @@ type hookOutput struct {
 // PostToolUse validates a task document after a Write or Edit; any other file produces no output.
 func PostToolUse(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.PostToolUse, in)
+	if err != nil {
 		return err
 	}
-	path := input.ToolInput.FilePath
+	path := input.Tool.FilePath
 	if path != "" && !filepath.IsAbs(path) {
 		path = filepath.Join(input.Cwd, path)
 	}
@@ -97,7 +98,7 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	if !ok {
 		return nil
 	}
-	var o hookOutput
+	var d agents.Decision
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
 	if len(r.Errors) == 0 {
 		if src, err := os.ReadFile(path); err == nil {
@@ -105,8 +106,8 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		}
 	}
 	if len(r.Errors) > 0 {
-		o.Decision = "block"
-		o.Reason = limit(fmt.Sprintf("Task document %s is invalid; fix it now:\n%s", path, r.Report(name)))
+		d.Block = true
+		d.BlockReason = limit(fmt.Sprintf("Task document %s is invalid; fix it now:\n%s", path, r.Report(name)))
 	}
 	if len(r.Warnings) > 0 {
 		var b strings.Builder
@@ -114,15 +115,12 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		for _, w := range r.Warnings {
 			fmt.Fprintln(&b, w)
 		}
-		o.HookSpecificOutput = &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(b.String())}
+		d.Context = limit(b.String())
 	}
-	if o.Decision == "" && o.HookSpecificOutput == nil {
-		return nil
+	if d.Block {
+		return deny(out, input, "post-tool-use", []rule{ruleTaskDocument}, d)
 	}
-	if o.Decision == "block" {
-		return deny(out, input, "post-tool-use", []rule{ruleTaskDocument}, o)
-	}
-	return json.NewEncoder(out).Encode(o)
+	return EncodeDecision(input.Name, d, out)
 }
 
 // SessionStart announces the task document of the current branch, with its validation findings,
@@ -295,16 +293,16 @@ func announce(input hookInput, reserve int) (string, error) {
 // a commit landed.
 func PostToolUseBash(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.PostToolUse, in)
+	if err != nil {
 		return err
 	}
 	settleShellWrite(input.Cwd)
-	if !strings.Contains(input.ToolInput.Command, "git") {
+	if !strings.Contains(input.Tool.Command, "git") {
 		return nil
 	}
 	var msgs []string
-	if warn := closeCommand(input.ToolInput.Command, input.Cwd, input.ToolUseID); warn != "" {
+	if warn := closeCommand(input.Tool.Command, input.Cwd, input.ToolUseID); warn != "" {
 		msgs = append(msgs, warn)
 	}
 	s, landed := postCheck(input.Cwd)
@@ -313,7 +311,7 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	}
 	var zone string
 	if input.AgentType == "" {
-		s, err := sizeReport(input)
+		s, err := sizeReport(input.Cwd)
 		if err != nil {
 			return err
 		}
@@ -332,11 +330,11 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	if len(msgs) == 0 {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: zone, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(onceWarned(msgs))}})
+	return EncodeDecision(input.Name, agents.Decision{UserMessage: zone, Context: limit(onceWarned(msgs))}, out)
 }
 
-func sizeReport(input hookInput) (string, error) {
-	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
+func sizeReport(cwd string) (string, error) {
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", nil
 	}

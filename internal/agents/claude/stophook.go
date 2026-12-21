@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
@@ -74,7 +75,8 @@ func Stop(in io.Reader, out io.Writer) error {
 	}
 	told := blockedNotice(root)
 	if block != "" {
-		return deny(out, input.hookInput, "stop", rules, hookOutput{Decision: "block", Reason: limit(block), SystemMessage: joinNotices(warning, waiting, told)})
+		ev := agents.Event{Name: agents.Stop, SessionID: input.SessionID, AgentType: input.AgentType}
+		return deny(out, ev, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, told)})
 	}
 	if msg := joinNotices(warning, notice, waiting, told); msg != "" {
 		return json.NewEncoder(out).Encode(hookOutput{SystemMessage: msg})
