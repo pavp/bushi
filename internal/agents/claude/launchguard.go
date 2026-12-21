@@ -76,9 +76,9 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 	if _, linted := definitionRules[agent]; !linted {
 		return nil
 	}
-	dir, dirErr := configDir()
+	dir := input.StateDir
 	var zone zones.Zone
-	if dirErr == nil {
+	if dir != "" {
 		zone, _ = zones.Current(dir, input.SessionID)
 	}
 	var problems []problem
@@ -91,13 +91,13 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
 			problems = append(problems, problem{ruleLaunchStaleDocument, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc)})
 		}
-		if reason, err := planWaits(input.Cwd, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
+		if reason, err := planWaits(input.Cwd, dir, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
 			logGate("pre-tool-use-agent", err)
 		} else if reason != "" {
 			problems = append(problems, problem{rulePlanGate, reason})
 		}
 	}
-	if agent == "bushi-verifier" && dirErr == nil {
+	if agent == "bushi-verifier" && dir != "" {
 		if p := recheckProblem(input.Cwd, input.SessionID, dir); p != "" {
 			problems = append(problems, problem{ruleVerifierRecheckLimit, p})
 		}
@@ -110,7 +110,7 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, joinProblems(problems, "\n- "))
-	if dirErr == nil {
+	if dir != "" {
 		_ = zones.LogDenial(dir, zones.Observation{Time: time.Now(), Session: input.SessionID, Zone: zone, Denied: reason})
 	}
 	return deny(out, input, "pre-tool-use-agent", rulesOf(problems), refusal(reason))
@@ -120,11 +120,10 @@ func PreToolUseAgent(in io.Reader, out io.Writer) error {
 // name; a value the call names wins. It leaves the permission decision to the user's rules, and lets the call
 // run unchanged when the config is unreadable or adds nothing.
 func fillOverride(input agents.Event, agent string, out io.Writer) error {
-	dir, err := configDir()
-	if err != nil {
+	if input.StateDir == "" {
 		return nil
 	}
-	cfg, err := config.Load(dir)
+	cfg, err := config.Load(input.StateDir)
 	if err != nil {
 		return nil
 	}

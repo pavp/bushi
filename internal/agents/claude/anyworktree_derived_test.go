@@ -253,7 +253,8 @@ func TestNewConsumersAreReadOnly(t *testing.T) {
 	runSessionStart(t, map[string]any{"cwd": repo, "session_id": "s2", "source": "startup"})
 	runPreCompact(t, map[string]any{"cwd": repo, "session_id": "s2", "trigger": "auto"})
 	runStop(t, map[string]any{"session_id": "s2", "cwd": repo, "last_assistant_message": "ok; Risk: none, nothing shared.", "stop_hook_active": false})
-	_ = sizeProblem(repo, commitCall{})
+	stateDir, _ := configDir()
+	_ = sizeProblem(repo, stateDir, commitCall{})
 	unverified(repo, verifierState{}, "HEAD")
 	after, err := os.ReadFile(file)
 	if err != nil {

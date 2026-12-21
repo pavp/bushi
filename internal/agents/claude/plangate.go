@@ -643,7 +643,7 @@ func skipPlan(cwd string, st map[string]planApproval) bool {
 
 // planRefusal is planWaits for an edit of path; the task documents under .bushi/, the evidence folder under
 // the git common directory and paths outside the repository stay editable.
-func planRefusal(cwd, session, path string) (string, error) {
+func planRefusal(cwd, dir, session, path string) (string, error) {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil || path == "" {
 		return "", nil
@@ -662,7 +662,7 @@ func planRefusal(cwd, session, path string) (string, error) {
 			return "", nil
 		}
 	}
-	return planWaits(cwd, session, "edit", "pre-tool-use-edit")
+	return planWaits(cwd, dir, session, "edit", "pre-tool-use-edit")
 }
 
 // oneSliceUnapproved reports a never-approved plan of one slice row: it has no Stacked or Chain to pick, so it
@@ -675,8 +675,8 @@ func oneSliceUnapproved(a planApproval, src []byte) bool {
 // for the user, the delivery value differs from the strategy the user picked, or a finished substack waits
 // for the user's answer, deliver now or later; empty lets the action run, as does the plan gate opt-out. A
 // plan the user let through with skipWords passes the plan's own refusals only.
-func planWaits(cwd, session, again, event string) (string, error) {
-	if optedOut(config.OptOutPlanGate) {
+func planWaits(cwd, dir, session, again, event string) (string, error) {
+	if optedOut(dir, config.OptOutPlanGate) {
 		return "", nil
 	}
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
@@ -752,7 +752,7 @@ func planWaits(cwd, session, again, event string) (string, error) {
 		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
 	}
 	if sub, waits := substackWaits(a); waits {
-		if told, err := substackTold(session, doc, sub); err != nil {
+		if told, err := substackTold(dir, session, doc, sub); err != nil {
 			logGate(event, err)
 		} else if told {
 			return fmt.Sprintf("substack %s in %s is finished and you already asked the user in this session whether to deliver it now or later: do not ask again; stop and wait for their answer, then add the Log entry - L<n> <date> approval: substack %s: \"<their reply, word for word>\", then %s again.%s", sub, name, sub, again, unbind), nil
@@ -776,13 +776,13 @@ func PreToolUseEdit(in io.Reader, out io.Writer) error {
 	if path == "" {
 		path = input.Tool.NotebookPath
 	}
-	if reason := editStateRefusal(input.Cwd, path); reason != "" {
+	if reason := editStateRefusal(input.Cwd, input.StateDir, path); reason != "" {
 		return deny(out, input, "pre-tool-use-edit", []rule{ruleBushiState}, refusal(stamp("%s", reason)))
 	}
 	if reason := surfaceRefusal(input, path); reason != "" {
 		return deny(out, input, "pre-tool-use-edit", []rule{ruleWriterSurfaces}, refusal(stamp("%s", reason)))
 	}
-	reason, err := planRefusal(input.Cwd, input.SessionID, path)
+	reason, err := planRefusal(input.Cwd, input.StateDir, input.SessionID, path)
 	if err != nil {
 		logGate("pre-tool-use-edit", err)
 		return nil

@@ -159,7 +159,7 @@ func installWithBinary(t *testing.T, recordDir, dir, bin string) {
 		t.Fatal(err)
 	}
 	home, _ := os.UserHomeDir()
-	a, err := adapterFor(base, dir, home)
+	a, err := adapterFor(base, globalrecord.Install{ConfigDir: dir, Runtime: base.RuntimeID()}, home, false)
 	if err == nil {
 		err = install.Install(install.Options{Adapter: a, BushiPath: bin, RecordDir: recordDir, Engram: engramDeps(home), Out: io.Discard})
 	}

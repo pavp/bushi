@@ -67,9 +67,9 @@ func settleSubstack(w substackWait, seen int, src []byte) substackWait {
 // waitingSubstack returns cwd's task document and its finished substack when that waits for the user's answer,
 // settling the document as the gate does without saving the state; ok is false when none waits or the plan
 // gate is opted out.
-func waitingSubstack(cwd string) (doc string, sub taskdoc.Substack, ok bool, err error) {
+func waitingSubstack(cwd, dir string) (doc string, sub taskdoc.Substack, ok bool, err error) {
 	file, found := planGateFile(cwd)
-	if optedOut(config.OptOutPlanGate) || !found {
+	if optedOut(dir, config.OptOutPlanGate) || !found {
 		return "", taskdoc.Substack{}, false, nil
 	}
 	st, err := loadPlanGate(file)

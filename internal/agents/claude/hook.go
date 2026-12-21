@@ -70,7 +70,7 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	if err := recordPlan(input.Cwd, path, "post-tool-use"); err != nil {
 		logGate("post-tool-use", err)
 	}
-	results, err := risk.CheckDir(dir, docLimits())
+	results, err := risk.CheckDir(dir, docLimits(input.StateDir))
 	if err != nil {
 		return err
 	}
@@ -118,7 +118,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	var d agents.Decision
 	if input.Source == "startup" || input.Source == "resume" {
 		d.UserMessage = sessionWarnings(input.Cwd)
-		if s := configWarning(); s != "" {
+		if s := configWarning(input.StateDir); s != "" {
 			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 		}
 	}
@@ -134,19 +134,19 @@ func SessionStart(in io.Reader, out io.Writer) error {
 			offer = evidenceOffer(s)
 		}
 	}
-	line := instanceLine()
+	line := instanceLine(input.StateDir)
 	announcement, err := announce(input, len(line)+len(offer))
 	if err != nil {
 		return err
 	}
 	announcement += offer
 	if input.Source == "compact" {
-		if s := takeZone(input.SessionID, zones.TakeCurrent); s != "" {
+		if s := takeZone(input.StateDir, input.SessionID, zones.TakeCurrent); s != "" {
 			d.UserMessage = s
 			announcement += s + "\n"
 		}
 	}
-	if input.Cwd != "" && !optedOut(config.OptOutEngram) {
+	if input.Cwd != "" && !optedOut(input.StateDir, config.OptOutEngram) {
 		// Engram's own SessionStart hook does not run on compact, so nothing is starting the server to wait for.
 		wait := 2 * time.Second
 		if input.Source == "compact" {
@@ -162,9 +162,8 @@ func SessionStart(in io.Reader, out io.Writer) error {
 }
 
 // instanceLine names this instance's config directory, since instances sharing an Engram store see each other's prompts.
-func instanceLine() string {
-	dir, err := configDir()
-	if err != nil {
+func instanceLine(dir string) string {
+	if dir == "" {
 		return ""
 	}
 	return fmt.Sprintf("This instance's Claude Code config directory is %s; recent prompts that memory tools show may belong to another instance.\n", dir)
@@ -174,9 +173,8 @@ func instanceLine() string {
 var engramIndex = defaultEngramIndex
 
 // optedOut reads a persisted opt-out; an unreadable config falls back to the defaults, as other hooks do.
-func optedOut(name string) bool {
-	dir, err := configDir()
-	if err != nil {
+func optedOut(dir, name string) bool {
+	if dir == "" {
 		return false
 	}
 	cfg, err := config.Load(dir)
@@ -213,12 +211,12 @@ func announce(input agents.Event, reserve int) (string, error) {
 	}
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		seedFingerprint(root, input.SessionID, nil)
+		seedFingerprint(root, input.StateDir, input.SessionID, nil)
 		return "", nil
 	}
 	docs, ignored := branchDocumentsIgnoring(root, branch)
-	seedFingerprint(root, input.SessionID, docs)
-	results, err := taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), docLimits())
+	seedFingerprint(root, input.StateDir, input.SessionID, docs)
+	results, err := taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), docLimits(input.StateDir))
 	if err != nil {
 		return "", err
 	}
@@ -234,7 +232,7 @@ func announce(input agents.Event, reserve int) (string, error) {
 		r, ok := results[path]
 		if !ok {
 			// A document from another worktree is checked in its own directory, beside the documents it may clash with.
-			more, err := taskdoc.CheckDirWith(filepath.Dir(path), docLimits())
+			more, err := taskdoc.CheckDirWith(filepath.Dir(path), docLimits(input.StateDir))
 			if err != nil {
 				continue
 			}
@@ -296,7 +294,7 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 			msgs = append(msgs, s)
 		}
 		if landed {
-			if zone = takeZone(input.SessionID, zones.TakePending); zone != "" {
+			if zone = takeZone(input.StateDir, input.SessionID, zones.TakePending); zone != "" {
 				msgs = append(msgs, zone)
 			}
 			if s := verifierDue(input.Cwd); s != "" {
@@ -374,9 +372,8 @@ func zoneMessage(r zones.Reading, ok bool) string {
 }
 
 // takeZone delivers the session's zone through take, failing open when the config directory is unknown.
-func takeZone(session string, take func(string, string) (zones.Reading, bool)) string {
-	dir, err := configDir()
-	if err != nil {
+func takeZone(dir, session string, take func(string, string) (zones.Reading, bool)) string {
+	if dir == "" {
 		return ""
 	}
 	return zoneMessage(take(dir, session))
