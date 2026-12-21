@@ -64,7 +64,7 @@ func fileCall(tool, path string) map[string]any {
 }
 
 func TestPiToolCallsMeetBushisGuards(t *testing.T) {
-	_, agentDir, relay := piSession(t)
+	repo, agentDir, relay := piSession(t)
 	if r := relay("tool-call", bashCall("git push --force origin main")); !r.Block || !strings.Contains(r.Reason, "force-pushes the default branch") {
 		t.Errorf("force push: %+v", r)
 	}
@@ -73,6 +73,9 @@ func TestPiToolCallsMeetBushisGuards(t *testing.T) {
 	}
 	if r := relay("tool-call", fileCall("write", filepath.Join(agentDir, "bushi", "package", "index.ts"))); !r.Block {
 		t.Errorf("a write to Bushi's own package passed: %+v", r)
+	}
+	if r := relay("tool-call", fileCall("edit", "@"+filepath.Join(repo, ".git", "bushi", "plan-gate.json"))); !r.Block {
+		t.Errorf("an edit of the plan approvals passed through Pi's @ spelling: %+v", r)
 	}
 	if got, err := os.ReadFile(hooklog.DenialsPath(agentDir)); err != nil || !strings.Contains(string(got), "push-scope") {
 		t.Errorf("denials in the agent directory: %q, %v", got, err)

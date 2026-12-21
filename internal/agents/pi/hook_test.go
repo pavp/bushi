@@ -2,6 +2,7 @@ package pi
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -28,6 +29,7 @@ func TestDecodeEventReadsWhatTheExtensionRelays(t *testing.T) {
 		{"reload", "session-start", `{"reason":"reload"}`, false, agents.Event{}},
 		{"typed", "input", `{"text":"yes","source":"interactive"}`, true, agents.Event{Name: agents.UserPromptSubmit, Prompt: "yes"}},
 		{"sent by an extension", "input", `{"text":"yes","source":"extension"}`, false, agents.Event{}},
+		{"sent by an unknown source", "input", `{"text":"yes"}`, false, agents.Event{}},
 		{"unknown event", "retired", `{}`, false, agents.Event{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,6 +52,20 @@ func TestDecodeEventReadsWhatTheExtensionRelays(t *testing.T) {
 	for _, payload := range []string{"", "{", `{"toolName":"bash","input":{"command":7}}`} {
 		if _, _, err := DecodeEvent("tool-call", strings.NewReader(payload), "/agent"); err == nil {
 			t.Errorf("%q decoded without an error", payload)
+		}
+	}
+}
+
+func TestAFilePathIsReadAsPisToolsReadIt(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	for path, want := range map[string]string{
+		"a.go": "a.go", "@a.go": "a.go", "@/w/a.go": "/w/a.go", "~/a.go": "/home/u/a.go", "@~/a.go": "/home/u/a.go", "~": "/home/u",
+		"file:///w/a%20b.go": "/w/a b.go", "@file:///w/a.go": "/w/a.go", "/w/a\u00a0b.go": "/w/a b.go", "~u/a.go": "~u/a.go",
+	} {
+		payload, _ := json.Marshal(map[string]any{"toolName": "write", "input": map[string]any{"path": path}})
+		got, ok, err := DecodeEvent("tool-call", bytes.NewReader(payload), "/agent")
+		if err != nil || !ok || got.Tool.FilePath != want {
+			t.Errorf("%q is read as %q (%v, %v), want %q", path, got.Tool.FilePath, ok, err, want)
 		}
 	}
 }

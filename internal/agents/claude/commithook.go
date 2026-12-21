@@ -116,7 +116,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 	published, warnings := publishProblems(input.Tool.Command, input.Cwd)
 	if note := hostOf(input).NoVerifier; note != "" {
 		for i := range published {
-			if published[i].rule == rulePublishUnverified {
+			if published[i].rule == rulePublishUnverified && strings.Contains(published[i].text, "bushi-verifier") {
 				published[i].text = note + " " + published[i].text
 			}
 		}

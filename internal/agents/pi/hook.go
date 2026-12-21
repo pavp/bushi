@@ -3,6 +3,9 @@ package pi
 import (
 	"encoding/json"
 	"io"
+	"net/url"
+	"os"
+	"regexp"
 	"strings"
 
 	"github.com/pavp/bushi/internal/agents"
@@ -59,6 +62,7 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 			e.Tool.Command, err = field(w.Input, "command")
 		case "edit", "write":
 			e.Tool.FilePath, err = field(w.Input, "path")
+			e.Tool.FilePath = toolPath(e.Tool.FilePath)
 		}
 		return e, e.Tool.Command != "" || e.Tool.FilePath != "", err
 	case agents.SessionStart:
@@ -67,9 +71,24 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 	case agents.UserPromptSubmit:
 		// Extensions send input too, and only the user's own words may answer a plan.
 		e.Prompt = w.Text
-		return e, w.Source != "extension", nil
+		return e, w.Source == "interactive" || w.Source == "rpc", nil
 	}
 	return e, false, nil
+}
+
+// unicodeSpaces are the spaces Pi's file tools read as a plain one.
+var unicodeSpaces = regexp.MustCompile("[\u00A0\u2000-\u200A\u202F\u205F\u3000]")
+
+// toolPath reads path as Pi's file tools do, so the guards check the file the tool will change.
+func toolPath(path string) string {
+	home, _ := os.UserHomeDir()
+	path = expandTilde(strings.TrimPrefix(unicodeSpaces.ReplaceAllString(path, " "), "@"), home)
+	if strings.HasPrefix(path, "file://") {
+		if u, err := url.Parse(path); err == nil {
+			return u.Path
+		}
+	}
+	return path
 }
 
 func field(input map[string]json.RawMessage, key string) (string, error) {
