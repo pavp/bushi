@@ -28,6 +28,12 @@ type Adapter interface {
 	// Models is the catalog an agent model override is checked against.
 	Models() []content.Model
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
+	// Preflight refuses an install before anything is written, when the runtime cannot take one.
+	Preflight() error
+	// Features are the runtime's parts of the desired state; core adds the user's opt-outs to them.
+	Features() content.Features
+	// PermissionMode is the entry that sets the runtime's default permission mode; a runtime without one
+	// returns a zero Desired.
 	PermissionMode(mode string) (plan.Desired, error)
 	EngramSetup(engramPath string) []string
 	EngramPlugin() (version string, present bool)
@@ -75,6 +81,9 @@ type Options struct {
 }
 
 func Install(opts Options) (err error) {
+	if err := opts.Adapter.Preflight(); err != nil {
+		return err
+	}
 	releaseRecord, record, err := lockRecord(opts)
 	if err != nil {
 		return err
@@ -189,7 +198,10 @@ func Install(opts Options) (err error) {
 }
 
 func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired, error) {
-	state, err := content.Desired(cfg.Resolve(nil), content.Features{NoDocsLookup: cfg.OptedOut(config.OptOutContext7), NoMemory: cfg.OptedOut(config.OptOutEngram)})
+	f := a.Features()
+	f.NoDocsLookup = f.NoDocsLookup || cfg.OptedOut(config.OptOutContext7)
+	f.NoMemory = f.NoMemory || cfg.OptedOut(config.OptOutEngram)
+	state, err := content.Desired(cfg.Resolve(nil), f)
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +224,8 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired
 		mode = DefaultPermissionMode
 	}
 	modeEntry, err := a.PermissionMode(mode)
-	if err != nil {
-		return nil, err
+	if err != nil || modeEntry.ID == "" {
+		return desired, err
 	}
 	return append(desired, modeEntry), nil
 }
@@ -222,7 +234,7 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired
 // it wrote the key for nothing else, so a value it still owns, other than the default, was the user's choice.
 func flagModeOfAnOlderInstall(a Adapter, m *manifest.Manifest) string {
 	probe, err := a.PermissionMode(DefaultPermissionMode)
-	if err != nil {
+	if err != nil || probe.ID == "" {
 		return ""
 	}
 	obs, err := observe(probe.Entry)

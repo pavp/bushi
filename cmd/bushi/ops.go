@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/check"
@@ -36,6 +37,8 @@ func (cliOps) Status() (ops.Status, error) {
 	s.ConfigDir = adapter.ConfigDir()
 	var recorded []globalrecord.Install
 	s.RecordPath, recorded = recordedInstalls()
+	// The menu manages Claude Code installs only until it can show another runtime's.
+	recorded = slices.DeleteFunc(recorded, func(i globalrecord.Install) bool { return i.Runtime != claude.RuntimeID })
 	for _, i := range recorded {
 		if !globalrecord.SameDir(i.ConfigDir, s.ConfigDir) {
 			s.Recorded = append(s.Recorded, i.ConfigDir)
@@ -93,19 +96,25 @@ func shellGetenv(k string) string {
 	return os.Getenv(k)
 }
 
-// Select sets CLAUDE_CONFIG_DIR in this process, so install's subprocesses (engram setup, claude plugin)
-// target the same directory; the default directory unsets it, since Claude Code keys its login by the
-// variable's spelling.
+// Select sets the variable that names the directory of configDir's recorded runtime in this process, so
+// install's subprocesses (engram setup, claude plugin) target the same directory; the default directory
+// unsets it, since Claude Code keys its login by the variable's spelling. An unrecorded directory or a
+// runtime this bushi does not know is Claude Code's.
 func (cliOps) Select(configDir string) error {
+	runtimeID := claude.RuntimeID
+	_, recorded := recordedInstalls()
+	if k := slices.IndexFunc(recorded, func(i globalrecord.Install) bool { return globalrecord.SameDir(i.ConfigDir, configDir) }); k >= 0 && dirEnv(recorded[k].Runtime) != "" {
+		runtimeID = recorded[k].Runtime
+	}
 	home, _ := os.UserHomeDir()
-	def, err := newAdapter(claude.RuntimeID, func(string) string { return "" }, home, false)
+	def, err := newAdapter(runtimeID, func(string) string { return "" }, home, false)
 	if err != nil {
 		return err
 	}
 	if globalrecord.SameDir(configDir, def.ConfigDir()) {
-		return os.Unsetenv("CLAUDE_CONFIG_DIR")
+		return os.Unsetenv(dirEnv(runtimeID))
 	}
-	return os.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	return os.Setenv(dirEnv(runtimeID), configDir)
 }
 
 // restoreShellConfigDir puts back the shell's CLAUDE_CONFIG_DIR after the menu chose another directory.
