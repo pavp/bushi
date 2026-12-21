@@ -1,6 +1,7 @@
 package pi
 
 import (
+	_ "embed"
 	"encoding/json"
 	"path/filepath"
 
@@ -8,6 +9,9 @@ import (
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
+
+//go:embed package/index.ts
+var extension string
 
 // Render lays Bushi out as a local Pi package under the agent directory, files first, so settings.json
 // never names a package that is not yet on disk.
@@ -17,12 +21,16 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 		"name":     "bushi",
 		"private":  true,
 		"keywords": []string{"pi-package"},
-		"pi":       map[string]any{"skills": []string{"./skills"}},
+		"pi":       map[string]any{"extensions": []string{"./index.ts"}, "skills": []string{"./skills"}},
 	}, "", "  ")
 	if err != nil {
 		return nil, err
 	}
-	out := []plan.Desired{file("package.json", filepath.Join(pkg, "package.json"), string(manifestJSON)+"\n")}
+	out := []plan.Desired{
+		file("package.json", filepath.Join(pkg, "package.json"), string(manifestJSON)+"\n"),
+		file("instructions", filepath.Join(pkg, "instructions.md"), state.OutputStyle),
+		file("extension", filepath.Join(pkg, "index.ts"), extension),
+	}
 	for _, s := range state.Skills {
 		for _, f := range s.Files {
 			out = append(out, file("skill."+s.Name+"/"+f.Path, filepath.Join(pkg, "skills", s.Name, filepath.FromSlash(f.Path)), f.Content))
@@ -32,7 +40,23 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	if err != nil {
 		return nil, err
 	}
-	return append(out, entry), nil
+	out = append(out, entry)
+	if docs := state.DocsLookup; docs != nil {
+		// Pi's default exposure hides a server's tools behind codemode, where the instructions' lookups would not find them.
+		server, err := json.Marshal(map[string]string{"url": docs.URL, "exposure": "direct"})
+		if err != nil {
+			return nil, err
+		}
+		hash, err := manifest.HashJSON(server)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, plan.Desired{
+			Entry:   manifest.Entry{ID: "mcp.mcpServers." + docs.Name, Kind: manifest.KindJSON, File: filepath.Join(a.Dir, "mcp.json"), JSONPath: []string{"mcpServers", docs.Name}, Hash: hash},
+			Content: server,
+		})
+	}
+	return out, nil
 }
 
 func file(id, path, content string) plan.Desired {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -82,5 +83,53 @@ func TestAPiInstallAddsThePackageBesideTheUsersAndUninstallRestoresThem(t *testi
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bushi")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("uninstall left the package directory (%v)", err)
+	}
+}
+
+func TestAPiInstallAddsContext7BesideTheUsersServersAndUninstallRestoresThem(t *testing.T) {
+	const context7 = "https://mcp.context7.com/mcp"
+	for _, tc := range []struct{ name, original, wantURL, wantExposure string }{
+		{"other server", `{"mcpServers": {"mine": {"command": "mine-mcp"}}}`, context7, "direct"},
+		{"the user's own context7", `{"mcpServers": {"mine": {"command": "mine-mcp"}, "context7": {"url": "https://proxy.example/mcp"}}}`, "https://proxy.example/mcp", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			mcp := filepath.Join(dir, "mcp.json")
+			if err := os.WriteFile(mcp, []byte(tc.original), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			opts := Options{
+				Adapter:   pi.Adapter{Dir: dir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+				BushiPath: "/opt/bin/bushi",
+				Out:       &bytes.Buffer{},
+				RecordDir: filepath.Join(t.TempDir(), "record"),
+			}
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			type servers struct {
+				MCPServers map[string]struct{ Command, URL, Exposure string } `json:"mcpServers"`
+			}
+			var got servers
+			data, _ := os.ReadFile(mcp)
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatal(err)
+			}
+			if s := got.MCPServers["context7"]; s.URL != tc.wantURL || s.Exposure != tc.wantExposure || got.MCPServers["mine"].Command != "mine-mcp" {
+				t.Errorf("mcp.json after install = %s", data)
+			}
+			if err := Uninstall(opts); err != nil {
+				t.Fatal(err)
+			}
+			var before, after any
+			data, _ = os.ReadFile(mcp)
+			if err := json.Unmarshal(data, &after); err != nil {
+				t.Fatal(err)
+			}
+			json.Unmarshal([]byte(tc.original), &before)
+			if !reflect.DeepEqual(before, after) {
+				t.Errorf("mcp.json after uninstall = %s, want %s", data, tc.original)
+			}
+		})
 	}
 }
