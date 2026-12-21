@@ -15,6 +15,8 @@ func DocsServer() DocsLookup { return context7 }
 type Features struct {
 	NoDocsLookup bool
 	NoMemory     bool
+	// NoMemorySection leaves the Memory section out of the instructions while Engram stays installed.
+	NoMemorySection bool
 	// Vocabulary is the runtime's wording for its tools and product.
 	Vocabulary Vocabulary
 }

@@ -1304,21 +1304,29 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 // adapterFor builds the adapter of a recorded install's runtime for its config directory; a runtime this
 // bushi does not know gets base's, as every recorded install did before the record was read for it.
 func adapterFor(base install.Adapter, i globalrecord.Install, home string, probe bool) (install.Adapter, error) {
-	a, err := newAdapter(i.Runtime, recordedEnv(i.ConfigDir), home, probe)
+	a, err := newAdapter(i.Runtime, recordedEnv(i.Runtime, i.ConfigDir), home, probe)
 	if errors.Is(err, errUnknownRuntime) {
-		return newAdapter(base.RuntimeID(), recordedEnv(i.ConfigDir), home, probe)
+		return newAdapter(base.RuntimeID(), recordedEnv(base.RuntimeID(), i.ConfigDir), home, probe)
 	}
 	return a, err
 }
 
-// recordedEnv is the process environment as if CLAUDE_CONFIG_DIR named configDir.
-func recordedEnv(configDir string) func(string) string {
+// recordedEnv is the process environment as if the variable that names runtimeID's directory named configDir.
+func recordedEnv(runtimeID, configDir string) func(string) string {
 	return func(k string) string {
-		if k == "CLAUDE_CONFIG_DIR" {
+		if k == dirEnv(runtimeID) {
 			return configDir
 		}
 		return os.Getenv(k)
 	}
+}
+
+// dirEnv is the variable that names runtimeID's config directory, empty for a runtime this bushi does not know.
+func dirEnv(runtimeID string) string {
+	if runtimeID == claude.RuntimeID {
+		return "CLAUDE_CONFIG_DIR"
+	}
+	return ""
 }
 
 // dryRunInstalls lists the recorded installs upgrade would converge and skip; when this bushi cannot

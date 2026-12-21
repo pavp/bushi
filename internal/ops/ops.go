@@ -19,14 +19,14 @@ type Status struct {
 	Installed bool
 	// Current reports that the install was written by this bushi's content (the manifest digest matches).
 	Current bool
-	// Recorded lists the install directories the global record holds other than ConfigDir.
+	// Recorded lists the Claude Code install directories the global record holds other than ConfigDir.
 	Recorded []string
 	// ShellDir is the config directory the shell that started bushi targets; ShellNamesDir says its
 	// CLAUDE_CONFIG_DIR names it, rather than the default directory.
 	ShellDir      string
 	ShellNamesDir bool
 	// RecordPath is the global record's file; Candidates are the installs the selector offers: every
-	// install the record lists, then the shell's target when the record lacks it.
+	// Claude Code install the record lists, then the shell's target when the record lacks it.
 	RecordPath string
 	Candidates []Candidate
 	// Binary is this bushi's executable, the path the hooks it writes run.
