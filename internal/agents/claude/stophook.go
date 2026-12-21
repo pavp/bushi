@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -20,13 +19,6 @@ import (
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
-type stopInput struct {
-	hookInput
-	StopHookActive       bool   `json:"stop_hook_active"`
-	LastAssistantMessage string `json:"last_assistant_message"`
-	BackgroundTasks      []any  `json:"background_tasks"`
-}
-
 // Stop settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the declarations (echo or Risk trailer) of the branch's commits for committed
 // work, when the work changed since the last check. It blocks when the changed paths raise an item nobody declares, and once
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
@@ -36,11 +28,11 @@ type stopInput struct {
 // since most delegated turns end with one.
 func Stop(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	var input stopInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.Stop, in)
+	if err != nil {
 		return err
 	}
-	if input.StopHookActive || input.AgentType != "" {
+	if input.StopActive || input.AgentType != "" {
 		return nil
 	}
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
@@ -75,11 +67,10 @@ func Stop(in io.Reader, out io.Writer) error {
 	}
 	told := blockedNotice(root)
 	if block != "" {
-		ev := agents.Event{Name: agents.Stop, SessionID: input.SessionID, AgentType: input.AgentType}
-		return deny(out, ev, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, told)})
+		return deny(out, input, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, told)})
 	}
 	if msg := joinNotices(warning, notice, waiting, told); msg != "" {
-		return json.NewEncoder(out).Encode(hookOutput{SystemMessage: msg})
+		return EncodeDecision(input.Name, agents.Decision{UserMessage: msg}, out)
 	}
 	return nil
 }
@@ -173,7 +164,7 @@ func planNotice(root, session string) (string, error) {
 // riskLine returns the block reason for raised items nobody declares, or the notice when nothing declares the
 // work, when the work changed since the last check. A commit's declaration declares committed work only, so
 // uncommitted paths answer to the reply's Risk line alone.
-func riskLine(root string, input stopInput) (block, notice string, err error) {
+func riskLine(root string, input agents.Event) (block, notice string, err error) {
 	base := taskBase(root)
 	changed, err := workChanged(root, base, input.SessionID)
 	if err != nil || !changed {
@@ -202,7 +193,7 @@ func riskLine(root string, input stopInput) (block, notice string, err error) {
 	if len(uncommitted) == 0 && len(committed) == 0 {
 		return "", "", nil
 	}
-	replyItems, replyFound := risk.Declared(input.LastAssistantMessage)
+	replyItems, replyFound := risk.Declared(input.LastMessage)
 	trailerItems, trailerFound := branchDeclarations(root, base, loadStored(root))
 	var reasons []string
 	if raised := risk.Classify(uncommitted); len(risk.Missing(raised, replyItems)) > 0 {
