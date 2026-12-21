@@ -21,7 +21,7 @@ func Desired(th Thresholds, f Features) (DesiredState, error) {
 	if err != nil {
 		return DesiredState{}, err
 	}
-	skills, err := Skills(th)
+	skills, err := skills(th, f.Vocabulary)
 	if err != nil {
 		return DesiredState{}, err
 	}
