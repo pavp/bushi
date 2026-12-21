@@ -694,3 +694,29 @@ func TestSlicePlanRecordsWhereEachKindGoes(t *testing.T) {
 		}
 	}
 }
+
+// Every code change is checked against where the project keeps each kind before it is called done,
+// small tasks and tasks with no task document included, and a deviation ends the pass.
+func TestEvidenceChecksPlacementBeforePreparing(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := skillByName(t, skills, "bushi-evidence")
+	for path, want := range map[string][]string{
+		"SKILL.md":                {"Then check placement per `references/placement.md`, before anything is prepared.", "a placement deviation, ", "- `references/placement.md`"},
+		"references/placement.md": {"list every file and every top-level declaration (constant, type, schema, helper) the diff adds", "the task document's `### Placement` line for its kind", "for a kind with no line, or with no task document", "opened, cited `path:line`", "what its tooling enforces", "what most existing files of that kind do", "Written beats siblings", "A deviation ends the pass like a criterion not met", "with the rule's source and one exemplar path", "`Placement: <n> added, <deviations or none>`", "never in the block"},
+	} {
+		var text string
+		for _, f := range s.Files {
+			if f.Path == path {
+				text = f.Content
+			}
+		}
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("bushi-evidence %s lacks %q", path, w)
+			}
+		}
+	}
+}
