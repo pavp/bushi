@@ -50,7 +50,7 @@ import (
 // (plan-gate-alignment, 2026-12-18).
 // Raised by 7 for the edit-surfaces wording that writes one path per line and a new-file directory as a path entry,
 // which the launch guard reads, instead of a prose line it refuses (edit-surfaces-wording, 2026-12-18).
-const startupBudgetEstimate = 7135
+const startupBudgetEstimate = 7205
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -694,3 +694,16 @@ func TestCodeRulesLookUpPlacementBeforeAddingAFile(t *testing.T) {
 	}
 }
 
+// A user's correction about placement becomes a rule for the rest of the task, never a one-off fix.
+func TestUserPlacementCorrectionBecomesARule(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guidance := section(t, style, "### Code and conduct")
+	for _, w := range []string{"When the user corrects a placement, name or structure", "state the general rule", "fix every other place in the change that breaks it", "keep it for the task", "a `### Placement` line with source `user`", "never propose editing the project's conventions document"} {
+		if !strings.Contains(guidance, w) {
+			t.Errorf("guidance lacks %q", w)
+		}
+	}
+}
