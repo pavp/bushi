@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,13 +46,9 @@ type hookOutput struct {
 	HookSpecificOutput *hookSpecific `json:"hookSpecificOutput,omitempty"`
 }
 
-// PostToolUse validates a task document after a Write or Edit; any other file produces no output.
-func PostToolUse(in io.Reader, out io.Writer) error {
+// AfterEdit validates a task document after a Write or Edit; any other file produces no output.
+func AfterEdit(input agents.Event) (agents.Decision, error) {
 	defer memoGit()()
-	input, err := DecodeEvent(agents.PostToolUse, in)
-	if err != nil {
-		return err
-	}
 	path := input.Tool.FilePath
 	if path != "" && !filepath.IsAbs(path) {
 		path = filepath.Join(input.Cwd, path)
@@ -61,10 +56,10 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	path = filepath.Clean(path)
 	dir := filepath.Dir(path)
 	if filepath.Ext(path) != ".md" || filepath.Base(dir) != "tasks" || filepath.Base(filepath.Dir(dir)) != ".bushi" {
-		return nil
+		return agents.Decision{}, nil
 	}
 	if !sessionOwns(input.Cwd, filepath.Dir(dir)) {
-		return nil
+		return agents.Decision{}, nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
 	if err := recordPlan(input.Cwd, path, "post-tool-use"); err != nil {
@@ -72,11 +67,11 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 	}
 	results, err := risk.CheckDir(dir, docLimits(input.StateDir))
 	if err != nil {
-		return err
+		return agents.Decision{}, err
 	}
 	r, ok := results[path]
 	if !ok {
-		return nil
+		return agents.Decision{}, nil
 	}
 	var d agents.Decision
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
@@ -98,22 +93,18 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		d.Context = limit(b.String())
 	}
 	if d.Block {
-		return deny(out, input, "post-tool-use", []rule{ruleTaskDocument}, d)
+		return deny(input, "post-tool-use", []rule{ruleTaskDocument}, d)
 	}
-	return EncodeDecision(input.Name, d, out)
+	return d, nil
 }
 
-// SessionStart announces the task document of the current branch, with its validation findings,
+// OnSessionStart announces the task document of the current branch, with its validation findings,
 // so a fresh, resumed or compacted session knows it exists, and warns the user on startup and resume
 // about settings that keep Bushi from loading. Sessions started as an agent get nothing.
-func SessionStart(in io.Reader, out io.Writer) error {
+func OnSessionStart(input agents.Event) (agents.Decision, error) {
 	defer memoGit()()
-	input, err := DecodeEvent(agents.SessionStart, in)
-	if err != nil {
-		return err
-	}
 	if input.AgentType != "" {
-		return nil
+		return agents.Decision{}, nil
 	}
 	var d agents.Decision
 	if input.Source == "startup" || input.Source == "resume" {
@@ -137,7 +128,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	line := instanceLine(input.StateDir)
 	announcement, err := announce(input, len(line)+len(offer))
 	if err != nil {
-		return err
+		return agents.Decision{}, err
 	}
 	announcement += offer
 	if input.Source == "compact" {
@@ -158,7 +149,7 @@ func SessionStart(in io.Reader, out io.Writer) error {
 		announcement = line + announcement
 		d.Context = announcement
 	}
-	return EncodeDecision(input.Name, d, out)
+	return d, nil
 }
 
 // instanceLine names this instance's config directory, since instances sharing an Engram store see each other's prompts.
@@ -260,21 +251,17 @@ func announce(input agents.Event, reserve int) (string, error) {
 	return limitTo(b.String(), fieldLimit-reserve), nil
 }
 
-// PostToolUseBash settles the current branch's task document, which the command may have written, reports a
+// AfterBash settles the current branch's task document, which the command may have written, reports a
 // commit that skipped the commit checks, in every agent, and, in the main
 // thread, the slice's measured lines after a commit landed (and, once per slice start and budget, an overrun
 // after any git command moved HEAD), and
 // a pending zone change and, for a commit naming item 1 or 2, the verifier it makes due, on the call where
 // a commit landed.
-func PostToolUseBash(in io.Reader, out io.Writer) error {
+func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer memoGit()()
-	input, err := DecodeEvent(agents.PostToolUse, in)
-	if err != nil {
-		return err
-	}
 	settleShellWrite(input.Cwd)
 	if !strings.Contains(input.Tool.Command, "git") {
-		return nil
+		return agents.Decision{}, nil
 	}
 	var msgs []string
 	if warn := closeCommand(input.Tool.Command, input.Cwd, input.ToolUseID); warn != "" {
@@ -288,7 +275,7 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	if input.AgentType == "" {
 		s, err := sizeReport(input.Cwd)
 		if err != nil {
-			return err
+			return agents.Decision{}, err
 		}
 		if s != "" {
 			msgs = append(msgs, s)
@@ -303,9 +290,9 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 		}
 	}
 	if len(msgs) == 0 {
-		return nil
+		return agents.Decision{}, nil
 	}
-	return EncodeDecision(input.Name, agents.Decision{UserMessage: zone, Context: limit(onceWarned(msgs))}, out)
+	return agents.Decision{UserMessage: zone, Context: limit(onceWarned(msgs))}, nil
 }
 
 func sizeReport(cwd string) (string, error) {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -762,35 +761,31 @@ func planWaits(cwd, dir, session, again, event string) (string, error) {
 	return "", nil
 }
 
-// PreToolUseEdit refuses an Edit, Write or NotebookEdit of Bushi's state (stateAreas), one inside a
+// GuardEdit refuses an Edit, Write or NotebookEdit of Bushi's state (stateAreas), one inside a
 // bushi-writer outside its edit surfaces (surfaceRefusal), and one inside the repository while the current branch's slice plan waits for the user's approval and strategy; the task
 // documents under .bushi/ stay editable.
 // An internal error lets the edit run and is logged.
-func PreToolUseEdit(in io.Reader, out io.Writer) error {
+func GuardEdit(input agents.Event) (agents.Decision, error) {
 	defer memoGit()()
-	input, err := DecodeEvent(agents.PreToolUse, in)
-	if err != nil {
-		return err
-	}
 	path := input.Tool.FilePath
 	if path == "" {
 		path = input.Tool.NotebookPath
 	}
 	if reason := editStateRefusal(input.Cwd, input.StateDir, path); reason != "" {
-		return deny(out, input, "pre-tool-use-edit", []rule{ruleBushiState}, refusal(stamp("%s", reason)))
+		return deny(input, "pre-tool-use-edit", []rule{ruleBushiState}, refusal(stamp("%s", reason)))
 	}
 	if reason := surfaceRefusal(input, path); reason != "" {
-		return deny(out, input, "pre-tool-use-edit", []rule{ruleWriterSurfaces}, refusal(stamp("%s", reason)))
+		return deny(input, "pre-tool-use-edit", []rule{ruleWriterSurfaces}, refusal(stamp("%s", reason)))
 	}
 	reason, err := planRefusal(input.Cwd, input.StateDir, input.SessionID, path)
 	if err != nil {
 		logGate("pre-tool-use-edit", err)
-		return nil
+		return agents.Decision{}, nil
 	}
 	if reason == "" {
-		return nil
+		return agents.Decision{}, nil
 	}
-	return deny(out, input, "pre-tool-use-edit", []rule{rulePlanGate}, refusal(stamp("%s", reason)))
+	return deny(input, "pre-tool-use-edit", []rule{rulePlanGate}, refusal(stamp("%s", reason)))
 }
 
 // resolveMissing resolves symlinks through the nearest existing ancestor of path, for a file a Write is

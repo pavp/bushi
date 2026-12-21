@@ -25,24 +25,20 @@ const (
 	maxTail  = 16 << 20
 )
 
-// PostToolBatch records the main thread's context zone and delivers a change to high or critical at once.
+// AfterBatch records the main thread's context zone and delivers a change to high or critical at once.
 // A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the zones.
-func PostToolBatch(in io.Reader, out io.Writer) error {
-	input, err := DecodeEvent(agents.PostToolBatch, in)
-	if err != nil {
-		return err
-	}
+func AfterBatch(input agents.Event) (agents.Decision, error) {
 	if input.AgentType != "" {
-		return nil
+		return agents.Decision{}, nil
 	}
 	usage, ok, err := lastUsage(input.TranscriptPath)
 	if err != nil || !ok {
-		return err
+		return agents.Decision{}, err
 	}
 	dir := input.StateDir
 	if dir == "" {
-		return errNoStateDir
+		return agents.Decision{}, errNoStateDir
 	}
 	cfg := hookConfig(dir)
 	now := time.Now()
@@ -53,13 +49,13 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 		_ = hooklog.Append(dir, now, "post-tool-batch", "zones: "+err.Error())
 	}
 	if !zone.AtLeast(zones.High) {
-		return nil
+		return agents.Decision{}, nil
 	}
 	s := zoneMessage(zones.TakePending(dir, input.SessionID))
 	if s == "" {
-		return nil
+		return agents.Decision{}, nil
 	}
-	return EncodeDecision(input.Name, agents.Decision{UserMessage: s, Context: s}, out)
+	return agents.Decision{UserMessage: s, Context: s}, nil
 }
 
 // backstopK is the configured backstop, zone high's absolute floor, else one derived from the window.
