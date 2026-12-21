@@ -2,7 +2,6 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -17,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/commitmsg"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
@@ -79,23 +79,23 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // branch. It never asks.
 func PreToolUseBash(in io.Reader, out io.Writer) error {
 	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	input, err := DecodeEvent(agents.PreToolUse, in)
+	if err != nil {
 		return err
 	}
 	var problems []problem
 	var secrets []string
-	calls := commitCalls(input.ToolInput.Command, input.Cwd)
+	calls := commitCalls(input.Tool.Command, input.Cwd)
 	// GIT_DIR, --git-dir and their work-tree pair send a commit to a repository other than the directory
 	// it runs in, which the hook does not follow, so such a command never counts as scratch.
-	if !gitDirRedirect.MatchString(input.ToolInput.Command) {
+	if !gitDirRedirect.MatchString(input.Tool.Command) {
 		calls = slices.DeleteFunc(calls, func(c commitCall) bool { return scratchRepository(input.Cwd, c.dir) })
 	}
 	var markers []int
 	var marked bool
 	var markerProblems []problem
 	if len(calls) > 0 {
-		markers, marked, markerProblems = riskMarkers(input.ToolInput.Command, input.Cwd)
+		markers, marked, markerProblems = riskMarkers(input.Tool.Command, input.Cwd)
 	}
 	for _, c := range calls {
 		p, s := commitProblems(c, input.SessionID, markers, marked)
@@ -103,10 +103,10 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 	}
 	if len(calls) > 0 {
 		problems = append(problems, markerProblems...)
-		if len(markers) > 0 && pushesIn(input.ToolInput.Command, input.Cwd) {
+		if len(markers) > 0 && pushesIn(input.Tool.Command, input.Cwd) {
 			problems = addProblem(problems, "a git push in the same command as a commit whose risk declaration names an item would publish it unverified, since the push check reads only commits that already landed: run the commit with its echo declaration alone, then the push as its own command")
 		}
-		if input.ToolInput.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
+		if input.Tool.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
 			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without run_in_background or a trailing &")
 		}
 		for _, c := range calls {
@@ -118,8 +118,8 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 			}
 		}
 	}
-	published, warnings := publishProblems(input.ToolInput.Command, input.Cwd)
-	for _, p := range append(published, stateProblems(input.ToolInput.Command, input.Cwd)...) {
+	published, warnings := publishProblems(input.Tool.Command, input.Cwd)
+	for _, p := range append(published, stateProblems(input.Tool.Command, input.Cwd)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)
 		}
@@ -155,7 +155,7 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		if len(warnings) == 0 {
 			return nil
 		}
-		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PreToolUse", AdditionalContext: strings.Join(warnings, "\n")}})
+		return EncodeDecision(input.Name, agents.Decision{Context: strings.Join(warnings, "\n")}, out)
 	}
 	if len(warnings) > 0 {
 		reason += "\n" + strings.Join(warnings, "\n")

@@ -1,11 +1,11 @@
 package claude
 
 import (
-	"encoding/json"
 	"io"
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/hooklog"
 )
 
@@ -75,16 +75,14 @@ func rulesOf(ps []problem) []rule {
 	return out
 }
 
-// refusal is the PreToolUse output that denies the call with reason.
-func refusal(reason string) hookOutput {
-	return hookOutput{HookSpecificOutput: &hookSpecific{
-		HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: limit(reason),
-	}}
+// refusal is the decision that denies the call with reason.
+func refusal(reason string) agents.Decision {
+	return agents.Decision{Deny: true, DenyReason: limit(reason)}
 }
 
-// deny writes o, the hook's deny or block, and appends one ledger line per distinct rule. A ledger
-// failure goes to the hook log and never changes o.
-func deny(out io.Writer, input hookInput, event string, rules []rule, o hookOutput) error {
+// deny writes d, the hook's deny or block, and appends one ledger line per distinct rule. A ledger
+// failure goes to the hook log and never changes d.
+func deny(out io.Writer, input agents.Event, event string, rules []rule, d agents.Decision) error {
 	if dir, err := configDir(); err == nil {
 		now := time.Now().UTC()
 		var ds []hooklog.Denial
@@ -99,5 +97,5 @@ func deny(out io.Writer, input hookInput, event string, rules []rule, o hookOutp
 			_ = hooklog.Append(dir, now, event, "denial ledger: "+err.Error())
 		}
 	}
-	return json.NewEncoder(out).Encode(o)
+	return EncodeDecision(input.Name, d, out)
 }
