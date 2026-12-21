@@ -3,7 +3,6 @@ package claude
 import (
 	"context"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -67,7 +66,7 @@ type emailOverride struct {
 // readable reports whether the hook knows the value: a variable or command substitution is not evaluated.
 func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$`") }
 
-// PreToolUseBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
+// GuardBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
 // a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
 // delete .bushi/, a git reset --hard, checkout, switch or restore that would discard uncommitted changes to
 // tracked files outside a scratch repository, and a git commit that follows a staging command in the same Bash command, whose staged
@@ -77,12 +76,8 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // on the default branch while a task document owns open work, or that the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
 // (stateProblems). It runs in every agent, subagents included, since a subagent's commit lands on the same
 // branch. It never asks.
-func PreToolUseBash(in io.Reader, out io.Writer) error {
+func GuardBash(input agents.Event) (agents.Decision, error) {
 	defer memoGit()()
-	input, err := DecodeEvent(agents.PreToolUse, in)
-	if err != nil {
-		return err
-	}
 	var problems []problem
 	var secrets []string
 	calls := commitCalls(input.Tool.Command, input.Cwd)
@@ -153,14 +148,14 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		problems = []problem{{ruleCommitSecrets, ""}}
 	default:
 		if len(warnings) == 0 {
-			return nil
+			return agents.Decision{}, nil
 		}
-		return EncodeDecision(input.Name, agents.Decision{Context: strings.Join(warnings, "\n")}, out)
+		return agents.Decision{Context: strings.Join(warnings, "\n")}, nil
 	}
 	if len(warnings) > 0 {
 		reason += "\n" + strings.Join(warnings, "\n")
 	}
-	return deny(out, input, "pre-tool-use-bash", rulesOf(problems), refusal(reason))
+	return deny(input, "pre-tool-use-bash", rulesOf(problems), refusal(reason))
 }
 
 var gitDirRedirect = regexp.MustCompile(`GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree`)

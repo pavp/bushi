@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"io"
 	"strings"
 	"time"
 
@@ -80,9 +79,9 @@ func refusal(reason string) agents.Decision {
 	return agents.Decision{Deny: true, DenyReason: limit(reason)}
 }
 
-// deny writes d, the hook's deny or block, and appends one ledger line per distinct rule. A ledger
+// deny returns d, the hook's deny or block, after appending one ledger line per distinct rule. A ledger
 // failure goes to the hook log and never changes d.
-func deny(out io.Writer, input agents.Event, event string, rules []rule, d agents.Decision) error {
+func deny(input agents.Event, event string, rules []rule, d agents.Decision) (agents.Decision, error) {
 	if dir := input.StateDir; dir != "" {
 		now := time.Now().UTC()
 		var ds []hooklog.Denial
@@ -97,5 +96,5 @@ func deny(out io.Writer, input agents.Event, event string, rules []rule, d agent
 			_ = hooklog.Append(dir, now, event, "denial ledger: "+err.Error())
 		}
 	}
-	return EncodeDecision(input.Name, d, out)
+	return d, nil
 }

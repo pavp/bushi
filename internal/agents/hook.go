@@ -51,6 +51,9 @@ type ToolInput struct {
 	Prompt          string
 }
 
+// Handler answers one event, whichever runtime sent it.
+type Handler func(Event) (Decision, error)
+
 // Decision is a hook's answer; the zero value answers nothing.
 type Decision struct {
 	// Deny refuses the tool call with DenyReason.

@@ -2,31 +2,26 @@ package claude
 
 import (
 	"fmt"
-	"io"
 	"os"
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
-// PreCompact prints summary instructions that keep the branch's task document, its current task and
+// OnPreCompact prints summary instructions that keep the branch's task document, its current task and
 // an open checkpoint through compaction; its stdout reaches the summary. It never blocks.
-func PreCompact(in io.Reader, out io.Writer) error {
+func OnPreCompact(input agents.Event) (agents.Decision, error) {
 	defer memoGit()()
-	input, err := DecodeEvent(agents.PreCompact, in)
-	if err != nil {
-		return err
-	}
 	if input.AgentType != "" {
-		return nil
+		return agents.Decision{}, nil
 	}
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil
+		return agents.Decision{}, nil
 	}
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		return nil
+		return agents.Decision{}, nil
 	}
 	for _, path := range branchDocuments(root, branch) {
 		src, err := os.ReadFile(path)
@@ -46,7 +41,7 @@ func PreCompact(in io.Reader, out io.Writer) error {
 		if id, text, open := taskdoc.OpenCheckpoint(src); open {
 			checkpoint = fmt.Sprintf("the open checkpoint %s: %s (the user asked to stop there: wait for the user's next message before continuing)", id, text)
 		}
-		return EncodeDecision(input.Name, agents.Decision{Text: fmt.Sprintf("Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)}, out)
+		return agents.Decision{Text: fmt.Sprintf("Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)}, nil
 	}
-	return nil
+	return agents.Decision{}, nil
 }
