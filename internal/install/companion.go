@@ -22,11 +22,16 @@ func planCompanions(opts Options, m *manifest.Manifest) {
 // ensureCompanions never fails the install: a failure is a warning. It adds the missing packages, updates
 // those Bushi added and leaves the user's own alone.
 func ensureCompanions(opts Options, m *manifest.Manifest) {
+	if opts.Engram.Run == nil {
+		return
+	}
 	missing, owned := missingCompanions(opts), ownedCompanions(opts, m)
 	again := Command(opts.Adapter.RuntimeID())
+	// Bushi's claim ends when the user removes or replaces its entry; a successful install below claims it again.
+	m.Companions = slices.DeleteFunc(m.Companions, func(id string) bool {
+		return !slices.ContainsFunc(owned, func(c manifest.Companion) bool { return c.ID == id })
+	})
 	for _, c := range missing {
-		// The user removed one Bushi had added, so a copy they add after a failure here is theirs.
-		m.Companions = slices.DeleteFunc(m.Companions, func(id string) bool { return id == c.ID })
 		_, err := opts.Engram.Run(context.Background(), c.Install, setupTimeout)
 		if err == nil && slices.ContainsFunc(missingCompanions(opts), func(still manifest.Companion) bool { return still.ID == c.ID }) {
 			err = errors.New("the command succeeded but added no package")
@@ -51,13 +56,13 @@ func missingCompanions(opts Options) []manifest.Companion {
 	return slices.DeleteFunc(opts.Adapter.Companions(), func(c manifest.Companion) bool { return c.Present })
 }
 
-// ownedCompanions are the installed ones Bushi added.
+// ownedCompanions are the installed ones Bushi added and the user has not replaced.
 func ownedCompanions(opts Options, m *manifest.Manifest) []manifest.Companion {
 	if opts.Engram.Run == nil {
 		return nil
 	}
 	return slices.DeleteFunc(opts.Adapter.Companions(), func(c manifest.Companion) bool {
-		return !c.Present || !slices.Contains(m.Companions, c.ID)
+		return !c.AsInstalled || !slices.Contains(m.Companions, c.ID)
 	})
 }
 

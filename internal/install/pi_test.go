@@ -296,6 +296,30 @@ func TestAPiInstallPutsItsRemovedWebAccessBack(t *testing.T) {
 	}
 }
 
+func TestAWebAccessEntryTheUserReplacedBecomesTheirs(t *testing.T) {
+	for _, theirs := range []string{`"npm:pi-web-access@0.48.0"`, `{"source":"npm:pi-web-access","skills":[]}`} {
+		for _, reinstall := range []bool{false, true} {
+			opts, _, calls := piWeb(t, "{}")
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			writeSettings(t, opts.Adapter.ConfigDir(), `{"packages":["bushi/package",`+theirs+`]}`)
+			if reinstall {
+				if err := Install(opts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := Uninstall(opts); err != nil {
+				t.Fatal(err)
+			}
+			sameSettings(t, opts.Adapter.ConfigDir(), `{"packages":[`+theirs+`]}`)
+			if len(*calls) != 1 {
+				t.Errorf("commands = %q, want only the first install", *calls)
+			}
+		}
+	}
+}
+
 func TestAFailedWebAccessInstallWarnsAndClaimsNothing(t *testing.T) {
 	for name, runErr := range map[string]error{"pi fails": errors.New("npm not found"), "pi adds no entry": nil} {
 		t.Run(name, func(t *testing.T) {

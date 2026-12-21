@@ -84,6 +84,8 @@ type Companion struct {
 	Update  []string
 	Remove  []string
 	Present bool
+	// AsInstalled means the entry is still the one Install writes; any other form is the user's own.
+	AsInstalled bool
 }
 
 type Manifest struct {
