@@ -1,4 +1,4 @@
-{{if .Memory}}### Memory
+{{if .MemorySection}}### Memory
 
 - Memory is Engram, not {{.Vocab.Product}}'s file memory; skip silently when Engram is unavailable.
 - Before the first Engram read, call `mem_current_project` and pass its exact `project`; on several candidates or `ambiguous_project`, ask the user to pick one, never guess.

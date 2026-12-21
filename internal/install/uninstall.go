@@ -175,7 +175,7 @@ func reportUnrecorded(opts Options) error {
 }
 
 func unrecorded(a Adapter, bushiPath string) ([]plan.Desired, error) {
-	state, err := content.Desired(content.DefaultThresholds, content.Features{})
+	state, err := content.Desired(content.DefaultThresholds, a.Features())
 	if err != nil {
 		return nil, err
 	}

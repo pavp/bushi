@@ -41,6 +41,12 @@ func (a Adapter) RuntimeID() string  { return RuntimeID }
 func (a Adapter) ConfigDir() string  { return a.Root.Dir }
 func (a Adapter) RenderVersion() int { return RenderVersion }
 
+// Preflight refuses nothing: Claude Code's runtime checks only warn.
+func (a Adapter) Preflight() error { return nil }
+
+// Features is the zero value: Claude Code's vocabulary and every section.
+func (a Adapter) Features() content.Features { return content.Features{} }
+
 // EngramSetup is the command that installs Engram's Claude Code plugin; it targets the config
 // directory through the inherited CLAUDE_CONFIG_DIR, the same variable Bushi resolved.
 func (a Adapter) EngramSetup(engramPath string) []string {

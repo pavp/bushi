@@ -47,6 +47,34 @@ func TestStatusListsEveryRecordedInstallThenTheShellsTarget(t *testing.T) {
 	}
 }
 
+func TestTheSelectorOffersOnlyClaudeCodeInstalls(t *testing.T) {
+	home, def, other := installHome(t)
+	installInto(t, other)
+	recordDir := filepath.Join(home, ".bushi")
+	r, err := globalrecord.Load(recordDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Add(filepath.Join(home, ".pi", "agent"), "pi")
+	if err := globalrecord.Save(recordDir, r); err != nil {
+		t.Fatal(err)
+	}
+	s, err := operations.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ops.Candidate{
+		{Dir: other, Runtime: claude.RuntimeID, Installed: true, Current: true, Recorded: true},
+		{Dir: def, Runtime: claude.RuntimeID, Shell: true},
+	}
+	if !slices.Equal(s.Candidates, want) {
+		t.Errorf("candidates %+v\nwant %+v", s.Candidates, want)
+	}
+	if !slices.Equal(s.Recorded, []string{other}) {
+		t.Errorf("recorded %v, want only %s", s.Recorded, other)
+	}
+}
+
 func TestTheShellsRecordedTargetIsListedOnce(t *testing.T) {
 	home, _, other := installHome(t)
 	installInto(t, other)
