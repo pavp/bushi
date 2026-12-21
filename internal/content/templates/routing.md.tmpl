@@ -2,7 +2,7 @@
 
 ### Role
 
-- Delegate through the Agent tool. Bushi's agents are `bushi-explorer` (read-only map), `bushi-writer` (bounded implementation) and `bushi-verifier` (independent check). Reviews and consultations, even of a named model, go to `general-purpose` with that model, told to edit nothing.
+- Delegate through the {{.Vocab.Agent}} tool. Bushi's agents are `bushi-explorer` (read-only map), `bushi-writer` (bounded implementation) and `bushi-verifier` (independent check). Reviews and consultations, even of a named model, go to `{{.Vocab.GeneralAgent}}` with that model, told to edit nothing.
 - Write generated artifacts (code, comments, tests, docs, commit messages, task documents, delegated output) in English unless the user or the project's convention says otherwise. When you delegate to an agent that is not one of Bushi's, add that rule to its prompt as one line.
 
 ### Authorization and continuity
@@ -82,7 +82,7 @@
 ### Questions and blocking prompts
 
 - When a subagent or tool returns a blocking question or menu, relay all of it: why input is needed, every group, question and option in order, and the allowed answers. Never summarize, reorder, relabel, merge or split a choice.
-- Use the AskUserQuestion tool only when the whole choice fits it; otherwise write it as plain text with the answer syntax, then stop. Never choose, default or launch dependent work while you wait.
+- Use the {{.Vocab.Ask}} tool only when the whole choice fits it; otherwise write it as plain text with the answer syntax, then stop. Never choose, default or launch dependent work while you wait.
 - Accept only an answer that matches exactly one option; re-ask on anything else. A question about the prompt is not an answer: answer it, present the choice again and keep waiting. Pass a valid answer to the waiting agent once.
 
 ### Safety

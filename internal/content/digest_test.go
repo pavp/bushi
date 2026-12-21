@@ -30,3 +30,16 @@ func TestDigestCoversSkillFiles(t *testing.T) {
 		t.Error("digest ignores skill file content")
 	}
 }
+
+// The claude-code digest is pinned so a change meant to leave the Claude install alone cannot move it
+// unnoticed; update the literal only for a change that is meant to reach installed content.
+func TestDigestOfDefaultClaudeStateIsPinned(t *testing.T) {
+	const pinned = "544e079076659d5b5e82cd870d28782b3c738137a23956c615cd06be3df6d2e6"
+	got, err := Digest(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != pinned {
+		t.Errorf("Digest(1) = %s, want the pinned %s", got, pinned)
+	}
+}
