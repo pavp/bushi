@@ -34,6 +34,8 @@ type Adapter struct {
 	Home string
 	// Cwd is the project doctor checks for entries that override Bushi's; empty skips those checks.
 	Cwd string
+	// WebSettings is the file pi-web-access reads its settings from; empty means the one in Dir.
+	WebSettings string
 }
 
 func (a Adapter) RuntimeID() string       { return RuntimeID }

@@ -1286,7 +1286,7 @@ func newAdapter(runtimeID string, getenv func(string) string, home string, probe
 			return nil, err
 		}
 		cwd, _ := os.Getwd()
-		return pi.Adapter{Dir: dir, Version: pi.CommandVersion, Home: home, Cwd: cwd}, nil
+		return pi.Adapter{Dir: dir, Version: pi.CommandVersion, Home: home, Cwd: cwd, WebSettings: pi.WebSettingsPath(getenv, home, dir)}, nil
 	}
 	return nil, fmt.Errorf("%w %q", errUnknownRuntime, runtimeID)
 }

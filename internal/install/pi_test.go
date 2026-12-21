@@ -382,6 +382,61 @@ func TestADryRunOnPiNamesTheWebAccessCommandAndRunsNothing(t *testing.T) {
 	}
 }
 
+func TestAPiInstallLimitsWebAccessOnceAndLeavesTheUsersSettingsAlone(t *testing.T) {
+	const theirs = `{"provider":"brave"}`
+	for _, tc := range []struct {
+		name, packages, before string
+		// change is what the user does to the file after the first install.
+		change      func(t *testing.T, path string)
+		seeded      bool
+		reinstalled string
+	}{
+		{name: "untouched", seeded: true, reinstalled: "seed"},
+		{name: "deleted", seeded: true, change: func(t *testing.T, path string) { os.Remove(path) }},
+		{name: "changed", seeded: true, change: func(t *testing.T, path string) { os.WriteFile(path, []byte(theirs), 0o644) }, reinstalled: theirs},
+		{name: "already there", before: theirs, reinstalled: theirs},
+		{name: "the user's own package", packages: `"npm:pi-web-access"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, _, _ := piWeb(t, `{"packages":[`+tc.packages+`]}`)
+			path := filepath.Join(opts.Adapter.ConfigDir(), "web-search.json")
+			if tc.before != "" {
+				os.WriteFile(path, []byte(tc.before), 0o644)
+			}
+			read := func() string {
+				data, _ := os.ReadFile(path)
+				return string(data)
+			}
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			seed := read()
+			if got := strings.Contains(seed, `"retrievalOnly": true`) && strings.Contains(seed, `"provider": "exa"`); got != tc.seeded {
+				t.Fatalf("after install web-search.json = %q, want seeded %v", seed, tc.seeded)
+			}
+			if tc.change != nil {
+				tc.change(t, path)
+			}
+			want, left := tc.reinstalled, tc.reinstalled
+			if want == "seed" {
+				want, left = seed, ""
+			}
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			if got := read(); got != want {
+				t.Errorf("after a second install web-search.json = %q, want %q", got, want)
+			}
+			if err := Uninstall(opts); err != nil {
+				t.Fatal(err)
+			}
+			if got := read(); got != left {
+				t.Errorf("after uninstall web-search.json = %q, want %q", got, left)
+			}
+		})
+	}
+}
+
 func TestClaudeCodeRunsNoCompanionCommand(t *testing.T) {
 	opts := withRecord(t, setup(t))
 	opts.NoEngram = true
