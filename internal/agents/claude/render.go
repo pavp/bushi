@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/jsonedit"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
@@ -52,6 +53,10 @@ func (a Adapter) Features() content.Features { return content.Features{} }
 func (a Adapter) EngramSetup(engramPath string) []string {
 	return []string{engramPath, "setup", RuntimeID, "--protocol=slim", "--allow-memory-writes"}
 }
+
+func (a Adapter) EngramFloor() string { return engram.Floor }
+func (a Adapter) EngramSlim() bool    { return true }
+
 func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
 	return Render(a.Root, state, bushiPath)
 }

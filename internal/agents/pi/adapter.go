@@ -62,10 +62,7 @@ func (a Adapter) Features() content.Features {
 // PermissionMode is zero: Pi has no permission mode setting.
 func (a Adapter) PermissionMode(mode string) (plan.Desired, error) { return plan.Desired{}, nil }
 
-// The Engram pieces are empty until Bushi sets Engram up for Pi.
-func (a Adapter) EngramSetup(engramPath string) []string         { return nil }
-func (a Adapter) EngramPlugin() (string, bool)                   { return "", false }
-func (a Adapter) EngramPluginUninstall() []string                { return nil }
+// The Engram pieces below are empty: on Pi, engram setup only adds its package to settings.json.
 func (a Adapter) EngramSetupKeys() []manifest.Entry              { return nil }
 func (a Adapter) EngramPluginSetting() string                    { return "" }
 func (a Adapter) EngramSetupFiles() []string                     { return nil }

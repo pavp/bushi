@@ -82,47 +82,58 @@ func (a Adapter) packageDir() string {
 	return filepath.Join(a.Dir, filepath.FromSlash(PackageSource))
 }
 
-type packageEntry struct{ filters []string }
+// packageEntry is one packages element of a Pi settings file; filters are the keys that narrow what it loads.
+type packageEntry struct {
+	source  string
+	filters []string
+}
 
-// bushiEntry finds the packages entry of a Pi settings file that names Bushi's package; Pi identifies a
-// local package by its absolute path, relative to the settings file.
-func (a Adapter) bushiEntry(settings string) (packageEntry, bool) {
+func packageEntries(settings string) []packageEntry {
 	data, err := os.ReadFile(settings)
 	if err != nil {
-		return packageEntry{}, false
+		return nil
 	}
 	var doc struct {
-		Packages []json.RawMessage `json:"packages"`
+		Packages []any `json:"packages"`
 	}
 	if json.Unmarshal(data, &doc) != nil {
-		return packageEntry{}, false
+		return nil
 	}
-	for _, raw := range doc.Packages {
-		var source string
-		var object map[string]any
-		if json.Unmarshal(raw, &source) != nil && json.Unmarshal(raw, &object) == nil {
-			source, _ = object["source"].(string)
+	var out []packageEntry
+	for _, item := range doc.Packages {
+		var e packageEntry
+		switch v := item.(type) {
+		case string:
+			e.source = v
+		case map[string]any:
+			e.source, _ = v["source"].(string)
+			for _, kind := range []string{"extensions", "skills"} {
+				if _, ok := v[kind]; ok {
+					e.filters = append(e.filters, kind)
+				}
+			}
+			if v["autoload"] == false {
+				e.filters = append(e.filters, "autoload")
+			}
 		}
-		if source == "" {
-			continue
+		if e.source != "" {
+			out = append(out, e)
 		}
-		source = expandTilde(source, a.Home)
+	}
+	return out
+}
+
+// bushiEntry finds the packages entry that names Bushi's package; Pi identifies a local package by its
+// absolute path, relative to the settings file.
+func (a Adapter) bushiEntry(settings string) (packageEntry, bool) {
+	for _, e := range packageEntries(settings) {
+		source := expandTilde(e.source, a.Home)
 		if !filepath.IsAbs(source) {
 			source = filepath.Join(filepath.Dir(settings), filepath.FromSlash(source))
 		}
-		if real, err := resolve(source); err != nil || real != a.packageDir() && source != a.packageDir() {
-			continue
+		if real, err := resolve(source); err == nil && (real == a.packageDir() || source == a.packageDir()) {
+			return e, true
 		}
-		var entry packageEntry
-		for _, kind := range []string{"extensions", "skills"} {
-			if _, ok := object[kind]; ok {
-				entry.filters = append(entry.filters, kind)
-			}
-		}
-		if object["autoload"] == false {
-			entry.filters = append(entry.filters, "autoload")
-		}
-		return entry, true
 	}
 	return packageEntry{}, false
 }

@@ -36,6 +36,10 @@ type Adapter interface {
 	// returns a zero Desired.
 	PermissionMode(mode string) (plan.Desired, error)
 	EngramSetup(engramPath string) []string
+	// EngramFloor is the oldest engram this runtime's setup works with.
+	EngramFloor() string
+	// EngramSlim says the runtime has Engram's slim protocol mode, which install sets and uninstall restores.
+	EngramSlim() bool
 	EngramPlugin() (version string, present bool)
 	EngramPluginUninstall() []string
 	EngramSetupKeys() []manifest.Entry

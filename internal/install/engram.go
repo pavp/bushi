@@ -30,7 +30,7 @@ func planEngram(opts Options, memory bool, m *manifest.Manifest) {
 	ctx := context.Background()
 	b := detectEngram(ctx, opts)
 	if b.Status != engram.Missing {
-		mode, _ := protocolMode(ctx, opts, b.Path, opts.Adapter.RuntimeID())
+		mode, _ := protocolMode(ctx, opts, b.Path)
 		if !setupCurrent(opts, b, m, mode) {
 			fmt.Fprintf(opts.Out, "install would run: %s\n", strings.Join(opts.Adapter.EngramSetup(b.Path), " "))
 		}
@@ -50,10 +50,10 @@ func detectEngram(ctx context.Context, opts Options) engram.Binary {
 	b := engram.Detect(ctx, opts.Engram.Run, opts.Engram.LookPath)
 	if b.Status == engram.Missing && opts.RecordDir != "" {
 		if d, ok := engram.Downloaded(ctx, opts.Engram.Run, binDir(opts)); ok {
-			return d
+			b = d
 		}
 	}
-	return b
+	return b.Needing(opts.Adapter.EngramFloor())
 }
 
 // ensureEngram never fails the install: every Engram problem is printed as a warning. It records
@@ -67,10 +67,10 @@ func ensureEngram(opts Options, memory bool, m *manifest.Manifest, record *globa
 	if b.Status == engram.Missing {
 		a, err := engram.Acquire(ctx, opts.Engram, binDir(opts))
 		if err != nil {
-			fmt.Fprintf(opts.Out, "warning: could not install engram: %v; Bushi runs without memory until engram %s or later is on PATH\n", err, engram.Floor)
+			fmt.Fprintf(opts.Out, "warning: could not install engram: %v; Bushi runs without memory until engram %s or later is on PATH\n", err, opts.Adapter.EngramFloor())
 			return
 		}
-		b = a.Binary
+		b = a.Binary.Needing(opts.Adapter.EngramFloor())
 		if record != nil {
 			record.Engram.Binary = a.Owned
 		}
@@ -84,7 +84,7 @@ func ensureEngram(opts Options, memory bool, m *manifest.Manifest, record *globa
 	if b.Status != engram.Current && b.Status != engram.BelowFloor {
 		return
 	}
-	mode, modeKnown := protocolMode(ctx, opts, b.Path, opts.Adapter.RuntimeID())
+	mode, modeKnown := protocolMode(ctx, opts, b.Path)
 	if setupCurrent(opts, b, m, mode) {
 		return
 	}
@@ -97,7 +97,7 @@ func ensureEngram(opts Options, memory bool, m *manifest.Manifest, record *globa
 
 func setupCurrent(opts Options, b engram.Binary, m *manifest.Manifest, mode string) bool {
 	_, hasPlugin := opts.Adapter.EngramPlugin()
-	return m.Engram != nil && m.Engram.SetupVersion == b.Version && hasPlugin && mode == "slim"
+	return m.Engram != nil && m.Engram.SetupVersion == b.Version && hasPlugin && (mode == "slim" || !opts.Adapter.EngramSlim())
 }
 
 // keepPreviousMode saves the mode found before the first setup to disk before setup changes it, so a
@@ -119,9 +119,13 @@ func keepPreviousMode(opts Options, record *globalrecord.Record, mode string, kn
 
 const modeTimeout = 5 * time.Second
 
-// protocolMode reads the agent slug's Engram protocol mode, which is global to the user, not per config directory.
-func protocolMode(ctx context.Context, opts Options, engramPath, slug string) (string, bool) {
-	res, err := opts.Engram.Run(ctx, []string{engramPath, "protocol-mode", slug}, modeTimeout)
+// protocolMode reads the runtime's Engram protocol mode, which is global to the user, not per config
+// directory; it is unknown for a runtime without the slim mode, so nothing records or restores it.
+func protocolMode(ctx context.Context, opts Options, engramPath string) (string, bool) {
+	if !opts.Adapter.EngramSlim() {
+		return "", false
+	}
+	res, err := opts.Engram.Run(ctx, []string{engramPath, "protocol-mode", opts.Adapter.RuntimeID()}, modeTimeout)
 	mode := strings.TrimSpace(string(res.Stdout))
 	return mode, err == nil && mode != ""
 }

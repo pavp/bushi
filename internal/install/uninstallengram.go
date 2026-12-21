@@ -152,13 +152,22 @@ func restoreMode(opts Options, record *globalrecord.Record) bool {
 	return true
 }
 
+// byHand is argv as the user would type it; one that starts with env already names its directory.
+func byHand(opts Options, argv []string) string {
+	cmd := strings.Join(argv, " ")
+	if argv[0] == "env" {
+		return cmd
+	}
+	return "CLAUDE_CONFIG_DIR=" + opts.Adapter.ConfigDir() + " " + cmd
+}
+
 func uninstallPlugin(opts Options, m *manifest.Manifest) bool {
 	if !ownsPlugin(opts, m) {
 		return true
 	}
 	argv := opts.Adapter.EngramPluginUninstall()
 	if _, err := opts.Engram.Run(context.Background(), argv, pluginUninstallTimeout); err != nil {
-		fmt.Fprintf(opts.Out, "warning: could not uninstall the Engram plugin (%v); run: CLAUDE_CONFIG_DIR=%s %s\n", err, opts.Adapter.ConfigDir(), strings.Join(argv, " "))
+		fmt.Fprintf(opts.Out, "warning: could not uninstall the Engram plugin (%v); run: %s\n", err, byHand(opts, argv))
 		return false
 	}
 	return true

@@ -36,14 +36,22 @@ func engramFindings(opts Options) []check.Finding {
 			b = d
 		}
 	}
-	out := []check.Finding{b.Finding()}
+	out := []check.Finding{b.Needing(opts.Adapter.EngramFloor()).Finding()}
+	slim := opts.Adapter.EngramSlim()
 	if b.Status == engram.Current || b.Status == engram.BelowFloor {
-		out = append(out, modeFinding(ctx, opts, b.Path))
+		if slim {
+			out = append(out, modeFinding(ctx, opts, b.Path))
+		}
 		if opts.Engram.Server != nil {
 			out = append(out, opts.Engram.Server.Finding(ctx, b.Version))
 		}
 	}
-	return append(out, pluginFinding(opts), toolsFinding(opts), duplicateFinding(opts))
+	out = append(out, pluginFinding(opts))
+	if !slim {
+		// The jq and curl hooks and the direct MCP entry belong to Claude Code's plugin.
+		return out
+	}
+	return append(out, toolsFinding(opts), duplicateFinding(opts))
 }
 
 func modeFinding(ctx context.Context, opts Options, engramPath string) check.Finding {
