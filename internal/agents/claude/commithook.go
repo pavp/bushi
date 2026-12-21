@@ -117,7 +117,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 	if note := hostOf(input).NoVerifier; note != "" {
 		for i := range published {
 			if published[i].rule == rulePublishUnverified {
-				published[i].text += ". " + note
+				published[i].text = note + " " + published[i].text
 			}
 		}
 	}

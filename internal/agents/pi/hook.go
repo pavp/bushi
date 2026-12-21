@@ -1,0 +1,103 @@
+package pi
+
+import (
+	"encoding/json"
+	"io"
+	"strings"
+
+	"github.com/pavp/bushi/internal/agents"
+)
+
+// hookNames maps the events Bushi's extension relays, named after Pi's own, to the neutral ones.
+var hookNames = map[string]string{
+	"tool-call":     agents.PreToolUse,
+	"tool-result":   agents.PostToolUse,
+	"session-start": agents.SessionStart,
+	"input":         agents.UserPromptSubmit,
+}
+
+// sources maps the reasons a Pi session starts for to the neutral ones; a reload keeps the conversation, so
+// it announces nothing.
+var sources = map[string]string{"startup": "startup", "new": "startup", "resume": "resume", "fork": "resume"}
+
+// host is what Bushi's handlers need to know of Pi, whose bash tool runs nothing in the background.
+var host = agents.Host{
+	Product:       "Pi",
+	Install:       "bushi install --runtime pi",
+	NoVerifier:    "Pi cannot launch a bushi-verifier yet: ask the user to verify these commits from Claude Code in this repository, or to publish from their own terminal.",
+	RenderVersion: RenderVersion,
+}
+
+type wireEvent struct {
+	Cwd        string                     `json:"cwd"`
+	SessionID  string                     `json:"sessionId"`
+	ToolName   string                     `json:"toolName"`
+	ToolCallID string                     `json:"toolCallId"`
+	Input      map[string]json.RawMessage `json:"input"`
+	IsError    bool                       `json:"isError"`
+	Reason     string                     `json:"reason"`
+	Text       string                     `json:"text"`
+	Source     string                     `json:"source"`
+}
+
+// DecodeEvent reads what Bushi's extension relayed of the Pi event name; stateDir is the agent directory.
+// ok is false for an event no handler answers.
+func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok bool, err error) {
+	var w wireEvent
+	if err := json.NewDecoder(in).Decode(&w); err != nil {
+		return agents.Event{}, false, err
+	}
+	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.ToolCallID, RawTool: w.Input, StateDir: stateDir, Host: &host}
+	switch e.Name {
+	case agents.PreToolUse, agents.PostToolUse:
+		// A failed call has nothing to check afterwards, as on Claude Code.
+		if w.IsError {
+			return e, false, nil
+		}
+		switch w.ToolName {
+		case "bash", "powershell":
+			e.Tool.Command, err = field(w.Input, "command")
+		case "edit", "write":
+			e.Tool.FilePath, err = field(w.Input, "path")
+		}
+		return e, e.Tool.Command != "" || e.Tool.FilePath != "", err
+	case agents.SessionStart:
+		e.Source = sources[w.Reason]
+		return e, e.Source != "", nil
+	case agents.UserPromptSubmit:
+		// Extensions send input too, and only the user's own words may answer a plan.
+		e.Prompt = w.Text
+		return e, w.Source != "extension", nil
+	}
+	return e, false, nil
+}
+
+func field(input map[string]json.RawMessage, key string) (string, error) {
+	var s string
+	if input[key] == nil {
+		return "", nil
+	}
+	err := json.Unmarshal(input[key], &s)
+	return s, err
+}
+
+// reply is what the extension applies: a blocked call with its reason, text for the model, or a notice for the user.
+type reply struct {
+	Block   bool   `json:"block,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Context string `json:"context,omitempty"`
+	Notice  string `json:"notice,omitempty"`
+}
+
+// EncodeDecision writes d as the extension's reply; the zero decision writes nothing. A finished call cannot
+// be blocked, so what flags it goes to the model as text.
+func EncodeDecision(d agents.Decision, out io.Writer) error {
+	r := reply{Block: d.Deny, Reason: d.DenyReason, Context: d.Context, Notice: d.UserMessage}
+	if d.Block {
+		r.Context = strings.TrimSuffix(d.BlockReason+"\n"+d.Context, "\n")
+	}
+	if r == (reply{}) {
+		return nil
+	}
+	return json.NewEncoder(out).Encode(r)
+}
