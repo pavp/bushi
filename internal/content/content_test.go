@@ -50,7 +50,7 @@ import (
 // (plan-gate-alignment, 2026-12-18).
 // Raised by 7 for the edit-surfaces wording that writes one path per line and a new-file directory as a path entry,
 // which the launch guard reads, instead of a prose line it refuses (edit-surfaces-wording, 2026-12-18).
-const startupBudgetEstimate = 7058
+const startupBudgetEstimate = 7135
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -677,3 +677,20 @@ func TestReviewsGoToAGeneralAgentNotTheExplorer(t *testing.T) {
 		}
 	}
 }
+
+// Before writing, both the main agent and the writer look up where the project keeps each kind,
+// from written rules before siblings.
+func TestCodeRulesLookUpPlacementBeforeAddingAFile(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guidance := section(t, style, "### Code and conduct")
+	writer := agentByName(t, "bushi-writer").Body
+	for _, w := range []string{"Before adding a file or a top-level declaration (constant, type, schema, helper)", "the task document's `### Placement` lines", "what the project wrote about it (opened)", "what its tooling enforces", "what most files of that kind do, never one sibling", "when nothing decides, ask once"} {
+		if !strings.Contains(guidance, w) || !strings.Contains(writer, w) {
+			t.Errorf("%q must be in both the guidance and the writer body", w)
+		}
+	}
+}
+
