@@ -371,6 +371,8 @@ Status: decided (ADR 0006).
 - The runtime id (`claude-code`) is stored in the manifest and the global record now; the Engram protocol mode is keyed by slug.
 - Not ported: the other 18 adapters, registry and factory, capability manifest, `Supports*` booleans, the RDD contract claim, `InstallCommand` (Bushi never installs Claude Code). Capability gaps are modeled when a second adapter needs them.
 - Product-agnostic: no adapter or core code detects or special-cases any other harness (the base included); existing configuration is handled by the generic classifier and the existing-configuration check.
+- Exception (2026-12-21, Pi adapter D30, user: "el bridge no deberia disparar nada, solo sirve para poder usar la sub en pi"): `bushi hook` returns before any Claude hook handler, with no output and no state written, when `PI_CODING_AGENT` is non-empty. Pi exports it to everything it starts, so pi-claude-bridge's Claude Code, which loads the user settings and with them Bushi's hooks, runs them inside every Pi turn; there Bushi's Pi package guards the session. Known cost: a Claude Code started from Pi's shell runs without Bushi's hooks too.
+- Pi support (2026-12-21, in progress): no policy in TypeScript; Bushi's Pi package forwards events to the `bushi` binary, which decides (Pi adapter analysis D3).
 - Tests: classifier tables of literal artifacts against fixture JSON and manifests (no fake adapter); Claude golden renders; hook codec round-trips; end-to-end runs in an isolated `CLAUDE_CONFIG_DIR`; render determinism; install then uninstall restores fixture `settings.json` and `.claude.json` byte for byte. The adapter contract suite is written with the second adapter.
 
 ## Model and effort override
@@ -416,9 +418,9 @@ Status: decided.
 |---|---|---|
 | Agent Builder | Drop | Generating subagents with AI is a separate feature, not Bushi administration. |
 | GGA (AI commit/PR reviewer binary) | Drop | User decision: a third-party tool outside the Claude Code harness. |
-| Community tools / CodeGraph | Drop | User decision. |
+| Community tools / CodeGraph | Drop | User decision. Superseded 2026-12-21 for Pi only: Bushi on Pi reuses the pinned community package pi-web-access for web search and fetch (Pi adapter analysis D17); CodeGraph stays dropped. |
 | Theme | Drop | User decision: base-branded visual theme. |
 | Strict TDD marker | Drop | Retired by the base itself; test-first is the default working rule. |
-| Gentle Shell / Pi | Drop | Separate runtime; Bushi targets Claude Code. |
+| Gentle Shell / Pi | Drop | Separate runtime; Bushi targets Claude Code. Superseded 2026-12-21: Pi becomes Bushi's second runtime inside the same product (Pi adapter analysis, in progress on a feature branch); gentle-shell stays a reference only. |
 | OpenCode / Kilo specifics | Drop | Other runtimes' agents and plugins. |
 | Bench | Drop | Repository-internal tooling, never installed. |

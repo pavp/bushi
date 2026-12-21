@@ -404,6 +404,11 @@ func runHook(args []string, stdout io.Writer) (code int) {
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0
 	}
+	// Pi exports PI_CODING_AGENT to everything it starts, pi-claude-bridge's Claude Code included:
+	// there Bushi's Pi package guards the session, so the Claude hooks stay silent.
+	if os.Getenv("PI_CODING_AGENT") != "" {
+		return 0
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			logHookError(args[0], fmt.Sprintf("panic: %v", r))

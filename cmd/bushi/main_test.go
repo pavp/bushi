@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -401,6 +402,56 @@ func TestTaskCheck(t *testing.T) {
 	stderr.Reset()
 	if code := run([]string{"task", "check", filepath.Join(tasks, "good.md")}, &stdout, &stderr); code != 0 || strings.Contains(stdout.String(), "bad.md") {
 		t.Fatalf("one path: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestHooksQuietUnderPi(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	saved := maps.Clone(hooks)
+	t.Cleanup(func() { hooks = saved })
+	called := map[string]int{}
+	for event := range saved {
+		hooks[event] = func(_ io.Reader, w io.Writer) error {
+			called[event]++
+			_, err := io.WriteString(w, "{}")
+			return err
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	t.Setenv("PI_CODING_AGENT", "true")
+	for event := range saved {
+		if code := run([]string{"hook", event}, &stdout, &stderr); code != 0 || stdout.Len() != 0 || called[event] != 0 {
+			t.Errorf("%s under Pi: exit %d, stdout %q, handler calls %d; want 0, empty, 0", event, code, stdout.String(), called[event])
+		}
+		stdout.Reset()
+	}
+	t.Setenv("PI_CODING_AGENT", "")
+	for event := range saved {
+		if code := run([]string{"hook", event}, &stdout, &stderr); code != 0 || stdout.String() != "{}" || called[event] != 1 {
+			t.Errorf("%s outside Pi: exit %d, stdout %q, handler calls %d; want 0, {}, 1", event, code, stdout.String(), called[event])
+		}
+		stdout.Reset()
+	}
+}
+
+func TestRealHookWritesNoStateUnderPi(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	t.Setenv("PI_CODING_AGENT", "true")
+	saved := stdin
+	t.Cleanup(func() { stdin = saved })
+	stdin = strings.NewReader(`{"session_id":"s1","cwd":"/tmp","prompt":"hello"}`)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"hook", "user-prompt-submit"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
+		t.Fatalf("user-prompt-submit under Pi: exit %d, stdout %q", code, stdout.String())
+	}
+	entries, err := os.ReadDir(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("config dir holds %d entries under Pi, want none", len(entries))
 	}
 }
 
