@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/tui"
@@ -30,10 +31,10 @@ func TestStatusListsEveryRecordedInstallThenTheShellsTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ops.Candidate{
-		{Dir: other, Installed: true, Current: true, Recorded: true},
-		{Dir: gone, Recorded: true},
-		{Dir: work, Installed: true, Current: true, Recorded: true},
-		{Dir: def, Shell: true},
+		{Dir: other, Runtime: claude.RuntimeID, Installed: true, Current: true, Recorded: true},
+		{Dir: gone, Runtime: claude.RuntimeID, Recorded: true},
+		{Dir: work, Runtime: claude.RuntimeID, Installed: true, Current: true, Recorded: true},
+		{Dir: def, Runtime: claude.RuntimeID, Shell: true},
 	}
 	if !slices.Equal(s.Candidates, want) {
 		t.Errorf("candidates %+v\nwant %+v", s.Candidates, want)
@@ -55,7 +56,7 @@ func TestTheShellsRecordedTargetIsListedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []ops.Candidate{{Dir: other, Installed: true, Current: true, Recorded: true, Shell: true}}; !slices.Equal(s.Candidates, want) {
+	if want := []ops.Candidate{{Dir: other, Runtime: claude.RuntimeID, Installed: true, Current: true, Recorded: true, Shell: true}}; !slices.Equal(s.Candidates, want) {
 		t.Errorf("candidates %+v, want %+v (home %s)", s.Candidates, want, home)
 	}
 }

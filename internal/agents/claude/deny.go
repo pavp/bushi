@@ -83,7 +83,7 @@ func refusal(reason string) agents.Decision {
 // deny writes d, the hook's deny or block, and appends one ledger line per distinct rule. A ledger
 // failure goes to the hook log and never changes d.
 func deny(out io.Writer, input agents.Event, event string, rules []rule, d agents.Decision) error {
-	if dir, err := configDir(); err == nil {
+	if dir := input.StateDir; dir != "" {
 		now := time.Now().UTC()
 		var ds []hooklog.Denial
 		seen := map[rule]bool{}

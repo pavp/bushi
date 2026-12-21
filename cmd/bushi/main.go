@@ -1216,8 +1216,10 @@ func newAdapter(runtimeID string, getenv func(string) string, home string, probe
 		}
 		return a, nil
 	}
-	return nil, fmt.Errorf("unknown runtime %q", runtimeID)
+	return nil, fmt.Errorf("%w %q", errUnknownRuntime, runtimeID)
 }
+
+var errUnknownRuntime = errors.New("unknown runtime")
 
 func engramDeps(home string) engram.Deps {
 	server := engram.ServerFromEnv(os.Getenv)
@@ -1299,9 +1301,14 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	return selfupdate.WriteDryRun(stdout, report, err, installs, skipped)
 }
 
-// adapterFor builds base's runtime adapter for one recorded config directory.
-func adapterFor(base install.Adapter, configDir, home string) (install.Adapter, error) {
-	return newAdapter(base.RuntimeID(), recordedEnv(configDir), home, false)
+// adapterFor builds the adapter of a recorded install's runtime for its config directory; a runtime this
+// bushi does not know gets base's, as every recorded install did before the record was read for it.
+func adapterFor(base install.Adapter, i globalrecord.Install, home string, probe bool) (install.Adapter, error) {
+	a, err := newAdapter(i.Runtime, recordedEnv(i.ConfigDir), home, probe)
+	if errors.Is(err, errUnknownRuntime) {
+		return newAdapter(base.RuntimeID(), recordedEnv(i.ConfigDir), home, probe)
+	}
+	return a, err
 }
 
 // recordedEnv is the process environment as if CLAUDE_CONFIG_DIR named configDir.
@@ -1353,11 +1360,15 @@ func convergeRecorded(recordDir string, stdout io.Writer) (converged []string, s
 	}
 	home, _ := os.UserHomeDir()
 	dirs, skipped := ownInstalls(record, self)
+	runtimes := map[string]string{}
+	for _, i := range record.Installs {
+		runtimes[i.ConfigDir] = i.Runtime
+	}
 	for _, s := range skipped {
 		fmt.Fprintf(stdout, "skipped %s: hooks run %s\n", s.Dir, s.Binary)
 	}
 	selfupdate.ConvergeAll(stdout, dirs, func(dir string) error {
-		a, err := adapterFor(base, dir, home)
+		a, err := adapterFor(base, globalrecord.Install{ConfigDir: dir, Runtime: runtimes[dir]}, home, false)
 		if err == nil {
 			err = install.Install(install.Options{Adapter: a, BushiPath: self, RecordDir: recordDir, RecordLocked: true, Engram: engramDeps(home), Out: io.Discard})
 		}
