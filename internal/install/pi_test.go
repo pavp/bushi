@@ -411,7 +411,7 @@ func TestAPiInstallLimitsWebAccessOnceAndLeavesTheUsersSettingsAlone(t *testing.
 				t.Fatal(err)
 			}
 			seed := read()
-			if got := strings.Contains(seed, `"retrievalOnly": true`) && strings.Contains(seed, `"provider": "exa"`); got != tc.seeded {
+			if got := strings.Contains(seed, `"retrievalOnly": true`) && strings.Contains(seed, `"allowedProviders": ["exa", "parallel-mcp"]`); got != tc.seeded {
 				t.Fatalf("after install web-search.json = %q, want seeded %v", seed, tc.seeded)
 			}
 			if tc.change != nil {
@@ -434,6 +434,16 @@ func TestAPiInstallLimitsWebAccessOnceAndLeavesTheUsersSettingsAlone(t *testing.
 				t.Errorf("after uninstall web-search.json = %q, want %q", got, left)
 			}
 		})
+	}
+}
+
+func TestUninstallWithoutAPiInstallDoesNotClaimTheUsersWebSettings(t *testing.T) {
+	opts, out, _ := piWeb(t, "{}")
+	if err := os.WriteFile(filepath.Join(opts.Adapter.ConfigDir(), "web-search.json"), []byte(`{"provider":"brave"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(opts); err != nil || !strings.Contains(out.String(), "no Bushi install found") {
+		t.Errorf("uninstall: %v, output:\n%s", err, out)
 	}
 }
 

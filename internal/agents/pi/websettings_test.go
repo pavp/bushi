@@ -42,14 +42,14 @@ func TestWebSettingsPathFollowsPiWebAccess(t *testing.T) {
 }
 
 func TestDoctorNamesTheWebLimitsThatNoLongerHold(t *testing.T) {
-	const locked = `"provider":"exa","openaiSearchProviders":[],"workflow":"none"`
+	const locked = `"searchRouting":{"providers":["exa","parallel-mcp"],"fallbackOn":["transient","quota","network","invalid-response"]},"openaiSearchProviders":[],"workflow":"none"`
 	for _, tc := range []struct {
 		name, settings string
 		gaps           []string
 	}{
-		{"as Bushi wrote it, with the user's additions", `{` + locked + `,"retrievalOnly":true,"webSearch":{"allowedProviders":["exa"],"enabled":true},"exaApiKey":"k"}`, nil},
+		{"as Bushi wrote it, with the user's additions", `{` + locked + `,"retrievalOnly":true,"webSearch":{"allowedProviders":["exa","parallel-mcp"],"enabled":true},"exaApiKey":"k"}`, nil},
 		{"other providers and models", `{` + locked + `,"retrievalOnly":false,"webSearch":{"allowedProviders":["exa","openai"]}}`, []string{"retrievalOnly", "webSearch.allowedProviders"}},
-		{"deleted", "", []string{"openaiSearchProviders", "provider", "retrievalOnly", "webSearch", "workflow"}},
+		{"deleted", "", []string{"openaiSearchProviders", "retrievalOnly", "searchRouting", "webSearch", "workflow"}},
 		{"unreadable", "{", []string{"cannot be read"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,5 +67,16 @@ func TestDoctorNamesTheWebLimitsThatNoLongerHold(t *testing.T) {
 				t.Errorf("message %q does not name %v", f.Message, tc.gaps)
 			}
 		})
+	}
+}
+
+func TestDoctorWarnsWhenPiWebAccessCannotFollowATilde(t *testing.T) {
+	a := healthy(t)
+	a.EnvDir = "~/pi"
+	put(t, filepath.Join(a.Dir, "settings.json"), `{"packages": ["bushi/package", "npm:pi-web-access"]}`)
+	put(t, filepath.Join(a.Dir, "bushi", "manifest.json"), `{"schema":3,"runtime":"pi","companions":["pi-web-access"]}`)
+	put(t, filepath.Join(a.Dir, "web-search.json"), webLimits)
+	if f := findingOf(t, a, "pi-web-limits"); f.Level != check.Warn || !strings.Contains(f.Text(), "PI_CODING_AGENT_DIR") {
+		t.Errorf("finding = %s %s, want a warning about the ~", f.Level, f.Text())
 	}
 }

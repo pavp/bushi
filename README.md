@@ -22,7 +22,7 @@ The script installs to `~/.local/bin` (`BUSHI_INSTALL_DIR` changes it), verifies
 bushi install
 ```
 
-For the Pi coding agent (1.10.0 or later), `bushi install --runtime pi` adds Bushi to Pi's agent directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) as a local package; `doctor` and `uninstall` take the same `--runtime pi`. It also installs the `pi-web-access` package, limited to keyless Exa search. Bushi never installs Pi itself.
+For the Pi coding agent (1.10.0 or later), `bushi install --runtime pi` adds Bushi to Pi's agent directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) as a local package; `doctor` and `uninstall` take the same `--runtime pi`. It also installs the `pi-web-access` package, limited to keyless search with Exa and Parallel. Bushi never installs Pi itself.
 
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 

@@ -207,7 +207,8 @@ func looksLikeBushi(d plan.Desired) (bool, error) {
 	}
 	switch d.Kind {
 	case manifest.KindFile:
-		return true, nil
+		// A seeded file is not Bushi's alone: with other content it is the user's.
+		return d.SeedIf == nil || manifest.HashBytes(data) == d.Hash, nil
 	case manifest.KindJSON:
 		obs, err := observe(d.Entry)
 		return obs.Present && obs.Hash == d.Hash, err

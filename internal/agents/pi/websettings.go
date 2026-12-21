@@ -19,11 +19,14 @@ const (
 	webSettingsID   = "web-search"
 )
 
-// webLimits keep pi-web-access to keyless Exa search: without them it prefers the user's ChatGPT login and
+// webLimits keep pi-web-access to keyless search, on Parallel when Exa's free tier refuses: without them it prefers the user's ChatGPT login and
 // calls models to summarize.
 const webLimits = `{
-  "provider": "exa",
-  "webSearch": { "allowedProviders": ["exa"] },
+  "searchRouting": {
+    "providers": ["exa", "parallel-mcp"],
+    "fallbackOn": ["transient", "quota", "network", "invalid-response"]
+  },
+  "webSearch": { "allowedProviders": ["exa", "parallel-mcp"] },
   "openaiSearchProviders": [],
   "retrievalOnly": true,
   "workflow": "none"
@@ -83,6 +86,9 @@ func (a Adapter) webLimitsFindings() []check.Finding {
 	if !a.Companions()[0].Present || !a.limitsWeb() {
 		return nil
 	}
+	if strings.HasPrefix(a.EnvDir, "~") {
+		return []check.Finding{finding(id, check.Warn, "PI_CODING_AGENT_DIR is "+a.EnvDir+", and pi-web-access does not expand the ~, so it ignores the limits Bushi set", "write that directory in full in PI_CODING_AGENT_DIR")}
+	}
 	path := a.webSettings()
 	var want, have map[string]any
 	json.Unmarshal([]byte(webLimits), &want)
@@ -99,7 +105,7 @@ func (a Adapter) webLimitsFindings() []check.Finding {
 			fmt.Sprintf("%s does not limit web access as Bushi sets it (%s), so searches may use your Pi login, other providers or a model", path, strings.Join(gaps, ", ")),
 			"to limit it again, set in that file: "+strings.Join(strings.Fields(webLimits), " "))}
 	}
-	return []check.Finding{finding(id, check.OK, "web access uses only Exa, without your Pi login or a model", "")}
+	return []check.Finding{finding(id, check.OK, "web access searches only with Exa and Parallel, without your Pi login or a model", "")}
 }
 
 // missingSettings names the settings of want that have lacks or sets otherwise, sorted.
