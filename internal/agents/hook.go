@@ -38,6 +38,23 @@ type Event struct {
 	// StateDir is the directory that holds Bushi's state for the install the event came from, empty when
 	// it cannot be located.
 	StateDir string
+	// Host is what the handlers need to know of the runtime; nil is Claude Code.
+	Host *Host
+}
+
+// Host is what a runtime tells the handlers about itself.
+type Host struct {
+	// Product is the runtime's name, and Install the command that installs Bushi for it.
+	Product string
+	Install string
+	// BackgroundOption is the shell tool's option that runs a command in the background, empty when it has none.
+	BackgroundOption string
+	// NoVerifier says how high-risk commits get checked on a runtime that cannot launch a bushi-verifier.
+	NoVerifier string
+	// RenderVersion is the version of what the runtime's adapter renders.
+	RenderVersion int
+	// SessionWarnings reports, for the project at cwd, settings that keep Bushi from loading; nil has none.
+	SessionWarnings func(cwd string) string
 }
 
 // ToolInput is the part of a tool call Bushi's guards read.
