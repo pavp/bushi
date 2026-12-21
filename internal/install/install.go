@@ -36,6 +36,10 @@ type Adapter interface {
 	// returns a zero Desired.
 	PermissionMode(mode string) (plan.Desired, error)
 	EngramSetup(engramPath string) []string
+	// EngramFloor is the oldest engram this runtime's setup works with.
+	EngramFloor() string
+	// EngramSlim says the runtime has Engram's slim protocol mode, which install sets and uninstall restores.
+	EngramSlim() bool
 	EngramPlugin() (version string, present bool)
 	EngramPluginUninstall() []string
 	EngramSetupKeys() []manifest.Entry
@@ -49,6 +53,14 @@ type Adapter interface {
 
 // DefaultRuntime is the runtime the commands target without --runtime.
 const DefaultRuntime = "claude-code"
+
+// Command is the install command that targets runtimeID.
+func Command(runtimeID string) string {
+	if runtimeID == DefaultRuntime {
+		return "bushi install"
+	}
+	return "bushi install --runtime " + runtimeID
+}
 
 // AgentChange replaces one agent's override; a zero Override resets the agent to inherit.
 type AgentChange struct {

@@ -3,6 +3,7 @@
 package engram
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -33,6 +34,20 @@ type Binary struct {
 	Version string
 	Status  Status
 	Detail  string
+	// MinVersion replaces Floor for a runtime that needs a later engram; empty means Floor.
+	MinVersion string
+}
+
+// Needing judges b against floor instead of Floor.
+func (b Binary) Needing(floor string) Binary {
+	b.MinVersion = floor
+	if b.Status == Current || b.Status == BelowFloor {
+		b.Status = Current
+		if less(parse(b.Version), parse(floor)) {
+			b.Status = BelowFloor
+		}
+	}
+	return b
 }
 
 var cleanVersion = regexp.MustCompile(`^engram v?(\d+)\.(\d+)\.(\d+)\s*$`)
@@ -53,7 +68,7 @@ func Detect(ctx context.Context, run execrun.Runner, lookPath func(string) (stri
 	}
 	got := [3]int{atoi(m[1]), atoi(m[2]), atoi(m[3])}
 	b := Binary{Path: path, Version: fmt.Sprintf("%d.%d.%d", got[0], got[1], got[2]), Status: Current}
-	if less(got, floor()) {
+	if less(got, parse(Floor)) {
 		b.Status = BelowFloor
 	}
 	return b
@@ -61,8 +76,8 @@ func Detect(ctx context.Context, run execrun.Runner, lookPath func(string) (stri
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
-func floor() [3]int {
-	m := cleanVersion.FindStringSubmatch("engram " + Floor)
+func parse(version string) [3]int {
+	m := cleanVersion.FindStringSubmatch("engram " + version)
 	return [3]int{atoi(m[1]), atoi(m[2]), atoi(m[3])}
 }
 
@@ -77,17 +92,18 @@ func less(a, b [3]int) bool {
 
 // Finding reports the binary to install and doctor; Engram problems are warnings, never failures.
 func (b Binary) Finding() check.Finding {
+	floor := cmp.Or(b.MinVersion, Floor)
 	f := check.Finding{ID: "engram-version", Level: check.Warn, Consumers: []check.Consumer{check.Install, check.Doctor}}
 	switch b.Status {
 	case Missing:
 		f.Message = "engram is not on PATH, so Bushi runs without memory"
-		f.Remedy = "run bushi install again to install engram, or put engram " + Floor + " or later on PATH"
+		f.Remedy = "run bushi install again to install engram, or put engram " + floor + " or later on PATH"
 	case BelowFloor:
-		f.Message = fmt.Sprintf("engram %s at %s is older than %s, the minimum Bushi supports", b.Version, b.Path, Floor)
+		f.Message = fmt.Sprintf("engram %s at %s is older than %s, the minimum Bushi supports", b.Version, b.Path, floor)
 		f.Remedy = "upgrade engram with the tool that installed it (for example brew upgrade engram)"
 	case Unknown:
 		f.Message = fmt.Sprintf("could not read the engram version at %s (%s)", b.Path, b.Detail)
-		f.Remedy = "check that engram version prints a version; Bushi needs " + Floor + " or later"
+		f.Remedy = "check that engram version prints a version; Bushi needs " + floor + " or later"
 	default:
 		f.Level, f.Consumers = check.OK, []check.Consumer{check.Doctor}
 		f.Message = fmt.Sprintf("engram %s at %s", b.Version, b.Path)

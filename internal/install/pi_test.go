@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,10 +20,14 @@ import (
 	"github.com/pavp/bushi/internal/agents/pi"
 )
 
+type setuplessAdapter struct{ pi.Adapter }
+
+func (setuplessAdapter) EngramSetup(string) []string { return nil }
+
 func TestARuntimeWithoutAnEngramSetupRunsNoEngramStep(t *testing.T) {
 	var calls [][]string
 	opts := Options{
-		Adapter:   pi.Adapter{Dir: t.TempDir(), Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+		Adapter:   setuplessAdapter{pi.Adapter{Dir: t.TempDir(), Version: func(context.Context) (string, error) { return pi.MinVersion, nil }}},
 		BushiPath: "/opt/bin/bushi",
 		Out:       &bytes.Buffer{},
 		RecordDir: filepath.Join(t.TempDir(), "record"),
@@ -135,5 +140,171 @@ func TestAPiInstallAddsContext7BesideTheUsersServersAndUninstallRestoresThem(t *
 				t.Errorf("mcp.json after uninstall = %s, want %s", data, tc.original)
 			}
 		})
+	}
+}
+
+// piEngram answers as engram and pi do: setup adds the Engram package to settings.json, pi remove drops it.
+func piEngram(t *testing.T, dir, version string, calls *[]string) engram.Deps {
+	t.Helper()
+	settings := filepath.Join(dir, "settings.json")
+	edit := func(change func([]any) []any) {
+		var doc map[string]any
+		data, _ := os.ReadFile(settings)
+		json.Unmarshal(data, &doc)
+		packages, _ := doc["packages"].([]any)
+		doc["packages"] = change(packages)
+		data, _ = json.Marshal(doc)
+		if err := os.WriteFile(settings, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return engram.Deps{
+		Run: func(_ context.Context, argv []string, _ time.Duration) (execrun.Result, error) {
+			call := strings.Join(argv, " ")
+			*calls = append(*calls, call)
+			isEngram := func(v any) bool { return v == "npm:gentle-engram@0.9.0" || v == "npm:gentle-engram" }
+			switch call {
+			case "/b/engram version":
+				return execrun.Result{Stdout: []byte("engram " + version + "\n")}, nil
+			case "env PI_CODING_AGENT_DIR=" + dir + " /b/engram setup pi":
+				edit(func(p []any) []any {
+					if slices.ContainsFunc(p, isEngram) {
+						return p
+					}
+					return append(p, "npm:gentle-engram@0.9.0")
+				})
+			case "env PI_CODING_AGENT_DIR=" + dir + " pi remove npm:gentle-engram":
+				edit(func(p []any) []any { return slices.DeleteFunc(p, isEngram) })
+			default:
+				t.Errorf("unexpected command %q", call)
+			}
+			return execrun.Result{}, nil
+		},
+		LookPath: func(string) (string, error) { return "/b/engram", nil },
+	}
+}
+
+func TestAPiInstallSetsEngramUpAndUninstallTakesBackOnlyWhatItAdded(t *testing.T) {
+	for _, tc := range []struct{ name, original string }{
+		{"no Engram before", `{"packages":["npm:mine"]}`},
+		{"the user's own Engram package", `{"packages":["npm:mine","npm:gentle-engram"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			settings := filepath.Join(dir, "settings.json")
+			if err := os.WriteFile(settings, []byte(tc.original), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var calls []string
+			out := &bytes.Buffer{}
+			opts := Options{
+				Adapter:   pi.Adapter{Dir: dir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+				BushiPath: "/opt/bin/bushi",
+				Out:       out,
+				RecordDir: filepath.Join(t.TempDir(), "record"),
+				Engram:    piEngram(t, dir, "3.8.0", &calls),
+			}
+			setups := func() int {
+				return len(slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return !strings.HasSuffix(c, "setup pi") }))
+			}
+			for range 2 {
+				if err := Install(opts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n := setups(); n != 1 {
+				t.Errorf("two installs ran engram setup pi %d times, want 1: %q", n, calls)
+			}
+			if data, _ := os.ReadFile(settings); !strings.Contains(string(data), "npm:gentle-engram") {
+				t.Errorf("no Engram package after install: %s", data)
+			}
+			if strings.Contains(out.String(), "warning") {
+				t.Errorf("install warned:\n%s", out)
+			}
+			if err := Uninstall(opts); err != nil {
+				t.Fatal(err)
+			}
+			var before, after any
+			data, _ := os.ReadFile(settings)
+			json.Unmarshal(data, &after)
+			json.Unmarshal([]byte(tc.original), &before)
+			if !reflect.DeepEqual(before, after) {
+				t.Errorf("settings after uninstall = %s, want %s", data, tc.original)
+			}
+		})
+	}
+}
+
+func TestAPiInstallWarnsBelowPisEngramFloor(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	out := &bytes.Buffer{}
+	if err := Install(Options{
+		Adapter:   pi.Adapter{Dir: dir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+		BushiPath: "/opt/bin/bushi",
+		Out:       out,
+		RecordDir: filepath.Join(t.TempDir(), "record"),
+		Engram:    piEngram(t, dir, "3.7.2", &calls),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "engram 3.7.2 at /b/engram is older than 3.8.0") {
+		t.Errorf("install did not warn about the floor:\n%s", out)
+	}
+}
+
+func TestAFailedEngramSetupOnPiNamesThePiInstallCommand(t *testing.T) {
+	dir := t.TempDir()
+	out := &bytes.Buffer{}
+	if err := Install(Options{
+		Adapter:   pi.Adapter{Dir: dir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+		BushiPath: "/opt/bin/bushi",
+		Out:       out,
+		RecordDir: filepath.Join(t.TempDir(), "record"),
+		Engram: engram.Deps{
+			Run: func(_ context.Context, argv []string, _ time.Duration) (execrun.Result, error) {
+				if argv[len(argv)-1] == "version" {
+					return execrun.Result{Stdout: []byte("engram 3.8.0\n")}, nil
+				}
+				return execrun.Result{}, errors.New("offline")
+			},
+			LookPath: func(string) (string, error) { return "/b/engram", nil },
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "until it succeeds: run bushi install --runtime pi again\n") {
+		t.Errorf("install output:\n%s", out)
+	}
+}
+
+func TestTheLastClaudeCodeUninstallRestoresItsModeWhilePiStaysInstalled(t *testing.T) {
+	fake := &fakeEngram{present: true, mode: "full"}
+	opts := withRecord(t, setup(t))
+	opts.Engram = fake.deps()
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	piDir := t.TempDir()
+	if err := Install(Options{
+		Adapter:   pi.Adapter{Dir: piDir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+		BushiPath: "/opt/bin/bushi",
+		Out:       &bytes.Buffer{},
+		RecordDir: opts.RecordDir,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	withModeFile(t, &opts, "slim")
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if mode, err := engram.ReadMode(opts.Engram.ModeFile, "claude-code"); err != nil || mode != "full" {
+		t.Errorf("mode after the last Claude Code uninstall = %q, %v, want full", mode, err)
+	}
+	if r := loadRecord(t, opts.RecordDir); len(r.Engram.PreviousProtocolMode) != 0 || len(r.Installs) != 1 {
+		t.Errorf("record = %+v, want only the Pi install and no saved mode", r)
 	}
 }

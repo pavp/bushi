@@ -19,9 +19,13 @@ func ownsPlugin(opts Options, m *manifest.Manifest) bool {
 	return opts.Engram.Run != nil && m.Engram != nil && m.Engram.PluginOwned
 }
 
-// lastInstall reports whether no other install with a manifest remains in the record.
-func lastInstall(opts Options, record *globalrecord.Record) bool {
+// lastInstall reports whether no other install with a manifest remains in the record; a non-empty
+// runtimeID ignores the installs of other runtimes.
+func lastInstall(opts Options, record *globalrecord.Record, runtimeID string) bool {
 	for _, i := range record.Installs {
+		if runtimeID != "" && i.Runtime != "" && i.Runtime != runtimeID {
+			continue
+		}
 		if !globalrecord.SameDir(i.ConfigDir, opts.Adapter.ConfigDir()) && manifestExists(i.ConfigDir) {
 			return false
 		}
@@ -29,9 +33,9 @@ func lastInstall(opts Options, record *globalrecord.Record) bool {
 	return true
 }
 
-// modeToRestore returns the previous mode when this uninstall is the last one and the record holds it.
+// modeToRestore returns the previous mode when this uninstall is its runtime's last one and the record holds it.
 func modeToRestore(opts Options, record *globalrecord.Record) (string, bool) {
-	if opts.Engram.Run == nil || opts.Engram.ModeFile == "" || record == nil || !lastInstall(opts, record) {
+	if opts.Engram.Run == nil || opts.Engram.ModeFile == "" || record == nil || !lastInstall(opts, record, opts.Adapter.RuntimeID()) {
 		return "", false
 	}
 	prev, ok := record.Engram.PreviousProtocolMode[opts.Adapter.RuntimeID()]
@@ -152,13 +156,22 @@ func restoreMode(opts Options, record *globalrecord.Record) bool {
 	return true
 }
 
+// byHand is argv as the user would type it; one that starts with env already names its directory.
+func byHand(opts Options, argv []string) string {
+	cmd := strings.Join(argv, " ")
+	if argv[0] == "env" {
+		return cmd
+	}
+	return "CLAUDE_CONFIG_DIR=" + opts.Adapter.ConfigDir() + " " + cmd
+}
+
 func uninstallPlugin(opts Options, m *manifest.Manifest) bool {
 	if !ownsPlugin(opts, m) {
 		return true
 	}
 	argv := opts.Adapter.EngramPluginUninstall()
 	if _, err := opts.Engram.Run(context.Background(), argv, pluginUninstallTimeout); err != nil {
-		fmt.Fprintf(opts.Out, "warning: could not uninstall the Engram plugin (%v); run: CLAUDE_CONFIG_DIR=%s %s\n", err, opts.Adapter.ConfigDir(), strings.Join(argv, " "))
+		fmt.Fprintf(opts.Out, "warning: could not uninstall the Engram plugin (%v); run: %s\n", err, byHand(opts, argv))
 		return false
 	}
 	return true
