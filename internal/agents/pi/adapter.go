@@ -38,7 +38,23 @@ func (a Adapter) ConfigDir() string                              { return a.Dir 
 func (a Adapter) RenderVersion() int                             { return RenderVersion }
 func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding { return nil }
 func (a Adapter) Models() []content.Model                        { return nil }
-func (a Adapter) Features() content.Features                     { return content.Features{} }
+
+// vocabulary names Pi's tools. Pi loads a skill by reading its file, and has no tool to delegate or to
+// ask the user: subagent and ask_user are the names reserved for the ones Bushi's package will register.
+var vocabulary = content.Vocabulary{
+	Product:      "Pi",
+	Agent:        "subagent",
+	Skill:        "read",
+	Shell:        "bash",
+	Ask:          "ask_user",
+	FileEdit:     "edit, write",
+	GeneralAgent: "general-purpose",
+}
+
+// Features leaves the Memory section out: Engram's own Pi setup teaches its protocol.
+func (a Adapter) Features() content.Features {
+	return content.Features{NoMemorySection: true, Vocabulary: vocabulary}
+}
 
 // PermissionMode is zero: Pi has no permission mode setting.
 func (a Adapter) PermissionMode(mode string) (plan.Desired, error) { return plan.Desired{}, nil }
