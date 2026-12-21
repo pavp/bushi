@@ -16,13 +16,15 @@ import (
 
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/execrun"
+	"github.com/pavp/bushi/internal/manifest"
 
 	"github.com/pavp/bushi/internal/agents/pi"
 )
 
 type setuplessAdapter struct{ pi.Adapter }
 
-func (setuplessAdapter) EngramSetup(string) []string { return nil }
+func (setuplessAdapter) EngramSetup(string) []string      { return nil }
+func (setuplessAdapter) Companions() []manifest.Companion { return nil }
 
 func TestARuntimeWithoutAnEngramSetupRunsNoEngramStep(t *testing.T) {
 	var calls [][]string
@@ -143,7 +145,7 @@ func TestAPiInstallAddsContext7BesideTheUsersServersAndUninstallRestoresThem(t *
 	}
 }
 
-// piEngram answers as engram and pi do: setup adds the Engram package to settings.json, pi remove drops it.
+// piEngram answers as engram and pi do: setup and pi install add their package to settings.json, pi remove drops it.
 func piEngram(t *testing.T, dir, version string, calls *[]string) engram.Deps {
 	t.Helper()
 	settings := filepath.Join(dir, "settings.json")
@@ -175,12 +177,199 @@ func piEngram(t *testing.T, dir, version string, calls *[]string) engram.Deps {
 				})
 			case "env PI_CODING_AGENT_DIR=" + dir + " pi remove npm:gentle-engram":
 				edit(func(p []any) []any { return slices.DeleteFunc(p, isEngram) })
+			case "env PI_CODING_AGENT_DIR=" + dir + " pi install npm:pi-web-access":
+				edit(func(p []any) []any { return append(slices.DeleteFunc(p, webAccess), "npm:pi-web-access") })
+			case "env PI_CODING_AGENT_DIR=" + dir + " pi update --extension npm:pi-web-access":
+			case "env PI_CODING_AGENT_DIR=" + dir + " pi remove npm:pi-web-access":
+				edit(func(p []any) []any { return slices.DeleteFunc(p, webAccess) })
 			default:
 				t.Errorf("unexpected command %q", call)
 			}
 			return execrun.Result{}, nil
 		},
 		LookPath: func(string) (string, error) { return "/b/engram", nil },
+	}
+}
+
+// webAccess reports whether a packages element names pi-web-access, in string or object form.
+func webAccess(v any) bool {
+	if m, ok := v.(map[string]any); ok {
+		v = m["source"]
+	}
+	s, _ := v.(string)
+	return s == "npm:pi-web-access" || strings.HasPrefix(s, "npm:pi-web-access@")
+}
+
+// piWeb is a Pi install opted out of Engram, so its only commands are the web access ones.
+func piWeb(t *testing.T, settings string) (opts Options, out *bytes.Buffer, calls *[]string) {
+	t.Helper()
+	dir := t.TempDir()
+	writeSettings(t, dir, settings)
+	out, calls = &bytes.Buffer{}, &[]string{}
+	return Options{
+		Adapter:   pi.Adapter{Dir: dir, Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+		BushiPath: "/opt/bin/bushi",
+		Out:       out,
+		RecordDir: filepath.Join(t.TempDir(), "record"),
+		NoEngram:  true,
+		Engram:    piEngram(t, dir, "3.8.0", calls),
+	}, out, calls
+}
+
+func writeSettings(t *testing.T, dir, settings string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sameSettings(t *testing.T, dir, want string) {
+	t.Helper()
+	var got, wanted any
+	data, _ := os.ReadFile(filepath.Join(dir, "settings.json"))
+	json.Unmarshal(data, &got)
+	json.Unmarshal([]byte(want), &wanted)
+	if !reflect.DeepEqual(got, wanted) {
+		t.Errorf("settings = %s, want %s", data, want)
+	}
+}
+
+func TestAPiInstallAddsWebAccessThenUpdatesItAndUninstallTakesBackOnlyWhatItAdded(t *testing.T) {
+	for _, tc := range []struct {
+		name, original string
+		added          bool
+	}{
+		{"no packages", `{}`, true},
+		{"another package", `{"packages":["npm:mine"]}`, true},
+		{"the user's, unpinned", `{"packages":["npm:pi-web-access"]}`, false},
+		{"the user's, at another version", `{"packages":["npm:pi-web-access@0.40.0"]}`, false},
+		{"the user's, with filters", `{"packages":[{"source":"npm:pi-web-access@0.40.0","skills":[]}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, out, calls := piWeb(t, tc.original)
+			dir := opts.Adapter.ConfigDir()
+			var want []string
+			if tc.added {
+				want = []string{"env PI_CODING_AGENT_DIR=" + dir + " pi install npm:pi-web-access", "env PI_CODING_AGENT_DIR=" + dir + " pi update --extension npm:pi-web-access"}
+			}
+			var states []string
+			for range 2 {
+				if err := Install(opts); err != nil {
+					t.Fatal(err)
+				}
+				settings, _ := os.ReadFile(filepath.Join(dir, "settings.json"))
+				recorded, _ := os.ReadFile(manifest.Path(dir))
+				states = append(states, string(settings)+string(recorded))
+			}
+			if states[0] != states[1] {
+				t.Errorf("the second install changed the settings or the manifest:\n%s\n%s", states[0], states[1])
+			}
+			if !slices.Equal(*calls, want) || strings.Contains(out.String(), "warning") {
+				t.Errorf("two installs ran %q, want %q; output:\n%s", *calls, want, out)
+			}
+			out.Reset()
+			if err := Uninstall(opts); err != nil {
+				t.Fatal(err)
+			}
+			if tc.added {
+				want = append(want, "env PI_CODING_AGENT_DIR="+dir+" pi remove npm:pi-web-access")
+			}
+			if !slices.Equal(*calls, want) || strings.Contains(out.String(), "pi-web-access") != tc.added {
+				t.Errorf("after uninstall the commands are %q, want %q; output:\n%s", *calls, want, out)
+			}
+			sameSettings(t, dir, tc.original)
+		})
+	}
+}
+
+func TestAPiInstallPutsItsRemovedWebAccessBack(t *testing.T) {
+	opts, _, calls := piWeb(t, "{}")
+	for range 2 {
+		if err := Install(opts); err != nil {
+			t.Fatal(err)
+		}
+		sameSettings(t, opts.Adapter.ConfigDir(), `{"packages":["bushi/package","npm:pi-web-access"]}`)
+		writeSettings(t, opts.Adapter.ConfigDir(), `{"packages":["bushi/package"]}`)
+	}
+	if len(*calls) != 2 || (*calls)[0] != (*calls)[1] {
+		t.Errorf("commands = %q, want the package installed twice", *calls)
+	}
+}
+
+func TestAFailedWebAccessInstallWarnsAndClaimsNothing(t *testing.T) {
+	for name, runErr := range map[string]error{"pi fails": errors.New("npm not found"), "pi adds no entry": nil} {
+		t.Run(name, func(t *testing.T) {
+			opts, out, calls := piWeb(t, "{}")
+			run := opts.Engram.Run
+			opts.Engram.Run = func(context.Context, []string, time.Duration) (execrun.Result, error) {
+				return execrun.Result{}, runErr
+			}
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			if s := out.String(); !strings.Contains(s, "web search and fetch stay unavailable") || !strings.Contains(s, "run bushi install --runtime pi again\n") {
+				t.Errorf("install output:\n%s", s)
+			}
+			writeSettings(t, opts.Adapter.ConfigDir(), `{"packages":["bushi/package","npm:pi-web-access"]}`)
+			opts.Engram.Run = run
+			if err := Uninstall(opts); err != nil {
+				t.Fatal(err)
+			}
+			if len(*calls) != 0 {
+				t.Errorf("uninstall removed a package Bushi did not add: %q", *calls)
+			}
+		})
+	}
+}
+
+func TestAFailedWebAccessUpdateOrRemovalWarnsAndContinues(t *testing.T) {
+	opts, out, _ := piWeb(t, "{}")
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Engram.Run = func(context.Context, []string, time.Duration) (execrun.Result, error) {
+		return execrun.Result{}, errors.New("offline")
+	}
+	if err := Install(opts); err != nil || !strings.Contains(out.String(), "(offline); the installed version stays") {
+		t.Errorf("install: %v, output:\n%s", err, out)
+	}
+	// The removal is only tried for a package still owned after the failed update.
+	want := "(offline); run: env PI_CODING_AGENT_DIR=" + opts.Adapter.ConfigDir() + " pi remove npm:pi-web-access\n"
+	if err := Uninstall(opts); err != nil || !strings.Contains(out.String(), want) {
+		t.Errorf("uninstall: %v, output does not hold %q:\n%s", err, want, out)
+	}
+}
+
+func TestADryRunOnPiNamesTheWebAccessCommandAndRunsNothing(t *testing.T) {
+	opts, out, calls := piWeb(t, "{}")
+	dry := opts
+	dry.DryRun = true
+	for i, command := range []string{"install", "update --extension"} {
+		out.Reset()
+		if err := Install(dry); err != nil {
+			t.Fatal(err)
+		}
+		if want := "install would run: env PI_CODING_AGENT_DIR=" + opts.Adapter.ConfigDir() + " pi " + command + " npm:pi-web-access\n"; !strings.Contains(out.String(), want) || len(*calls) != i {
+			t.Errorf("dry run ran %q, want output %q:\n%s", *calls, want, out)
+		}
+		if err := Install(opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestClaudeCodeRunsNoCompanionCommand(t *testing.T) {
+	opts := withRecord(t, setup(t))
+	opts.NoEngram = true
+	opts.Engram = piEngram(t, t.TempDir(), "3.8.0", &[]string{})
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(manifest.Path(opts.Adapter.ConfigDir())); strings.Contains(string(data), "companions") {
+		t.Errorf("manifest = %s", data)
+	}
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
 	}
 }
 

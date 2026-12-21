@@ -41,6 +41,7 @@ func Run(opts Options) (Report, error) {
 	}
 	findings = append(findings, hookLogFinding(opts.Adapter.ConfigDir(), time.Now()), denialFinding(opts.Adapter.ConfigDir(), time.Now()))
 	findings = append(findings, engramFindings(opts)...)
+	findings = append(findings, companionFindings(opts.Adapter)...)
 	if opts.RecordDir != "" {
 		findings = append(findings, staleFinding(opts.RecordDir))
 	}

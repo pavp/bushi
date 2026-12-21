@@ -74,6 +74,18 @@ type Engram struct {
 	CreatedFiles []string `json:"createdFiles,omitempty"`
 }
 
+// Companion is a third-party package an adapter describes for core to install with the runtime's own command.
+type Companion struct {
+	ID string
+	// Provides is what the user goes without while the package is missing.
+	Provides string
+	Install  []string
+	// Update brings the installed package to its latest version.
+	Update  []string
+	Remove  []string
+	Present bool
+}
+
 type Manifest struct {
 	Schema    int     `json:"schema"`
 	Runtime   string  `json:"runtime"`
@@ -81,6 +93,8 @@ type Manifest struct {
 	Artifacts []Entry `json:"artifacts"`
 	Pending   []Entry `json:"pending,omitempty"`
 	Engram    *Engram `json:"engram,omitempty"`
+	// Companions are the ids of the companion packages Bushi installed; one the user already had is not listed.
+	Companions []string `json:"companions,omitempty"`
 }
 
 func New(runtime string) *Manifest {

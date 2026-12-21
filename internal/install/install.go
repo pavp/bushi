@@ -49,6 +49,8 @@ type Adapter interface {
 	EngramAllowRules() (file string, path []string, prefixes []string)
 	EngramMCP() (entry manifest.Entry, remove []string)
 	EngramPluginShipsMCP() bool
+	// Companions are the third-party packages install adds to the runtime, with what is installed now.
+	Companions() []manifest.Companion
 }
 
 // DefaultRuntime is the runtime the commands target without --runtime.
@@ -84,7 +86,8 @@ type Options struct {
 	RecordDir string
 	// RecordLocked means the caller (bushi upgrade) already holds the global lock for the whole run.
 	RecordLocked bool
-	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step.
+	// Engram reaches the engram binary, brew and the release server; a zero value skips every Engram step and,
+	// since they share its runner, every companion package step.
 	Engram engram.Deps
 	// Agents replace agents' model overrides, all in one run; saved to the Bushi config after it succeeds.
 	Agents []AgentChange
@@ -175,6 +178,7 @@ func Install(opts Options) (err error) {
 	if opts.DryRun {
 		planEngram(opts, memory, m)
 		planRetire(opts, memory, m, record)
+		planCompanions(opts, m)
 		return nil
 	}
 
@@ -200,6 +204,7 @@ func Install(opts Options) (err error) {
 	}
 	ensureEngram(opts, memory, m, record)
 	retireEngram(opts, memory, m, record)
+	ensureCompanions(opts, m)
 	if err := m.Finalize(opts.Adapter.ConfigDir(), entries); err != nil {
 		return err
 	}
