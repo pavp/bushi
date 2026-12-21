@@ -9,9 +9,36 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/pavp/bushi/internal/engram"
+	"github.com/pavp/bushi/internal/execrun"
 
 	"github.com/pavp/bushi/internal/agents/pi"
 )
+
+func TestARuntimeWithoutAnEngramSetupRunsNoEngramStep(t *testing.T) {
+	var calls [][]string
+	opts := Options{
+		Adapter:   pi.Adapter{Dir: t.TempDir(), Version: func(context.Context) (string, error) { return pi.MinVersion, nil }},
+		BushiPath: "/opt/bin/bushi",
+		Out:       &bytes.Buffer{},
+		RecordDir: filepath.Join(t.TempDir(), "record"),
+		Engram: engram.Deps{
+			Run: func(_ context.Context, argv []string, _ time.Duration) (execrun.Result, error) {
+				calls = append(calls, argv)
+				return execrun.Result{Stdout: []byte("engram 3.8.0\n")}, nil
+			},
+			LookPath: func(string) (string, error) { return "/usr/local/bin/engram", nil },
+		},
+	}
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Errorf("install ran engram steps for a runtime with no Engram setup: %q", calls)
+	}
+}
 
 func TestAPiInstallAddsThePackageBesideTheUsersAndUninstallRestoresThem(t *testing.T) {
 	dir := t.TempDir()

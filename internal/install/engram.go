@@ -18,7 +18,10 @@ import (
 
 const setupTimeout = 5 * time.Minute
 
-func engramOn(opts Options, memory bool) bool { return memory && opts.Engram.Run != nil }
+// engramOn also needs the runtime to have an Engram setup; one without it gets no Engram step at all.
+func engramOn(opts Options, memory bool) bool {
+	return memory && opts.Engram.Run != nil && len(opts.Adapter.EngramSetup("engram")) > 0
+}
 
 func planEngram(opts Options, memory bool, m *manifest.Manifest) {
 	if !engramOn(opts, memory) {
