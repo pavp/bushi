@@ -421,8 +421,8 @@ func runHook(args []string, stdout io.Writer) (code int) {
 
 func logHookError(event, msg string) {
 	home, _ := os.UserHomeDir()
-	if root, err := claude.ResolveRoot(os.Getenv, home); err == nil {
-		_ = hooklog.Append(root.Dir, time.Now(), event, msg)
+	if a, err := newAdapter(claude.RuntimeID, os.Getenv, home, false); err == nil {
+		_ = hooklog.Append(a.ConfigDir(), time.Now(), event, msg)
 	}
 }
 
@@ -1187,18 +1187,36 @@ func repoRoot() string {
 	return cwd
 }
 
-func resolve() (claude.Adapter, string, error) {
+func resolve() (install.Adapter, string, error) {
 	home, _ := os.UserHomeDir()
-	root, err := claude.ResolveRoot(os.Getenv, home)
+	a, err := newAdapter(claude.RuntimeID, os.Getenv, home, false)
 	if err != nil {
-		return claude.Adapter{}, "", err
+		return nil, "", err
 	}
 	self, err := os.Executable()
 	if err == nil {
 		self = selfpath.Stable(os.Args[0], self, exec.LookPath)
 	}
-	cwd, _ := os.Getwd()
-	return claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: os.Getenv, Home: home, GOOS: runtime.GOOS, Cwd: cwd, ManagedDir: claude.ManagedDir(runtime.GOOS)}, self, err
+	return a, self, err
+}
+
+// newAdapter builds the runtime's adapter for the config directory getenv names, read as the process
+// environment; probe turns on doctor's network checks.
+func newAdapter(runtimeID string, getenv func(string) string, home string, probe bool) (install.Adapter, error) {
+	switch runtimeID {
+	case claude.RuntimeID:
+		root, err := claude.ResolveRoot(getenv, home)
+		if err != nil {
+			return nil, err
+		}
+		cwd, _ := os.Getwd()
+		a := claude.Adapter{Root: root, Version: claude.CommandVersion, Getenv: getenv, Home: home, GOOS: runtime.GOOS, Cwd: cwd, ManagedDir: claude.ManagedDir(runtime.GOOS)}
+		if probe {
+			a.Probe = claude.HTTPProbe
+		}
+		return a, nil
+	}
+	return nil, fmt.Errorf("unknown runtime %q", runtimeID)
 }
 
 func engramDeps(home string) engram.Deps {
@@ -1281,18 +1299,19 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	return selfupdate.WriteDryRun(stdout, report, err, installs, skipped)
 }
 
-// adapterFor points the adapter at one recorded config directory, as if CLAUDE_CONFIG_DIR named it.
-func adapterFor(base claude.Adapter, configDir, home string) (claude.Adapter, error) {
-	getenv := func(k string) string {
+// adapterFor builds base's runtime adapter for one recorded config directory.
+func adapterFor(base install.Adapter, configDir, home string) (install.Adapter, error) {
+	return newAdapter(base.RuntimeID(), recordedEnv(configDir), home, false)
+}
+
+// recordedEnv is the process environment as if CLAUDE_CONFIG_DIR named configDir.
+func recordedEnv(configDir string) func(string) string {
+	return func(k string) string {
 		if k == "CLAUDE_CONFIG_DIR" {
 			return configDir
 		}
 		return os.Getenv(k)
 	}
-	a := base
-	root, err := claude.ResolveRoot(getenv, home)
-	a.Root, a.Getenv = root, getenv
-	return a, err
 }
 
 // dryRunInstalls lists the recorded installs upgrade would converge and skip; when this bushi cannot

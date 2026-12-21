@@ -42,11 +42,11 @@ func (cliOps) Status() (ops.Status, error) {
 		}
 	}
 	home, _ := os.UserHomeDir()
-	shell, err := claude.ResolveRoot(shellGetenv, home)
+	shell, err := newAdapter(adapter.RuntimeID(), shellGetenv, home, false)
 	if err != nil {
 		return s, err
 	}
-	s.ShellDir, s.ShellNamesDir = shell.Dir, shellConfigDir != ""
+	s.ShellDir, s.ShellNamesDir = shell.ConfigDir(), shellConfigDir != ""
 	m, err := manifest.Load(s.ConfigDir)
 	if err != nil {
 		return s, err
@@ -98,11 +98,11 @@ func shellGetenv(k string) string {
 // variable's spelling.
 func (cliOps) Select(configDir string) error {
 	home, _ := os.UserHomeDir()
-	def, err := claude.ResolveRoot(func(string) string { return "" }, home)
+	def, err := newAdapter(claude.RuntimeID, func(string) string { return "" }, home, false)
 	if err != nil {
 		return err
 	}
-	if globalrecord.SameDir(configDir, def.Dir) {
+	if globalrecord.SameDir(configDir, def.ConfigDir()) {
 		return os.Unsetenv("CLAUDE_CONFIG_DIR")
 	}
 	return os.Setenv("CLAUDE_CONFIG_DIR", configDir)
@@ -152,14 +152,15 @@ func wired(op func(install.Options) error, opts install.Options) error {
 }
 
 func (cliOps) Doctor(offline bool) (doctor.Report, error) {
-	adapter, self, err := resolve()
+	base, self, err := resolve()
 	if err != nil {
 		return doctor.Report{}, err
 	}
-	if !offline {
-		adapter.Probe = claude.HTTPProbe
-	}
 	home, _ := os.UserHomeDir()
+	adapter, err := newAdapter(base.RuntimeID(), os.Getenv, home, !offline)
+	if err != nil {
+		return doctor.Report{}, err
+	}
 	recordDir, _ := globalrecord.Dir(os.Getenv, home)
 	cwd, _ := os.Getwd()
 	return doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade(), Dir: cwd})
@@ -230,12 +231,9 @@ func (cliOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	if err != nil {
 		return ops.DoctorAll{}, err
 	}
-	if !offline {
-		base.Probe = claude.HTTPProbe
-	}
 	all := ops.DoctorAll{RecordPath: globalrecord.Path(recordDir)}
 	for _, i := range record.Installs {
-		a, err := adapterFor(base, i.ConfigDir, home)
+		a, err := newAdapter(base.RuntimeID(), recordedEnv(i.ConfigDir), home, !offline)
 		if err != nil {
 			return ops.DoctorAll{}, err
 		}
