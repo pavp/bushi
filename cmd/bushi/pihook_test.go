@@ -147,6 +147,10 @@ func TestATypedReplyInPiApprovesAWaitingPlan(t *testing.T) {
 	if r := relay("session-start", map[string]any{"reason": "startup"}); !strings.Contains(r.Context, doc) || strings.Contains(r.Context, "Claude Code") {
 		t.Errorf("session start: %+v", r)
 	}
+	want := "bushi: this session was just compacted; go on from: the task document " + doc + "; the current task: T1 One, in slice 1 one"
+	if r := relay("compacted", map[string]any{}); !strings.HasPrefix(strings.ToLower(r.Context), strings.ToLower(want)) || !strings.Contains(r.Context, "its next step: read the task document") || !strings.Contains(r.Context, "there is no open checkpoint") {
+		t.Errorf("after a compaction: %+v", r)
+	}
 	if r := relay("session-start", map[string]any{"reason": "reload"}); r != (piReply{}) {
 		t.Errorf("reload: %+v", r)
 	}

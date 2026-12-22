@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"os"
@@ -20,6 +21,7 @@ var hookNames = map[string]string{
 	"input":         agents.UserPromptSubmit,
 	"before-settle": agents.Stop,
 	"turn-end":      agents.PostToolBatch,
+	"compacted":     agents.PreCompact,
 }
 
 // sources maps the reasons a Pi session starts for to the neutral ones; a reload keeps the conversation, so
@@ -129,6 +131,10 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 	case agents.PostToolBatch:
 		e.Usage = w.usage()
 		return e, e.Usage != nil, nil
+	case agents.PreCompact:
+		// Pi takes no added instructions for the summary, so what it must keep is said after it.
+		e.Source = "compact"
+		return e, true, nil
 	}
 	return e, false, nil
 }
@@ -172,7 +178,7 @@ type reply struct {
 // EncodeDecision writes d as the extension's reply; the zero decision writes nothing. A finished call cannot
 // be blocked, so what flags it goes to the model as text, and so does what keeps a run from ending.
 func EncodeDecision(d agents.Decision, out io.Writer) error {
-	r := reply{Block: d.Deny, Reason: d.DenyReason, Context: d.Context, Notice: d.UserMessage}
+	r := reply{Block: d.Deny, Reason: d.DenyReason, Context: cmp.Or(d.Context, strings.TrimSuffix(d.Text, "\n")), Notice: d.UserMessage}
 	if d.Block {
 		r.Context = strings.TrimSuffix(d.BlockReason+"\n"+d.Context, "\n")
 	}

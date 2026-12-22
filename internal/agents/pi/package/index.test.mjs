@@ -29,17 +29,18 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 	const handlers = {};
 	const notices = [];
 	const registered = [];
+	const sent = [];
 	const pi = {
 		on: (name, handler) => (handlers[name] = handler),
 		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: "set -e", compaction: { reserveTokens: 9 } }),
 		getAllTools: () => tools.map(([name, source]) => ({ name, sourceInfo: { source } })),
 		// With --tools, Pi activates every tool it allows again on each registration.
 		registerTool: (tool) => registered.push(tool) && (active = tools.map(([name]) => name)),
+		sendMessage: (message, options) => sent.push([message, options]),
 		getActiveTools: () => active,
 		setActiveTools: (names) => (active = names),
 	};
 	let active = ["read"];
-	let usage = { tokens: 7, contextWindow: 90, percent: 8 };
 	// load is what Pi does on start and on reload: a new instance of the module takes over the events.
 	let loads = 0;
 	const load = async () => {
@@ -47,12 +48,12 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 		extension(pi, timeoutMs);
 	};
 	await load();
-	const ctx = { cwd: agentDir, hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => usage, ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
+	const ctx = { cwd: agentDir, hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => ({ tokens: 7, contextWindow: 90, percent: 8 }), ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
 	const start = () => {
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { use: (value) => (usage = value), ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -281,6 +282,31 @@ test("what bushi says of a prompt reaches the model with it, or in the turn that
 	await prompt();
 	s.emit("session_start", { reason: "new" });
 	assert.equal((await s.start()).result.message.content, "the task");
+});
+
+test("after a compaction the task reaches the model before its next answer, whenever Pi compacts", async () => {
+	const s = await session(record + `[ "$4" = compacted ] && echo '{"context":"go on from T1"}'\nexit 0\n`);
+	const compacts = (reason) => s.emit("session_compact", { reason, willRetry: false });
+	const text = { customType: "bushi", content: "go on from T1", display: false };
+	await compacts("manual");
+	assert.deepEqual(s.sent.splice(0), [[text, { triggerTurn: false }]]);
+	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "compacted.json"), "utf8")), { cwd: s.agentDir, sessionId: "s1" });
+	// Before a run starts.
+	await compacts("threshold");
+	assert.deepEqual((await s.start()).result.message, text);
+	s.emit("agent_start", {});
+	// Between two answers of a run.
+	await compacts("threshold");
+	assert.deepEqual(s.sent.splice(0), [[text, { deliverAs: "steer" }]]);
+	// After the answer that filled the context, which Pi then asks for again.
+	s.emit("agent_end", {});
+	await compacts("overflow");
+	assert.deepEqual(s.sent, []);
+	s.emit("agent_start", {});
+	assert.deepEqual(s.sent.splice(0), [[text, { deliverAs: "steer" }]]);
+	s.emit("agent_end", {});
+	s.emit("agent_start", {});
+	assert.deepEqual(s.sent, []);
 });
 
 test("a Pi that cannot tell its usage stops nothing", async () => {

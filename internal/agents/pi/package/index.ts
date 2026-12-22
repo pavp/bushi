@@ -102,8 +102,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	}
 
 	const inOrder = new Set<string>();
-	// ofPrompts holds what bushi said of the user's prompts until a message can carry it to the model.
-	let ofPrompts: string[] = [];
+	// unsaid holds what bushi said outside a turn until a message can carry it to the model.
+	let unsaid: string[] = [];
 	const message = (texts: string[]) => ({ customType: "bushi", content: texts.join("\n"), display: false });
 	// sentOn is whether bushi already kept this run from ending.
 	let sentOn = false;
@@ -138,7 +138,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	pi.on("session_start", (event, ctx) => {
 		warned = false;
 		told.clear();
-		ofPrompts = [];
+		unsaid = [];
 		const id = ctx.sessionManager.getSessionId();
 		const reason = event.reason === "reload" ? (undelivered.get(id) ?? "reload") : event.reason;
 		if (reason !== "reload") undelivered.set(id, reason);
@@ -149,7 +149,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 
 	pi.on("input", async (event, ctx) => {
 		const { context } = await relay("input", { text: event.text, source: event.source }, ctx);
-		if (context) ofPrompts.push(context);
+		if (context) unsaid.push(context);
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
@@ -205,8 +205,28 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		if (event.toolResults.length === 0) return;
 		const usage = () => ({ usage: ctx.getContextUsage(), compaction: pi.getSettings().compaction, model: ctx.model && `${ctx.model.provider}/${ctx.model.id}` });
 		const { context } = await relay("turn-end", usage, ctx);
-		const texts = [...ofPrompts.splice(0), context ?? ""].filter(Boolean);
+		const texts = [...unsaid.splice(0), context ?? ""].filter(Boolean);
 		if (texts.length > 0) return { entries: [...event.entries, { type: "custom_message" as const, ...message(texts) }] };
+	});
+
+	// answering is whether the agent loop runs: Pi also compacts before it starts and after it ends.
+	let answering = false;
+	const steer = (texts: string[]) => pi.sendMessage(message(texts), { deliverAs: "steer" });
+	pi.on("agent_start", () => {
+		answering = true;
+		// A run that goes on after a compaction has no before_agent_start.
+		if (unsaid.length > 0) steer(unsaid.splice(0));
+	});
+	pi.on("agent_end", () => {
+		answering = false;
+	});
+
+	pi.on("session_compact", async (event, ctx) => {
+		const { context } = await relay("compacted", {}, ctx);
+		if (!context) return;
+		if (event.reason === "manual") pi.sendMessage(message([context]), { triggerTurn: false });
+		else if (answering) steer([context]);
+		else unsaid.push(context);
 	});
 
 	pi.on("agent_before_settle", async (event, ctx) => {
@@ -235,7 +255,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const reply = await start;
 		start = undefined;
 		undelivered.delete(ctx.sessionManager.getSessionId());
-		const texts = [reply?.context ?? "", ...ofPrompts.splice(0)].filter(Boolean);
+		const texts = [reply?.context ?? "", ...unsaid.splice(0)].filter(Boolean);
 		if (texts.length > 0) return { message: message(texts) };
 	});
 }

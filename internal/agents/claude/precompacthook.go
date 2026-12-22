@@ -10,6 +10,7 @@ import (
 
 // OnPreCompact prints summary instructions that keep the branch's task document, its current task and
 // an open checkpoint through compaction; its stdout reaches the summary. It never blocks.
+// A runtime that takes no such instructions sends the event once compacted, with Source "compact".
 func OnPreCompact(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
 	if input.AgentType != "" {
@@ -41,7 +42,11 @@ func OnPreCompact(input agents.Event) (agents.Decision, error) {
 		if id, text, open := taskdoc.OpenCheckpoint(src); open {
 			checkpoint = fmt.Sprintf("the open checkpoint %s: %s (the user asked to stop there: wait for the user's next message before continuing)", id, text)
 		}
-		return agents.Decision{Text: fmt.Sprintf("Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)}, nil
+		lead := "when summarizing, keep"
+		if input.Source == "compact" {
+			lead = "this session was just compacted; go on from"
+		}
+		return agents.Decision{Text: fmt.Sprintf("Bushi: %s: the task document %s; the current task: %s; its next step: %s; %s.\n", lead, path, current, next, checkpoint)}, nil
 	}
 	return agents.Decision{}, nil
 }

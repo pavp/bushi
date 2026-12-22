@@ -56,6 +56,8 @@ func piHandler(e agents.Event) agents.Handler {
 		return claude.OnStop
 	case e.Name == agents.PostToolBatch:
 		return claude.AfterBatch
+	case e.Name == agents.PreCompact:
+		return claude.OnPreCompact
 	default:
 		return claude.OnPrompt
 	}
