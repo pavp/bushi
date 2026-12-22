@@ -12,16 +12,18 @@ import (
 // command is written, not the program it runs: /bin/rm, sh -c 'rm x' and git -C . push stay outside rules for
 // rm and git push.
 func DeniedCommand(rules []string, command string) (rule string, denied bool) {
-	forms := commandForms(command)
+	forms, unread := commandForms(command)
 	for _, rule := range rules {
 		name, specifier, ok := splitRule(rule)
-		if !ok || !wildcard(name).MatchString("Bash") {
+		if !ok || !regexp.MustCompile("^"+wildcard(name)+"$").MatchString("Bash") {
 			continue
 		}
 		if specifier == "" || specifier == "*" {
 			return rule, true
 		}
-		if slices.ContainsFunc(forms, commandPattern(unquote(specifier)).MatchString) {
+		pattern := commandPattern(unquote(specifier))
+		if slices.ContainsFunc(forms, regexp.MustCompile("(?s)^"+pattern+"$").MatchString) ||
+			slices.ContainsFunc(unread, regexp.MustCompile("(?s)^(.* )?"+pattern+"$").MatchString) {
 			return rule, true
 		}
 	}
@@ -39,17 +41,17 @@ func splitRule(rule string) (tool, specifier string, ok bool) {
 	return m[1], m[2], true
 }
 
-func wildcard(pattern string) *regexp.Regexp {
-	return regexp.MustCompile("(?s)^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*") + "$")
+func wildcard(pattern string) string {
+	return strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*")
 }
 
 // commandPattern reads a trailing " *", or ":*", as optional when it is the only wildcard: ls * matches ls too.
-func commandPattern(specifier string) *regexp.Regexp {
+func commandPattern(specifier string) string {
 	if prefix, ok := strings.CutSuffix(specifier, ":*"); ok {
 		specifier = prefix + " *"
 	}
 	if prefix, ok := strings.CutSuffix(specifier, " *"); ok && !strings.Contains(prefix, "*") {
-		return regexp.MustCompile("(?s)^" + regexp.QuoteMeta(prefix) + "( .*)?$")
+		return regexp.QuoteMeta(prefix) + "( .*)?"
 	}
 	return wildcard(specifier)
 }
@@ -78,15 +80,19 @@ func unquote(s string) string {
 }
 
 // commandForms returns every text a rule may match in command: each simple command, its words joined by one
-// space, and what is left of it as each wrapper is taken off.
-func commandForms(command string) []string {
-	var forms []string
-	for _, words := range shellCommands(command) {
+// space, and what is left of it as each wrapper is taken off. In the unread texts, which come from what the
+// parser could not read, a command may start at any word.
+func commandForms(command string) (forms, unread []string) {
+	commands, rest := shellCommands(command)
+	for _, words := range commands {
 		for ; len(words) > 0; words = unwrap(words) {
 			forms = append(forms, strings.Join(words, " "))
 		}
 	}
-	return forms
+	for _, part := range strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(";&|<>\n(){}`", r) }) {
+		unread = append(unread, strings.Join(strings.Fields(unquote(part)), " "))
+	}
+	return forms, unread
 }
 
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=`)
@@ -110,7 +116,7 @@ var wrappers = map[string][]string{
 // they have none.
 func unwrap(words []string) []string {
 	name, rest := words[0], words[1:]
-	if assignment.MatchString(name) {
+	if assignment.MatchString(name) || name == "--" {
 		return rest
 	}
 	values, ok := wrappers[name]

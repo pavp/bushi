@@ -8,6 +8,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.0
 	golang.org/x/image v0.48.0
 	golang.org/x/term v0.48.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (

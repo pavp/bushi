@@ -73,6 +73,60 @@ func TestCommandRulesReachEverySubcommand(t *testing.T) {
 	}}})
 }
 
+func TestCommandRulesKeepTheirPlaceInHardScripts(t *testing.T) {
+	checkCommands(t, []commandCase{{"Bash(rm *)", []string{
+		"x=a; echo ${x% #*}; rm y",
+		"while read -r line; do line=${line%% #*}; rm $line; done",
+		"n=\"${f//'\"'/}\"; rm \"$n\"",
+		"y=\"${a:-\"it's\"}\"; rm y",
+		"echo ${x:1<<1}\nrm y",
+		"a[1<<2]=3\nrm y",
+		"echo $[1<<2]\nrm y",
+		"keywords=(case esac if); rm y",
+		"time { rm y; }",
+		"time -p { rm y; }",
+		"time ! rm y",
+		"for i do rm $i; done",
+		"if { true; } then rm y; fi",
+		"while { true; } do rm y; break; done",
+		"cat <<'END OF FILE'\nhi\nEND OF FILE\nrm y",
+		"cat <<E\\ F\nhi\nE F\nrm y",
+		"cat <<$'EOF'\nhi\nEOF\nrm y",
+		"x=$(cat <<EOF\nhi\nEOF)\nrm y",
+		"((true) # it's\nrm z)",
+		"((2>/dev/null rm y); true)",
+		"((rm>/dev/null); true)",
+		"echo \"$((case))\"; echo 'a'; rm y",
+		"x=\"$(case a in a) { echo; } esac)\"; echo 'b'; rm y",
+		"echo \"`echo \\\"it's\\\"; rm y`\"",
+		"if [[ -n a ]] then rm y; fi",
+		"coproc N { rm y; }",
+		"\"$(echo ${x%%)*}; rm y)\"",
+		"rm x\n(",
+		"echo a\nrm x\nfi",
+		"time rm x",
+		"export A=$(rm x)",
+		"[[ -n $(rm x) ]]",
+		"let \"a=$(rm x)\"",
+		"time ! true\nif true; then rm y; fi",
+		"time ! true\n! rm y",
+		"time ! true\nfor f in a; do rm y; done",
+		"if time ! true; then rm y; fi",
+		"time -- rm y",
+		"x=$((rm y esac",
+		"done=$(( time do functionesac; rm y",
+	}, []string{
+		"case a in\n start|rm|stop) echo;;\nesac",
+		"case a in (rm) :;; esac",
+		"[[ a =~ ^(rm|b)$ ]]",
+		"[[ -z rm && rm ]]",
+		"echo $((rm * 2))",
+		"((rm > 1))",
+		"echo ${x:-a;rm y}",
+		"rm ( ) { :; }",
+	}}})
+}
+
 func TestCommandRulesLookThroughWrappers(t *testing.T) {
 	checkCommands(t, []commandCase{
 		{"Bash(rm *)", []string{
