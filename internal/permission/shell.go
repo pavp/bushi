@@ -1,272 +1,113 @@
 package permission
 
-import "strings"
+import (
+	"strings"
 
-type scanner struct {
-	src      []rune
-	at       int
-	heredocs []heredoc
-	commands [][]string
-}
-
-type heredoc struct {
-	delimiter     string
-	tabs, literal bool
-}
-
-type listKind int
-
-const (
-	commandList listKind = iota
-	// arithmetic is what follows ((, where < and # are operators; it is still read as commands, since bash
-	// takes ((a); b) for nested subshells.
-	arithmetic
-	// arrayItems are the words of name=(...), which run nothing by themselves.
-	arrayItems
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // shellCommands returns the words, quotes removed, of each simple command a Bash script runs, those inside
-// subshells, substitutions, functions and control flow included. Redirections, comments and heredoc text are
-// left out.
-func shellCommands(script string) [][]string {
-	s := &scanner{src: []rune(script)}
-	s.list(commandList, false)
-	return s.commands
-}
-
-func (s *scanner) peek(n int) rune {
-	if s.at+n < len(s.src) {
-		return s.src[s.at+n]
+// subshells, substitutions, functions and control flow included. Bash runs the lines before a syntax error, and
+// a few scripts the parser refuses, so what it could not read is returned in unread.
+func shellCommands(script string) (commands [][]string, unread string) {
+	read := 0
+	defer func() {
+		if recover() != nil {
+			unread = script[read:]
+		}
+	}()
+	visit := func(n syntax.Node) bool {
+		if words := commandWords(script, n); len(words) > 0 {
+			commands = append(commands, words)
+		}
+		return true
 	}
-	return 0
+	err := syntax.NewParser().Stmts(strings.NewReader(script), func(s *syntax.Stmt) bool {
+		syntax.Walk(s, visit)
+		read = min(int(s.End().Offset()), len(script))
+		return true
+	})
+	if err != nil {
+		unread = script[read:]
+	}
+	return commands, unread
 }
 
-// until returns the text up to end, which it steps over; escapes keeps an escaped end inside.
-func (s *scanner) until(end rune, escapes bool) string {
-	start := s.at
-	for ; s.at < len(s.src) && s.src[s.at] != end; s.at++ {
-		if escapes && s.src[s.at] == '\\' {
-			s.at++
+// ruleWords returns the text of a rule as commandForms writes the command it describes. A rule that is more
+// than one plain command keeps what the reading would drop, such as a redirection or a final &.
+func ruleWords(specifier string) string {
+	file, err := syntax.NewParser().Parse(strings.NewReader(specifier), "")
+	if err == nil && len(file.Stmts) == 1 {
+		s := file.Stmts[0]
+		whole := s.Pos().Offset() == 0 && int(s.End().Offset()) == len(specifier) && !s.Background && !s.Semicolon.IsValid()
+		if words := commandWords(specifier, s.Cmd); whole && len(s.Redirs) == 0 && !s.Negated && len(words) > 0 {
+			return strings.Join(words, " ")
 		}
 	}
-	stop := min(s.at, len(s.src))
-	s.at = min(stop+1, len(s.src))
-	return string(s.src[start:stop])
+	return unquote(specifier)
 }
 
-// list reads commands to the end of the script or, when nested, to the parenthesis that closes them.
-func (s *scanner) list(kind listKind, nested bool) {
-	var words []string
-	var word strings.Builder
-	inWord, redirected := false, false
-	cases := 0
-	endWord := func() {
-		if inWord {
-			if !redirected {
-				words = append(words, word.String())
-			}
-			redirected = false
+// commandWords returns the words of n when it is a simple command, a declaration or a timed one.
+func commandWords(script string, n syntax.Node) (words []string) {
+	switch n := n.(type) {
+	case *syntax.CallExpr:
+		for _, a := range n.Assigns {
+			words = append(words, source(script, a))
 		}
-		word.Reset()
-		inWord = false
-	}
-	endCommand := func() {
-		endWord()
-		redirected = false
-		if words = openKeywords(words, &cases); len(words) > 0 && kind != arrayItems {
-			s.commands = append(s.commands, words)
+		for _, w := range n.Args {
+			words = append(words, wordText(script, w))
 		}
-		words = nil
-	}
-	for s.at < len(s.src) {
-		ch := s.src[s.at]
-		s.at++
-		switch {
-		case ch == '\\' && s.peek(0) == '\n':
-			s.at++
-		case ch == '\\':
-			inWord = true
-			if s.at < len(s.src) {
-				word.WriteRune(s.src[s.at])
-				s.at++
-			}
-		case ch == '\'':
-			inWord = true
-			word.WriteString(s.until('\'', false))
-		case ch == '$' && s.peek(0) == '\'':
-			inWord = true
-			s.at++
-			word.WriteString(s.until('\'', true))
-		case ch == '"':
-			inWord = true
-			word.WriteString(s.expand('"'))
-		case ch == '`' || (ch == '$' || kind != arithmetic && (ch == '<' || ch == '>')) && s.peek(0) == '(':
-			inWord = true
-			word.WriteString(s.substitution(ch))
-		case ch == '#' && !inWord && kind != arithmetic:
-			for s.at < len(s.src) && s.src[s.at] != '\n' {
-				s.at++
-			}
-		case ch == '<' && s.peek(0) == '<' && s.peek(1) != '<' && kind != arithmetic:
-			endWord()
-			s.at++
-			s.heredoc()
-		case (ch == '<' || ch == '>' || ch == '&' && s.peek(0) == '>') && kind != arithmetic:
-			// Digits right before the operator are the descriptor it redirects.
-			if strings.Trim(word.String(), "0123456789") == "" {
-				word.Reset()
-				inWord = false
-			}
-			endWord()
-			for strings.ContainsRune("<>&|", s.peek(0)) {
-				s.at++
-			}
-			redirected = true
-		case ch == '\n':
-			endCommand()
-			s.heredocBodies()
-		case ch == ';' || ch == '&' || ch == '|':
-			endCommand()
-		case ch == '(' && inWord && strings.HasSuffix(word.String(), "="):
-			s.list(arrayItems, true)
-		case ch == '(' && s.peek(0) == ')':
-			// name() declares a function.
-			s.at++
-			words = nil
-			word.Reset()
-			inWord = false
-		case ch == '(':
-			endCommand()
-			s.parens(kind)
-		case ch == ')':
-			endWord()
-			// Inside a case, an unopened parenthesis ends a pattern.
-			if words = openKeywords(words, &cases); cases > 0 {
-				words = nil
-				continue
-			}
-			endCommand()
-			if nested {
-				return
-			}
-		case ch == ' ' || ch == '\t':
-			endWord()
-		default:
-			inWord = true
-			word.WriteRune(ch)
+	case *syntax.DeclClause:
+		for _, a := range n.Assigns {
+			words = append(words, source(script, a))
+		}
+		words = append(words, n.Variant.Value)
+		for _, a := range n.Args {
+			words = append(words, unquote(source(script, a)))
+		}
+	case *syntax.LetClause:
+		words = []string{"let"}
+		for _, e := range n.Exprs {
+			words = append(words, unquote(source(script, e)))
+		}
+	case *syntax.TimeClause:
+		words = []string{"time"}
+		if n.PosixFormat {
+			words = append(words, "-p")
+		}
+		if n.Stmt != nil && n.Stmt.Cmd != nil {
+			words = append(words, commandWords(script, n.Stmt.Cmd)...)
 		}
 	}
-	endCommand()
+	return words
 }
 
-// openKeywords drops the shell keywords that lead words, returning the command after them, and counts in
-// cases the case statements still open.
-func openKeywords(words []string, cases *int) []string {
-	for len(words) > 0 {
-		switch words[0] {
-		case "{", "if", "then", "elif", "else", "while", "until", "do", "!", "coproc":
-			words = words[1:]
-		case "function":
-			words = words[min(2, len(words)):]
-		case "case":
-			*cases++
-			return nil
-		case "esac":
-			*cases = max(*cases-1, 0)
-			return nil
-		case "for", "select", "}", "fi", "done":
-			return nil
-		default:
-			return words
-		}
-	}
-	return nil
+func source(script string, n syntax.Node) string {
+	return script[n.Pos().Offset():n.End().Offset()]
 }
 
-// parens reads the commands after an opening parenthesis.
-func (s *scanner) parens(kind listKind) {
-	if s.peek(0) == '(' {
-		kind = arithmetic
-	}
-	s.list(kind, true)
-}
+var doubleQuoted = strings.NewReplacer("\\\n", "", `\"`, `"`, `\\`, `\`, `\$`, `$`, "\\`", "`")
 
-// substitution reads the commands of the substitution opened by the rune just read and returns its source.
-func (s *scanner) substitution(opener rune) string {
-	start := s.at - 1
-	if opener == '`' {
-		script := strings.NewReplacer("\\`", "`", "\\\\", "\\", "\\$", "$").Replace(s.until('`', true))
-		s.commands = append(s.commands, shellCommands(script)...)
-	} else {
-		s.at++
-		s.parens(commandList)
-	}
-	return string(s.src[start:s.at])
-}
-
-// expand returns the text up to end, or all of it when end is 0, reading the substitutions the shell runs in it.
-func (s *scanner) expand(end rune) string {
+// wordText returns w without its quotes; expansions stay as written.
+func wordText(script string, w *syntax.Word) string {
 	var text strings.Builder
-	for s.at < len(s.src) {
-		ch := s.src[s.at]
-		s.at++
-		switch {
-		case ch == end:
-			return text.String()
-		case ch == '\\' && s.peek(0) == '\n':
-			s.at++
-		case ch == '\\' && s.peek(0) != 0 && strings.ContainsRune("\"\\$`", s.peek(0)):
-			text.WriteRune(s.src[s.at])
-			s.at++
-		case ch == '`' || ch == '$' && s.peek(0) == '(':
-			text.WriteString(s.substitution(ch))
+	for _, part := range w.Parts {
+		switch part := part.(type) {
+		case *syntax.Lit:
+			text.WriteString(unquote(part.Value))
+		case *syntax.SglQuoted:
+			text.WriteString(part.Value)
+		case *syntax.DblQuoted:
+			for _, inner := range part.Parts {
+				if lit, ok := inner.(*syntax.Lit); ok {
+					text.WriteString(doubleQuoted.Replace(lit.Value))
+				} else {
+					text.WriteString(source(script, inner))
+				}
+			}
 		default:
-			text.WriteRune(ch)
+			text.WriteString(source(script, part))
 		}
 	}
 	return text.String()
-}
-
-// heredoc reads the delimiter after <<.
-func (s *scanner) heredoc() {
-	var h heredoc
-	if h.tabs = s.peek(0) == '-'; h.tabs {
-		s.at++
-	}
-	for s.peek(0) == ' ' || s.peek(0) == '\t' {
-		s.at++
-	}
-	var delimiter strings.Builder
-	for ; s.at < len(s.src) && !strings.ContainsRune(" \t\n;&|<>()", s.src[s.at]); s.at++ {
-		if ch := s.src[s.at]; strings.ContainsRune("'\"\\", ch) {
-			h.literal = true
-		} else {
-			delimiter.WriteRune(ch)
-		}
-	}
-	h.delimiter = delimiter.String()
-	s.heredocs = append(s.heredocs, h)
-}
-
-// heredocBodies steps over the bodies that start at this line, reading the substitutions of the unquoted ones.
-func (s *scanner) heredocBodies() {
-	for _, h := range s.heredocs {
-		var body strings.Builder
-		for s.at < len(s.src) {
-			line := s.until('\n', false)
-			if h.tabs {
-				line = strings.TrimLeft(line, "\t")
-			}
-			if line == h.delimiter {
-				break
-			}
-			body.WriteString(line + "\n")
-		}
-		if !h.literal {
-			text := &scanner{src: []rune(body.String())}
-			text.expand(0)
-			s.commands = append(s.commands, text.commands...)
-		}
-	}
-	s.heredocs = nil
 }

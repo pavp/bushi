@@ -2,7 +2,9 @@ package permission
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/pavp/bushi/internal/content"
 )
@@ -42,6 +44,13 @@ func TestCommandRulesFollowTheDocumentedWildcards(t *testing.T) {
 		{"Bash(ls*)", []string{"ls -la", "lsof"}, nil},
 		{"Bash(* --help *)", []string{"npm --help x"}, []string{"npm --help"}},
 		{"Bash(git:* push)", nil, []string{"git push", "git origin push"}},
+		{"Bash(;)", nil, []string{"ls", "ls; $((1 $op 2))"}},
+		{"Bash(* )", nil, []string{"ls"}},
+		{"Bash(* &)", nil, []string{"ls", "ls &"}},
+		{"Bash(*;)", nil, []string{"ls"}},
+		{"Bash(npm start &)", []string{"npm start &"}, []string{"npm start"}},
+		{"Bash(sleep * &)", nil, []string{"sleep 5"}},
+		{"Bash(ls;)", []string{"ls;"}, []string{"ls", "echo $(ls)"}},
 		{"Bash(a.c)", []string{"a.c"}, []string{"abc"}},
 	})
 }
@@ -71,6 +80,130 @@ func TestCommandRulesReachEverySubcommand(t *testing.T) {
 		"cat <<EOF\nrm x\nEOF", "cat <<'EOF'\n$(rm x)\nEOF", "a=(rm x)", "rm() { :; }", "rm () { :; }", "case x in rm) :;; esac",
 		"case x in\na) :;;\nrm) :;;\nesac", "for rm in x; do :; done", "echo x > rm",
 	}}})
+}
+
+func TestCommandRulesKeepTheirPlaceInHardScripts(t *testing.T) {
+	checkCommands(t, []commandCase{{"Bash(rm *)", []string{
+		"x=a; echo ${x% #*}; rm y",
+		"while read -r line; do line=${line%% #*}; rm $line; done",
+		"n=\"${f//'\"'/}\"; rm \"$n\"",
+		"y=\"${a:-\"it's\"}\"; rm y",
+		"echo ${x:1<<1}\nrm y",
+		"a[1<<2]=3\nrm y",
+		"echo $[1<<2]\nrm y",
+		"keywords=(case esac if); rm y",
+		"time { rm y; }",
+		"time -p { rm y; }",
+		"time ! rm y",
+		"for i do rm $i; done",
+		"if { true; } then rm y; fi",
+		"while { true; } do rm y; break; done",
+		"cat <<'END OF FILE'\nhi\nEND OF FILE\nrm y",
+		"cat <<E\\ F\nhi\nE F\nrm y",
+		"cat <<$'EOF'\nhi\nEOF\nrm y",
+		"x=$(cat <<EOF\nhi\nEOF)\nrm y",
+		"((true) # it's\nrm z)",
+		"((2>/dev/null rm y); true)",
+		"((rm>/dev/null); true)",
+		"echo \"$((case))\"; echo 'a'; rm y",
+		"x=\"$(case a in a) { echo; } esac)\"; echo 'b'; rm y",
+		"echo \"`echo \\\"it's\\\"; rm y`\"",
+		"if [[ -n a ]] then rm y; fi",
+		"coproc N { rm y; }",
+		"\"$(echo ${x%%)*}; rm y)\"",
+		"rm x\n(",
+		"echo a\nrm x\nfi",
+		"time rm x",
+		"export A=$(rm x)",
+		"[[ -n $(rm x) ]]",
+		"let \"a=$(rm x)\"",
+		"time ! true\nif true; then rm y; fi",
+		"time ! true\n! rm y",
+		"time ! true\nfor f in a; do rm y; done",
+		"if time ! true; then rm y; fi",
+		"time -- rm y",
+		"x=$((rm y esac",
+		"done=$(( time do functionesac; rm y",
+	}, []string{
+		"case a in\n start|rm|stop) echo;;\nesac",
+		"case a in (rm) :;; esac",
+		"[[ a =~ ^(rm|b)$ ]]",
+		"[[ -z rm && rm ]]",
+		"echo $((rm * 2))",
+		"((rm > 1))",
+		"echo ${x:-a;rm y}",
+		"rm ( ) { :; }",
+	}}})
+}
+
+func TestARuleCopiedFromACommandMatchesIt(t *testing.T) {
+	for _, command := range []string{
+		"grep \"foo\\|bar\" f",
+		"grep \"a\\.b\" f",
+		"sed -i \"s/\\s*$//\" f",
+		"kill $(pgrep \"x\")",
+		"echo \"$(date \"+%F\")\"",
+		"rm $'a'",
+		"rm  a",
+		"A=\"b c\" rm",
+		"rm ${x:-\"a\"}",
+		"ls > \"out 1\"",
+		"ls | cat",
+		"! ls",
+		"ls # note",
+	} {
+		checkCommands(t, []commandCase{{"Bash(" + command + ")", []string{command}, []string{"ls", command + " more"}}})
+	}
+	for _, command := range []string{
+		"grep \"foo\\|bar\" f",
+		"grep \"a\\.b\" f",
+		"kill $(pgrep \"x\")",
+		"echo \"$(date \"+%F\")\"",
+		"rm $'a'",
+		"rm  a",
+		"A=\"b c\" rm",
+		"rm ${x:-\"a\"}",
+	} {
+		checkCommands(t, []commandCase{{"Bash(" + command + " *)", []string{command, command + " more"}, []string{"ls"}}})
+	}
+}
+
+func TestCommandRulesReachWhatTheParserRefuses(t *testing.T) {
+	// Bash runs this line and the parser refuses it.
+	const refused = "op=+; n=$((1 $op 2)); "
+	checkCommands(t, []commandCase{
+		{"Bash(rm -rf $HOME)", []string{refused + "# don't stop\nrm -rf \"$HOME\""}, nil},
+		{"Bash(git push * dev)", []string{refused + "# it's fine\ngit push origin \"dev\""}, nil},
+		{"Bash(rm *)", []string{refused + "# it's\n\"rm\" y"}, nil},
+		{"Bash(rm -rf /)", []string{
+			refused + "cat <<EOF\nit's\nEOF\nrm -rf \"/\"", refused + "# it's\n\\rm -rf /", refused + "# a\\\nrm -rf /",
+			refused + "rm -rf /", refused + "rm -rf / 2>/dev/null", refused + "rm -rf / # note", refused + "rm \\\n -rf /", refused + "r\\\nm -rf /",
+			refused + `"rm" -rf '/'`, refused + "true;rm -rf /;true", refused + "echo $(rm -rf /)", "rm -rf /; " + refused,
+		}, []string{refused + "rm -rf /tmp", refused + "ls"}},
+		{"Bash(git push * main)", []string{
+			refused + "git push o main 2>&1", refused + "git push ${r} main", refused + `git push "a;b" main`,
+		}, []string{refused + "git push o dev"}},
+		{"Bash(echo ${X} *)", []string{refused + "echo ${X} a"}, nil},
+	})
+}
+
+func TestCommandRulesReadDeclarationsAsCommands(t *testing.T) {
+	checkCommands(t, []commandCase{
+		{`Bash(export A="b c")`, []string{`export A="b c"`, "export  A='b c' >x"}, []string{"export A=b"}},
+		{`Bash(export A="b *")`, []string{`export A="b c"`}, nil},
+		{"Bash(declare -x A)", []string{`declare "-x" A`}, nil},
+		{"Bash(let *)", []string{"let x=1", `let "x = 1"`}, nil},
+		{`Bash(time git commit -m "a b")`, []string{`time git commit -m "a b" >log`}, nil},
+		{"Bash(time *)", []string{"time", "time -p ls", "time { ls; }"}, []string{"ls"}},
+	})
+}
+
+func TestManyWrappersStayFastAndStillCount(t *testing.T) {
+	start := time.Now()
+	checkCommands(t, []commandCase{{"Bash(rm *)", []string{strings.Repeat("nohup ", 20000) + "rm x"}, nil}})
+	if spent := time.Since(start); spent > time.Second {
+		t.Errorf("20,000 wrappers took %v", spent)
+	}
 }
 
 func TestCommandRulesLookThroughWrappers(t *testing.T) {

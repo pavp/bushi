@@ -12,16 +12,21 @@ import (
 // command is written, not the program it runs: /bin/rm, sh -c 'rm x' and git -C . push stay outside rules for
 // rm and git push.
 func DeniedCommand(rules []string, command string) (rule string, denied bool) {
-	forms := commandForms(command)
+	forms, unread := commandForms(command)
 	for _, rule := range rules {
 		name, specifier, ok := splitRule(rule)
-		if !ok || !wildcard(name).MatchString("Bash") {
+		if !ok || !regexp.MustCompile("^"+wildcard(name)+"$").MatchString("Bash") {
 			continue
 		}
 		if specifier == "" || specifier == "*" {
 			return rule, true
 		}
-		if slices.ContainsFunc(forms, commandPattern(unquote(specifier)).MatchString) {
+		if specifier == command || slices.ContainsFunc(forms, regexp.MustCompile("(?s)^"+commandPattern(ruleWords(specifier))+"$").MatchString) {
+			return rule, true
+		}
+		// A rule made only of shell operators has no words to look for.
+		if words := plainWords(specifier); words != "" &&
+			slices.ContainsFunc(unread, regexp.MustCompile("(?s)^(.* )?"+commandPattern(words)+"( .*)?$").MatchString) {
 			return rule, true
 		}
 	}
@@ -39,22 +44,22 @@ func splitRule(rule string) (tool, specifier string, ok bool) {
 	return m[1], m[2], true
 }
 
-func wildcard(pattern string) *regexp.Regexp {
-	return regexp.MustCompile("(?s)^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*") + "$")
+func wildcard(pattern string) string {
+	return strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*")
 }
 
 // commandPattern reads a trailing " *", or ":*", as optional when it is the only wildcard: ls * matches ls too.
-func commandPattern(specifier string) *regexp.Regexp {
+func commandPattern(specifier string) string {
 	if prefix, ok := strings.CutSuffix(specifier, ":*"); ok {
 		specifier = prefix + " *"
 	}
 	if prefix, ok := strings.CutSuffix(specifier, " *"); ok && !strings.Contains(prefix, "*") {
-		return regexp.MustCompile("(?s)^" + regexp.QuoteMeta(prefix) + "( .*)?$")
+		return regexp.QuoteMeta(prefix) + "( .*)?"
 	}
 	return wildcard(specifier)
 }
 
-// unquote drops the quotes and backslashes of a rule, as the shell does with those of the command it describes.
+// unquote drops the quotes and backslashes of a text the parser gives no words for.
 func unquote(s string) string {
 	var out strings.Builder
 	quote := rune(0)
@@ -77,16 +82,36 @@ func unquote(s string) string {
 	return out.String()
 }
 
+// maxWrappers bounds the forms of one command; what is left after them is matched as unread text.
+const maxWrappers = 50
+
 // commandForms returns every text a rule may match in command: each simple command, its words joined by one
-// space, and what is left of it as each wrapper is taken off.
-func commandForms(command string) []string {
-	var forms []string
-	for _, words := range shellCommands(command) {
-		for ; len(words) > 0; words = unwrap(words) {
+// space, and what is left of it as each wrapper is taken off. The unread texts come from what the parser could
+// not read: a rule matches one when its words appear anywhere in it.
+func commandForms(command string) (forms, unread []string) {
+	commands, rest := shellCommands(command)
+	for _, words := range commands {
+		for n := 0; len(words) > 0; words = unwrap(words) {
+			if n++; n > maxWrappers {
+				unread = append(unread, strings.Join(words, " "))
+				break
+			}
 			forms = append(forms, strings.Join(words, " "))
 		}
 	}
-	return forms
+	if rest != "" {
+		// A backslash that ends a comment does not join the next line.
+		unread = append(unread, plainWords(rest), plainWords(strings.ReplaceAll(rest, "\\\n", "\n")))
+	}
+	return forms, unread
+}
+
+var quoting = strings.NewReplacer("\\\n", "", `\`, "", "'", "", `"`, "")
+
+// plainWords returns the words of a text that cannot be read as commands, without quotes or shell operators. It
+// does not pair the quotes: an apostrophe in a comment would leave those after it in place.
+func plainWords(text string) string {
+	return strings.Join(strings.FieldsFunc(quoting.Replace(text), func(r rune) bool { return strings.ContainsRune(" \t\n;&|<>(){}`", r) }), " ")
 }
 
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=`)
@@ -110,7 +135,7 @@ var wrappers = map[string][]string{
 // they have none.
 func unwrap(words []string) []string {
 	name, rest := words[0], words[1:]
-	if assignment.MatchString(name) {
+	if assignment.MatchString(name) || name == "--" {
 		return rest
 	}
 	values, ok := wrappers[name]
