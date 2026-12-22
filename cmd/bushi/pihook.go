@@ -61,6 +61,8 @@ func piHandler(e agents.Event) agents.Handler {
 		return claude.AfterBatch
 	case e.Name == agents.PreCompact:
 		return claude.OnPreCompact
+	case e.Name == agents.ContextReport:
+		return claude.OnContextReport
 	default:
 		return claude.OnPrompt
 	}

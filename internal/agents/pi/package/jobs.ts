@@ -155,5 +155,12 @@ export function createJobs(onEnd: (text: string) => void) {
 		return `${id} ${job.end ?? "is still stopping"}`;
 	}
 
-	return { start, stopAll, stopOne, output: (id: string, lines?: number) => describe(find(id), lines), running: () => running().length };
+	// listed names each command that runs by its first line.
+	const listed = () =>
+		running().map(({ id, command }) => {
+			const [first, ...rest] = plain(command.trim()).split("\n");
+			return `${id}: ${first.slice(0, 200)}${rest.length > 0 || first.length > 200 ? " ..." : ""}`;
+		});
+
+	return { start, stopAll, stopOne, listed, output: (id: string, lines?: number) => describe(find(id), lines), running: () => running().length };
 }

@@ -307,11 +307,17 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		return event.structuredContent === undefined ? { content } : { content, structuredContent: event.structuredContent };
 	});
 
+	const contextUsage = (ctx: ExtensionContext) => ({ usage: ctx.getContextUsage(), compaction: pi.getSettings().compaction, model: ctx.model && `${ctx.model.provider}/${ctx.model.id}` });
+
+	pi.registerCommand("bushi:context", {
+		description: "Show how full the context is, the current task and what runs in the background",
+		handler: async (_args, ctx) => void (await relay("context", () => ({ ...contextUsage(ctx), jobs: jobs.listed() }), ctx)),
+	});
+
 	// Only a turn with tool results is followed by another model request, which the text then reaches.
 	pi.on("turn_end", async (event, ctx) => {
 		if (event.toolResults.length === 0) return;
-		const usage = () => ({ usage: ctx.getContextUsage(), compaction: pi.getSettings().compaction, model: ctx.model && `${ctx.model.provider}/${ctx.model.id}` });
-		const { context } = await relay("turn-end", usage, ctx);
+		const { context } = await relay("turn-end", () => contextUsage(ctx), ctx);
 		const texts = [...unsaid.splice(0), context ?? ""].filter(Boolean);
 		const messages = [...(texts.length > 0 ? [message(texts)] : []), ...(notices.length > 0 ? [ended()] : [])];
 		if (messages.length > 0) return { entries: [...event.entries, ...messages.map((said) => ({ type: "custom_message" as const, ...said }))] };

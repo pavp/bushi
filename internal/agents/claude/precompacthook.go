@@ -16,26 +16,10 @@ func OnPreCompact(input agents.Event) (agents.Decision, error) {
 	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}
-	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return agents.Decision{}, nil
-	}
-	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return agents.Decision{}, nil
-	}
-	for _, path := range branchDocuments(root, branch) {
-		src, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
+	if path, src, ok := sessionDocument(input.Cwd); ok {
 		current, next := "none open", "read the task document's last Log entries for what remains"
-		if t, ok := taskdoc.NextTask(src); ok {
-			current = t.ID + " " + t.Name
-			if row, ok := taskdoc.TaskSlice(src, t.ID); ok {
-				current += fmt.Sprintf(", in slice %d %s", row.Number, row.Name)
-			}
-			current += " (the next undone, unparked task in slice order)"
+		if task, ok := currentTask(src); ok {
+			current = task + " (the next undone, unparked task in slice order)"
 			next = "read the task document up to ## Log and its last Log entries, then continue that task"
 		}
 		checkpoint := "there is no open checkpoint"
@@ -49,4 +33,35 @@ func OnPreCompact(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{Text: fmt.Sprintf("Bushi: %s: the task document %s; the current task: %s; its next step: %s; %s.\n", lead, path, current, next, checkpoint)}, nil
 	}
 	return agents.Decision{}, nil
+}
+
+// sessionDocument is the task document of the branch checked out at cwd.
+func sessionDocument(cwd string) (path string, src []byte, ok bool) {
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", nil, false
+	}
+	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return "", nil, false
+	}
+	for _, path := range branchDocuments(root, branch) {
+		if src, err := os.ReadFile(path); err == nil {
+			return path, src, true
+		}
+	}
+	return "", nil, false
+}
+
+// currentTask names the next open task of a task document and its slice.
+func currentTask(src []byte) (string, bool) {
+	t, ok := taskdoc.NextTask(src)
+	if !ok {
+		return "", false
+	}
+	name := t.ID + " " + t.Name
+	if row, ok := taskdoc.TaskSlice(src, t.ID); ok {
+		name += fmt.Sprintf(", in slice %d %s", row.Number, row.Name)
+	}
+	return name, true
 }
