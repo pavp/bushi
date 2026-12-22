@@ -9,9 +9,14 @@ import (
 	"testing"
 )
 
-// skipSync leaves files in the system's cache in test binaries only: a full flush takes macOS milliseconds, and
-// no test outlives a power cut.
-var skipSync = testing.Testing()
+var flush = (*os.File).Sync
+
+func init() {
+	// A full flush takes macOS milliseconds, and no test outlives a power cut.
+	if testing.Testing() {
+		flush = func(*os.File) error { return nil }
+	}
+}
 
 // Write replaces path with data and reports whether the bytes on disk changed.
 // A symlink is written through to its target; an existing file keeps its mode,
@@ -111,8 +116,5 @@ func syncDir(dir string) error {
 
 // Sync flushes f to the disk, so what it holds survives a power cut.
 func Sync(f *os.File) error {
-	if skipSync {
-		return nil
-	}
-	return f.Sync()
+	return flush(f)
 }
