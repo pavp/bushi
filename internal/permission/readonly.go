@@ -6,22 +6,45 @@ import (
 	"strings"
 )
 
-// readers are the commands that only read, each with its options that need an answer: those that read a list of files
-// or start another program.
-var readers = map[string]*regexp.Regexp{
-	"cat": nil, "head": nil, "tail": nil, "ls": nil, "stat": nil,
-	"wc":   regexp.MustCompile("^--f"),
-	"du":   regexp.MustCompile("^-[A-Za-z]*X|^--(?:fi|exclude-f)"),
-	"diff": regexp.MustCompile("^-[A-Za-z]*[Xl]|^--(?:pag|exclude-f|from|to-)"),
-	"grep": regexp.MustCompile("^-[A-Za-z]*f|^--(?:fi|exclude-f)"),
-	"git":  regexp.MustCompile("^-[OX]|^--(?:ou|ext|exclude-f|show-s)"),
+// reader is a command that only reads: all its accepted options, and those of them whose value is the next word. A
+// program may read a word it does not list as another option, a value or a file, so nothing else passes, and those
+// that follow the links met in a directory are left out.
+type reader struct{ options, valued *regexp.Regexp }
+
+func readerOf(options, valued string) reader {
+	return reader{regexp.MustCompile("^(?:" + options + ")$"), regexp.MustCompile("^(?:" + valued + ")$")}
+}
+
+const count = `-[nc][+-]?\d+|-\d+|--(?:lines|bytes)=[+-]?\d+|`
+
+var readers = map[string]reader{
+	"cat":  readerOf(`-[benstuvAET]+`, "-"),
+	"head": readerOf(count+`-[qv]+`, "-[nc]"),
+	"tail": readerOf(count+`-[fFqrv]+`, "-[nc]"),
+	"ls":   readerOf(`-[1AaBCcdFfGghiklmnopqRrSstuxH]+|--(?:all|almost-all|directory|human-readable|recursive|reverse|color(?:=\w+)?)`, "-"),
+	"stat": readerOf(`-[Lqrsx]+|--(?:format|printf)=.*`, "-[cft]"),
+	"wc":   readerOf(`-[clmwL]+|--(?:lines|words|bytes|chars)`, "-"),
+	"du":   readerOf(`-[achkmgsxHP]+|-d\d+|--(?:max-depth=\d+|summarize|human-readable|all|total)`, "-d"),
+	"diff": readerOf(`-[abBcdiNpqstuwy]+|-[UC]\d+|--(?:brief|new-file|side-by-side|unified(?:=\d+)?|color(?:=\w+)?|`+
+		`ignore-(?:case|all-space|space-change|blank-lines))`, "-[UC]"),
+	"grep": readerOf(`-[EFGPHILUabchilnoqrsvwxz]+|-[EFGPHILUabchilnoqrsvwxz]*[ABCm]\d+|-\d+|--(?:(?:include|exclude|exclude-dir)=[^/]*|`+
+		`color(?:=\w+)?|ignore-case|line-number|recursive|count|files-with-matches|files-without-match|only-matching|word-regexp|`+
+		`fixed-strings|extended-regexp|invert-match|no-messages|no-filename|with-filename)`, "-[EFGPHILUabchilnoqrsvwxz]*[eABCm]"),
+	"git": readerOf(`-\d+|-n\d+|-[UMC]\d+|-[abcdkmopRstuvwz]+|--(?:oneline|graph|all|stat|shortstat|numstat|name-only|name-status|cached|staged|`+
+		`short|branch|merges|no-merges|first-parent|follow|reverse|patch|no-patch|summary|quiet|verify|show-toplevel|show-prefix|`+
+		`git-dir|is-inside-work-tree|abbrev-ref|abbrev-commit|others|modified|deleted|exclude-standard|no-color|no-ext-diff|no-textconv|`+
+		`ignore-(?:all-space|space-change|blank-lines)|(?:porcelain|decorate|color|word-diff|untracked-files|abbrev|find-renames|unified)(?:=\w+)?|`+
+		`(?:diff-filter|max-count|skip)=\w+|(?:since|until|after|before|author|grep|date)=.*|(?:format|pretty)=(?:[^%]|%[+ -]?[^G+ -])*)`, "-n"),
 }
 
 var gitReads = []string{"status", "log", "diff", "show", "rev-parse", "ls-files"}
 
-// findTests are the words find takes in an expression without running a program, writing or opening a list of files.
-var findTests = regexp.MustCompile(`^-(?:\d+[a-zA-Z]*|i?name|i?path|i?wholename|i?regex|regextype|type|size|[acm](?:time|min)|empty|maxdepth|mindepth|` +
-	`depth|prune|print0?|ls|or?|a|and|not|xdev|mount|follow|perm|user|group|links|readable|executable|writable|true|false|quit|[HLPEXdsx]+)$`)
+// The words find takes in an expression without running a program or writing, those with a value apart.
+var (
+	findOptions = regexp.MustCompile(`^-[HPEXdsx]$`)
+	findTests   = regexp.MustCompile(`^(?:-(?:empty|depth|prune|print0?|ls|or?|a|and|not|xdev|mount|readable|executable|writable|true|false|quit)|\\?[()!])$`)
+	findValued  = regexp.MustCompile(`^-(?:i?name|i?path|i?wholename|i?regex|regextype|type|size|[acm](?:time|min)|maxdepth|mindepth|perm|user|group|links)$`)
+)
 
 // dotGlob is a pattern that may match "..".
 var dotGlob = regexp.MustCompile(`(?:^|/)\.[^/]*[*?[]|(?:^|/)\.\.(?:/|$)`)
@@ -54,7 +77,7 @@ func readsOnly(words []string, unsure []bool, places []string, inside func(path 
 	case "find":
 		return !slices.Contains(unsure, true) && reads(".", false) && findReads(args, reads)
 	}
-	asks, ok := readers[name]
+	command, ok := readers[name]
 	if !ok {
 		return false
 	}
@@ -75,25 +98,20 @@ func readsOnly(words []string, unsure []bool, places []string, inside func(path 
 	for i, arg := range args {
 		switch {
 		case value:
+			// Where the option takes no value, this word is a file.
+			if strings.HasPrefix(arg, "-") || !reads(arg, unsure[i]) {
+				return false
+			}
 			value = false
 		case options && arg == "--":
 			options = false
 		case options && len(arg) > 1 && arg[0] == '-':
-			if unsure[i] || strings.Contains(arg, `\`) || asks != nil && asks.MatchString(arg) {
+			value = command.valued.MatchString(arg)
+			// On macOS an option after a file is another file.
+			if unsure[i] || !value && !command.options.MatchString(arg) || len(paths) > 0 && !reads(arg, false) {
 				return false
 			}
-			if _, path, ok := strings.Cut(arg, "="); ok && arg[1] == '-' && !reads(path, false) {
-				return false
-			}
-			if name == "grep" && arg[1] != '-' {
-				// The first letter that takes a value is the last option of a cluster.
-				if at := strings.IndexAny(arg, "eABCDdm"); at > 0 {
-					value = at == len(arg)-1
-					pattern = pattern && arg[at] != 'e'
-				}
-			} else if name == "grep" && strings.HasPrefix(arg, "--reg") {
-				return false
-			}
+			pattern = pattern && !(value && strings.HasSuffix(arg, "e"))
 		default:
 			paths = append(paths, i)
 		}
@@ -109,19 +127,22 @@ func readsOnly(words []string, unsure []bool, places []string, inside func(path 
 }
 
 func findReads(args []string, reads func(path string, expanding bool) bool) bool {
-	expression := false
+	value, leading := false, true
 	for _, arg := range args {
 		switch {
-		case slices.Contains([]string{"(", ")", "!", ",", `\(`, `\)`, `\!`}, arg):
-			expression = true
-		case strings.HasPrefix(arg, "-"):
-			if !findTests.MatchString(arg) {
+		case value:
+			if value = false; strings.HasPrefix(arg, "-") && !findNumber.MatchString(arg) {
 				return false
 			}
-			expression = expression || !strings.Contains("-H-L-P-E-X-d-s-x", arg)
-		case strings.Contains(arg, `\`) || !expression && !reads(arg, false):
+		case leading && findOptions.MatchString(arg), findTests.MatchString(arg):
+		case findValued.MatchString(arg):
+			value = true
+		case strings.HasPrefix(arg, "-") || !reads(arg, false):
 			return false
 		}
+		leading = leading && findOptions.MatchString(arg)
 	}
 	return true
 }
+
+var findNumber = regexp.MustCompile(`^-\d+\w?$`)
