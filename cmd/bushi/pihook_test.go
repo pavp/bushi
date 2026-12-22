@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pavp/bushi/internal/hooklog"
 )
@@ -16,6 +17,8 @@ import (
 type piReply struct {
 	Block                   bool
 	Reason, Context, Notice string
+	Reload                  bool
+	Confirm, Later          string
 }
 
 // piSession is a repository on a feature branch and a way to relay events from a Pi session in it.
@@ -325,6 +328,108 @@ func TestTheContextReportInPi(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(agentDir, "bushi", "zones")); !os.IsNotExist(err) {
 		t.Errorf("the report recorded a zone: %v", err)
+	}
+}
+
+func TestAutocompactSetsTheSizeAtWhichPiCompactsForOneModel(t *testing.T) {
+	repo, agentDir, relay := piSession(t)
+	settings, project := filepath.Join(agentDir, "settings.json"), filepath.Join(repo, ".pi", "settings.json")
+	put := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spaceless := func(s string) string { return strings.ReplaceAll(s, " ", "") }
+	const user = "{\n  \"theme\": \"dark\",\n  \"compaction\": {\n    \"modelOverrides\": {\"p/other\": {\"reserveTokens\": 5}}\n  }\n}\n"
+	with := func(own string) string {
+		return strings.Replace(user, "5}}", "5}, \"p/m\": {"+own+"}}", 1)
+	}
+	override := func(own string) map[string]any {
+		return map[string]any{"compaction": map[string]any{"modelOverrides": map[string]any{"p/m": json.RawMessage(own)}}}
+	}
+	const help = "\nSet another size with /bushi:autocompact 150k, or Pi's own with auto; turn automatic compaction on or off in Pi's /settings"
+	const noEffect = "\nAutomatic compaction is off, so this has no effect until you turn it on in Pi's /settings"
+	off := map[string]any{"compaction": map[string]any{"enabled": false}}
+	const between = " is not a size Pi can use with p/m: give one from 21K to 183K, such as 150k, or auto"
+	set := piReply{Notice: "Pi now compacts at 150K of 200K tokens with p/m", Reload: true, Later: "Saved: from the next /reload, Pi compacts at 150K of 200K tokens with p/m"}
+	for _, tc := range []struct {
+		name, size, before string
+		extra              map[string]any
+		want               piReply
+		after              string
+	}{
+		{"shown", "", user, nil, piReply{Notice: "Pi compacts by itself at 183K of 200K tokens with p/m" + help}, user},
+		{"shown while off", "", user, off, piReply{Notice: "Automatic compaction is off, so Pi never compacts p/m's sessions by itself" + help}, user},
+		{"set", " 150K ", user, nil, set, with("\"reserveTokens\": 50000")},
+		{"set in tokens", "150000", user, nil, set, with("\"reserveTokens\": 50000")},
+		{"set in millions", "0.15m", user, nil, set, with("\"reserveTokens\": 50000")},
+		{"set with other keys", "150k", with("\"keepRecentTokens\": 9"), override(`{"keepRecentTokens":9}`), set, with("\"keepRecentTokens\": 9, \"reserveTokens\": 50000")},
+		{"set while off", "150k", user, off, piReply{Notice: set.Notice + noEffect, Reload: true, Later: set.Later + noEffect}, with("\"reserveTokens\": 50000")},
+		{"set during a run", "150k", user, map[string]any{"idle": false}, piReply{Notice: set.Later}, with("\"reserveTokens\": 50000")},
+		{"set with commands running", "150k", user, map[string]any{"runningJobs": 2}, piReply{Notice: set.Notice, Reload: true, Later: set.Later, Confirm: "Pi has to reload to use the new size, which stops the 2 background commands still running."}, with("\"reserveTokens\": 50000")},
+		{"set again", "150k", with("\"reserveTokens\": 50000"), override(`{"reserveTokens":50000}`), piReply{Notice: "Pi already compacts at 150K of 200K tokens with p/m"}, with("\"reserveTokens\": 50000")},
+		{"saved during a run, then applied", "150k", with("\"reserveTokens\": 50000"), nil, set, with("\"reserveTokens\": 50000")},
+		{"back to Pi's", "auto", with("\"keepRecentTokens\": 9, \"reserveTokens\": 50000"), override(`{"reserveTokens":50000}`), piReply{Notice: "Pi now compacts at 183K of 200K tokens with p/m", Reload: true, Later: "Saved: from the next /reload, Pi compacts at 183K of 200K tokens with p/m"}, with("\"keepRecentTokens\": 9")},
+		{"over the largest", "184k", user, nil, piReply{Notice: "184k" + between}, user},
+		{"what Pi keeps", "20k", user, nil, piReply{Notice: "20k" + between}, user},
+		{"no size", "off", user, nil, piReply{Notice: "off" + between}, user},
+		{"no model", "150k", user, map[string]any{"model": nil}, piReply{Notice: "Choose a model first: Pi compacts at a size of its own for each"}, user},
+		{"no window", "150k", user, map[string]any{"usage": nil}, piReply{Notice: "Pi does not know the context window of p/m, so no size can be set for it"}, user},
+		{"a small window", "20k", user, map[string]any{"usage": map[string]any{"contextWindow": 32000}}, piReply{Notice: "The context window of p/m, 32K tokens, is too small to set a size"}, user},
+		{"unreadable settings", "150k", "{", nil, piReply{Notice: "No size was saved: " + settings + " is not valid JSON"}, "{"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			put(settings, tc.before)
+			payload := map[string]any{"size": tc.size, "idle": true, "model": "p/m", "usage": map[string]any{"contextWindow": 200000}}
+			for k, v := range tc.extra {
+				payload[k] = v
+			}
+			if got := relay("autocompact", payload); got != tc.want {
+				t.Errorf("%+v\nwant\n%+v", got, tc.want)
+			}
+			if got, _ := os.ReadFile(settings); spaceless(string(got)) != spaceless(tc.after) {
+				t.Errorf("settings.json:\n%s\nwant\n%s", got, tc.after)
+			}
+			if _, err := os.Stat(settings + ".lock"); !os.IsNotExist(err) {
+				t.Errorf("the lock was left behind: %v", err)
+			}
+		})
+	}
+	ask := func(extra map[string]any) piReply {
+		payload := map[string]any{"size": "150k", "idle": true, "model": "p/m", "usage": map[string]any{"contextWindow": 200000}}
+		for k, v := range extra {
+			payload[k] = v
+		}
+		return relay("autocompact", payload)
+	}
+	put(settings, user)
+	put(project, `{"compaction":{"modelOverrides":{"p/m":{"reserveTokens":80000}}}}`)
+	if got := ask(override(`{"reserveTokens":80000}`)); got != (piReply{Notice: "Saved, but " + project + " sets its own size for p/m, which wins in this project: Pi compacts at 120K of 200K tokens"}) {
+		t.Errorf("a project with its own size: %+v", got)
+	}
+	if got := ask(nil); got != set {
+		t.Errorf("a project Pi does not trust: %+v", got)
+	}
+	put(settings, user)
+	if err := os.Mkdir(settings+".lock", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(nil); got != (piReply{Notice: "No size was saved: another process is writing " + settings}) {
+		t.Errorf("while Pi holds the lock: %+v", got)
+	}
+	if got, _ := os.ReadFile(settings); string(got) != user {
+		t.Errorf("written under another's lock: %s", got)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(settings+".lock", old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(nil); got != set {
+		t.Errorf("a lock whose process died: %+v", got)
 	}
 }
 

@@ -353,6 +353,53 @@ test("/bushi:context shows the user what bushi reports, with the commands that s
 	await s.emit("session_shutdown", {});
 });
 
+test("/bushi:autocompact passes the size on and reloads when bushi says so, its notice shown by the reloaded extension", async () => {
+	const s = await session(record + `[ "$4" = autocompact ] && cat "$PI_CODING_AGENT_DIR/reply.json"\nexit 0\n`);
+	const answers = (reply) => writeFileSync(join(s.agentDir, "reply.json"), JSON.stringify(reply));
+	const asked = [];
+	let yes = true;
+	let reloads = 0;
+	s.ctx.ui.confirm = async (title, text) => asked.push([title, text]) && yes;
+	s.ctx.reload = async () => {
+		reloads++;
+		await s.load();
+		await s.emit("session_start", { reason: "reload" });
+		s.ctx.ui.notify("Reloaded", "info"); // Pi's own, which takes the place of a notice just before it.
+	};
+	s.ctx.isIdle = () => false;
+	answers({ notice: "saved" });
+	await s.command("bushi:autocompact", "150k");
+	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "autocompact.json"), "utf8")), {
+		cwd: s.agentDir, sessionId: "s1", usage: { tokens: 7, contextWindow: 90, percent: 8 }, compaction: { reserveTokens: 9 }, model: "p/a/b", size: "150k", idle: false, runningJobs: 0,
+	});
+	assert.deepEqual([s.notices.splice(0), reloads], [[["info", "saved"]], 0]);
+
+	const reply = { notice: "now", later: "at the next reload", reload: true };
+	answers(reply);
+	await s.command("bushi:autocompact", "150k");
+	assert.deepEqual([s.notices.splice(0), reloads, asked.length], [[["info", "Reloaded"], ["info", "now"]], 1, 0]);
+
+	answers({ ...reply, confirm: "stops 1 command" });
+	await s.command("bushi:autocompact", "150k");
+	assert.deepEqual([s.notices.splice(0), reloads, asked.splice(0)], [[["info", "Reloaded"], ["info", "now"]], 2, [["Reload Pi now?", "stops 1 command"]]]);
+	yes = false;
+	await s.command("bushi:autocompact", "150k");
+	assert.deepEqual([s.notices.splice(0), reloads, asked.splice(0).length], [[["info", "at the next reload"]], 2, 1]);
+	s.ctx.hasUI = false;
+	await s.command("bushi:autocompact", "150k");
+	assert.deepEqual([s.notices.splice(0), reloads, asked.length], [[["info", "at the next reload"]], 2, 0]);
+
+	// Pi refuses to reload when a run started meanwhile: by a warning in its interface, by an error elsewhere.
+	answers(reply);
+	for (const refuses of [async () => {}, async () => { throw new Error("streaming"); }]) {
+		s.ctx.reload = refuses;
+		await s.command("bushi:autocompact", "150k");
+		assert.deepEqual(s.notices.splice(0), [["info", "at the next reload"]]);
+	}
+	await s.emit("session_start", { reason: "reload" });
+	assert.deepEqual(s.notices, []);
+});
+
 test("a Pi that cannot tell its usage stops nothing", async () => {
 	const s = await session("exit 0\n");
 	s.ctx.getContextUsage = () => { throw new Error("stale"); };
