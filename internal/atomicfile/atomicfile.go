@@ -6,7 +6,17 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"testing"
 )
+
+var flush = (*os.File).Sync
+
+func init() {
+	// A full flush takes macOS milliseconds, and no test outlives a power cut.
+	if testing.Testing() {
+		flush = func(*os.File) error { return nil }
+	}
+}
 
 // Write replaces path with data and reports whether the bytes on disk changed.
 // A symlink is written through to its target; an existing file keeps its mode,
@@ -88,7 +98,7 @@ func writeAndSync(f *os.File, data []byte, mode os.FileMode) error {
 		f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := Sync(f); err != nil {
 		f.Close()
 		return err
 	}
@@ -101,5 +111,10 @@ func syncDir(dir string) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	return Sync(d)
+}
+
+// Sync flushes f to the disk, so what it holds survives a power cut.
+func Sync(f *os.File) error {
+	return flush(f)
 }
