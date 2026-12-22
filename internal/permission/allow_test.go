@@ -207,6 +207,19 @@ func TestARedirectNeedsARuleForItsFile(t *testing.T) {
 	}
 }
 
+// A rule for every command already grants sh -c, cp and tee, which write anywhere, so what the parser misreads is not
+// looked for under it.
+func TestARuleForEveryCommandDoesNotLookForHiddenOnes(t *testing.T) {
+	rules := []string{"Bash", "Edit(out/**)"}
+	for command, want := range map[string]bool{
+		"cat <<E\n\\\nE\ncd sub\nE\nnpm > out/log": true, "sh -c 'cd sub; npm > out/log'": true, "cd sub; npm | tee out/log": true, "cd sub; npm > out/log": false,
+	} {
+		if missing, allowed := AllowedCommand(rules, command, project(t), nil); allowed != want {
+			t.Errorf("%q: allowed %v, missing %q, want %v", command, allowed, missing, want)
+		}
+	}
+}
+
 func TestTheMissingPartsAreNamed(t *testing.T) {
 	for command, want := range map[string][]string{
 		"npm test && rm -rf 'a b'; rm -rf 'a b' | ls": {"rm -rf 'a b'"},
