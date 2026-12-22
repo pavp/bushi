@@ -8,6 +8,18 @@ type Deny struct {
 	Paths    []string
 }
 
+// Rules writes the seeds in Claude Code's permission rule syntax.
+func (d Deny) Rules() []string {
+	var rules []string
+	for _, c := range d.Commands {
+		rules = append(rules, "Bash("+c+")")
+	}
+	for _, p := range d.Paths {
+		rules = append(rules, "Read("+p+")", "Edit("+p+")")
+	}
+	return rules
+}
+
 // BaseDeny returns the deny seeds ported from the base list.
 func BaseDeny() Deny {
 	return Deny{

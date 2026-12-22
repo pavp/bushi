@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/execrun"
 	"github.com/pavp/bushi/internal/manifest"
@@ -584,5 +585,64 @@ func TestTheLastClaudeCodeUninstallRestoresItsModeWhilePiStaysInstalled(t *testi
 	}
 	if r := loadRecord(t, opts.RecordDir); len(r.Engram.PreviousProtocolMode) != 0 || len(r.Installs) != 1 {
 		t.Errorf("record = %+v, want only the Pi install and no saved mode", r)
+	}
+}
+
+func TestAPiInstallSeedsThePermissionRulesOnce(t *testing.T) {
+	const theirs = `{"permissions":{"deny":["WebSearch"]}}`
+	for _, tc := range []struct {
+		name, before string
+		change       func(path string)
+		reinstalled  string
+	}{
+		{name: "untouched", reinstalled: "seed"},
+		{name: "deleted", change: func(path string) { os.Remove(path) }},
+		{name: "changed", change: func(path string) { os.WriteFile(path, []byte(theirs), 0o644) }, reinstalled: theirs},
+		{name: "already there", before: theirs, reinstalled: theirs},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, out, _ := piWeb(t, "{}")
+			path := filepath.Join(opts.Adapter.ConfigDir(), "bushi", "permissions.json")
+			if tc.before != "" {
+				os.MkdirAll(filepath.Dir(path), 0o755)
+				os.WriteFile(path, []byte(tc.before), 0o644)
+			}
+			read := func() string {
+				data, _ := os.ReadFile(path)
+				return string(data)
+			}
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			seed := read()
+			if tc.before == "" {
+				var got struct{ Permissions struct{ Deny []string } }
+				if err := json.Unmarshal([]byte(seed), &got); err != nil || !slices.Equal(got.Permissions.Deny, content.BaseDeny().Rules()) {
+					t.Fatalf("seeded %q, %v", seed, err)
+				}
+			} else if seed != tc.before {
+				t.Fatalf("install changed the user's file to %q", seed)
+			}
+			if tc.change != nil {
+				tc.change(path)
+			}
+			want := tc.reinstalled
+			if want == "seed" {
+				want = seed
+			}
+			if err := Install(opts); err != nil {
+				t.Fatal(err)
+			}
+			if got := read(); got != want {
+				t.Errorf("after a second install %q, want %q", got, want)
+			}
+			if err := Uninstall(opts); err != nil {
+				t.Fatal(err)
+			}
+			// Uninstall deletes Bushi's directory whole, and says so.
+			if got := read(); got != "" || strings.Contains(out.String(), planLine("keep", "permissions", path)) {
+				t.Errorf("after uninstall %q, output:\n%s", got, out)
+			}
+		})
 	}
 }

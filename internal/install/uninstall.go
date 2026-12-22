@@ -54,6 +54,7 @@ func Uninstall(opts Options) error {
 		reclaimed = d.ID
 	}
 	newFiles := map[string]bool{}
+	bushiDir := filepath.Dir(manifest.Path(opts.Adapter.ConfigDir()))
 	known := m.Known()
 	for i := len(known) - 1; i >= 0; i-- {
 		obs, err := observe(known[i])
@@ -73,6 +74,9 @@ func Uninstall(opts Options) error {
 		case !obs.Present:
 			// Containers are not pruned here: an empty one may be the user's own, recreated after the entry went.
 			action = "gone"
+		case e.Kind == manifest.KindFile && strings.HasPrefix(e.File, bushiDir+string(filepath.Separator)):
+			// It goes with Bushi's directory, changed by the user or not.
+			action = "remove"
 		case e.Outcome == manifest.OutcomeSeedRemoved:
 		case !m.Owns(e.ID, obs.Hash) && e.ID != reclaimed:
 		case e.Kind == manifest.KindFile:
@@ -132,7 +136,7 @@ func Uninstall(opts Options) error {
 			return err
 		}
 	}
-	if err := os.RemoveAll(filepath.Dir(manifest.Path(opts.Adapter.ConfigDir()))); err != nil {
+	if err := os.RemoveAll(bushiDir); err != nil {
 		return err
 	}
 	names := opts.Adapter.Features().Vocabulary.Resolved()

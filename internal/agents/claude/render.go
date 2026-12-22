@@ -234,14 +234,7 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 		h.Overwritable = onlyBushiHooks
 	}
 	out = append(out, style, attribution, hook, post, bash, commit, launch, gate, verifierStart, verifierStop, batch, stop, prompt, compact)
-	var deny []string
-	for _, c := range state.Deny.Commands {
-		deny = append(deny, "Bash("+c+")")
-	}
-	for _, p := range state.Deny.Paths {
-		deny = append(deny, "Read("+p+")", "Edit("+p+")")
-	}
-	for _, rule := range deny {
+	for _, rule := range state.Deny.Rules() {
 		value, err := json.Marshal(rule)
 		if err != nil {
 			return nil, err

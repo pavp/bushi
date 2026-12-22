@@ -44,6 +44,11 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 			out = append(out, file("skill."+s.Name+"/"+f.Path, filepath.Join(pkg, "skills", s.Name, filepath.FromSlash(f.Path)), f.Content))
 		}
 	}
+	permissions, err := a.permissionsSeed(state.Deny)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, permissions)
 	if a.limitsWeb() {
 		out = append(out, a.webSettingsSeed())
 	}
