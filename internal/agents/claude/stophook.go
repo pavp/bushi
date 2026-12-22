@@ -24,7 +24,8 @@ import (
 // a bushi-verifier started on HEAD still runs in the background. It also blocks once per session when a
 // finished substack waits for the user's answer, deliver now or later; a missing declaration only tells the user,
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
-// since most delegated turns end with one.
+// since most delegated turns end with one. A runtime that cannot launch a bushi-verifier is not asked for one:
+// the user is told of the unverified commits once per session.
 func OnStop(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
 	if input.StopActive || input.AgentType != "" {
@@ -43,7 +44,13 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 	if block != "" {
 		rules = append(rules, ruleStopRisk)
 	}
-	if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
+	var unchecked, told string
+	if hostOf(input).NoVerifier != "" {
+		unchecked, err = uncheckedNotice(root, input)
+		if err != nil {
+			logGate("stop", err)
+		}
+	} else if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
 		block = strings.TrimPrefix(block+"\n"+v, "\n")
 		rules = append(rules, ruleStopVerifier)
 	}
@@ -60,11 +67,13 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 	if err != nil {
 		logGate("stop", err)
 	}
-	told := blockedNotice(root)
-	if block != "" {
-		return deny(input, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, told)})
+	if hostOf(input).NoVerifier == "" {
+		told = blockedNotice(root)
 	}
-	if msg := joinNotices(warning, notice, waiting, told); msg != "" {
+	if block != "" {
+		return deny(input, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, unchecked, told)})
+	}
+	if msg := joinNotices(warning, notice, waiting, unchecked, told); msg != "" {
 		return agents.Decision{UserMessage: msg}, nil
 	}
 	return agents.Decision{}, nil

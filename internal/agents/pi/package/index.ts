@@ -99,6 +99,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	}
 
 	const inOrder = new Set<string>();
+	// sentOn is whether bushi already kept this run from ending.
+	let sentOn = false;
 
 	// Pi checks every call of a message before it runs any of them, so a commit would be judged before the
 	// git add sent with it. A sequential tool makes Pi check and run the message's calls one by one. A
@@ -190,7 +192,19 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		return event.structuredContent === undefined ? { content } : { content, structuredContent: event.structuredContent };
 	});
 
+	pi.on("agent_before_settle", async (event, ctx) => {
+		if (sentOn) return;
+		const last: any = event.context.contextMessages.findLast((message) => message.role === "assistant");
+		const lastMessage = (last?.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("\n");
+		const { context } = await relay("before-settle", { outcome: event.outcome, lastMessage }, ctx);
+		if (!context) return;
+		sentOn = true;
+		return { entries: [...event.entries, { type: "custom_message" as const, customType: "bushi", content: context, display: false }], continue: true };
+	});
+
 	pi.on("before_agent_start", async (event, ctx) => {
+		// Not on agent_start, which fires again when bushi sends the run on.
+		sentOn = false;
 		event.systemPromptOptions.sections.bushi = instructions;
 		// Not at the session's start, where an extension loaded after this one may still provide a tool.
 		if (!ordered) {

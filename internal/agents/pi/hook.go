@@ -18,6 +18,7 @@ var hookNames = map[string]string{
 	"tool-result":   agents.PostToolUse,
 	"session-start": agents.SessionStart,
 	"input":         agents.UserPromptSubmit,
+	"before-settle": agents.Stop,
 }
 
 // sources maps the reasons a Pi session starts for to the neutral ones; a reload keeps the conversation, so
@@ -33,15 +34,17 @@ var host = agents.Host{
 }
 
 type wireEvent struct {
-	Cwd        string                     `json:"cwd"`
-	SessionID  string                     `json:"sessionId"`
-	ToolName   string                     `json:"toolName"`
-	ToolCallID string                     `json:"toolCallId"`
-	Input      map[string]json.RawMessage `json:"input"`
-	IsError    bool                       `json:"isError"`
-	Reason     string                     `json:"reason"`
-	Text       string                     `json:"text"`
-	Source     string                     `json:"source"`
+	Cwd         string                     `json:"cwd"`
+	SessionID   string                     `json:"sessionId"`
+	ToolName    string                     `json:"toolName"`
+	ToolCallID  string                     `json:"toolCallId"`
+	Input       map[string]json.RawMessage `json:"input"`
+	IsError     bool                       `json:"isError"`
+	Reason      string                     `json:"reason"`
+	Text        string                     `json:"text"`
+	Source      string                     `json:"source"`
+	Outcome     string                     `json:"outcome"`
+	LastMessage string                     `json:"lastMessage"`
 }
 
 // DecodeEvent reads what Bushi's extension relayed of the Pi event name; stateDir is the agent directory.
@@ -74,6 +77,10 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 		// Extensions send input too, and only the user's own words may answer a plan.
 		e.Prompt = w.Text
 		return e, w.Source == "interactive" || w.Source == "rpc", nil
+	case agents.Stop:
+		// The checks run once per change, so a run that failed or was aborted must not use them up.
+		e.LastMessage = w.LastMessage
+		return e, w.Outcome == "completed", nil
 	}
 	return e, false, nil
 }
@@ -115,7 +122,7 @@ type reply struct {
 }
 
 // EncodeDecision writes d as the extension's reply; the zero decision writes nothing. A finished call cannot
-// be blocked, so what flags it goes to the model as text.
+// be blocked, so what flags it goes to the model as text, and so does what keeps a run from ending.
 func EncodeDecision(d agents.Decision, out io.Writer) error {
 	r := reply{Block: d.Deny, Reason: d.DenyReason, Context: d.Context, Notice: d.UserMessage}
 	if d.Block {

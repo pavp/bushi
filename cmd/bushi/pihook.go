@@ -52,6 +52,8 @@ func piHandler(e agents.Event) agents.Handler {
 		return claude.AfterEdit
 	case e.Name == agents.SessionStart:
 		return claude.OnSessionStart
+	case e.Name == agents.Stop:
+		return claude.OnStop
 	default:
 		return claude.OnPrompt
 	}

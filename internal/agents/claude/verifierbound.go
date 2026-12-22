@@ -17,6 +17,7 @@ import (
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/sessionstate"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
@@ -926,9 +927,8 @@ func verifierReason(root string, background bool) string {
 	defer lockState(file)()
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	boundary, commits, _ := unverified(root, st, "HEAD")
-	early := slices.ContainsFunc(commits, riskCommit.due)
-	if len(commits) < verifierBound && !early || st.Blocked[branch] == boundary {
+	boundary, commits := verifierWaits(root, st)
+	if len(commits) == 0 || st.Blocked[branch] == boundary {
 		return ""
 	}
 	if head, err := gitOutput(root, "rev-parse", "HEAD"); background && err == nil &&
@@ -946,6 +946,39 @@ func verifierReason(root string, background bool) string {
 		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
 	}
 	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
+}
+
+// verifierWaits returns the high-risk commits since boundary, the last passing verdict, once they reach the bound
+// or one names item 1 or 2, else none.
+func verifierWaits(root string, st verifierState) (boundary string, commits []riskCommit) {
+	boundary, commits, _ = unverified(root, st, "HEAD")
+	if len(commits) < verifierBound && !slices.ContainsFunc(commits, riskCommit.due) {
+		return boundary, nil
+	}
+	return boundary, commits
+}
+
+// uncheckedNotice tells the user, once per session, which commits wait for a bushi-verifier that the runtime of
+// input cannot launch. It only reads the verifier state, which Claude Code shares, so it still asks there.
+func uncheckedNotice(root string, input agents.Event) (string, error) {
+	file, ok := verifierFile(root)
+	if !ok {
+		return "", nil
+	}
+	_, commits := verifierWaits(root, loadVerifier(file))
+	if len(commits) == 0 {
+		return "", nil
+	}
+	if input.StateDir == "" {
+		return "", errNoStateDir
+	}
+	if _, told, err := sessionstate.Get(input.StateDir, "unchecked", input.SessionID); err != nil || told {
+		return "", err
+	}
+	if err := sessionstate.Put(input.StateDir, "unchecked", input.SessionID, "told", time.Now()); err != nil {
+		return "", err
+	}
+	return limit(stamp("%s cannot launch a bushi-verifier yet, and these high-risk commits have no passing verdict; verify them from Claude Code in this repository, or publish them from your own terminal:\n%s", hostOf(input).Product, strings.TrimSuffix(listCommits(commits, "- "), "\n"))), nil
 }
 
 // verifierDue says, when HEAD is an unverified commit naming item 1 or 2, that a bushi-verifier is due at

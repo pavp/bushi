@@ -42,6 +42,42 @@ func TestTheRefusalsNameTheRuntimeOfTheEvent(t *testing.T) {
 	}
 }
 
+func TestStopTellsTheUserOfUnverifiedCommitsWhereNoVerifierCanRun(t *testing.T) {
+	withBushiConfig(t)
+	repo, dir := repoOnBranch(t, "feat/x"), t.TempDir()
+	verifierReported(t, repo, "agent_1", blockedReport("S1: unmet"))
+	verifierReported(t, repo, "agent_2", blockedReport("S1: unmet: still"))
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	file, _ := verifierFile(repo)
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func(session string) agents.Decision {
+		t.Helper()
+		d, err := OnStop(agents.Event{Name: agents.Stop, Cwd: repo, SessionID: session, StateDir: dir, Host: otherHost})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for _, session := range []string{"s1", "s2"} {
+		d := stop(session)
+		if d.Block || !strings.Contains(d.UserMessage, "feat(auth): add tokens") || !strings.Contains(d.UserMessage, "Other cannot launch a bushi-verifier yet") {
+			t.Errorf("%s: %+v", session, d)
+		}
+		if d := stop(session); d.Block || d.UserMessage != "" {
+			t.Errorf("%s told twice: %+v", session, d)
+		}
+	}
+	if after, err := os.ReadFile(file); err != nil || string(after) != string(before) {
+		t.Errorf("the state shared with Claude Code changed: %v\n%s", err, after)
+	}
+	if got := verifierNotice(t, repo); got.Decision != "block" || !strings.Contains(got.Reason, "launch a bushi-verifier") || !strings.Contains(got.SystemMessage, "blocked 2 times in a row") {
+		t.Errorf("Claude Code no longer asks: %+v", got)
+	}
+}
+
 func TestSessionStartDescribesTheRuntimeOfTheEvent(t *testing.T) {
 	withBushiConfig(t)
 	repo, dir := repoOnBranch(t, "feat/x"), t.TempDir()
