@@ -139,7 +139,7 @@ func blockedBy(rules []pathRule, path string) string {
 		}
 		blocked := ""
 		for _, r := range rules {
-			rel, ok := strings.CutPrefix(path[:i]+"/", strings.TrimSuffix(strings.ToLower(r.base), "/")+"/")
+			rel, ok := strings.CutPrefix(path[:i]+"/", strings.TrimSuffix(r.base, "/")+"/")
 			// Only ** covers the base itself.
 			if !ok || rel == "" && r.pattern.String() != everything || !r.pattern.MatchString(strings.TrimSuffix(rel, "/")) {
 				continue
@@ -196,9 +196,11 @@ func pathRules(rule, specifier string, dirs Dirs) []pathRule {
 			r.base, pattern = filepath.Join(r.base, first), rest
 		}
 	}
-	r.pattern = gitignore(pattern, r.negated)
+	r.pattern = gitignore(strings.ToLower(pattern), r.negated)
 	real := r
 	real.base = realPath(r.base)
+	// blockedBy lowers the path the same way.
+	r.base, real.base = strings.ToLower(r.base), strings.ToLower(real.base)
 	if real.base == r.base {
 		return []pathRule{r}
 	}
@@ -425,14 +427,23 @@ func operands(name string, args []string) []fileUse {
 	return files
 }
 
-func scriptOperands(name string, args []string) []fileUse {
-	var files []fileUse
+func scriptOperands(name string, args []string) (files []fileUse) {
 	script, edits := true, false
+	var programs []fileUse
+	// sed -i, wherever it stands, reads and writes every operand, but only reads its program.
+	defer func() {
+		if edits {
+			for _, f := range slices.Clone(files) {
+				files = append(files, fileUse{path: f.path, write: true})
+			}
+		}
+		files = append(files, programs...)
+	}()
 	next := ""
 	for i, arg := range args {
 		if next != "" {
 			if next[0] == 'f' || next[0] == 'r' {
-				files = append(files, fileUse{path: arg})
+				programs = append(programs, fileUse{path: arg})
 			}
 			next = next[1:]
 			continue
@@ -441,7 +452,7 @@ func scriptOperands(name string, args []string) []fileUse {
 		case arg == "--":
 			for _, rest := range args[i+1:] {
 				if !script {
-					files = append(files, fileUse{path: rest, write: edits})
+					files = append(files, fileUse{path: rest})
 				}
 				script = false
 			}
@@ -453,7 +464,7 @@ func scriptOperands(name string, args []string) []fileUse {
 				script = false
 			}
 			if attached && kind == "f" {
-				files = append(files, fileUse{path: value})
+				programs = append(programs, fileUse{path: value})
 			} else if !attached {
 				next = kind
 			}
@@ -481,14 +492,14 @@ func scriptOperands(name string, args []string) []fileUse {
 				if value == "" {
 					next = kind
 				} else if kind == "f" {
-					files = append(files, fileUse{path: value})
+					programs = append(programs, fileUse{path: value})
 				}
 				break
 			}
 		case script:
 			script = false
 		default:
-			files = append(files, fileUse{path: arg, write: edits})
+			files = append(files, fileUse{path: arg})
 		}
 	}
 	return files
