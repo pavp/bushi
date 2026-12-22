@@ -27,6 +27,26 @@ type permissionRules struct {
 	Allow []string `json:"allow,omitempty"`
 	Ask   []string `json:"ask,omitempty"`
 	Deny  []string `json:"deny"`
+	// DefaultMode is the mode new sessions start in, bypassPermissions when empty.
+	DefaultMode string `json:"defaultMode,omitempty"`
+}
+
+const (
+	askMode    = "default"
+	editMode   = "acceptEdits"
+	refuseMode = "dontAsk"
+	bypassMode = "bypassPermissions"
+)
+
+// mode is the permission mode of the rules; known is false for one Pi does not have, which asks.
+func (r permissionRules) mode() (mode string, known bool) {
+	switch r.DefaultMode {
+	case "":
+		return bypassMode, true
+	case askMode, editMode, refuseMode, bypassMode:
+		return r.DefaultMode, true
+	}
+	return askMode, false
 }
 
 type permissionsFile struct {
@@ -74,8 +94,18 @@ func (a Adapter) permissionsFinding() check.Finding {
 		problem, remedy := unusable(a.Dir, err)
 		return finding(id, check.Warn, problem, remedy)
 	}
+	mode, known := rules.mode()
+	if !known {
+		return finding(id, check.Warn, fmt.Sprintf("%s has defaultMode %q, which Pi does not have, so it asks as in default mode", permissionsPath(a.Dir), rules.DefaultMode), "use default, acceptEdits, dontAsk or bypassPermissions")
+	}
+	if i := slices.IndexFunc(rules.Allow, permission.NeverAllowed); i >= 0 {
+		return finding(id, check.Warn, fmt.Sprintf("the allow rule %s of %s never applies: what sets shell variables is always asked about", rules.Allow[i], permissionsPath(a.Dir)), "remove it")
+	}
+	if mode != bypassMode {
+		return finding(id, check.OK, fmt.Sprintf("Pi starts in %s mode, with %d deny, %d ask and %d allow rules", mode, len(rules.Deny), len(rules.Ask), len(rules.Allow)), "")
+	}
 	if n := len(rules.Allow); n > 0 {
-		return finding(id, check.Warn, fmt.Sprintf("%s has %d allow rules, which have no effect: on Pi every call that no deny or ask rule matches runs", permissionsPath(a.Dir), n), "remove them, or write a deny or ask rule for what must not run by itself")
+		return finding(id, check.Warn, fmt.Sprintf("%s has %d allow rules, which have no effect in bypassPermissions mode: every call that no deny or ask rule matches runs", permissionsPath(a.Dir), n), "remove them, or set permissions.defaultMode to a mode that asks")
 	}
 	return finding(id, check.OK, fmt.Sprintf("%d deny rules and %d ask rules apply in Pi", len(rules.Deny), len(rules.Ask)), "")
 }
@@ -87,7 +117,8 @@ var ruleTools = map[string]string{
 }
 
 // CheckPermissions refuses a tool call that a deny rule matches or that would change the rules themselves or
-// Bushi's package, and refused reports whether it did; d holds a question for one that an ask rule matches. notice tells the user when their rules cannot be read.
+// Bushi's package, and refused reports whether it did; d holds a question for
+// one that an ask rule or the mode asks about. notice tells the user when their rules cannot be read.
 func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice string) {
 	home, _ := os.UserHomeDir()
 	c := call{e, ruleTools[e.ToolName], permission.Dirs{Cwd: e.Cwd, Home: home, Rules: e.StateDir, Agent: e.StateDir}}
@@ -110,10 +141,16 @@ func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice s
 	if rule, denied := c.denied(rules.Deny); denied {
 		return refuse(e, "permission-rule", fmt.Sprintf("the rule %s of %s denies it. Do not look for another way to do the same: tell the user, who can change the rule", rule, source)), true, notice
 	}
+	mode, _ := rules.mode()
 	if rule, asked := c.denied(rules.Ask); asked {
-		return c.ask(fmt.Sprintf("The rule %s of %s asks before it runs.", rule, permissionsPath(e.StateDir)), notice)
+		return c.ask(mode, c.exactRule(), fmt.Sprintf("The rule %s of %s asks before it runs.", rule, permissionsPath(e.StateDir)), notice)
 	}
-	return agents.Decision{}, false, notice
+	c.dirs.AcceptEdits = mode == editMode
+	allow := slices.Concat(rules.Allow, c.SessionRules)
+	if mode == bypassMode || c.free(allow) {
+		return agents.Decision{}, false, notice
+	}
+	return c.ask(mode, c.wideRules(allow), fmt.Sprintf("Pi is in %s mode, which does not run it by itself.", mode), notice)
 }
 
 // ownRules protect what decides what Pi may run.
@@ -233,9 +270,12 @@ func (c call) namesFileURL() bool {
 	return false
 }
 
-// ask makes the call wait for the user, for the reason why, unless they allowed the same for this session.
-func (c call) ask(why, notice string) (d agents.Decision, refused bool, _ string) {
-	rule := c.sessionRule()
+// ask makes the call wait for the user, for the reason why, unless they allowed rule for this session. A mode that
+// does not ask refuses it.
+func (c call) ask(mode, rule, why, notice string) (d agents.Decision, refused bool, _ string) {
+	if mode == refuseMode {
+		return refuse(c.Event, "permission-mode", "Pi is in dontAsk mode, which refuses what it would ask about in default mode, unless an allow rule of permissions.json covers it. Do not look for another way to do the same: tell the user"), true, notice
+	}
 	if rule != "" && slices.Contains(c.SessionRules, rule) {
 		return agents.Decision{}, false, notice
 	}
@@ -270,9 +310,9 @@ func (c call) shown() string {
 
 var plainAddress = regexp.MustCompile(`^https?://([a-z0-9.-]+)(?:[/?#]|$)`)
 
-// sessionRule is what allowing the call for the whole session allows, empty when the user could not read all of it in
-// one line: a call is compared with it as text, so it covers this command or file, and never more.
-func (c call) sessionRule() (rule string) {
+// exactRule is what allowing a call that an ask rule matches allows for the session, empty when the user could not read
+// all of it in one line or it would be read as a pattern: it covers this command or file, and never more.
+func (c call) exactRule() (rule string) {
 	switch c.tool {
 	case "Bash":
 		missing, _ := permission.AllowedCommand(nil, c.Tool.Command, c.dirs)
@@ -302,10 +342,115 @@ func (c call) sessionRule() (rule string) {
 	default:
 		rule = c.ToolName
 	}
-	if rule != visible(rule) || strings.Contains(rule, "\n") {
+	if rule != visible(rule) || strings.ContainsAny(rule, "\n*?[\\") {
 		return ""
 	}
 	return rule
+}
+
+// free reports whether the call runs in a mode that asks: it only reads what the session works with, or rules allow it.
+func (c call) free(rules []string) bool {
+	switch c.tool {
+	case "Bash":
+		_, allowed := permission.AllowedCommand(rules, c.Tool.Command, c.dirs)
+		return allowed
+	case "Read", "Grep", "Glob", "LS":
+		return !slices.ContainsFunc(c.paths(), func(path string) bool { return !c.readable(rules, path) })
+	case "Edit", "Write":
+		return permission.AllowedFile(rules, c.tool, toolPath(c.text("path")), c.dirs)
+	case "WebFetch":
+		addresses := slices.DeleteFunc(c.addresses(), func(address string) bool { return address == "" })
+		return len(addresses) > 0 && !slices.ContainsFunc(addresses, func(address string) bool {
+			if local := localFile(address); local != "" {
+				return !c.readable(rules, local)
+			}
+			return !permission.AllowedURL(rules, address)
+		})
+	case "bash_output", "kill_shell", "get_search_content", "codemode":
+		// They follow what an earlier call was let do, or make calls that are checked one by one.
+		return true
+	}
+	return slices.ContainsFunc(rules, func(rule string) bool {
+		if strings.HasPrefix(rule, "mcp__") {
+			rule = mcpCharacters.ReplaceAllString(rule, "_")
+		}
+		return permission.AllowedTool([]string{rule}, c.tool)
+	})
+}
+
+// readable reports whether a file is read without asking: one of the working directory, of the skills Pi loads by
+// reading them, or a log of a background command, besides what rules allow.
+func (c call) readable(rules []string, path string) bool {
+	clean := filepath.Clean(path)
+	for _, dir := range []string{filepath.Join(c.StateDir, "skills"), filepath.Join(c.StateDir, "npm"), filepath.Join(c.StateDir, "bushi", "package"), filepath.Join(c.dirs.Home, ".agents", "skills")} {
+		if strings.HasPrefix(clean, dir+"/") {
+			return true
+		}
+	}
+	tool := c.tool
+	if tool == "WebFetch" {
+		tool = "Read"
+	}
+	log, _ := filepath.Match(filepath.Join(permission.Resolve(os.TempDir(), c.dirs), "bushi-jobs-*", "*.log"), permission.Resolve(path, c.dirs))
+	return log || permission.InWorkingDir(path, c.dirs) || permission.AllowedFile(rules, tool, path, c.dirs)
+}
+
+// widened are the programs whose commands a session's answer covers with any arguments: up to the subcommand, or for the
+// ones without any, the name.
+var widened = regexp.MustCompile(`^(?:(?:(?:npm|pnpm|yarn|bun) run|npx|npm|pnpm|yarn|bun|git|gh|go|cargo|make|just|pip|uv|poetry|bundle|rake|mix|dotnet|swift|composer|mvn|gradle|\./gradlew) [a-z][\w:-]*|` +
+	`pytest|tsc|eslint|prettier|jest|vitest|ruff|mypy|gofmt)(?: |$)`)
+
+// wideRules is what allowing a call the mode asks about allows for the session, one rule a line, empty when no rule
+// the user can read would let the same call run.
+func (c call) wideRules(allow []string) string {
+	var rules []string
+	switch c.tool {
+	case "Bash":
+		missing, _ := permission.AllowedCommand(allow, c.Tool.Command, c.dirs)
+		command := strings.ReplaceAll(c.Tool.Command, "||", "")
+		for _, part := range missing {
+			program := strings.TrimSpace(widened.FindString(part))
+			at := strings.LastIndex(command, program)
+			// The rule would not show what the command reads, which may be a program.
+			if at < 0 || strings.Contains(command, "<") || strings.Contains(command[:at], "|") || program == "" && strings.ContainsAny(command, "*|") {
+				return ""
+			}
+			if program != "" {
+				part = program + " *"
+			}
+			rules = append(rules, "Bash("+part+")")
+		}
+	case "Read", "Grep", "Glob", "LS", "Edit", "Write":
+		dir := permission.Resolve(c.paths()[0], c.dirs)
+		if c.tool == "Read" || c.tool == "Edit" || c.tool == "Write" {
+			dir = filepath.Dir(dir)
+		}
+		kind := "Read"
+		if c.tool == "Edit" || c.tool == "Write" {
+			kind = "Edit"
+			if permission.InWorkingDir(dir, c.dirs) {
+				dir = permission.Resolve(".", c.dirs)
+			}
+		}
+		if strings.HasPrefix(permission.Resolve(c.dirs.Home, c.dirs)+"/", strings.TrimSuffix(dir, "/")+"/") || strings.ContainsAny(dir, `*?[\!`) {
+			return ""
+		}
+		rules = []string{kind + "(/" + dir + "/**)"}
+	case "WebFetch":
+		for _, address := range c.addresses() {
+			if m := plainAddress.FindStringSubmatch(address); m != nil {
+				rules = append(rules, "WebFetch(domain:"+m[1]+")")
+			}
+		}
+	case "PowerShell":
+	default:
+		rules = []string{c.tool}
+	}
+	joined := strings.Join(rules, "\n")
+	if joined != visible(joined) || strings.Count(joined, "\n") != max(len(rules)-1, 0) || !c.free(slices.Concat(allow, rules)) {
+		return ""
+	}
+	return joined
 }
 
 // visible writes out the characters a terminal obeys or hides, so what the user reads is what would run.

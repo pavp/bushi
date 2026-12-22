@@ -114,12 +114,14 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const id = ctx.sessionManager.getSessionId();
 		return permissions.get(id) ?? permissions.set(id, new Set()).get(id)!;
 	};
-	// asks is whether the user has ask rules, read here for when bushi does not answer.
-	const asks = () => {
+	// unanswered is what the user's file says of a call bushi did not answer about: ask, refuse, or let it run.
+	const unanswered = () => {
 		try {
-			return JSON.parse(readFileSync(join(agentDir, "bushi", "permissions.json"), "utf8")).permissions.ask.length > 0;
+			const { ask, defaultMode } = JSON.parse(readFileSync(join(agentDir, "bushi", "permissions.json"), "utf8")).permissions;
+			if (defaultMode === "dontAsk") return "refuse";
+			return ask?.length > 0 || (defaultMode || "bypassPermissions") !== "bypassPermissions" ? "ask" : "run";
 		} catch {
-			return false; // No file, or no such rules.
+			return "run";
 		}
 	};
 
@@ -130,10 +132,11 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const answered = asking.then(async () => {
 			const rules = permitted(ctx);
 			if (signal?.aborted) return false;
-			if (rule && rules.has(rule)) return true;
-			const session = `Yes, and do not ask again in this session: ${rule}`;
+			const added = rule?.split("\n") ?? [];
+			if (rule && added.every((each) => rules.has(each))) return true;
+			const session = `Yes, and do not ask again in this session: ${added.join(" and ")}`;
 			const answer = await ctx.ui.select(text, ["Yes", ...(rule ? [session] : []), "No"], { signal, blockedKind: "permission" });
-			if (rule && answer === session) rules.add(rule);
+			if (rule && answer === session) for (const each of added) rules.add(each);
 			return answer === "Yes" || (rule !== undefined && answer === session);
 		}).catch(() => false);
 		asking = answered;
@@ -330,10 +333,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const { block: refused, reason: why, context, ask, rule, failed: unchecked } = await answer;
 		let [block, reason] = [refused, why];
 		if (ask) block = !(await agreed(ask, rule, signal, ctx));
-		else if (unchecked && asks()) {
+		else if (unchecked && unanswered() !== "run") {
 			reason = "bushi: this call was not run: bushi could not check it, and the user did not allow it. Tell them, and that bushi doctor --runtime pi says why";
 			const input = JSON.stringify(event.input).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, "0")}`);
-			block = !ctx.hasUI || !(await agreed(`Bushi could not check this call. Allow ${event.toolName}?\n\n${input}`, undefined, signal, ctx));
+			block = !ctx.hasUI || unanswered() === "refuse" || !(await agreed(`Bushi could not check this call. Allow ${event.toolName}?\n\n${input}`, undefined, signal, ctx));
 		}
 		if (block) passed.delete(event.toolCallId);
 		if (block) return { block: true, reason: [reason, context].filter(Boolean).join("\n") };

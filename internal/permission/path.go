@@ -11,7 +11,11 @@ import (
 
 // Dirs are the directories path rules start from: the session's, the user's home and the one that holds the
 // rules file. Agent is Pi's own, whose files are protected.
-type Dirs struct{ Cwd, Home, Rules, Agent string }
+type Dirs struct {
+	Cwd, Home, Rules, Agent string
+	// AcceptEdits lets files in Cwd change without a rule.
+	AcceptEdits bool
+}
 
 // DeniedFile returns the first of rules that refuses tool on path. Edit and Write answer to Edit and Read
 // rules, and every other tool to Read rules; a path rule named after another tool matches nothing.
@@ -88,7 +92,7 @@ func AllowedFile(rules []string, tool, path string, dirs Dirs) bool {
 	if kind == "Edit" && Protected(path, dirs) {
 		return false
 	}
-	if AllowedTool(rules, tool) || kind == "Read" && AllowedTool(rules, kind) {
+	if AllowedTool(rules, tool) || kind == "Read" && AllowedTool(rules, kind) || kind == "Edit" && dirs.AcceptEdits && InWorkingDir(path, dirs) {
 		return true
 	}
 	if slices.Contains(rules, tool+"(*)") {

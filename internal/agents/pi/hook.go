@@ -202,7 +202,7 @@ func field(input map[string]json.RawMessage, key string) (string, error) {
 // reply is what the extension applies: a blocked call with its reason, text for the model, or a notice for the user.
 // With Reload, Pi reloads before Notice is shown, once the user agrees to Confirm if there is one; Later is shown
 // instead when it did not reload. A call with Ask is blocked unless the user agrees to it, and Rule is what they may
-// allow for the session.
+// allow for the session, one rule a line.
 type reply struct {
 	Block   bool   `json:"block,omitempty"`
 	Reason  string `json:"reason,omitempty"`

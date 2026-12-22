@@ -123,6 +123,6 @@ type Decision struct {
 	Text string
 }
 
-// Question is what the user reads before a tool call runs. Rule is what an answer for the whole session allows, empty
+// Question is what the user reads before a tool call runs. Rule is what an answer for the whole session allows, a rule a line, empty
 // when only this call can be; Refusal is what the model reads after a no.
 type Question struct{ Text, Rule, Refusal string }
