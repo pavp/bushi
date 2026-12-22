@@ -135,7 +135,11 @@ func TestCommandRulesReachWhatTheParserRefuses(t *testing.T) {
 	// Bash runs this line and the parser refuses it.
 	const refused = "op=+; n=$((1 $op 2)); "
 	checkCommands(t, []commandCase{
+		{"Bash(rm -rf $HOME)", []string{refused + "# don't stop\nrm -rf \"$HOME\""}, nil},
+		{"Bash(git push * dev)", []string{refused + "# it's fine\ngit push origin \"dev\""}, nil},
+		{"Bash(rm *)", []string{refused + "# it's\n\"rm\" y"}, nil},
 		{"Bash(rm -rf /)", []string{
+			refused + "cat <<EOF\nit's\nEOF\nrm -rf \"/\"", refused + "# it's\n\\rm -rf /",
 			refused + "rm -rf /", refused + "rm -rf / 2>/dev/null", refused + "rm -rf / # note", refused + "rm \\\n -rf /", refused + "r\\\nm -rf /",
 			refused + `"rm" -rf '/'`, refused + "true;rm -rf /;true", refused + "echo $(rm -rf /)", "rm -rf /; " + refused,
 		}, []string{refused + "rm -rf /tmp", refused + "ls"}},

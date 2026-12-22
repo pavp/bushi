@@ -105,10 +105,12 @@ func commandForms(command string) (forms, unread []string) {
 	return forms, unread
 }
 
-// plainWords returns the words of a text that cannot be read as commands, without quotes or shell operators.
+var quoting = strings.NewReplacer("\\\n", "", `\`, "", "'", "", `"`, "")
+
+// plainWords returns the words of a text that cannot be read as commands, without quotes or shell operators. It
+// does not pair the quotes: an apostrophe in a comment would leave those after it in place.
 func plainWords(text string) string {
-	text = unquote(strings.ReplaceAll(text, "\\\n", ""))
-	return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\n;&|<>(){}`", r) }), " ")
+	return strings.Join(strings.FieldsFunc(quoting.Replace(text), func(r rune) bool { return strings.ContainsRune(" \t\n;&|<>(){}`", r) }), " ")
 }
 
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=`)
