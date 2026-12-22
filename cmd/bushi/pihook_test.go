@@ -215,7 +215,8 @@ func TestPiToolCallsMeetTheUsersPermissionRules(t *testing.T) {
 		toolCall("grep", map[string]any{"pattern": "x", "path": "vault"}), toolCall("grep", map[string]any{"pattern": "x", "glob": "**/plain.txt"}),
 		toolCall("find", map[string]any{"pattern": "*", "path": "a/vault"}), toolCall("find", map[string]any{"pattern": "plain.txt"}),
 		toolCall("fetch_content", map[string]any{"url": "https://EXAMPLE.com"}), toolCall("fetch_content", map[string]any{"url": "file://" + repo + "/plain.txt"}),
-		toolCall("fetch_content", map[string]any{"url": "./plain.txt"}), toolCall("source_check", map[string]any{"claim": "x"}),
+		toolCall("fetch_content", map[string]any{"url": "./plain.txt"}), toolCall("fetch_content", map[string]any{"url": "file://" + repo + "/pl%61in.txt"}),
+		toolCall("fetch_content", map[string]any{"url": "FILE://localhost" + repo + "/pl%61in.txt"}), toolCall("source_check", map[string]any{"claim": "x"}),
 		toolCall("read", map[string]any{"path": "file://" + repo + "/plain.txt"}),
 	} {
 		if r := relay("tool-call", payload); !r.Block {
@@ -224,7 +225,7 @@ func TestPiToolCallsMeetTheUsersPermissionRules(t *testing.T) {
 	}
 	for _, payload := range []map[string]any{
 		bashCall("npm test"), toolCall("read", map[string]any{"path": "a.go"}), toolCall("read", map[string]any{"path": "locked.txt"}), toolCall("ls", map[string]any{}),
-		toolCall("grep", map[string]any{"pattern": "plain.txt"}), toolCall("find", map[string]any{"pattern": "*.go"}), toolCall("fetch_content", map[string]any{"url": "https://ok.org"}),
+		toolCall("grep", map[string]any{"pattern": "plain.txt"}), toolCall("grep", map[string]any{"pattern": "x", "glob": "!**/plain.txt"}), toolCall("grep", map[string]any{"pattern": "x", "glob": "!plain.txt"}), toolCall("find", map[string]any{"pattern": "*.go"}), toolCall("fetch_content", map[string]any{"url": "https://ok.org"}),
 		toolCall("get_search_content", map[string]any{"responseId": "1"}), toolCall("mcp__other__set_x", map[string]any{}), toolCall("subagent", map[string]any{}),
 		toolCall("read", map[string]any{"path": path}),
 	} {
@@ -234,6 +235,21 @@ func TestPiToolCallsMeetTheUsersPermissionRules(t *testing.T) {
 	}
 	if got, err := os.ReadFile(hooklog.DenialsPath(agentDir)); err != nil || !strings.Contains(string(got), "permission-rule") {
 		t.Errorf("denials in the agent directory: %q, %v", got, err)
+	}
+}
+
+func TestABareRuleNameCoversOnePiTool(t *testing.T) {
+	_, agentDir, relay := piSession(t)
+	tools := map[string]string{"read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write", "bash": "Bash",
+		"web_search": "WebSearch", "source_check": "WebSearch", "fetch_content": "WebFetch", "codemode": "codemode"}
+	for _, rule := range tools {
+		putPermissions(t, agentDir, `{"permissions":{"deny":["`+rule+`"]}}`)
+		for tool, name := range tools {
+			input := map[string]any{"path": "a.go", "pattern": "x", "command": "ls", "url": "https://ok.org", "query": "x"}
+			if r := relay("tool-call", toolCall(tool, input)); r.Block != (name == rule) {
+				t.Errorf("rule %s, tool %s: %+v", rule, tool, r)
+			}
+		}
 	}
 }
 

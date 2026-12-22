@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -139,7 +140,7 @@ func (c call) denied(rules []string) (rule string, denied bool) {
 				return rule, true
 			}
 			// pi-web-access also reads videos of this machine, by path or file URL.
-			if local, isURL := strings.CutPrefix(address, "file://"); isURL || !strings.Contains(address, "://") {
+			if local := localFile(address); local != "" {
 				if rule, denied := permission.DeniedFile(rules, "Read", local, c.dirs); denied {
 					return rule, true
 				}
@@ -158,6 +159,19 @@ func (c call) denied(rules []string) (rule string, denied bool) {
 		}
 	}
 	return "", false
+}
+
+// localFile is the file of this machine an address names, by path or file URL, empty when it names none.
+func localFile(address string) string {
+	// Node drops tabs and line breaks from a URL and takes a backslash for a slash.
+	spelled := strings.NewReplacer("\t", "", "\n", "", "\r", "", `\`, "/").Replace(strings.TrimSpace(address))
+	if u, err := url.Parse(spelled); err == nil && u.Scheme == "file" {
+		return u.Path
+	}
+	if strings.Contains(address, "://") {
+		return ""
+	}
+	return address
 }
 
 var mcpCharacters = regexp.MustCompile(`[^A-Za-z0-9_*()]`)
@@ -185,7 +199,8 @@ func (c call) paths() []string {
 	if path == "" {
 		path = "."
 	}
-	if filter == "" {
+	// A filter that starts with ! leaves files out.
+	if filter == "" || filter[0] == '!' {
 		return []string{path}
 	}
 	return []string{path, path + "/" + strings.TrimPrefix(filter, "**/")}
