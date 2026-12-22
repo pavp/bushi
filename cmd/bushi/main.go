@@ -407,6 +407,9 @@ func afterTUI(final tea.Model, stderr io.Writer) int {
 // with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
 // Errors and panics go to the hook log instead.
 func runHook(args []string, stdout io.Writer) (code int) {
+	if len(args) > 2 && args[0] == "--runtime" && args[1] == pi.RuntimeID {
+		return answerHook(pi.RuntimeID, args[2], func(in io.Reader, out io.Writer) error { return piHook(args[2], in, out) }, stdout)
+	}
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0
 	}
@@ -415,24 +418,28 @@ func runHook(args []string, stdout io.Writer) (code int) {
 	if os.Getenv("PI_CODING_AGENT") != "" {
 		return 0
 	}
+	return answerHook(claude.RuntimeID, args[0], hooks[args[0]], stdout)
+}
+
+func answerHook(runtimeID, event string, hook func(io.Reader, io.Writer) error, stdout io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
-			logHookError(args[0], fmt.Sprintf("panic: %v", r))
+			logHookError(runtimeID, event, fmt.Sprintf("panic: %v", r))
 			code = 0
 		}
 	}()
 	var out bytes.Buffer
-	if err := hooks[args[0]](stdin, &out); err != nil {
-		logHookError(args[0], err.Error())
+	if err := hook(stdin, &out); err != nil {
+		logHookError(runtimeID, event, err.Error())
 		return 0
 	}
 	stdout.Write(out.Bytes())
 	return 0
 }
 
-func logHookError(event, msg string) {
+func logHookError(runtimeID, event, msg string) {
 	home, _ := os.UserHomeDir()
-	if a, err := newAdapter(claude.RuntimeID, os.Getenv, home, false); err == nil {
+	if a, err := newAdapter(runtimeID, os.Getenv, home, false); err == nil {
 		_ = hooklog.Append(a.ConfigDir(), time.Now(), event, msg)
 	}
 }
