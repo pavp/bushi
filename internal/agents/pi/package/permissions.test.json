@@ -1,0 +1,19 @@
+[
+	{ "name": "missing", "content": null, "mode": "bypassPermissions" },
+	{ "name": "no mode", "content": "{\"permissions\":{\"ask\":null,\"deny\":[]}}", "mode": "bypassPermissions" },
+	{ "name": "dontAsk", "content": "{\"permissions\":{\"defaultMode\":\"dontAsk\",\"deny\":[]}}", "mode": "dontAsk" },
+	{ "name": "a mode Pi does not have", "content": "{\"permissions\":{\"defaultMode\":\"plan\",\"deny\":[]}}", "mode": "default" },
+	{ "name": "no deny list", "content": "{\"permissions\":{\"defaultMode\":\"dontAsk\"}}", "mode": "dontAsk" },
+	{ "name": "a comma too many", "content": "{\"permissions\":{\"defaultMode\":\"dontAsk\",\"deny\":[],}}", "mode": "" },
+	{ "name": "empty", "content": "", "mode": "" },
+	{ "name": "a mode that is not text", "content": "{\"permissions\":{\"defaultMode\":5,\"deny\":[]}}", "mode": "" },
+	{ "name": "false for a mode", "content": "{\"permissions\":{\"defaultMode\":false,\"deny\":[]}}", "mode": "" },
+	{ "name": "zero for a mode", "content": "{\"permissions\":{\"defaultMode\":0,\"deny\":[]}}", "mode": "" },
+	{ "name": "an empty mode", "content": "{\"permissions\":{\"defaultMode\":\"\",\"deny\":[]}}", "mode": "bypassPermissions" },
+	{ "name": "null in a list", "content": "{\"permissions\":{\"defaultMode\":\"dontAsk\",\"deny\":[null]}}", "mode": "dontAsk" },
+	{ "name": "rules that are not a list", "content": "{\"permissions\":{\"ask\":\"Edit\",\"deny\":[]}}", "mode": "" },
+	{ "name": "a rule that is not text", "content": "{\"permissions\":{\"deny\":[1]}}", "mode": "" },
+	{ "name": "no permissions", "content": "{\"defaultMode\":\"dontAsk\"}", "mode": "" },
+	{ "name": "permissions that are a list", "content": "{\"permissions\":[]}", "mode": "" },
+	{ "name": "a list", "content": "[]", "mode": "" }
+]
