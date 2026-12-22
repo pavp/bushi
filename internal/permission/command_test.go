@@ -20,7 +20,7 @@ func checkCommands(t *testing.T, cases []commandCase) {
 	for _, c := range cases {
 		for _, command := range append(slices.Clone(c.matches), c.misses...) {
 			want := slices.Contains(c.matches, command)
-			rule, denied := DeniedCommand([]string{"Bash(unrelated)", c.rule}, command)
+			rule, denied := DeniedCommand([]string{"Bash(unrelated)", c.rule}, command, Dirs{})
 			if denied != want || denied && rule != c.rule {
 				t.Errorf("%s on %q: denied %v by %q, want %v", c.rule, command, denied, rule, want)
 			}
@@ -212,9 +212,10 @@ func TestCommandRulesLookThroughWrappers(t *testing.T) {
 			"timeout 5 rm x", "timeout -s KILL -k 1 5 rm x", "timeout --signal=KILL 5 rm x", "timeout --signal KILL 5 rm x",
 			"time rm x", "time -p rm x", "nice rm x", "nice -n 5 rm x", "nice -n5 rm x", "nice -5 rm x", "nohup rm x", "stdbuf -oL -e 0 rm x",
 			"command rm x", "command -p rm x", "command -- rm x", "builtin rm x", "noglob rm x", "nohup nice rm x", "echo x | xargs rm",
+			"echo x | xargs -n1 rm", "echo x | xargs -n 1 rm", "echo x | xargs -0I {} rm {}", "echo x | xargs --max-args 1 -- rm", "/usr/bin/xargs -r rm", "/usr/bin/env rm x", "/usr/bin/time -o out rm x", "/usr/bin/time -f %e rm x", "/usr/bin/env -P /bin rm x", "a[${#a[@]}]=/b rm x", "${BIN}/rm x", "/bin/rm x", "./rm x", "sudo_=1 ../bin/rm x",
 			"FOO=bar rm -rf tmp/", "A=1 B+=2 C[0]=3 rm x", "env rm x", "env -i -u FOO BAR=1 rm x", "nohup env A=1 timeout 5 rm x",
 		}, []string{
-			"command -v rm", "command -V rm", "nocorrect rm x", "echo x | xargs -n1 rm", "npx rm x", "docker exec c rm x", "find . -exec rm {} ;",
+			"command -v rm", "command -V rm", "nocorrect rm x", "echo x | xargs -n 1 echo rm", "echo x | xargs -I rm echo", "/bin/rmdir x", "/rm/ls x", "ls /bin/rm", "a[${#a[@]}]=/bin/rm", "a[${b[0]}]+=/bin/rm", "$(dirname a/rm x)", "`ls bin/rm -d` y", "${X/a/rm }", "npx rm x", "docker exec c rm x", "find . -exec rm {} ;",
 			"timeout", "timeout 5", "nice -n", "FOO=bar",
 		}},
 		{"Bash(nohup *)", []string{"nohup ls"}, []string{"ls"}},
@@ -224,7 +225,9 @@ func TestCommandRulesLookThroughWrappers(t *testing.T) {
 
 func TestCommandRulesLeaveTheDocumentedOtherForms(t *testing.T) {
 	checkCommands(t, []commandCase{
-		{"Bash(rm *)", nil, []string{"/bin/rm -rf build/", "bash -c 'rm -rf build/'", "sh -c 'rm x'"}},
+		{"Bash(rm *)", []string{"/bin/rm -rf build/", "if x; then /bin/rm y; fi fi"}, nil},
+		{"Bash(/bin/rm *)", []string{"/bin/rm x"}, []string{"rm x", "/usr/bin/rm x"}},
+		{"Bash(rm *)", nil, []string{"bash -c 'rm -rf build/'", "sh -c 'rm x'"}},
 		{"Bash(git push *)", []string{"git push origin main"}, []string{"git -C . push origin main", "git -c push.default=current push origin main"}},
 		{"Bash(npm test", nil, []string{"npm test"}},
 	})
@@ -232,7 +235,7 @@ func TestCommandRulesLeaveTheDocumentedOtherForms(t *testing.T) {
 
 func TestTheBaseDenyCommandsAreRefused(t *testing.T) {
 	for _, command := range content.BaseDeny().Commands {
-		if _, denied := DeniedCommand([]string{"Bash(" + command + ")"}, "cd / && "+command); !denied {
+		if _, denied := DeniedCommand([]string{"Bash(" + command + ")"}, "cd / && "+command, Dirs{}); !denied {
 			t.Errorf("%q ran", command)
 		}
 	}
