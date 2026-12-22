@@ -714,6 +714,10 @@ func TestPiModesDecideWhatIsAsked(t *testing.T) {
 		// The rule would not show what the program reads and runs.
 		{bashCall("python3 - <<'EOF'\nprint(1)\nEOF"), nil, ""},
 		{bashCall("echo ls | bash"), nil, ""},
+		{bashCall("cat a.go | npm test"), nil, ""},
+		{bashCall("npm test <<'EOF'\nx\nEOF"), nil, ""},
+		{bashCall("npm test < a.go"), nil, ""},
+		{bashCall("npm test | npm test"), nil, ""},
 		{bashCall("npm test 2>&1 | tail -5 || true"), nil, ""},
 		{bashCall("npm test 2>&1 | tail -5"), bashCall("npm test x"), "Bash(npm test *)"},
 		{toolCall("ls", map[string]any{"path": filepath.Dir(home)}), nil, ""},

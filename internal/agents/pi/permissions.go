@@ -407,12 +407,16 @@ func (c call) wideRules(allow []string) string {
 	switch c.tool {
 	case "Bash":
 		missing, _ := permission.AllowedCommand(allow, c.Tool.Command, c.dirs)
+		command := strings.ReplaceAll(c.Tool.Command, "||", "")
 		for _, part := range missing {
-			if program := widened.FindString(part); program != "" {
-				part = strings.TrimSpace(program) + " *"
-			} else if strings.ContainsAny(strings.ReplaceAll(c.Tool.Command, "||", ""), "*<|") {
-				// Nor would the rule show what the command reads, which may be a program.
+			program := strings.TrimSpace(widened.FindString(part))
+			at := strings.LastIndex(command, program)
+			// The rule would not show what the command reads, which may be a program.
+			if at < 0 || strings.Contains(command, "<") || strings.Contains(command[:at], "|") || program == "" && strings.ContainsAny(command, "*|") {
 				return ""
+			}
+			if program != "" {
+				part = program + " *"
 			}
 			rules = append(rules, "Bash("+part+")")
 		}
