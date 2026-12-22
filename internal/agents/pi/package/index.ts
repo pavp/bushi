@@ -54,9 +54,15 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 // since a reload replaces the instance that was holding the answer for the first run.
 const undelivered: Map<string, string> = ((globalThis as any)[Symbol.for("bushi.undelivered")] ??= new Map());
 
+// checked are the tools whose calls bushi reads.
+const checked = new Set(["bash", "powershell", "edit", "write"]);
+
 export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	let warned = false;
 	let start: Promise<Reply> | undefined;
+	// owed holds, by call id, what bushi said for the model that waits for that call's result.
+	const owed = new Map<string, string[]>();
+	const owe = (id: string, texts: string[]) => texts.length > 0 && owed.set(id, [...(owed.get(id) ?? []), ...texts]);
 
 	// relay never throws: Pi goes on without Bushi's answer, the failure is logged where bushi doctor reads it,
 	// and the user is told once per session.
@@ -91,6 +97,30 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 
 	pi.on("input", async (event, ctx) => {
 		await relay("input", { text: event.text, source: event.source }, ctx);
+	});
+
+	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> | Reply =>
+		checked.has(event.toolName) && !event.isError
+			? relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false }, ctx)
+			: {};
+
+	pi.on("tool_call", async (event, ctx) => {
+		const { block, reason, context } = await relayCall("tool-call", event, ctx);
+		if (block) return { block: true, reason: [reason, context].filter(Boolean).join("\n") };
+		if (context) owe(event.toolCallId, [context]);
+	});
+
+	pi.on("tool_result", async (event, ctx) => {
+		const { context } = await relayCall("tool-result", event, ctx);
+		if (context) owe(event.toolCallId, [context]);
+		const texts = owed.get(event.toolCallId) ?? [];
+		owed.delete(event.toolCallId);
+		// The model never sees the result of a call another tool made, so its text goes up to that tool's result.
+		if (event.parentToolCallId) return void owe(event.parentToolCallId, texts);
+		if (texts.length === 0) return;
+		const content = [...event.content, ...texts.map((text) => ({ type: "text" as const, text }))];
+		// Pi drops the structured content of a result whose content is replaced alone.
+		return event.structuredContent === undefined ? { content } : { content, structuredContent: event.structuredContent };
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {

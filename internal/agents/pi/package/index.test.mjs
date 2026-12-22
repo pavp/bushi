@@ -89,6 +89,47 @@ test("what the user types is relayed before the run starts and stays as typed", 
 	assert.equal(s.log(), "");
 });
 
+const call = (toolName, toolCallId, input, parentToolCallId) => ({ toolName, toolCallId, input, parentToolCallId });
+const result = (event, text, rest = {}) => ({ ...event, content: [{ type: "text", text }], isError: false, ...rest });
+
+test("a call bushi refuses is blocked with its reason, and any other call runs", async () => {
+	const s = await session(record + 'grep -q force "$PI_CODING_AGENT_DIR/tool-call.json" && echo \'{"block":true,"reason":"no force push","context":"see the plan"}\'\nexit 0\n');
+	assert.deepEqual(await s.emit("tool_call", call("bash", "c1", { command: "git push --force" })), { block: true, reason: "no force push\nsee the plan" });
+	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")), {
+		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false,
+	});
+	assert.equal(await s.emit("tool_call", call("edit", "c2", { path: "a.go" })), undefined);
+});
+
+test("what bushi says of a call is added to its result, structured content kept", async () => {
+	const s = await session('case "$4" in tool-call) echo \'{"context":"before"}\';; tool-result) echo \'{"context":"after","notice":"look"}\';; esac\n');
+	const write = call("write", "c1", { path: "a.md" });
+	assert.equal(await s.emit("tool_call", write), undefined);
+	const texts = ["done", "before", "after"].map((text) => ({ type: "text", text }));
+	assert.deepEqual(await s.emit("tool_result", result(write, "done", { structuredContent: { ok: 1 } })), { content: texts, structuredContent: { ok: 1 } });
+	assert.deepEqual(await s.emit("tool_result", result(call("bash", "c2", { command: "ls" }), "done")), { content: [texts[0], texts[2]] });
+	assert.deepEqual(s.notices, [["info", "look"], ["info", "look"]]);
+});
+
+test("what bushi says of nested calls arrives on the outermost call's result, failed or not", async () => {
+	const s = await session('case "$4" in tool-call) echo \'{"context":"before"}\';; tool-result) echo \'{"context":"after"}\';; esac\n');
+	const nested = call("edit", "p/1/1", { path: "a.md" }, "p/1");
+	await s.emit("tool_call", nested);
+	assert.equal(await s.emit("tool_result", result(nested, "done")), undefined);
+	assert.equal(await s.emit("tool_result", result(call("codemode", "p/1", {}, "p"), "done")), undefined);
+	const parent = result(call("codemode", "p", {}), "script failed", { isError: true });
+	assert.deepEqual((await s.emit("tool_result", parent)).content.map((part) => part.text), ["script failed", "before", "after"]);
+	assert.equal(await s.emit("tool_result", parent), undefined);
+});
+
+test("a call bushi does not check, or that failed, is not relayed", async () => {
+	const s = await session(record);
+	await s.emit("tool_call", call("read", "c1", { path: "a.go" }));
+	assert.equal(await s.emit("tool_result", result(call("read", "c1", { path: "a.go" }), "text")), undefined);
+	assert.equal(await s.emit("tool_result", result(call("bash", "c2", { command: "false" }), "", { isError: true })), undefined);
+	assert.ok(!existsSync(join(s.agentDir, "tool-call.json")) && !existsSync(join(s.agentDir, "tool-result.json")));
+});
+
 for (const [name, script, timeoutMs] of [
 	["missing", null],
 	["slow", "sleep 5\n", 200],
@@ -101,9 +142,11 @@ for (const [name, script, timeoutMs] of [
 		const s = await session(script, { timeoutMs });
 		await s.emit("input", { text: "a", source: "interactive" });
 		await s.emit("input", { text: "b", source: "interactive" });
+		assert.equal(await s.emit("tool_call", call("bash", "c1", { command: "ls" })), undefined);
+		assert.equal(await s.emit("tool_result", result(call("bash", "c1", { command: "ls" }), "done")), undefined);
 		assert.equal(s.notices.length, 1);
 		assert.equal(s.notices[0][0], "warning");
-		assert.match(s.log(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ input .+\n\S+ input .+\n$/);
+		assert.match(s.log(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ input .+\n\S+ input .+\n\S+ tool-call .+\n\S+ tool-result .+\n$/);
 		s.emit("session_start", { reason: "new" });
 		assert.equal((await s.start()).result, undefined);
 		assert.equal(s.notices.length, 2);
