@@ -38,11 +38,22 @@ type Event struct {
 	StopActive      bool
 	LastMessage     string
 	BackgroundTasks []any
+	// Usage is the session's context usage as the runtime reports it; nil when it has to be read from the
+	// transcript.
+	Usage *Usage
 	// StateDir is the directory that holds Bushi's state for the install the event came from, empty when
 	// it cannot be located.
 	StateDir string
 	// Host is what the handlers need to know of the runtime; nil is Claude Code.
 	Host *Host
+}
+
+// Usage is how many tokens a session's context holds, and the size the zones measure them against.
+type Usage struct {
+	Used   int
+	Window int
+	// Source says where Window comes from, for the zone log.
+	Source string
 }
 
 // Host is what a runtime tells the handlers about itself.
@@ -54,6 +65,8 @@ type Host struct {
 	BackgroundOption string
 	// NoVerifier says how high-risk commits get checked on a runtime that cannot launch a bushi-verifier.
 	NoVerifier string
+	// ZoneWindow names what the context zones measure usage against, in the messages about them.
+	ZoneWindow string
 	// RenderVersion is the version of what the runtime's adapter renders.
 	RenderVersion int
 	// SessionWarnings reports, for the project at cwd, settings that keep Bushi from loading; nil has none.

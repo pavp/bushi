@@ -19,6 +19,7 @@ var hookNames = map[string]string{
 	"session-start": agents.SessionStart,
 	"input":         agents.UserPromptSubmit,
 	"before-settle": agents.Stop,
+	"turn-end":      agents.PostToolBatch,
 }
 
 // sources maps the reasons a Pi session starts for to the neutral ones; a reload keeps the conversation, so
@@ -31,6 +32,7 @@ var host = agents.Host{
 	Install:       "bushi install --runtime pi",
 	NoVerifier:    "Pi cannot launch a bushi-verifier yet: ask the user to verify these commits from Claude Code in this repository, or to publish from their own terminal.",
 	RenderVersion: RenderVersion,
+	ZoneWindow:    "usable context window",
 }
 
 type wireEvent struct {
@@ -45,6 +47,49 @@ type wireEvent struct {
 	Source      string                     `json:"source"`
 	Outcome     string                     `json:"outcome"`
 	LastMessage string                     `json:"lastMessage"`
+	Model       string                     `json:"model"`
+	Compaction  compaction                 `json:"compaction"`
+	Usage       struct {
+		// Tokens is null from a compaction to the next answer.
+		Tokens        *int `json:"tokens"`
+		ContextWindow int  `json:"contextWindow"`
+	} `json:"usage"`
+}
+
+// compaction are Pi's settings for when it compacts a session.
+type compaction struct {
+	Enabled *bool `json:"enabled"`
+	compactionReserve
+	ModelOverrides map[string]compactionReserve `json:"modelOverrides"`
+}
+
+type compactionReserve struct {
+	ReserveTokens *int `json:"reserveTokens"`
+}
+
+// defaultReserve is Pi's compaction.reserveTokens when no setting gives one (docs/settings.md, Pi 1.10.0).
+const defaultReserve = 16384
+
+// usage is what the zones measure: the tokens in use against the size at which Pi compacts the model's session,
+// or the whole context window when it never does. It is nil while Pi does not know the tokens.
+func (w wireEvent) usage() *agents.Usage {
+	if w.Usage.Tokens == nil || w.Usage.ContextWindow <= 0 {
+		return nil
+	}
+	whole := &agents.Usage{Used: *w.Usage.Tokens, Window: w.Usage.ContextWindow, Source: "pi context window"}
+	if w.Compaction.Enabled != nil && !*w.Compaction.Enabled {
+		return whole
+	}
+	reserve := defaultReserve
+	for _, r := range []compactionReserve{w.Compaction.compactionReserve, w.Compaction.ModelOverrides[w.Model]} {
+		if r.ReserveTokens != nil {
+			reserve = *r.ReserveTokens
+		}
+	}
+	if reserve >= whole.Window {
+		return whole
+	}
+	return &agents.Usage{Used: whole.Used, Window: whole.Window - reserve, Source: "pi context window less compaction.reserveTokens"}
 }
 
 // DecodeEvent reads what Bushi's extension relayed of the Pi event name; stateDir is the agent directory.
@@ -81,6 +126,9 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 		// The checks run once per change, so a run that failed or was aborted must not use them up.
 		e.LastMessage = w.LastMessage
 		return e, w.Outcome == "completed", nil
+	case agents.PostToolBatch:
+		e.Usage = w.usage()
+		return e, e.Usage != nil, nil
 	}
 	return e, false, nil
 }

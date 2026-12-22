@@ -9,6 +9,7 @@ var claudeHost = agents.Host{
 	Product:          "Claude Code",
 	Install:          "bushi install",
 	BackgroundOption: "run_in_background",
+	ZoneWindow:       "auto-compact window",
 	RenderVersion:    RenderVersion,
 	SessionWarnings:  sessionWarnings,
 }

@@ -32,7 +32,7 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}
-	usage, ok, err := lastUsage(input.TranscriptPath)
+	usage, ok, err := contextUsage(input)
 	if err != nil || !ok {
 		return agents.Decision{}, err
 	}
@@ -51,11 +51,19 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	if !zone.AtLeast(zones.High) {
 		return agents.Decision{}, nil
 	}
-	s := zoneMessage(zones.TakePending(dir, input.SessionID))
+	s := takeZone(input, zones.TakePending)
 	if s == "" {
 		return agents.Decision{}, nil
 	}
 	return agents.Decision{UserMessage: s, Context: s}, nil
+}
+
+// contextUsage is the usage the event carries, else the last one in the session's transcript.
+func contextUsage(input agents.Event) (usage, bool, error) {
+	if input.Usage != nil {
+		return usage{tokens: input.Usage.Used}, true, nil
+	}
+	return lastUsage(input.TranscriptPath)
 }
 
 // backstopK is the configured backstop, zone high's absolute floor, else one derived from the window.
@@ -67,6 +75,9 @@ func backstopK(cfg *config.Config, window zones.Window) int {
 }
 
 func resolveWindow(dir string, cfg *config.Config, input agents.Event, model string) zones.Window {
+	if u := input.Usage; u != nil {
+		return zones.Window{Tokens: u.Window, Source: u.Source}
+	}
 	files := []string{filepath.Join(dir, "settings.json")}
 	project := cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), input.Cwd)
 	if project != "" {

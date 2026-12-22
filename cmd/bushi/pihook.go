@@ -35,7 +35,7 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 	if d, err = piHandler(e)(e); err != nil {
 		return err
 	}
-	d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+notice, "\n")
+	d.UserMessage = strings.Trim(d.UserMessage+"\n"+notice, "\n")
 	return pi.EncodeDecision(d, out)
 }
 
@@ -54,6 +54,8 @@ func piHandler(e agents.Event) agents.Handler {
 		return claude.OnSessionStart
 	case e.Name == agents.Stop:
 		return claude.OnStop
+	case e.Name == agents.PostToolBatch:
+		return claude.AfterBatch
 	default:
 		return claude.OnPrompt
 	}
