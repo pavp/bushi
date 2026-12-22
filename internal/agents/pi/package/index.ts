@@ -8,7 +8,7 @@ import * as piTools from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createJobs } from "./jobs.ts";
 
-type Reply = { block?: boolean; reason?: string; context?: string; notice?: string };
+type Reply = { block?: boolean; reason?: string; context?: string; notice?: string; reload?: boolean; confirm?: string; later?: string };
 
 // Read once per load, so an upgrade during a session never changes its system prompt and drops the cache.
 const instructions = readFileSync(new URL("./instructions.md", import.meta.url), "utf8").trim();
@@ -44,8 +44,8 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 			try {
 				const reply = out.trim() === "" ? {} : JSON.parse(out);
 				if (reply === null || typeof reply !== "object") throw new Error("not an object");
-				const { reason, context, notice } = reply;
-				if ([reason, context, notice].some((text) => text !== undefined && typeof text !== "string")) throw new Error("not a reply");
+				const { reason, context, notice, confirm, later } = reply;
+				if ([reason, context, notice, confirm, later].some((text) => text !== undefined && typeof text !== "string")) throw new Error("not a reply");
 				resolve(reply);
 			} catch (error) {
 				reject(new Error(`unreadable answer: ${error}`));
@@ -58,6 +58,10 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 // undelivered holds, by session id, why each session that has had no run yet started. It outlives this module,
 // since a reload replaces the instance that was holding the answer for the first run.
 const undelivered: Map<string, string> = ((globalThis as any)[Symbol.for("bushi.undelivered")] ??= new Map());
+
+// speakers holds, by session id, how the extension loaded last tells the user something: a command that reloads Pi
+// has a stale context afterwards, and Pi replaces what is said before the reload ends.
+const speakers: Map<string, (text: string) => void> = ((globalThis as any)[Symbol.for("bushi.speakers")] ??= new Map());
 
 const backgroundTool = "bash_background";
 // checked are the tools bushi's guards follow: they run in order, and their results are relayed.
@@ -82,7 +86,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 			const own = typeof fields === "function" ? fields() : fields;
 			const reply = await run(event, { cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(), ...own }, timeoutMs);
 			try {
-				if (reply.notice && !(event === "tool-call" && told.has(reply.notice))) ctx.ui.notify(reply.notice, "info");
+				if (reply.notice && !reply.reload && !(event === "tool-call" && told.has(reply.notice))) ctx.ui.notify(reply.notice, "info");
 				if (reply.notice) told.add(reply.notice);
 			} catch {} // A reload while bushi answered leaves this context stale.
 			return reply;
@@ -215,6 +219,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const reason = event.reason === "reload" ? (undelivered.get(id) ?? "reload") : event.reason;
 		if (reason !== "reload") undelivered.set(id, reason);
 		ordered = false;
+		speakers.set(id, (text) => ctx.ui.notify(text, "info"));
 		// Not awaited, so Pi opens at once; the first run waits for it.
 		start = relay("session-start", { reason }, ctx);
 		try {
@@ -312,6 +317,25 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	pi.registerCommand("bushi:context", {
 		description: "Show how full the context is, the current task and what runs in the background",
 		handler: async (_args, ctx) => void (await relay("context", () => ({ ...contextUsage(ctx), jobs: jobs.listed() }), ctx)),
+	});
+
+	pi.registerCommand("bushi:autocompact", {
+		description: "Show or set how full the context gets before Pi compacts this model's sessions: a size such as 150k, or auto",
+		handler: async (size, ctx) => {
+			const asked = () => ({ ...contextUsage(ctx), size, idle: ctx.isIdle(), runningJobs: jobs.running() + passed.size });
+			const { notice = "", reload, confirm, later = "" } = await relay("autocompact", asked, ctx);
+			if (!reload) return;
+			const id = ctx.sessionManager.getSessionId();
+			if (!confirm || (ctx.hasUI && (await ctx.ui.confirm("Reload Pi now?", confirm)))) {
+				speakers.delete(id);
+				try {
+					await ctx.reload();
+				} catch {} // A run or a compaction started meanwhile.
+				const speak = speakers.get(id);
+				if (speak) return speak(notice);
+			}
+			ctx.ui.notify(later, "info");
+		},
 	});
 
 	// Only a turn with tool results is followed by another model request, which the text then reaches.

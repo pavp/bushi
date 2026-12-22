@@ -59,7 +59,10 @@ type wireEvent struct {
 	LastMessage string                     `json:"lastMessage"`
 	Model       string                     `json:"model"`
 	Compaction  compaction                 `json:"compaction"`
-	Usage       struct {
+	// Size is what the user typed after /bushi:autocompact, and Idle whether Pi can reload now.
+	Size  string `json:"size"`
+	Idle  bool   `json:"idle"`
+	Usage struct {
 		// Tokens is null from a compaction to the next answer.
 		Tokens        *int `json:"tokens"`
 		ContextWindow int  `json:"contextWindow"`
@@ -69,12 +72,13 @@ type wireEvent struct {
 // compaction are Pi's settings for when it compacts a session.
 type compaction struct {
 	Enabled *bool `json:"enabled"`
-	compactionReserve
-	ModelOverrides map[string]compactionReserve `json:"modelOverrides"`
+	compactionTokens
+	ModelOverrides map[string]compactionTokens `json:"modelOverrides"`
 }
 
-type compactionReserve struct {
-	ReserveTokens *int `json:"reserveTokens"`
+type compactionTokens struct {
+	ReserveTokens    *int `json:"reserveTokens"`
+	KeepRecentTokens *int `json:"keepRecentTokens"`
 }
 
 // defaultReserve is Pi's compaction.reserveTokens when no setting gives one (docs/settings.md, Pi 1.10.0).
@@ -93,16 +97,24 @@ func (w wireEvent) usage() *agents.Usage {
 	if w.Compaction.Enabled != nil && !*w.Compaction.Enabled {
 		return whole
 	}
-	reserve := defaultReserve
-	for _, r := range []compactionReserve{w.Compaction.compactionReserve, w.Compaction.ModelOverrides[w.Model]} {
-		if r.ReserveTokens != nil {
-			reserve = *r.ReserveTokens
-		}
-	}
+	reserve := w.reserve()
 	if reserve >= whole.Window {
 		return whole
 	}
 	return &agents.Usage{Used: whole.Used, Window: whole.Window - reserve, Source: "pi context window less compaction.reserveTokens", Unmeasured: whole.Unmeasured, Compacts: true}
+}
+
+// reserve is how much of the window Pi keeps free: the model's own setting, else ownReserve.
+func (w wireEvent) reserve() int {
+	return *cmp.Or(w.Compaction.ModelOverrides[w.Model].ReserveTokens, new(w.ownReserve()))
+}
+
+// ownReserve is the reserve of a model without a setting of its own.
+func (w wireEvent) ownReserve() int { return *cmp.Or(w.Compaction.ReserveTokens, new(defaultReserve)) }
+
+// keep is how many recent tokens Pi leaves out of a summary.
+func (w wireEvent) keep() int {
+	return *cmp.Or(w.Compaction.ModelOverrides[w.Model].KeepRecentTokens, w.Compaction.KeepRecentTokens, new(defaultKeep))
 }
 
 // DecodeEvent reads what Bushi's extension relayed of the Pi event name; stateDir is the agent directory.
@@ -184,11 +196,16 @@ func field(input map[string]json.RawMessage, key string) (string, error) {
 }
 
 // reply is what the extension applies: a blocked call with its reason, text for the model, or a notice for the user.
+// With Reload, Pi reloads before Notice is shown, once the user agrees to Confirm if there is one; Later is shown
+// instead when it did not reload.
 type reply struct {
 	Block   bool   `json:"block,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Context string `json:"context,omitempty"`
 	Notice  string `json:"notice,omitempty"`
+	Reload  bool   `json:"reload,omitempty"`
+	Confirm string `json:"confirm,omitempty"`
+	Later   string `json:"later,omitempty"`
 }
 
 // EncodeDecision writes d as the extension's reply; the zero decision writes nothing. A finished call cannot

@@ -17,6 +17,9 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if name == "autocompact" {
+		return pi.Autocompact(in, out, dir)
+	}
 	e, ok, err := pi.DecodeEvent(name, in, dir)
 	if err != nil || !ok {
 		return err
