@@ -212,10 +212,10 @@ func TestCommandRulesLookThroughWrappers(t *testing.T) {
 			"timeout 5 rm x", "timeout -s KILL -k 1 5 rm x", "timeout --signal=KILL 5 rm x", "timeout --signal KILL 5 rm x",
 			"time rm x", "time -p rm x", "nice rm x", "nice -n 5 rm x", "nice -n5 rm x", "nice -5 rm x", "nohup rm x", "stdbuf -oL -e 0 rm x",
 			"command rm x", "command -p rm x", "command -- rm x", "builtin rm x", "noglob rm x", "nohup nice rm x", "echo x | xargs rm",
-			"echo x | xargs -n1 rm", "echo x | xargs -n 1 rm", "echo x | xargs -0I {} rm {}", "echo x | xargs --max-args 1 -- rm", "/usr/bin/xargs -r rm", "/usr/bin/env rm x", "/bin/rm x", "./rm x", "sudo_=1 ../bin/rm x",
+			"echo x | xargs -n1 rm", "echo x | xargs -n 1 rm", "echo x | xargs -0I {} rm {}", "echo x | xargs --max-args 1 -- rm", "/usr/bin/xargs -r rm", "/usr/bin/env rm x", "/usr/bin/time -o out rm x", "/usr/bin/time -f %e rm x", "/usr/bin/env -P /bin rm x", "a[${#a[@]}]=/b rm x", "${BIN}/rm x", "/bin/rm x", "./rm x", "sudo_=1 ../bin/rm x",
 			"FOO=bar rm -rf tmp/", "A=1 B+=2 C[0]=3 rm x", "env rm x", "env -i -u FOO BAR=1 rm x", "nohup env A=1 timeout 5 rm x",
 		}, []string{
-			"command -v rm", "command -V rm", "nocorrect rm x", "echo x | xargs -n 1 echo rm", "echo x | xargs -I rm echo", "/bin/rmdir x", "/rm/ls x", "ls /bin/rm", "npx rm x", "docker exec c rm x", "find . -exec rm {} ;",
+			"command -v rm", "command -V rm", "nocorrect rm x", "echo x | xargs -n 1 echo rm", "echo x | xargs -I rm echo", "/bin/rmdir x", "/rm/ls x", "ls /bin/rm", "a[${#a[@]}]=/bin/rm", "a[${b[0]}]+=/bin/rm", "$(dirname a/rm x)", "`ls bin/rm -d` y", "${X/a/rm }", "npx rm x", "docker exec c rm x", "find . -exec rm {} ;",
 			"timeout", "timeout 5", "nice -n", "FOO=bar",
 		}},
 		{"Bash(nohup *)", []string{"nohup ls"}, []string{"ls"}},

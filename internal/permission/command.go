@@ -101,7 +101,8 @@ func commandForms(commands [][]string, rest string) (forms, unread []string) {
 				break
 			}
 			forms = append(forms, strings.Join(words, " "))
-			if name := path.Base(words[0]); name != words[0] && !assignment.MatchString(words[0]) {
+			// A slash inside an expansion does not start the name of the program.
+			if name := path.Base(words[0]); name != words[0] && !assignment.MatchString(words[0]) && !strings.ContainsAny(name, ")}`") {
 				forms = append(forms, strings.Join(append([]string{name}, words[1:]...), " "))
 			}
 		}
@@ -121,13 +122,14 @@ func plainWords(text string) string {
 	return strings.Join(strings.FieldsFunc(quoting.Replace(text), func(r rune) bool { return strings.ContainsRune(" \t\n;&|<>(){}`", r) }), " ")
 }
 
-var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=`)
+// assignment allows brackets in the index, as in a[${#a[@]}]=x.
+var assignment = regexp.MustCompile(`(?s)^[A-Za-z_][A-Za-z0-9_]*(\[.*?\])?\+?=`)
 
 // wrappers are the commands that run their operands as a command, with their options that take a value apart.
 // Claude Code's documentation leaves env out, but its deny rules look through it.
 var wrappers = map[string][]string{
 	"timeout": {"-k", "--kill-after", "-s", "--signal"},
-	"time":    nil,
+	"time":    {"-o", "--output", "-f", "--format"},
 	"nice":    {"-n", "--adjustment"},
 	"nohup":   nil,
 	"stdbuf":  {"-i", "--input", "-o", "--output", "-e", "--error"},
@@ -136,7 +138,7 @@ var wrappers = map[string][]string{
 	"noglob":  nil,
 	"xargs": {"-I", "-J", "-L", "-n", "-P", "-s", "-S", "-R", "-E", "-d", "-a", "--max-args", "--max-procs", "--max-chars",
 		"--delimiter", "--arg-file", "--process-slot-var"},
-	"env": {"-u", "--unset", "-C", "--chdir"},
+	"env": {"-u", "--unset", "-C", "--chdir", "-P"},
 }
 
 // unwrap returns the command words run once their leading assignment or wrapper is taken off, or nil when
