@@ -15,10 +15,10 @@ import (
 const maxCommand = 10000
 
 // AllowedCommand reports whether allow rules let a Bash command run without asking. Where DeniedCommand errs towards
-// matching, it errs towards asking: every simple command in it must match a rule or only read paths that inside
-// accepts, which gets them absolute but not cleaned; a nil inside accepts none. missing holds the source of each
+// matching, it errs towards asking: every simple command in it must match a rule or only read in the
+// working directory. missing holds the source of each
 // part no rule allows, a file redirection as its operator and target, or the whole command when it cannot be read.
-func AllowedCommand(rules []string, command string, dirs Dirs, inside func(path string) bool) (missing []string, allowed bool) {
+func AllowedCommand(rules []string, command string, dirs Dirs) (missing []string, allowed bool) {
 	if utf8.RuneCountInString(command) > maxCommand {
 		return []string{command}, false
 	}
@@ -32,8 +32,11 @@ func AllowedCommand(rules []string, command string, dirs Dirs, inside func(path 
 		}
 	}
 	commands, places := 0, workingDirs(command, dirs)
-	readOnly := func(words []string, unsure []bool) bool {
-		return inside != nil && readsOnly(words, unsure, places, inside)
+	check := func(words []string, unsure []bool, ruled bool) bool {
+		if ruled {
+			return path.Base(words[0]) != "tee" || teeStays(rules, words, unsure, places, dirs)
+		}
+		return readsOnly(words, unsure, places, dirs)
 	}
 	timed := map[syntax.Command]bool{}
 	_, ok := walkScript(command, func(n syntax.Node) bool {
@@ -51,7 +54,7 @@ func AllowedCommand(rules []string, command string, dirs Dirs, inside func(path 
 			}
 		case *syntax.CallExpr:
 			commands++
-			if !all && !allowedWords(specifiers, commandWords(command, n), len(n.Assigns), timed[n], unsureWords(n), readOnly) {
+			if !all && !allowedWords(specifiers, commandWords(command, n), len(n.Assigns), timed[n], unsureWords(n), check) {
 				ask(source(command, n))
 			}
 		case *syntax.DeclClause, *syntax.LetClause:
@@ -116,9 +119,10 @@ var (
 	exportedName = regexp.MustCompile(`^[A-Z][A-Z0-9_]+$`)
 )
 
-// allowedWords reports whether a rule or readOnly allows one simple command, given its words with the assignments
-// first. unsure holds, for each word after them, whether the shell may make something else of it.
-func allowedWords(rules []allowRule, words []string, assigns int, timed bool, unsure []bool, readOnly func(words []string, unsure []bool) bool) bool {
+// allowedWords reports whether a rule allows one simple command, given its words with the assignments first. unsure
+// holds, for each word after them, whether the shell may make something else of it. check gets the words without
+// wrappers: when ruled, it may still refuse what a rule allows, and otherwise it may allow what none does.
+func allowedWords(rules []allowRule, words []string, assigns int, timed bool, unsure []bool, check func(words []string, unsure []bool, ruled bool) bool) bool {
 	if slices.ContainsFunc(words[:assigns], setsShell.MatchString) {
 		return false
 	}
@@ -144,16 +148,20 @@ func allowedWords(rules []allowRule, words []string, assigns int, timed bool, un
 			forms = append(forms, strings.Join(run, " "))
 		}
 	}
-	if len(run) > 0 && setsVariable(run, unsure[len(unsure)-len(slices.DeleteFunc(slices.Clone(run), func(w string) bool { return w == xargsInput })):]) {
-		return false
+	added := slices.Contains(run, xargsInput)
+	if len(run) > 0 {
+		unsure = unsure[len(unsure)-len(slices.DeleteFunc(slices.Clone(run), func(w string) bool { return w == xargsInput })):]
+		if setsVariable(run, unsure) {
+			return false
+		}
 	}
 	exactOnly := len(run) > 0 && needsExactRule(run, slices.Contains(unsure, true))
 	if slices.ContainsFunc(rules, func(r allowRule) bool {
 		return (r.exact || !exactOnly) && slices.ContainsFunc(forms, r.pattern.MatchString)
 	}) {
-		return true
+		return len(run) == 0 || !(added && path.Base(run[0]) == "tee") && check(run, unsure, true)
 	}
-	return len(run) > 0 && safe == assigns && !exactOnly && !slices.Contains(run, xargsInput) && readOnly(run, unsure[len(unsure)-len(run):])
+	return len(run) > 0 && safe == assigns && !exactOnly && !added && check(run, unsure, false)
 }
 
 // setsVariable reports whether a builtin sets a variable it must not, or one that its words do not name.
@@ -344,7 +352,8 @@ func hidesEffect(script string, n syntax.Node) bool {
 	return false
 }
 
-// allowedRedirect reports whether Edit and Read rules allow the file of a redirection, as they do for the file tools.
+// allowedRedirect reports whether Edit and Read rules allow the file of a redirection, as they do for the file tools; one
+// in the working directory is read without a rule.
 // Its name must be plain text, and a relative one needs a script that never moves to another directory.
 func allowedRedirect(rules []string, script string, r *syntax.Redirect, dirs Dirs, moves bool) bool {
 	target := wordText(script, r.Word)
@@ -353,7 +362,7 @@ func allowedRedirect(rules []string, script string, r *syntax.Redirect, dirs Dir
 		return false
 	}
 	reads := r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut
-	return (!reads || AllowedFile(rules, "Read", target, dirs)) && (r.Op == syntax.RdrIn || AllowedFile(rules, "Edit", target, dirs))
+	return (!reads || InWorkingDir(target, dirs) || AllowedFile(rules, "Read", target, dirs)) && (r.Op == syntax.RdrIn || AllowedFile(rules, "Edit", target, dirs))
 }
 
 // movers are the builtins that change the working directory, run text or another builtin that may, or turn on

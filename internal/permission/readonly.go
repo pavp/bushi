@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,8 +35,10 @@ var readers = map[string]reader{
 		`short|branch|merges|no-merges|first-parent|follow|reverse|patch|no-patch|summary|quiet|verify|show-toplevel|show-prefix|`+
 		`git-dir|is-inside-work-tree|abbrev-ref|abbrev-commit|others|modified|deleted|exclude-standard|no-color|no-ext-diff|no-textconv|`+
 		`ignore-(?:all-space|space-change|blank-lines)|(?:porcelain|decorate|color|word-diff|untracked-files|abbrev|find-renames|unified)(?:=\w+)?|`+
-		`(?:diff-filter|max-count|skip)=\w+|(?:since|until|after|before|author|grep|date)=.*|(?:format|pretty)=(?:[^%]|%[+ -]?[^G+ -])*)`, "-n"),
+		`(?:diff-filter|max-count|skip)=\w+|(?:since|until|after|before|author|grep|date|format|pretty)=.*)`, "-n"),
 }
+
+var signatureFormat = regexp.MustCompile("%[+ -]?G")
 
 var gitReads = []string{"status", "log", "diff", "show", "rev-parse", "ls-files"}
 
@@ -50,15 +53,21 @@ var (
 var dotGlob = regexp.MustCompile(`(?:^|/)\.[^/]*[*?[]|(?:^|/)\.\.(?:/|$)`)
 
 // readsOnly reports whether a command, given by its words and by whether the shell may expand each, is of the built-in
-// set that needs no rule, and reads only paths that inside accepts from each of places, where the command may run.
-func readsOnly(words []string, unsure []bool, places []string, inside func(path string) bool) bool {
+// set that needs no rule, and reads only in the working directory from each of places, where the command may run.
+func readsOnly(words []string, unsure []bool, places []string, dirs Dirs) bool {
 	name, args := words[0], words[1:]
 	reads := func(path string, expanding bool) bool {
 		if strings.ContainsAny(path, "\\") || expanding && (strings.ContainsAny(path, "$`{") || !strings.ContainsAny(path, "*?[") || dotGlob.MatchString(path)) ||
 			strings.HasPrefix(path, "~") {
 			return false
 		}
-		return len(places) > 0 && !slices.ContainsFunc(places, func(dir string) bool { return !inside(absolute(path, dir)) })
+		return len(places) > 0 && !slices.ContainsFunc(places, func(dir string) bool {
+			// Given a directory, diff follows the links in it, and a pattern may match one.
+			if stat, err := os.Stat(absolute(path, dir)); name == "diff" && (expanding || err == nil && stat.IsDir()) {
+				return true
+			}
+			return !InWorkingDir(absolute(path, dir), dirs) || expanding && !globInside(path, dir, dirs)
+		})
 	}
 	switch name {
 	case "echo":
@@ -86,8 +95,10 @@ func readsOnly(words []string, unsure []bool, places []string, inside func(path 
 		if len(args) > 0 && args[0] == "--no-pager" {
 			args = args[1:]
 		}
-		// Git runs what the configuration of another repository names.
-		if len(args) == 0 || !slices.Contains(gitReads, args[0]) || len(places) != 1 || slices.Contains(unsure, true) {
+		// Git runs what the configuration of another repository names, and a format with %G the program that checks
+		// signatures.
+		if len(args) == 0 || !slices.Contains(gitReads, args[0]) || len(places) != 1 || slices.Contains(unsure, true) ||
+			isGitDir(dirs.Cwd) || slices.ContainsFunc(args, signatureFormat.MatchString) {
 			return false
 		}
 		args = args[1:]
