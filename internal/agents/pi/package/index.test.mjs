@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 // session loads the extension from an agent directory whose bushi is the shell script given, null for none.
-async function session(script, { timeoutMs = 5000, hasUI = true } = {}) {
+async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = {}) {
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "bushi-pi-")));
 	const pkg = join(agentDir, "bushi", "package");
 	mkdirSync(pkg, { recursive: true });
@@ -20,13 +20,30 @@ async function session(script, { timeoutMs = 5000, hasUI = true } = {}) {
 	copyFileSync(new URL("./index.ts", import.meta.url), join(pkg, "index.ts"));
 	writeFileSync(join(pkg, "instructions.md"), "be careful\n");
 	writeFileSync(join(pkg, "bushi.json"), JSON.stringify({ bin }));
+	// Pi gives extensions its own module; this one says what each tool was created with.
+	const lib = join(agentDir, "node_modules", "@earendil-works", "pi-coding-agent");
+	mkdirSync(lib, { recursive: true });
+	writeFileSync(join(lib, "package.json"), '{"type":"module","exports":"./index.js"}');
+	writeFileSync(join(lib, "index.js"), ["Bash", "PowerShell", "Edit", "Write"]
+		.map((name) => `export const create${name}ToolDefinition = (cwd, options) => ({ name: "${name.toLowerCase()}", cwd, options });\n`).join(""));
 	const handlers = {};
 	const notices = [];
+	const registered = [];
+	const pi = {
+		on: (name, handler) => (handlers[name] = handler),
+		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: "set -e" }),
+		getAllTools: () => tools.map(([name, source]) => ({ name, sourceInfo: { source } })),
+		// With --tools, Pi activates every tool it allows again on each registration.
+		registerTool: (tool) => registered.push(tool) && (active = tools.map(([name]) => name)),
+		getActiveTools: () => active,
+		setActiveTools: (names) => (active = names),
+	};
+	let active = ["read"];
 	// load is what Pi does on start and on reload: a new instance of the module takes over the events.
 	let loads = 0;
 	const load = async () => {
 		const { default: extension } = await import(pathToFileURL(join(pkg, "index.ts")).href + "?" + loads++);
-		extension({ on: (name, handler) => (handlers[name] = handler) }, timeoutMs);
+		extension(pi, timeoutMs);
 	};
 	await load();
 	const ctx = { cwd: agentDir, hasUI, ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
@@ -34,7 +51,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true } = {}) {
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { agentDir, notices, load, start, emit: (name, event) => handlers[name](event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name](event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -89,6 +106,117 @@ test("what the user types is relayed before the run starts and stays as typed", 
 	assert.equal(s.log(), "");
 });
 
+const call = (toolName, toolCallId, input, parentToolCallId) => ({ toolName, toolCallId, input, parentToolCallId });
+const result = (event, text, rest = {}) => ({ ...event, content: [{ type: "text", text }], isError: false, ...rest });
+
+test("a call bushi refuses is blocked with its reason, and any other call runs", async () => {
+	const s = await session(record + 'grep -q force "$PI_CODING_AGENT_DIR/tool-call.json" && echo \'{"block":true,"reason":"no force push","context":"see the plan"}\'\nexit 0\n');
+	assert.deepEqual(await s.emit("tool_call", call("bash", "c1", { command: "git push --force" })), { block: true, reason: "no force push\nsee the plan" });
+	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")), {
+		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false,
+	});
+	assert.equal(await s.emit("tool_call", call("edit", "c2", { path: "a.go" })), undefined);
+});
+
+test("what bushi says of a call is added to its result, structured content kept", async () => {
+	const s = await session('case "$4" in tool-call) echo \'{"context":"before"}\';; tool-result) echo \'{"context":"after","notice":"look"}\';; esac\n');
+	const write = call("write", "c1", { path: "a.md" });
+	assert.equal(await s.emit("tool_call", write), undefined);
+	const texts = ["done", "before", "after"].map((text) => ({ type: "text", text }));
+	assert.deepEqual(await s.emit("tool_result", result(write, "done", { structuredContent: { ok: 1 } })), { content: texts, structuredContent: { ok: 1 } });
+	assert.deepEqual(await s.emit("tool_result", result(call("bash", "c2", { command: "ls" }), "done")), { content: [texts[0], texts[2]] });
+	assert.deepEqual(s.notices, [["info", "look"], ["info", "look"]]);
+});
+
+test("what bushi says of nested calls arrives on the outermost call's result, failed or not", async () => {
+	const s = await session('case "$4" in tool-call) echo \'{"context":"before"}\';; tool-result) echo \'{"context":"after"}\';; esac\n');
+	for (const id of ["p/1/1", "p/1/2"]) {
+		const nested = call("edit", id, { path: "a.md" }, "p/1");
+		await s.emit("tool_call", nested);
+		assert.equal(await s.emit("tool_result", result(nested, "done")), undefined);
+	}
+	assert.equal(await s.emit("tool_result", result(call("codemode", "p/1", {}, "p"), "done")), undefined);
+	const parent = result(call("codemode", "p", {}), "script failed", { isError: true });
+	assert.deepEqual((await s.emit("tool_result", parent)).content.map((part) => part.text), ["script failed", "before", "after"]);
+	assert.equal(await s.emit("tool_result", parent), undefined);
+});
+
+test("Pi's own checked tools run one at a time, each call checked after the one before it ran", async () => {
+	const s = await session("exit 0\n", { tools: [["read", "builtin"], ["bash", "builtin"], ["edit", "builtin"], ["powershell", "builtin"], ["write", "npm:other"]] });
+	s.emit("session_start", { reason: "startup" });
+	assert.deepEqual(s.registered, []);
+	await s.start();
+	const shell = { shellPath: join(homedir(), "bin/zsh"), commandPrefix: "set -e" };
+	const one = (name, options) => ({ name, cwd: s.agentDir, options, executionMode: "sequential" });
+	assert.deepEqual(s.registered.sort((a, b) => (a.name < b.name ? -1 : 1)), [one("bash", shell), one("edit", undefined), one("powershell", undefined)]);
+	assert.deepEqual([s.log(), s.active()], ["", ["read"]]);
+	assert.deepEqual(s.notices, [["warning", "Another extension provides Pi's write tool: Bushi checks each call to it, but calls sent together are checked before any of them runs"]]);
+});
+
+test("Pi's own tools raise no warning, and a later session in the same process keeps them in order", async () => {
+	const tools = [["bash", "builtin"], ["edit", "builtin"]];
+	const s = await session("exit 0\n", { tools });
+	s.emit("session_start", { reason: "startup" });
+	await s.start();
+	for (const tool of tools) tool[1] = "local";
+	await s.start();
+	assert.equal(s.registered.length, 2);
+	s.emit("session_start", { reason: "new" });
+	await s.start();
+	assert.deepEqual(s.registered.map((tool) => tool.name), ["bash", "edit", "bash", "edit"]);
+	assert.deepEqual(s.notices, []);
+});
+
+test("a tool another extension provides as the session starts is left as it is", async () => {
+	const tools = [["bash", "builtin"]];
+	const s = await session("exit 0\n", { tools });
+	s.emit("session_start", { reason: "startup" });
+	tools[0][1] = "npm:other";
+	await s.start();
+	assert.deepEqual([s.registered, s.notices.length], [[], 1]);
+});
+
+test("a Pi whose tools cannot be put in order opens, and the user is told what is missing", async () => {
+	const s = await session("exit 0\n", { tools: null });
+	s.emit("session_start", { reason: "startup" });
+	await s.start();
+	assert.match(s.log(), /^\S+ tool-order .+\n$/);
+	assert.deepEqual(s.notices, [["warning", "Bushi could not put Pi's tools in order: it checks each call, but calls sent together are checked before any of them runs; run bushi doctor --runtime pi"]]);
+});
+
+test("a result waits for the calls its script left running, and a later call never gets their text", async () => {
+	const s = await session('[ "$4" = tool-result ] && sleep 0.3 && echo \'{"context":"after"}\'\nexit 0\n');
+	const nested = call("write", "p/1", { path: "a.md" }, "p");
+	const parent = call("codemode", "p", {});
+	const run = async () => {
+		await s.emit("tool_result", result(nested, "done"));
+		s.emit("tool_execution_end", nested);
+	};
+	s.emit("tool_execution_start", nested);
+	const began = Date.now();
+	const late = run();
+	assert.deepEqual((await s.emit("tool_result", result(parent, "script"))).content.map((part) => part.text), ["script", "after"]);
+	assert.ok(Date.now() - began < 3000, "the result waited for the timeout");
+	await late;
+	await run();
+	await s.emit("tool_call", parent);
+	assert.equal(await s.emit("tool_result", result(parent, "script")), undefined);
+});
+
+test("a call that never ends holds its parent's result no longer than the timeout", async () => {
+	const s = await session("exit 0\n", { timeoutMs: 200 });
+	s.emit("tool_execution_start", call("bash", "p/1", { command: "sleep 9" }, "p"));
+	assert.equal(await s.emit("tool_result", result(call("codemode", "p", {}), "script")), undefined);
+});
+
+test("a call bushi does not check, or that failed, is not relayed", async () => {
+	const s = await session(record);
+	await s.emit("tool_call", call("read", "c1", { path: "a.go" }));
+	assert.equal(await s.emit("tool_result", result(call("read", "c1", { path: "a.go" }), "text")), undefined);
+	assert.equal(await s.emit("tool_result", result(call("bash", "c2", { command: "false" }), "", { isError: true })), undefined);
+	assert.ok(!existsSync(join(s.agentDir, "tool-call.json")) && !existsSync(join(s.agentDir, "tool-result.json")));
+});
+
 for (const [name, script, timeoutMs] of [
 	["missing", null],
 	["slow", "sleep 5\n", 200],
@@ -101,9 +229,11 @@ for (const [name, script, timeoutMs] of [
 		const s = await session(script, { timeoutMs });
 		await s.emit("input", { text: "a", source: "interactive" });
 		await s.emit("input", { text: "b", source: "interactive" });
+		assert.equal(await s.emit("tool_call", call("bash", "c1", { command: "ls" })), undefined);
+		assert.equal(await s.emit("tool_result", result(call("bash", "c1", { command: "ls" }), "done")), undefined);
 		assert.equal(s.notices.length, 1);
 		assert.equal(s.notices[0][0], "warning");
-		assert.match(s.log(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ input .+\n\S+ input .+\n$/);
+		assert.match(s.log(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ input .+\n\S+ input .+\n\S+ tool-call .+\n\S+ tool-result .+\n$/);
 		s.emit("session_start", { reason: "new" });
 		assert.equal((await s.start()).result, undefined);
 		assert.equal(s.notices.length, 2);
