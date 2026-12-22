@@ -71,7 +71,7 @@ func AllowedTool(rules []string, tool string) bool {
 		}
 		server, _, one := strings.Cut(server, "__")
 		if rest, ok := strings.CutPrefix(tool, name+"__"); !one {
-			return ok && rule == name && !strings.Contains(rest, "__")
+			return ok && rule == name && !strings.HasPrefix(rest, "_") && !strings.Contains(rest, "__")
 		}
 		return rule == name && server != "" && !strings.Contains(server, "*") && regexp.MustCompile("^"+wildcard(name)+"$").MatchString(tool)
 	})
@@ -280,11 +280,16 @@ func pathRules(rule, specifier string, dirs Dirs, allow bool) []pathRule {
 const everything = ")^.*$"
 
 // gitignore compiles a pattern anchored at its base. Case never matters, as on macOS disks, but in an allow rule,
-// where a pattern that does not compile gives nil.
+// where a pattern git may read otherwise gives nil.
 func gitignore(pattern string, negated, allow bool) *regexp.Regexp {
 	flags := "(?is)"
 	if allow {
 		flags = "(?s)"
+	}
+	if allow && slices.ContainsFunc(segmentToken.FindAllString(pattern, -1), func(token string) bool {
+		return token == `\` || token[0] == '[' && !plainClass.MatchString(token)
+	}) {
+		return nil
 	}
 	var out strings.Builder
 	segments := slices.CompactFunc(strings.Split(pattern, "/"), func(a, b string) bool { return a == "**" && b == "**" })
@@ -316,6 +321,9 @@ func gitignore(pattern string, negated, allow bool) *regexp.Regexp {
 	}
 	return compiled
 }
+
+// plainClass is a class that means the same in git and in Go, and holds no slash.
+var plainClass = regexp.MustCompile(`^\[[!^]?(?:[A-Za-z0-9]-[A-Za-z0-9]|[A-Za-z0-9_.])+\]$`)
 
 var segmentToken = regexp.MustCompile(`(?s)\*+|\?|\[[!^]?\]?[^\]]*\]|\\.|.`)
 

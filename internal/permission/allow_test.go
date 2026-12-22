@@ -173,11 +173,18 @@ func TestARedirectNeedsARuleForItsFile(t *testing.T) {
 		// What the shell makes of these is not known here, or leaves the directory the rule starts from.
 		"npm test > ~/logs/x": "> ~/logs/x", "npm test > out/*": "> out/*", "npm test > out/$x": "> out/$x", "npm test > \"out/$x\"": "> out/$x", "npm test > out/{a,b}": "> out/{a,b}",
 		"cd sub; npm test > out/log": "> out/log", "npm test > out/log; command cd sub": "> out/log",
+		"npm test > out/log; eval 'cd sub'": "> out/log", "npm test > out/log; . ./go.sh": "> out/log", "npm test > out/log; source ./go.sh": "> out/log",
+		"npm test > out/log; trap 'cd sub' DEBUG": "> out/log", "npm test > out/log; {cd,sub}": "> out/log", "npm test > out/log; $'c\\x64' sub": "> out/log",
+		"npm test > out/log; a=c; ${a}d sub": "> out/log", "f() { npm test; }; npm test > out/log": "> out/log", "npm test > out/log; mapfile -C 'cd sub' x": "> out/log",
 		// Bash opens a connection.
 		"npm test > /dev/tcp/example.com/80": "> /dev/tcp/example.com/80",
 		"npm test > keys/id":                 "> keys/id",
 	} {
 		missing, allowed := AllowedCommand(rules, command, d, nil)
+		if want != "" && strings.Contains(command, "log; ") || strings.HasPrefix(command, "f()") {
+			missing, allowed = AllowedCommand([]string{"Bash", "Edit(out/**)"}, command, d, nil)
+			missing = slices.DeleteFunc(missing, func(part string) bool { return part != want })
+		}
 		if allowed != (want == "") || strings.Join(missing, ";") != want {
 			t.Errorf("%q: allowed %v, missing %q, want %q", command, allowed, missing, want)
 		}

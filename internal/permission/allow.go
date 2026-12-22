@@ -347,11 +347,23 @@ func allowedRedirect(rules []string, script string, r *syntax.Redirect, dirs Dir
 	return (!reads || AllowedFile(rules, "Read", target, dirs)) && (r.Op == syntax.RdrIn || AllowedFile(rules, "Edit", target, dirs))
 }
 
-// movesAway reports whether a script has a word that changes the working directory.
+// movers are the builtins that change the working directory or run text that may.
+var movers = []string{".", "alias", "builtin", "cd", "chdir", "command", "enable", "eval", "fc", "mapfile", "popd", "pushd", "readarray", "source", "trap"}
+
+var plainCommand = regexp.MustCompile(`^[\w./+-]+$`)
+
+// movesAway reports whether a script may change its working directory: a command does so only as one of movers, so the
+// name of every command must be plain text and none of them.
 func movesAway(script string) (moves bool) {
 	walkScript(script, func(n syntax.Node) bool {
-		if w, ok := n.(*syntax.Word); ok {
-			moves = moves || slices.Contains([]string{"cd", "pushd", "popd"}, wordText(script, w))
+		switch n := n.(type) {
+		case *syntax.FuncDecl:
+			moves = true
+		case *syntax.CallExpr:
+			if len(n.Args) > 0 {
+				name := source(script, n.Args[0])
+				moves = moves || !plainCommand.MatchString(name) || slices.Contains(movers, name)
+			}
 		}
 		return !moves
 	})
