@@ -13,6 +13,9 @@ import (
 //go:embed package/index.ts
 var extension string
 
+// relaySettings is the package file that tells the extension which bushi answers its events.
+const relaySettings = "bushi.json"
+
 // Render lays Bushi out as a local Pi package under the agent directory, files first, so settings.json
 // never names a package that is not yet on disk.
 func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
@@ -26,9 +29,14 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	if err != nil {
 		return nil, err
 	}
+	relayJSON, err := json.Marshal(map[string]string{"bin": bushiPath})
+	if err != nil {
+		return nil, err
+	}
 	out := []plan.Desired{
 		file("package.json", filepath.Join(pkg, "package.json"), string(manifestJSON)+"\n"),
 		file("instructions", filepath.Join(pkg, "instructions.md"), state.OutputStyle),
+		file("extension.settings", filepath.Join(pkg, relaySettings), string(relayJSON)+"\n"),
 		file("extension", filepath.Join(pkg, "index.ts"), extension),
 	}
 	for _, s := range state.Skills {

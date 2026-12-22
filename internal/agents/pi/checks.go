@@ -18,7 +18,7 @@ import (
 // RuntimeChecks reports what keeps Pi from loading Bushi as installed; all are doctor's, since Preflight
 // already refuses the install that could not work.
 func (a Adapter) RuntimeChecks(bushiPath string) []check.Finding {
-	return append([]check.Finding{a.versionFinding(), a.packageFinding(), a.projectPackageFinding(), a.skillCollisionFinding()}, a.webLimitsFindings()...)
+	return append([]check.Finding{a.versionFinding(), a.packageFinding(), a.binaryFinding(), a.projectPackageFinding(), a.skillCollisionFinding()}, a.webLimitsFindings()...)
 }
 
 func finding(id string, level check.Level, message, remedy string) check.Finding {
@@ -66,6 +66,23 @@ func (a Adapter) packageFinding() check.Finding {
 		return finding("pi-package", check.Warn, fmt.Sprintf("%s sets %s on Bushi's package, so Pi may load only part of Bushi", settings, strings.Join(entry.filters, " and ")), "leave only the source in that entry to load all of Bushi")
 	}
 	return finding("pi-package", check.OK, "Pi loads "+a.packageDir(), "")
+}
+
+// binaryFinding checks the bushi the extension runs, since without it Pi goes on with no guard.
+func (a Adapter) binaryFinding() check.Finding {
+	path := filepath.Join(a.packageDir(), relaySettings)
+	var relay struct{ Bin string }
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &relay)
+	}
+	if err == nil {
+		_, err = exec.LookPath(relay.Bin)
+	}
+	if err != nil {
+		return finding("pi-bushi-binary", check.Fail, fmt.Sprintf("Pi cannot run the bushi that %s names, so none of Bushi's checks run there: %v", path, err), "run bushi install")
+	}
+	return finding("pi-bushi-binary", check.OK, "Pi runs "+relay.Bin, "")
 }
 
 func (a Adapter) projectPackageFinding() check.Finding {

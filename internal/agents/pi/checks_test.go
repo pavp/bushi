@@ -147,3 +147,26 @@ func TestDoctorWarnsAboutSkillsPiLoadsInsteadOfBushis(t *testing.T) {
 		})
 	}
 }
+
+func TestDoctorFailsWhenTheExtensionCannotRunBushi(t *testing.T) {
+	a := healthy(t)
+	settings := filepath.Join(a.Dir, "bushi", "package", "bushi.json")
+	bin := filepath.Join(t.TempDir(), "bushi")
+	put(t, bin, "")
+	put(t, settings, `{"bin":"`+bin+`"}`)
+	if f := findingOf(t, a, "pi-bushi-binary"); f.Level != check.Fail || !strings.Contains(f.Message, bin) || f.Remedy != "run bushi install" {
+		t.Errorf("a bushi that is not executable: %+v", f)
+	}
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if f := findingOf(t, a, "pi-bushi-binary"); f.Level != check.OK {
+		t.Errorf("a bushi that runs: %+v", f)
+	}
+	for _, text := range []string{"{", `{"bin":"` + bin + `-gone"}`} {
+		put(t, settings, text)
+		if f := findingOf(t, a, "pi-bushi-binary"); f.Level != check.Fail {
+			t.Errorf("%s: %+v", text, f)
+		}
+	}
+}
