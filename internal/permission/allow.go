@@ -36,7 +36,7 @@ func AllowedCommand(rules []string, command string, dirs Dirs) (missing []string
 		if ruled {
 			return path.Base(words[0]) != "tee" || teeStays(rules, words, unsure, places, dirs)
 		}
-		return readsOnly(words, unsure, places, dirs)
+		return readsOnly(words, unsure, places, dirs) || editsInside(words, unsure, places, dirs)
 	}
 	timed := map[syntax.Command]bool{}
 	_, ok := walkScript(command, func(n syntax.Node) bool {
@@ -162,6 +162,13 @@ func allowedWords(rules []allowRule, words []string, assigns int, timed bool, un
 		return len(run) == 0 || !(added && path.Base(run[0]) == "tee") && check(run, unsure, true)
 	}
 	return len(run) > 0 && safe == assigns && !exactOnly && !added && check(run, unsure, false)
+}
+
+// NeverAllowed reports whether a rule names a builtin that is asked about whatever the rules say.
+func NeverAllowed(rule string) bool {
+	name, specifier, _ := splitRule(rule)
+	command, _, _ := strings.Cut(specifier, " ")
+	return name == "Bash" && slices.Contains(alwaysAsked, command)
 }
 
 // setsVariable reports whether a builtin sets a variable it must not, or one that its words do not name.

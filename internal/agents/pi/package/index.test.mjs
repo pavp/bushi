@@ -148,7 +148,7 @@ test("a call bushi refuses is blocked with its reason, and any other call runs",
 
 // asking is a session whose bushi asks about every call; choose answers each question with one of its options.
 async function asking(reply, choose, options) {
-	const s = await session(record + `[ "$4" = tool-call ] && echo '${JSON.stringify(reply)}'\nexit 0\n`, options);
+	const s = await session(record + `[ "$4" = tool-call ] && printf '%s' '${JSON.stringify(reply)}'\nexit 0\n`, options);
 	s.questions = [];
 	s.ctx.ui.select = async (title, choices, opts) => {
 		s.questions.push([title, choices, opts]);
@@ -181,6 +181,27 @@ test("a call bushi asks about runs once, for the session or not, as the user ans
 	await s.emit("session_shutdown", { reason: "quit" });
 	assert.deepEqual(await s.call("7"), { block: true, reason: "refused" });
 	assert.equal(s.questions.length, 5);
+});
+
+test("an answer for the session may add several rules, and a later question is skipped only when all of them are there", async () => {
+	const s = await asking({ ...question, rule: "Bash(a *)\nBash(b *)" }, (choices, n) => choices[n === 1 ? 1 : 2]);
+	assert.equal(await s.call("1"), undefined);
+	assert.equal(s.questions[0][1][1], "Yes, and do not ask again in this session: Bash(a *) and Bash(b *)");
+	assert.equal(await s.call("2"), undefined);
+	assert.deepEqual(s.relayed().sessionRules, ["Bash(a *)", "Bash(b *)"]);
+	assert.equal(s.questions.length, 1);
+	writeFileSync(join(s.agentDir, "fake-bushi.sh"), `printf '%s' '${JSON.stringify({ ...question, rule: "Bash(a *)\nBash(c *)" })}'\n`);
+	assert.deepEqual(await s.call("3"), { block: true, reason: "refused" });
+});
+
+test("a call bushi could not check is asked in a mode that asks, and refused in dontAsk", async () => {
+	for (const [defaultMode, questions, runs] of [["default", 1, true], ["plan", 1, true], ["dontAsk", 0, false], ["bypassPermissions", 0, true]]) {
+		const s = await asking({}, (choices) => choices[0]);
+		writeFileSync(join(s.agentDir, "fake-bushi.sh"), "exit 3\n");
+		writeFileSync(join(s.agentDir, "bushi", "permissions.json"), JSON.stringify({ permissions: { defaultMode, deny: [] } }));
+		assert.equal((await s.call("1")) === undefined, runs, defaultMode);
+		assert.equal(s.questions.length, questions, defaultMode);
+	}
 });
 
 test("a question without a rule offers no answer for the session, and a dialog that fails refuses", async () => {

@@ -655,3 +655,98 @@ func TestPiAskRulesAskTheUser(t *testing.T) {
 		t.Errorf("without a screen: %+v", r)
 	}
 }
+
+func TestPiModesDecideWhatIsAsked(t *testing.T) {
+	repo, agentDir, relay := piSession(t)
+	outside, _ := filepath.EvalSymlinks(t.TempDir())
+	logs := filepath.Join(outside, "bushi-jobs-x")
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", outside)
+	screen := func(call map[string]any, rules ...string) map[string]any {
+		call["screen"], call["sessionRules"] = true, rules
+		return call
+	}
+	read := func(path string) map[string]any { return toolCall("read", map[string]any{"path": path}) }
+	// free runs in every mode, edits also in acceptEdits, and rest is asked in both and refused in dontAsk.
+	free := []map[string]any{read("a.go"), toolCall("grep", map[string]any{"pattern": "x"}), toolCall("find", map[string]any{"pattern": "**/*.go"}), toolCall("ls", map[string]any{}), bashCall("git status"),
+		read(agentDir + "/skills/a/SKILL.md"), read("~/.agents/skills/a/SKILL.md"), read(agentDir + "/bushi/package/skills/a/SKILL.md"), read(logs + "/b1.log"), toolCall("bash_output", map[string]any{"id": "b1"}),
+		toolCall("kill_shell", map[string]any{"id": "b1"}), toolCall("codemode", map[string]any{"code": "1"}), toolCall("get_search_content", map[string]any{"responseId": "1"}),
+		bashCall("npm test"), toolCall("fetch_content", map[string]any{"url": "https://ok.org/a"}), toolCall("mcp__srv_x__get", map[string]any{}), read("/opt/docs/a")}
+	edits := []map[string]any{fileCall("edit", "a.go"), fileCall("write", "new/b.go"), bashCall("mkdir x"), bashCall("echo x > y")}
+	rest := []map[string]any{bashCall("make"), toolCall("bash_background", map[string]any{"command": "make"}), read("/etc/hosts"), read(agentDir + "/auth.json"), read(logs + "/../b1.log"), toolCall("ls", map[string]any{"path": ".."}),
+		fileCall("write", "../x"), fileCall("write", ".git/config"), fileCall("edit", agentDir+"/skills/a/SKILL.md"), toolCall("fetch_content", map[string]any{"url": "https://other.org"}),
+		toolCall("fetch_content", map[string]any{"urls": []string{"https://ok.org", "/etc/hosts"}}), toolCall("fetch_content", map[string]any{}), toolCall("web_search", map[string]any{"query": "x"}),
+		toolCall("mcp__srv_x__set", map[string]any{}), toolCall("unknown", map[string]any{}), toolCall("powershell", map[string]any{"command": "ls"}), bashCall("npm publish")}
+	for _, mode := range []string{"", "bypassPermissions", "acceptEdits", "default", "dontAsk", "plan"} {
+		putPermissions(t, agentDir, `{"permissions":{"defaultMode":"`+mode+`","allow":["Bash(npm *)","WebFetch(domain:ok.org)","mcp__srv-x__get","Read(//opt/docs/**)"],"ask":["Bash(npm publish *)"],"deny":["Bash(curl *)"]}}`)
+		for i, calls := range [][]map[string]any{free, edits, rest} {
+			for _, call := range calls {
+				runs := i == 0 || mode == "" || mode == "bypassPermissions" || i == 1 && mode == "acceptEdits"
+				if call["input"].(map[string]any)["command"] == "npm publish" {
+					runs = false
+				}
+				r := relay("tool-call", screen(call))
+				if r.Block == runs || (r.Ask != "") != (!runs && mode != "dontAsk") {
+					t.Errorf("mode %q, %v: %+v", mode, call, r)
+				}
+				if mode == "dontAsk" && !runs && !strings.Contains(r.Reason, "dontAsk") {
+					t.Errorf("%v is refused without its reason: %+v", call, r)
+				}
+			}
+		}
+		if r := relay("tool-call", screen(bashCall("curl x"), "Bash(curl *)")); !r.Block || r.Ask != "" {
+			t.Errorf("mode %q asks what a deny rule refuses: %+v", mode, r)
+		}
+	}
+	putPermissions(t, agentDir, `{"permissions":{"defaultMode":"default","ask":["Bash(git fetch *)","Edit(secret.txt)"],"deny":[]}}`)
+	for _, tc := range []struct {
+		call, other map[string]any
+		rule        string
+	}{
+		{bashCall("make build -j8"), bashCall("make build"), "Bash(make build *)"},
+		{bashCall("npm run build"), bashCall("npm run build -- x"), "Bash(npm run build *)"},
+		{bashCall("cd . && npm ci && go vet ./..."), bashCall("go vet x"), "Bash(npm ci *)\nBash(go vet *)"},
+		{bashCall("rm -rf build"), nil, "Bash(rm -rf build)"},
+		{bashCall("sudo rm x"), nil, "Bash(sudo rm x)"},
+		{bashCall("rm *.o"), nil, ""},
+		{bashCall("export A=b"), nil, ""},
+		{fileCall("write", "a.go"), fileCall("edit", "b/c.go"), "Edit(/" + repo + "/**)"},
+		{fileCall("write", outside+"/d/a"), fileCall("edit", outside+"/d/b"), "Edit(/" + outside + "/d/**)"},
+		{fileCall("write", ".git/config"), nil, ""},
+		{read(outside + "/d/a"), toolCall("grep", map[string]any{"pattern": "x", "path": outside + "/d"}), "Read(/" + outside + "/d/**)"},
+		{toolCall("ls", map[string]any{"path": outside}), read(outside + "/z"), "Read(/" + outside + "/**)"},
+		{read("~/.zshrc"), nil, ""},
+		{toolCall("fetch_content", map[string]any{"urls": []string{"https://a.org/1", "https://b.org"}}), toolCall("fetch_content", map[string]any{"url": "https://b.org/x"}), "WebFetch(domain:a.org)\nWebFetch(domain:b.org)"},
+		{toolCall("web_search", map[string]any{"query": "x"}), toolCall("source_check", map[string]any{"claim": "y"}), "WebSearch"},
+		{toolCall("mcp__srv__go", map[string]any{}), nil, "mcp__srv__go"},
+	} {
+		r := relay("tool-call", screen(tc.call))
+		if r.Ask == "" || r.Rule != tc.rule || !strings.Contains(r.Ask, "default mode") {
+			t.Errorf("%v: rule %q, want %q: %+v", tc.call, r.Rule, tc.rule, r)
+		}
+		for _, call := range []map[string]any{tc.call, tc.other} {
+			if tc.rule == "" || call == nil {
+				continue
+			}
+			if r := relay("tool-call", screen(call, strings.Split(tc.rule, "\n")...)); r.Block {
+				t.Errorf("%v is asked after %q: %+v", call, tc.rule, r)
+			}
+		}
+	}
+	putPermissions(t, agentDir, `{"permissions":{"defaultMode":"default","allow":["WebFetch"],"ask":["Bash(git fetch *)","Edit(secret.txt)"],"deny":[]}}`)
+	if r := relay("tool-call", screen(toolCall("fetch_content", map[string]any{"url": "/etc/hosts"}))); r.Ask == "" {
+		t.Errorf("a rule for the web reads a file: %+v", r)
+	}
+	// A wide answer leaves what an ask rule matches asked, and an exact answer to an ask rule covers the mode too.
+	for _, call := range []map[string]any{bashCall("git fetch origin x"), fileCall("write", "secret.txt")} {
+		r := relay("tool-call", screen(call, "Bash(git *)", "Bash(git fetch *)", "Edit(/"+repo+"/**)"))
+		if r.Ask == "" || strings.Contains(r.Rule, "*") {
+			t.Errorf("%v: %+v", call, r)
+		}
+		if r := relay("tool-call", screen(call, r.Rule)); r.Block {
+			t.Errorf("%v is asked twice: %+v", call, r)
+		}
+	}
+}
