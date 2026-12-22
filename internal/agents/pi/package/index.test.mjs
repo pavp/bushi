@@ -976,7 +976,7 @@ test("/bushi:mode saves the mode new sessions start in only when asked, and chan
 	const kept = join(s.agentDir, "kept.json");
 	const rules = { permissions: { deny: ["Bash(x)"], ask: ["Edit"], defaultMode: "default" }, other: 1 };
 	writeFileSync(kept, JSON.stringify(rules));
-	chmodSync(kept, 0o600);
+	chmodSync(kept, 0o660);
 	symlinkSync(kept, s.rules);
 	const planted = join(s.agentDir, "planted.json");
 	writeFileSync(planted, "mine");
@@ -985,7 +985,7 @@ test("/bushi:mode saves the mode new sessions start in only when asked, and chan
 	assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), rules);
 	await s.command("bushi:mode", "dontAsk save");
 	assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), { ...rules, permissions: { ...rules.permissions, defaultMode: "dontAsk" } });
-	assert.equal(statSync(kept).mode & 0o777, 0o600);
+	assert.equal(statSync(kept).mode & 0o777, 0o660);
 	assert.ok(lstatSync(s.rules).isSymbolicLink());
 	assert.ok(!lstatSync(kept).isSymbolicLink());
 	assert.equal(readFileSync(planted, "utf8"), "mine");

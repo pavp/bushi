@@ -1,6 +1,6 @@
 // Bushi's Pi extension: it only relays Bushi's content and decisions; policy lives in the bushi binary.
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,8 +82,9 @@ function chosen(): { mode?: string; asks: boolean } {
 	try {
 		const { permissions: rules } = JSON.parse(readFileSync(rulesPath, "utf8"));
 		const lists = [rules.allow, rules.ask, rules.deny].map((list) => list ?? []);
-		const mode = rules.defaultMode || "bypassPermissions";
-		if (typeof rules !== "object" || Array.isArray(rules) || !lists.every((list) => Array.isArray(list)) || [mode, ...lists.flat()].some((text) => typeof text !== "string")) return { asks: false };
+		const mode = rules.defaultMode ?? "";
+		if (typeof rules !== "object" || Array.isArray(rules) || !lists.every((list) => Array.isArray(list)) || [mode, ...lists.flat()].some((text) => typeof (text ?? "") !== "string")) return { asks: false };
+		if (mode === "") return { mode: "bypassPermissions", asks: lists[1].length > 0 };
 		return { mode: Object.hasOwn(modeNames, mode) ? mode : "default", asks: lists[1].length > 0 };
 	} catch (error: any) {
 		return { mode: error.code === "ENOENT" ? "bypassPermissions" : undefined, asks: false };
@@ -98,7 +99,8 @@ function saveMode(mode: string) {
 	file.permissions.defaultMode = mode;
 	// What the agent may have left there is not written through.
 	rmSync(path + ".tmp", { force: true });
-	writeFileSync(path + ".tmp", JSON.stringify(file, null, 2) + "\n", { mode: statSync(path).mode, flag: "wx" });
+	writeFileSync(path + ".tmp", JSON.stringify(file, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+	chmodSync(path + ".tmp", statSync(path).mode);
 	renameSync(path + ".tmp", path);
 }
 
