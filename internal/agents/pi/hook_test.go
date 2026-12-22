@@ -60,6 +60,32 @@ func TestDecodeEventReadsWhatTheExtensionRelays(t *testing.T) {
 	}
 }
 
+func TestTheZoneWindowIsTheSizeAtWhichPiCompacts(t *testing.T) {
+	const usage = `"usage":{"tokens":50000,"contextWindow":200000,"percent":25}`
+	for _, tc := range []struct {
+		name, payload string
+		window        int
+	}{
+		{"defaults", usage, 183616},
+		{"reserve", usage + `,"compaction":{"reserveTokens":50000}`, 150000},
+		{"reserve of the model", usage + `,"model":"p/a/b","compaction":{"reserveTokens":50000,"modelOverrides":{"p/a/b":{"reserveTokens":80000},"p/c":{"reserveTokens":1}}}`, 120000},
+		{"override without a reserve", usage + `,"model":"p/a/b","compaction":{"reserveTokens":50000,"modelOverrides":{"p/a/b":{"keepRecentTokens":1}}}`, 150000},
+		{"compaction off", usage + `,"compaction":{"enabled":false,"reserveTokens":50000}`, 200000},
+		{"reserve over the window", usage + `,"compaction":{"reserveTokens":300000}`, 200000},
+		{"unknown tokens", `"usage":{"tokens":null,"contextWindow":200000}`, 0},
+		{"no usage", `"model":"p/a/b"`, 0},
+	} {
+		e, ok, err := DecodeEvent("turn-end", strings.NewReader("{"+tc.payload+"}"), "/agent")
+		if err != nil || ok != (tc.window > 0) || e.Name != agents.PostToolBatch {
+			t.Errorf("%s: %q, %v, %v", tc.name, e.Name, ok, err)
+			continue
+		}
+		if ok && (e.Usage == nil || e.Usage.Used != 50000 || e.Usage.Window != tc.window) {
+			t.Errorf("%s: %+v, want a window of %d", tc.name, e.Usage, tc.window)
+		}
+	}
+}
+
 func TestAFilePathIsReadAsPisToolsReadIt(t *testing.T) {
 	t.Setenv("HOME", "/home/u")
 	for path, want := range map[string]string{

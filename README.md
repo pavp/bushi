@@ -38,7 +38,9 @@ In Pi, Bushi checks tool calls before they run, those made from codemode scripts
 
 When a run completes, Bushi's stop checks send the agent on, at most once per run, for an undeclared high-risk change or a finished group of slices you have not said when to deliver. A plan that waits for your approval, and high-risk commits nobody verified, are told to you once per session: Pi cannot launch Bushi's verifier yet, so verify them from Claude Code or publish them yourself.
 
-Rules work on macOS, Linux and WSL. Bushi's agents, its context warnings and other permission modes are not in Pi yet.
+Bushi tells you and the agent when the session's context use turns high or critical. It measures it against the size at which Pi compacts for the model in use (`compaction.reserveTokens` and its `modelOverrides`), or against the whole context window when automatic compaction is off.
+
+Rules work on macOS, Linux and WSL. Bushi's agents and other permission modes are not in Pi yet.
 
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 

@@ -42,6 +42,7 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 			if (code !== 0) return reject(new Error(`exit ${code ?? signal}`));
 			try {
 				const reply = out.trim() === "" ? {} : JSON.parse(out);
+				if (reply === null || typeof reply !== "object") throw new Error("not an object");
 				const { reason, context, notice } = reply;
 				if ([reason, context, notice].some((text) => text !== undefined && typeof text !== "string")) throw new Error("not a reply");
 				resolve(reply);
@@ -74,9 +75,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 
 	// relay never throws: Pi goes on without Bushi's answer, the failure is logged where bushi doctor reads it,
 	// and the user is told once per session.
-	async function relay(event: string, fields: object, ctx: ExtensionContext): Promise<Reply> {
+	async function relay(event: string, fields: object | (() => object), ctx: ExtensionContext): Promise<Reply> {
 		try {
-			const reply = await run(event, { cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(), ...fields }, timeoutMs);
+			const own = typeof fields === "function" ? fields() : fields;
+			const reply = await run(event, { cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(), ...own }, timeoutMs);
 			try {
 				if (reply.notice && !(event === "tool-call" && told.has(reply.notice))) ctx.ui.notify(reply.notice, "info");
 				if (reply.notice) told.add(reply.notice);
@@ -100,6 +102,9 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	}
 
 	const inOrder = new Set<string>();
+	// ofPrompts holds what bushi said of the user's prompts until a message can carry it to the model.
+	let ofPrompts: string[] = [];
+	const message = (texts: string[]) => ({ customType: "bushi", content: texts.join("\n"), display: false });
 	// sentOn is whether bushi already kept this run from ending.
 	let sentOn = false;
 
@@ -133,6 +138,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	pi.on("session_start", (event, ctx) => {
 		warned = false;
 		told.clear();
+		ofPrompts = [];
 		const id = ctx.sessionManager.getSessionId();
 		const reason = event.reason === "reload" ? (undelivered.get(id) ?? "reload") : event.reason;
 		if (reason !== "reload") undelivered.set(id, reason);
@@ -142,7 +148,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	pi.on("input", async (event, ctx) => {
-		await relay("input", { text: event.text, source: event.source }, ctx);
+		const { context } = await relay("input", { text: event.text, source: event.source }, ctx);
+		if (context) ofPrompts.push(context);
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
@@ -193,6 +200,15 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		return event.structuredContent === undefined ? { content } : { content, structuredContent: event.structuredContent };
 	});
 
+	// Only a turn with tool results is followed by another model request, which the text then reaches.
+	pi.on("turn_end", async (event, ctx) => {
+		if (event.toolResults.length === 0) return;
+		const usage = () => ({ usage: ctx.getContextUsage(), compaction: pi.getSettings().compaction, model: ctx.model && `${ctx.model.provider}/${ctx.model.id}` });
+		const { context } = await relay("turn-end", usage, ctx);
+		const texts = [...ofPrompts.splice(0), context ?? ""].filter(Boolean);
+		if (texts.length > 0) return { entries: [...event.entries, { type: "custom_message" as const, ...message(texts) }] };
+	});
+
 	pi.on("agent_before_settle", async (event, ctx) => {
 		if (sentOn) return;
 		const last: any = event.context.contextMessages.findLast((message) => message.role === "assistant");
@@ -200,7 +216,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const { context } = await relay("before-settle", { outcome: event.outcome, lastMessage }, ctx);
 		if (!context) return;
 		sentOn = true;
-		return { entries: [...event.entries, { type: "custom_message" as const, customType: "bushi", content: context, display: false }], continue: true };
+		return { entries: [...event.entries, { type: "custom_message" as const, ...message([context]) }], continue: true };
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
@@ -219,6 +235,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const reply = await start;
 		start = undefined;
 		undelivered.delete(ctx.sessionManager.getSessionId());
-		if (reply?.context) return { message: { customType: "bushi", content: reply.context, display: false } };
+		const texts = [reply?.context ?? "", ...ofPrompts.splice(0)].filter(Boolean);
+		if (texts.length > 0) return { message: message(texts) };
 	});
 }

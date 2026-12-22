@@ -189,6 +189,32 @@ func TestARunThatCompletesInPiMeetsBushisStopChecks(t *testing.T) {
 	}
 }
 
+func TestPisOwnUsageGivesTheContextZones(t *testing.T) {
+	_, _, relay := piSession(t)
+	turn := func(tokens any) piReply {
+		return relay("turn-end", map[string]any{"usage": map[string]any{"tokens": tokens, "contextWindow": 200000}, "model": "p/m"})
+	}
+	said := func(zone, used string) piReply {
+		s := "bushi dev: context zone " + zone + ": usage reached about " + used + " tokens of a 183K-token usable context window."
+		return piReply{Context: s, Notice: s}
+	}
+	for _, step := range []struct {
+		tokens any
+		want   piReply
+	}{{50000, piReply{}}, {70000, piReply{}}, {nil, piReply{}}, {101000, said("high", "101K")}, {102000, piReply{}}, {150000, said("critical", "150K")}, {20000, piReply{}}} {
+		if r := turn(step.tokens); r != step.want {
+			t.Errorf("%v tokens: %+v, want %+v", step.tokens, r, step.want)
+		}
+	}
+	prompt := map[string]any{"text": "go on", "source": "interactive"}
+	if r := relay("input", prompt); r != said("normal", "20K") {
+		t.Errorf("a change below high did not come with the next prompt: %+v", r)
+	}
+	if r := relay("input", prompt); r != (piReply{}) {
+		t.Errorf("told twice: %+v", r)
+	}
+}
+
 func TestAPiHookThatFailsAnswersNothingAndLogsInTheAgentDirectory(t *testing.T) {
 	_, agentDir, _ := piSession(t)
 	old := stdin

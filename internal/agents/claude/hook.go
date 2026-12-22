@@ -135,7 +135,7 @@ func OnSessionStart(input agents.Event) (agents.Decision, error) {
 	}
 	announcement += offer
 	if input.Source == "compact" {
-		if s := takeZone(input.StateDir, input.SessionID, zones.TakeCurrent); s != "" {
+		if s := takeZone(input, zones.TakeCurrent); s != "" {
 			d.UserMessage = s
 			announcement += s + "\n"
 		}
@@ -284,7 +284,7 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 			msgs = append(msgs, s)
 		}
 		if landed {
-			if zone = takeZone(input.StateDir, input.SessionID, zones.TakePending); zone != "" {
+			if zone = takeZone(input, zones.TakePending); zone != "" {
 				msgs = append(msgs, zone)
 			}
 			if s := verifierDue(input.Cwd); s != "" {
@@ -357,19 +357,20 @@ func sizeLine(path string, r size.Report) string {
 var Version = "dev"
 
 // zoneMessage words a zone reading for delivery; it is empty when there is none.
-func zoneMessage(r zones.Reading, ok bool) string {
+func zoneMessage(h agents.Host, r zones.Reading, ok bool) string {
 	if !ok {
 		return ""
 	}
-	return stamp("context zone %s: usage reached about %dK tokens of a %dK-token auto-compact window.", r.Zone, r.Used/1000, r.Window/1000)
+	return stamp("context zone %s: usage reached about %dK tokens of a %dK-token %s.", r.Zone, r.Used/1000, r.Window/1000, h.ZoneWindow)
 }
 
 // takeZone delivers the session's zone through take, failing open when the config directory is unknown.
-func takeZone(dir, session string, take func(string, string) (zones.Reading, bool)) string {
-	if dir == "" {
+func takeZone(input agents.Event, take func(string, string) (zones.Reading, bool)) string {
+	if input.StateDir == "" {
 		return ""
 	}
-	return zoneMessage(take(dir, session))
+	r, ok := take(input.StateDir, input.SessionID)
+	return zoneMessage(hostOf(input), r, ok)
 }
 
 func stamp(format string, args ...any) string {

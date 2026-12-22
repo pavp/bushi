@@ -31,7 +31,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 	const registered = [];
 	const pi = {
 		on: (name, handler) => (handlers[name] = handler),
-		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: "set -e" }),
+		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: "set -e", compaction: { reserveTokens: 9 } }),
 		getAllTools: () => tools.map(([name, source]) => ({ name, sourceInfo: { source } })),
 		// With --tools, Pi activates every tool it allows again on each registration.
 		registerTool: (tool) => registered.push(tool) && (active = tools.map(([name]) => name)),
@@ -39,6 +39,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 		setActiveTools: (names) => (active = names),
 	};
 	let active = ["read"];
+	let usage = { tokens: 7, contextWindow: 90, percent: 8 };
 	// load is what Pi does on start and on reload: a new instance of the module takes over the events.
 	let loads = 0;
 	const load = async () => {
@@ -46,12 +47,12 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 		extension(pi, timeoutMs);
 	};
 	await load();
-	const ctx = { cwd: agentDir, hasUI, ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
+	const ctx = { cwd: agentDir, hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => usage, ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
 	const start = () => {
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { use: (value) => (usage = value), ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -252,6 +253,43 @@ test("a run bushi has nothing to ask of ends, whatever it tells the user", async
 	assert.deepEqual([s.notices, s.log()], [[["info", "the plan waits"]], ""]);
 });
 
+const turn = (toolResults, rest = {}) => ({ outcome: "completed", entries: [], continue: false, toolResults, ...rest });
+const note = (content) => ({ type: "custom_message", customType: "bushi", content, display: false });
+
+test("a turn with tool results tells bushi Pi's usage and compaction settings, and its answer reaches the model", async () => {
+	const s = await session(record + `[ "$4" = turn-end ] && echo '{"context":"zone high","notice":"zone high"}'\nexit 0\n`);
+	assert.equal(await s.emit("turn_end", turn([])), undefined);
+	assert.ok(!existsSync(join(s.agentDir, "turn-end.json")));
+	const other = { type: "custom", customType: "other" };
+	assert.deepEqual(await s.emit("turn_end", turn([{}], { entries: [other] })), { entries: [other, note("zone high")] });
+	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "turn-end.json"), "utf8")), {
+		cwd: s.agentDir, sessionId: "s1", usage: { tokens: 7, contextWindow: 90, percent: 8 }, compaction: { reserveTokens: 9 }, model: "p/a/b",
+	});
+	assert.deepEqual(s.notices, [["info", "zone high"]]);
+});
+
+test("what bushi says of a prompt reaches the model with it, or in the turn that is running", async () => {
+	const s = await session(`case "$4" in session-start) echo '{"context":"the task"}';; input) echo '{"context":"zone normal"}';; esac\n`);
+	const prompt = () => s.emit("input", { text: "a", source: "interactive" });
+	s.emit("session_start", { reason: "startup" });
+	await prompt();
+	assert.equal((await s.start()).result.message.content, "the task\nzone normal");
+	assert.equal((await s.start()).result, undefined);
+	await prompt();
+	assert.deepEqual(await s.emit("turn_end", turn([{}])), { entries: [note("zone normal")] });
+	assert.equal(await s.emit("turn_end", turn([{}])), undefined);
+	await prompt();
+	s.emit("session_start", { reason: "new" });
+	assert.equal((await s.start()).result.message.content, "the task");
+});
+
+test("a Pi that cannot tell its usage stops nothing", async () => {
+	const s = await session("exit 0\n");
+	s.ctx.getContextUsage = () => { throw new Error("stale"); };
+	assert.equal(await s.emit("turn_end", turn([{}])), undefined);
+	assert.match(s.log(), /^\S+ turn-end Error: stale\n$/);
+});
+
 for (const [name, script, timeoutMs] of [
 	["missing", null],
 	["slow", "sleep 5\n", 200],
@@ -259,6 +297,7 @@ for (const [name, script, timeoutMs] of [
 	["killed", "kill -9 $$\n"],
 	["unreadable", "echo '{'\n"],
 	["not an object", "echo null\n"],
+	["a bare number", "echo 7\n"],
 	["answering no text", "echo '{\"context\":{\"a\":1}}'\n"],
 ]) {
 	test("a bushi that is " + name + " is logged, told once per session and stops nothing", async () => {

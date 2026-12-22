@@ -45,7 +45,7 @@ func OnPrompt(input agents.Event) (agents.Decision, error) {
 	if err := sessionstate.Put(dir, promptKind, input.SessionID, fmt.Sprintf("%d %d", count+1, now.Unix()), now); err != nil {
 		return agents.Decision{}, err
 	}
-	s := zoneMessage(zones.TakePending(dir, input.SessionID))
+	s := takeZone(input, zones.TakePending)
 	if s == "" {
 		return agents.Decision{}, nil
 	}
