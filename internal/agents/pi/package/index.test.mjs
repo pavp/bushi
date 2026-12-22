@@ -259,6 +259,7 @@ for (const [name, script, timeoutMs] of [
 	["killed", "kill -9 $$\n"],
 	["unreadable", "echo '{'\n"],
 	["not an object", "echo null\n"],
+	["answering no text", "echo '{\"context\":{\"a\":1}}'\n"],
 ]) {
 	test("a bushi that is " + name + " is logged, told once per session and stops nothing", async () => {
 		const s = await session(script, { timeoutMs });

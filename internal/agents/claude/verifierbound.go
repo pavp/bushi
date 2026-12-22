@@ -960,25 +960,22 @@ func verifierWaits(root string, st verifierState) (boundary string, commits []ri
 
 // uncheckedNotice tells the user, once per session, which commits wait for a bushi-verifier that the runtime of
 // input cannot launch. It only reads the verifier state, which Claude Code shares, so it still asks there.
-func uncheckedNotice(root string, input agents.Event) (string, error) {
+func uncheckedNotice(root string, input agents.Event) (notice string, told onceRecord, err error) {
 	file, ok := verifierFile(root)
 	if !ok {
-		return "", nil
+		return "", onceRecord{}, nil
 	}
 	_, commits := verifierWaits(root, loadVerifier(file))
 	if len(commits) == 0 {
-		return "", nil
+		return "", onceRecord{}, nil
 	}
 	if input.StateDir == "" {
-		return "", errNoStateDir
+		return "", onceRecord{}, errNoStateDir
 	}
 	if _, told, err := sessionstate.Get(input.StateDir, "unchecked", input.SessionID); err != nil || told {
-		return "", err
+		return "", onceRecord{}, err
 	}
-	if err := sessionstate.Put(input.StateDir, "unchecked", input.SessionID, "told", time.Now()); err != nil {
-		return "", err
-	}
-	return limit(stamp("%s cannot launch a bushi-verifier yet, and these high-risk commits have no passing verdict; verify them from Claude Code in this repository, or publish them from your own terminal:\n%s", hostOf(input).Product, strings.TrimSuffix(listCommits(commits, "- "), "\n"))), nil
+	return limit(stamp("%s cannot launch a bushi-verifier yet, and these high-risk commits have no passing verdict; verify them from Claude Code in this repository, or publish them from your own terminal:\n%s", hostOf(input).Product, strings.TrimSuffix(listCommits(commits, "- "), "\n"))), onceRecord{"unchecked", "told"}, nil
 }
 
 // verifierDue says, when HEAD is an unverified commit naming item 1 or 2, that a bushi-verifier is due at

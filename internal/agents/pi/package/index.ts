@@ -42,7 +42,8 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 			if (code !== 0) return reject(new Error(`exit ${code ?? signal}`));
 			try {
 				const reply = out.trim() === "" ? {} : JSON.parse(out);
-				if (reply === null || typeof reply !== "object") throw new Error("not an object");
+				const { reason, context, notice } = reply;
+				if ([reason, context, notice].some((text) => text !== undefined && typeof text !== "string")) throw new Error("not a reply");
 				resolve(reply);
 			} catch (error) {
 				reject(new Error(`unreadable answer: ${error}`));
