@@ -2,7 +2,9 @@ package permission
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/pavp/bushi/internal/content"
 )
@@ -42,6 +44,8 @@ func TestCommandRulesFollowTheDocumentedWildcards(t *testing.T) {
 		{"Bash(ls*)", []string{"ls -la", "lsof"}, nil},
 		{"Bash(* --help *)", []string{"npm --help x"}, []string{"npm --help"}},
 		{"Bash(git:* push)", nil, []string{"git push", "git origin push"}},
+		{"Bash(;)", nil, []string{"ls", "ls; $((1 $op 2))"}},
+		{"Bash(* )", nil, []string{"ls"}},
 		{"Bash(a.c)", []string{"a.c"}, []string{"abc"}},
 	})
 }
@@ -125,6 +129,40 @@ func TestCommandRulesKeepTheirPlaceInHardScripts(t *testing.T) {
 		"echo ${x:-a;rm y}",
 		"rm ( ) { :; }",
 	}}})
+}
+
+func TestCommandRulesReachWhatTheParserRefuses(t *testing.T) {
+	// Bash runs this line and the parser refuses it.
+	const refused = "op=+; n=$((1 $op 2)); "
+	checkCommands(t, []commandCase{
+		{"Bash(rm -rf /)", []string{
+			refused + "rm -rf /", refused + "rm -rf / 2>/dev/null", refused + "rm -rf / # note", refused + "rm \\\n -rf /", refused + "r\\\nm -rf /",
+			refused + `"rm" -rf '/'`, refused + "true;rm -rf /;true", refused + "echo $(rm -rf /)", "rm -rf /; " + refused,
+		}, []string{refused + "rm -rf /tmp", refused + "ls"}},
+		{"Bash(git push * main)", []string{
+			refused + "git push o main 2>&1", refused + "git push ${r} main", refused + `git push "a;b" main`,
+		}, []string{refused + "git push o dev"}},
+		{"Bash(echo ${X} *)", []string{refused + "echo ${X} a"}, nil},
+	})
+}
+
+func TestCommandRulesReadDeclarationsAsCommands(t *testing.T) {
+	checkCommands(t, []commandCase{
+		{`Bash(export A="b c")`, []string{`export A="b c"`, "export  A='b c' >x"}, []string{"export A=b"}},
+		{`Bash(export A="b *")`, []string{`export A="b c"`}, nil},
+		{"Bash(declare -x A)", []string{`declare "-x" A`}, nil},
+		{"Bash(let *)", []string{"let x=1", `let "x = 1"`}, nil},
+		{`Bash(time git commit -m "a b")`, []string{`time git commit -m "a b" >log`}, nil},
+		{"Bash(time *)", []string{"time", "time -p ls", "time { ls; }"}, []string{"ls"}},
+	})
+}
+
+func TestManyWrappersStayFastAndStillCount(t *testing.T) {
+	start := time.Now()
+	checkCommands(t, []commandCase{{"Bash(rm *)", []string{strings.Repeat("nohup ", 20000) + "rm x"}, nil}})
+	if spent := time.Since(start); spent > time.Second {
+		t.Errorf("20,000 wrappers took %v", spent)
+	}
 }
 
 func TestCommandRulesLookThroughWrappers(t *testing.T) {

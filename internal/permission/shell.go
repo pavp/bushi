@@ -17,19 +17,7 @@ func shellCommands(script string) (commands [][]string, unread string) {
 		}
 	}()
 	visit := func(n syntax.Node) bool {
-		var words []string
-		switch n := n.(type) {
-		case *syntax.CallExpr:
-			for _, a := range n.Assigns {
-				words = append(words, source(script, a))
-			}
-			for _, w := range n.Args {
-				words = append(words, wordText(script, w))
-			}
-		case *syntax.DeclClause, *syntax.TimeClause:
-			words = strings.Fields(source(script, n))
-		}
-		if len(words) > 0 {
+		if words := commandWords(script, n); len(words) > 0 {
 			commands = append(commands, words)
 		}
 		return true
@@ -43,6 +31,41 @@ func shellCommands(script string) (commands [][]string, unread string) {
 		unread = script[read:]
 	}
 	return commands, unread
+}
+
+// commandWords returns the words of n when it is a simple command, a declaration or a timed one.
+func commandWords(script string, n syntax.Node) (words []string) {
+	switch n := n.(type) {
+	case *syntax.CallExpr:
+		for _, a := range n.Assigns {
+			words = append(words, source(script, a))
+		}
+		for _, w := range n.Args {
+			words = append(words, wordText(script, w))
+		}
+	case *syntax.DeclClause:
+		for _, a := range n.Assigns {
+			words = append(words, source(script, a))
+		}
+		words = append(words, n.Variant.Value)
+		for _, a := range n.Args {
+			words = append(words, unquote(source(script, a)))
+		}
+	case *syntax.LetClause:
+		words = []string{"let"}
+		for _, e := range n.Exprs {
+			words = append(words, unquote(source(script, e)))
+		}
+	case *syntax.TimeClause:
+		words = []string{"time"}
+		if n.PosixFormat {
+			words = append(words, "-p")
+		}
+		if n.Stmt != nil && n.Stmt.Cmd != nil {
+			words = append(words, commandWords(script, n.Stmt.Cmd)...)
+		}
+	}
+	return words
 }
 
 func source(script string, n syntax.Node) string {

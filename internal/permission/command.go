@@ -21,9 +21,12 @@ func DeniedCommand(rules []string, command string) (rule string, denied bool) {
 		if specifier == "" || specifier == "*" {
 			return rule, true
 		}
-		pattern := commandPattern(unquote(specifier))
-		if slices.ContainsFunc(forms, regexp.MustCompile("(?s)^"+pattern+"$").MatchString) ||
-			slices.ContainsFunc(unread, regexp.MustCompile("(?s)^(.* )?"+pattern+"$").MatchString) {
+		if slices.ContainsFunc(forms, regexp.MustCompile("(?s)^"+commandPattern(unquote(specifier))+"$").MatchString) {
+			return rule, true
+		}
+		// A rule made only of shell operators has no words to look for.
+		if words := plainWords(specifier); words != "" &&
+			slices.ContainsFunc(unread, regexp.MustCompile("(?s)^(.* )?"+commandPattern(words)+"( .*)?$").MatchString) {
 			return rule, true
 		}
 	}
@@ -79,20 +82,33 @@ func unquote(s string) string {
 	return out.String()
 }
 
+// maxWrappers bounds the forms of one command; what is left after them is matched as unread text.
+const maxWrappers = 50
+
 // commandForms returns every text a rule may match in command: each simple command, its words joined by one
-// space, and what is left of it as each wrapper is taken off. In the unread texts, which come from what the
-// parser could not read, a command may start at any word.
+// space, and what is left of it as each wrapper is taken off. The unread texts come from what the parser could
+// not read: a rule matches one when its words appear anywhere in it.
 func commandForms(command string) (forms, unread []string) {
 	commands, rest := shellCommands(command)
 	for _, words := range commands {
-		for ; len(words) > 0; words = unwrap(words) {
+		for n := 0; len(words) > 0; words = unwrap(words) {
+			if n++; n > maxWrappers {
+				unread = append(unread, strings.Join(words, " "))
+				break
+			}
 			forms = append(forms, strings.Join(words, " "))
 		}
 	}
-	for _, part := range strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(";&|<>\n(){}`", r) }) {
-		unread = append(unread, strings.Join(strings.Fields(unquote(part)), " "))
+	if rest != "" {
+		unread = append(unread, plainWords(rest))
 	}
 	return forms, unread
+}
+
+// plainWords returns the words of a text that cannot be read as commands, without quotes or shell operators.
+func plainWords(text string) string {
+	text = unquote(strings.ReplaceAll(text, "\\\n", ""))
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\n;&|<>(){}`", r) }), " ")
 }
 
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=`)
