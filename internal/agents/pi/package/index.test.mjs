@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 // session loads the extension from an agent directory whose bushi is the shell script given, null for none.
-async function session(script, { timeoutMs = 5000, hasUI = true } = {}) {
+async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = {}) {
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "bushi-pi-")));
 	const pkg = join(agentDir, "bushi", "package");
 	mkdirSync(pkg, { recursive: true });
@@ -20,13 +20,26 @@ async function session(script, { timeoutMs = 5000, hasUI = true } = {}) {
 	copyFileSync(new URL("./index.ts", import.meta.url), join(pkg, "index.ts"));
 	writeFileSync(join(pkg, "instructions.md"), "be careful\n");
 	writeFileSync(join(pkg, "bushi.json"), JSON.stringify({ bin }));
+	// Pi gives extensions its own module; this one says what each tool was created with.
+	const lib = join(agentDir, "node_modules", "@earendil-works", "pi-coding-agent");
+	mkdirSync(lib, { recursive: true });
+	writeFileSync(join(lib, "package.json"), '{"type":"module","exports":"./index.js"}');
+	writeFileSync(join(lib, "index.js"), ["Bash", "PowerShell", "Edit", "Write"]
+		.map((name) => `export const create${name}ToolDefinition = (cwd, options) => ({ name: "${name.toLowerCase()}", cwd, options });\n`).join(""));
 	const handlers = {};
 	const notices = [];
+	const registered = [];
+	const pi = {
+		on: (name, handler) => (handlers[name] = handler),
+		getSettings: () => ({ shellPath: "/bin/zsh", shellCommandPrefix: "set -e" }),
+		getAllTools: () => tools.map(([name, source]) => ({ name, sourceInfo: { source } })),
+		registerTool: (tool) => registered.push(tool),
+	};
 	// load is what Pi does on start and on reload: a new instance of the module takes over the events.
 	let loads = 0;
 	const load = async () => {
 		const { default: extension } = await import(pathToFileURL(join(pkg, "index.ts")).href + "?" + loads++);
-		extension({ on: (name, handler) => (handlers[name] = handler) }, timeoutMs);
+		extension(pi, timeoutMs);
 	};
 	await load();
 	const ctx = { cwd: agentDir, hasUI, ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
@@ -34,7 +47,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true } = {}) {
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { agentDir, notices, load, start, emit: (name, event) => handlers[name](event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { agentDir, notices, registered, load, start, emit: (name, event) => handlers[name](event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -113,13 +126,47 @@ test("what bushi says of a call is added to its result, structured content kept"
 
 test("what bushi says of nested calls arrives on the outermost call's result, failed or not", async () => {
 	const s = await session('case "$4" in tool-call) echo \'{"context":"before"}\';; tool-result) echo \'{"context":"after"}\';; esac\n');
-	const nested = call("edit", "p/1/1", { path: "a.md" }, "p/1");
-	await s.emit("tool_call", nested);
-	assert.equal(await s.emit("tool_result", result(nested, "done")), undefined);
+	for (const id of ["p/1/1", "p/1/2"]) {
+		const nested = call("edit", id, { path: "a.md" }, "p/1");
+		await s.emit("tool_call", nested);
+		assert.equal(await s.emit("tool_result", result(nested, "done")), undefined);
+	}
 	assert.equal(await s.emit("tool_result", result(call("codemode", "p/1", {}, "p"), "done")), undefined);
 	const parent = result(call("codemode", "p", {}), "script failed", { isError: true });
 	assert.deepEqual((await s.emit("tool_result", parent)).content.map((part) => part.text), ["script failed", "before", "after"]);
 	assert.equal(await s.emit("tool_result", parent), undefined);
+});
+
+test("Pi's own checked tools run one at a time, each call checked after the one before it ran", async () => {
+	const s = await session("exit 0\n", { tools: [["read", "builtin"], ["bash", "builtin"], ["edit", "builtin"], ["powershell", "builtin"], ["write", "npm:other"]] });
+	s.emit("session_start", { reason: "startup" });
+	const shell = { shellPath: "/bin/zsh", commandPrefix: "set -e" };
+	const one = (name, options) => ({ name, cwd: s.agentDir, options, executionMode: "sequential" });
+	assert.deepEqual(s.registered.sort((a, b) => (a.name < b.name ? -1 : 1)), [one("bash", shell), one("edit", undefined), one("powershell", undefined)]);
+	assert.deepEqual([s.log(), s.notices], ["", []]);
+});
+
+test("a result waits for the calls its script left running, and a later call never gets their text", async () => {
+	const s = await session('[ "$4" = tool-result ] && sleep 0.3 && echo \'{"context":"after"}\'\nexit 0\n');
+	const nested = call("write", "p/1", { path: "a.md" }, "p");
+	const parent = call("codemode", "p", {});
+	const run = async () => {
+		await s.emit("tool_result", result(nested, "done"));
+		s.emit("tool_execution_end", nested);
+	};
+	s.emit("tool_execution_start", nested);
+	const late = run();
+	assert.deepEqual((await s.emit("tool_result", result(parent, "script"))).content.map((part) => part.text), ["script", "after"]);
+	await late;
+	await run();
+	await s.emit("tool_call", parent);
+	assert.equal(await s.emit("tool_result", result(parent, "script")), undefined);
+});
+
+test("a call that never ends holds its parent's result no longer than the timeout", async () => {
+	const s = await session("exit 0\n", { timeoutMs: 200 });
+	s.emit("tool_execution_start", call("bash", "p/1", { command: "sleep 9" }, "p"));
+	assert.equal(await s.emit("tool_result", result(call("codemode", "p", {}), "script")), undefined);
 });
 
 test("a call bushi does not check, or that failed, is not relayed", async () => {

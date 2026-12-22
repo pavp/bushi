@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as piTools from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 type Reply = { block?: boolean; reason?: string; context?: string; notice?: string };
@@ -62,7 +63,9 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	let start: Promise<Reply> | undefined;
 	// owed holds, by call id, what bushi said for the model that waits for that call's result.
 	const owed = new Map<string, string[]>();
-	const owe = (id: string, texts: string[]) => texts.length > 0 && owed.set(id, [...(owed.get(id) ?? []), ...texts]);
+	const owe = (id: string, texts: string[]) => texts.length > 0 && owed.set(id, [...new Set([...(owed.get(id) ?? []), ...texts])]);
+	// nested holds, by the call that made them, the calls still running, each with what its end resolves.
+	const nested = new Map<string, Map<string, { ended: Promise<void>; end: () => void }>>();
 
 	// relay never throws: Pi goes on without Bushi's answer, the failure is logged where bushi doctor reads it,
 	// and the user is told once per session.
@@ -74,16 +77,35 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 			} catch {} // A reload while bushi answered leaves this context stale.
 			return reply;
 		} catch (error) {
-			try {
-				const time = new Date().toISOString().replace(/\.\d+Z$/, "Z");
-				appendFileSync(join(agentDir, "bushi", "hook.log"), `${time} ${event} ${String(error).replace(/\s+/g, " ")}\n`);
-			} catch {}
-			try {
-				if (!warned) ctx.ui.notify("Bushi did not answer, so its checks are not running; run bushi doctor --runtime pi", "warning");
-				warned = true;
-			} catch {}
+			failed(event, error, ctx);
 			return {};
 		}
+	}
+
+	function failed(event: string, error: unknown, ctx: ExtensionContext) {
+		try {
+			const time = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+			appendFileSync(join(agentDir, "bushi", "hook.log"), `${time} ${event} ${String(error).replace(/\s+/g, " ")}\n`);
+		} catch {}
+		try {
+			if (!warned) ctx.ui.notify("Bushi did not answer, so its checks are not running; run bushi doctor --runtime pi", "warning");
+			warned = true;
+		} catch {}
+	}
+
+	// Pi checks every call of a message before it runs any of them, so a commit would be judged before the
+	// git add sent with it. A sequential tool makes Pi check and run the message's calls one by one. A
+	// tool another extension provides is left as it is.
+	function runInOrder(ctx: ExtensionContext) {
+		const { shellPath, shellCommandPrefix: commandPrefix } = pi.getSettings();
+		const own = new Set(pi.getAllTools().filter((tool) => tool.sourceInfo.source === "builtin").map((tool) => tool.name));
+		const tools: any[] = [
+			piTools.createBashToolDefinition(ctx.cwd, { shellPath, commandPrefix }),
+			piTools.createPowerShellToolDefinition(ctx.cwd),
+			piTools.createEditToolDefinition(ctx.cwd),
+			piTools.createWriteToolDefinition(ctx.cwd),
+		];
+		for (const tool of tools) if (own.has(tool.name)) pi.registerTool({ ...tool, executionMode: "sequential" });
 	}
 
 	pi.on("session_start", (event, ctx) => {
@@ -91,6 +113,11 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const id = ctx.sessionManager.getSessionId();
 		const reason = event.reason === "reload" ? (undelivered.get(id) ?? "reload") : event.reason;
 		if (reason !== "reload") undelivered.set(id, reason);
+		try {
+			runInOrder(ctx);
+		} catch (error) {
+			failed("session-start", error, ctx);
+		}
 		// Not awaited, so Pi opens at once; the first run waits for it.
 		start = relay("session-start", { reason }, ctx);
 	});
@@ -104,7 +131,32 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 			? relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false }, ctx)
 			: {};
 
+	pi.on("tool_execution_start", (event) => {
+		if (!event.parentToolCallId) return;
+		let end = () => {};
+		const ended = new Promise<void>((resolve) => (end = resolve));
+		const calls = nested.get(event.parentToolCallId) ?? new Map();
+		nested.set(event.parentToolCallId, calls.set(event.toolCallId, { ended, end }));
+	});
+
+	pi.on("tool_execution_end", (event) => {
+		if (event.parentToolCallId) nested.get(event.parentToolCallId)?.get(event.toolCallId)?.end();
+	});
+
+	// nestedEnded waits for the calls id made: a script can end while bushi still reads what one of them did.
+	async function nestedEnded(id: string) {
+		const calls = [...(nested.get(id)?.values() ?? [])];
+		nested.delete(id);
+		if (calls.length === 0) return;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs)));
+		await Promise.race([Promise.all(calls.map((call) => call.ended)), late]);
+		clearTimeout(timer);
+	}
+
 	pi.on("tool_call", async (event, ctx) => {
+		// A provider may use an id again, and what came too late for the earlier call is not about this one.
+		owed.delete(event.toolCallId);
 		const { block, reason, context } = await relayCall("tool-call", event, ctx);
 		if (block) return { block: true, reason: [reason, context].filter(Boolean).join("\n") };
 		if (context) owe(event.toolCallId, [context]);
@@ -113,6 +165,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	pi.on("tool_result", async (event, ctx) => {
 		const { context } = await relayCall("tool-result", event, ctx);
 		if (context) owe(event.toolCallId, [context]);
+		await nestedEnded(event.toolCallId);
 		const texts = owed.get(event.toolCallId) ?? [];
 		owed.delete(event.toolCallId);
 		// The model never sees the result of a call another tool made, so its text goes up to that tool's result.

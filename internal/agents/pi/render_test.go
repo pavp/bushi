@@ -90,6 +90,7 @@ func TestThePackageCarriesTheInstructionsInPisWordsWithoutTheMemorySection(t *te
 		t.Error("instructions.md carries Bushi's Memory section; Engram's own Pi setup teaches its protocol")
 	}
 	for name, text := range texts {
+		text = strings.ReplaceAll(text, "createBashToolDefinition", "") // Pi's own name, in the extension's code.
 		for _, claude := range []string{"Claude Code", "Agent tool", "Skill tool", "Bash", "AskUserQuestion", "Edit, Write"} {
 			if strings.Contains(text, claude) {
 				t.Errorf("%s names Claude Code's %q", name, claude)
