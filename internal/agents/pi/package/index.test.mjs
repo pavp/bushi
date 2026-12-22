@@ -1000,3 +1000,57 @@ test("/bushi:mode saves the mode new sessions start in only when asked, and chan
 	}
 	await s.emit("session_shutdown", {});
 });
+
+test("/bushi:permissions shows what bushi says, and adds or removes one rule once bushi finds it sound", async () => {
+	const s = await startingWith({ mode: "default" });
+	writeFileSync(join(s.agentDir, "fake-bushi.sh"), record + `case "$4 $(cat "$PI_CODING_AGENT_DIR/$4.json")" in "permissions "*'"list":""'*) echo '{"notice":"the rules"}';; "permissions "*bad*) echo '{"notice":"it matches nothing"}';; esac\nexit 0\n`);
+	const rules = { permissions: { deny: ["Bash(x)"], defaultMode: "default" }, other: 1 };
+	writeFileSync(s.rules, JSON.stringify(rules));
+	const command = (args) => s.command("bushi:permissions", args);
+	const now = () => JSON.parse(readFileSync(s.rules, "utf8"));
+	const last = () => s.notices.at(-1)[1];
+	globalThis[Symbol.for("bushi.permissions")].set("s1", new Set(["Bash(git tag *)"]));
+	await command("");
+	assert.equal(last(), "the rules");
+	const { cwd, sessionId, ...sent } = JSON.parse(readFileSync(join(s.agentDir, "permissions.json"), "utf8"));
+	assert.deepEqual(sent, { list: "", rule: "", sessionRules: ["Bash(git tag *)"], permissionMode: "default" });
+	for (const args of ["deny", "forbid Bash(y)", "remove", "Bash(y)"]) {
+		await command(args);
+		assert.match(last(), /allow, ask or deny/);
+	}
+	await command("deny bad");
+	assert.equal(last(), "it matches nothing");
+	assert.deepEqual(now(), rules);
+	await command("  deny   Bash(npm publish *) ");
+	await command("deny Bash(npm publish *)");
+	await command("ask Edit(a b.txt)");
+	await command("allow Bash(y)");
+	assert.deepEqual(now(), { permissions: { deny: ["Bash(x)", "Bash(npm publish *)"], defaultMode: "default", ask: ["Edit(a b.txt)"], allow: ["Bash(y)"] }, other: 1 });
+	await command("remove Bash(x)");
+	await command("remove Edit(a b.txt)");
+	assert.deepEqual(now().permissions, { deny: ["Bash(npm publish *)"], defaultMode: "default", ask: [], allow: ["Bash(y)"] });
+	const text = readFileSync(s.rules, "utf8");
+	await command("remove Bash(git tag *)");
+	assert.match(last(), /Removed/);
+	assert.deepEqual([...globalThis[Symbol.for("bushi.permissions")].get("s1")], []);
+	await command("remove Bash(z)");
+	assert.match(last(), /No rule/);
+	for (const mode of ["rpc", "print", "json"]) {
+		s.ctx.mode = mode;
+		await command("remove Bash(y)");
+	}
+	s.ctx.mode = "tui";
+	// Bushi reads a key in any case, and the last one wins.
+	const capital = '{"permissions":{"Deny":["Bash(x)"]}}';
+	writeFileSync(s.rules, capital);
+	await command("deny Bash(y)");
+	assert.match(last(), /could not be changed[^]*Deny/);
+	assert.equal(readFileSync(s.rules, "utf8"), capital);
+	writeFileSync(s.rules, text);
+	s.ctx.mode = "tui";
+	writeFileSync(join(s.agentDir, "fake-bushi.sh"), "exit 3\n");
+	await command("remove Bash(y)");
+	assert.match(last(), /did not answer/);
+	assert.equal(readFileSync(s.rules, "utf8"), text);
+	await s.emit("session_shutdown", {});
+});

@@ -185,6 +185,8 @@ func TestDoctorReportsPermissionRulesThatDoNotApply(t *testing.T) {
 		{"default mode", `{"permissions":{"defaultMode":"default","allow":["Bash(ls)"],"deny":[]}}`, check.OK, "in default mode, with 0 deny, 0 ask and 1 allow rules"},
 		{"unknown mode", `{"permissions":{"defaultMode":"plan","deny":[]}}`, check.Warn, `"plan"`},
 		{"a rule that never applies", `{"permissions":{"defaultMode":"default","allow":["Bash(export *)"],"deny":[]}}`, check.Warn, "Bash(export *)"},
+		{"an allow rule without effect", `{"permissions":{"defaultMode":"default","allow":["Write(a)"],"deny":[]}}`, check.Warn, "allow rule Write(a)"},
+		{"a deny rule without effect", `{"permissions":{"deny":["Bash(x)","bash(rm *)"]}}`, check.Warn, "deny rule bash(rm *)"},
 		{"allow", `{"permissions":{"allow":["Bash(ls)"],"ask":["Read","Edit"],"deny":[]}}`, check.Warn, "1 allow rules, which have no effect"},
 	} {
 		a := healthy(t)
