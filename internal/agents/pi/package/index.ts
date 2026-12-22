@@ -8,7 +8,7 @@ import * as piTools from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createJobs } from "./jobs.ts";
 
-type Reply = { block?: boolean; reason?: string; context?: string; notice?: string; reload?: boolean; confirm?: string; later?: string; ask?: string; rule?: string; asks?: boolean; failed?: boolean };
+type Reply = { block?: boolean; reason?: string; context?: string; notice?: string; reload?: boolean; confirm?: string; later?: string; ask?: string; rule?: string; failed?: boolean };
 
 // Read once per load, so an upgrade during a session never changes its system prompt and drops the cache.
 const instructions = readFileSync(new URL("./instructions.md", import.meta.url), "utf8").trim();
@@ -63,8 +63,8 @@ const undelivered: Map<string, string> = ((globalThis as any)[Symbol.for("bushi.
 // has a stale context afterwards, and Pi replaces what is said before the reload ends.
 const speakers: Map<string, (text: string) => void> = ((globalThis as any)[Symbol.for("bushi.speakers")] ??= new Map());
 
-// permissions holds, by session id, what the user allowed for that session and whether any of its calls are asked about.
-const permissions: Map<string, { rules: Set<string>; asks: boolean }> = ((globalThis as any)[Symbol.for("bushi.permissions")] ??= new Map());
+// permissions holds, by session id, what the user allowed for that session.
+const permissions: Map<string, Set<string>> = ((globalThis as any)[Symbol.for("bushi.permissions")] ??= new Map());
 
 const backgroundTool = "bash_background";
 // checked are the tools bushi's guards follow: they run in order, and their results are relayed.
@@ -112,7 +112,15 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 
 	const permitted = (ctx: ExtensionContext) => {
 		const id = ctx.sessionManager.getSessionId();
-		return permissions.get(id) ?? permissions.set(id, { rules: new Set(), asks: false }).get(id)!;
+		return permissions.get(id) ?? permissions.set(id, new Set()).get(id)!;
+	};
+	// asks is whether the user has ask rules, read here for when bushi does not answer.
+	const asks = () => {
+		try {
+			return JSON.parse(readFileSync(join(agentDir, "bushi", "permissions.json"), "utf8")).permissions.ask.length > 0;
+		} catch {
+			return false; // No file, or no such rules.
+		}
 	};
 
 	// asking ends when the user has answered every question so far: a script's calls overlap.
@@ -120,7 +128,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	// agreed is whether the user lets a call run. Pi's Escape, a stopped run and a dialog that fails all refuse it.
 	function agreed(text: string, rule: string | undefined, signal: AbortSignal | undefined, ctx: ExtensionContext): Promise<boolean> {
 		const answered = asking.then(async () => {
-			const { rules } = permitted(ctx);
+			const rules = permitted(ctx);
 			if (signal?.aborted) return false;
 			if (rule && rules.has(rule)) return true;
 			const session = `Yes, and do not ask again in this session: ${rule}`;
@@ -246,11 +254,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		ordered = false;
 		speakers.set(id, (text) => ctx.ui.notify(text, "info"));
 		// Not awaited, so Pi opens at once; the first run waits for it.
-		start = relay("session-start", { reason }, ctx).then((reply) => {
-			// Bushi has nothing to say of a reload, which keeps what is known.
-			if (reason !== "reload" && !reply.failed) permitted(ctx).asks = reply.asks === true;
-			return reply;
-		});
+		start = relay("session-start", { reason }, ctx);
 		try {
 			registerBackgroundTools();
 		} catch (error) {
@@ -291,7 +295,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
-		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx).rules] }, ctx);
+		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx)] }, ctx);
 
 	pi.on("tool_execution_start", (event) => {
 		if (!event.parentToolCallId) return;
@@ -325,12 +329,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		if (event.toolName === backgroundTool) passed.add(event.toolCallId);
 		const { block: refused, reason: why, context, ask, rule, failed: unchecked } = await answer;
 		let [block, reason] = [refused, why];
-		if (ask) {
-			permitted(ctx).asks = true;
-			block = !(await agreed(ask, rule, signal, ctx));
-		} else if (unchecked && permitted(ctx).asks) {
+		if (ask) block = !(await agreed(ask, rule, signal, ctx));
+		else if (unchecked && asks()) {
 			reason = "bushi: this call was not run: bushi could not check it, and the user did not allow it. Tell them, and that bushi doctor --runtime pi says why";
-			const input = JSON.stringify(event.input).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, "0")}`);
+			const input = JSON.stringify(event.input).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, "0")}`);
 			block = !ctx.hasUI || !(await agreed(`Bushi could not check this call. Allow ${event.toolName}?\n\n${input}`, undefined, signal, ctx));
 		}
 		if (block) passed.delete(event.toolCallId);

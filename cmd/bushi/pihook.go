@@ -44,7 +44,6 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	d.UserMessage, d.Question = strings.Trim(d.UserMessage+"\n"+notice, "\n"), question
-	d.Asks = e.Name == agents.SessionStart && pi.Asks(dir)
 	return pi.EncodeDecision(d, out)
 }
 

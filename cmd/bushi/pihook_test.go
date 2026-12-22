@@ -20,7 +20,6 @@ type piReply struct {
 	Reload                  bool
 	Confirm, Later          string
 	Ask, Rule               string
-	Asks                    bool
 }
 
 // piSession is a repository on a feature branch and a way to relay events from a Pi session in it.
@@ -592,6 +591,9 @@ func TestPiAskRulesAskTheUser(t *testing.T) {
 	if err := os.Symlink(filepath.Join(repo, "real.txt"), filepath.Join(repo, "link.txt")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink(agentDir, filepath.Join(repo, "away")); err != nil {
+		t.Fatal(err)
+	}
 	screen := func(call map[string]any, rules ...string) map[string]any {
 		call["screen"], call["sessionRules"] = true, rules
 		return call
@@ -601,12 +603,15 @@ func TestPiAskRulesAskTheUser(t *testing.T) {
 		shows, asks, rule string
 	}{
 		{func() map[string]any { return bashCall("cd x && npm publish --tag next") }, "cd x && npm publish --tag next", "Bash(npm publish *)", "Bash(cd x && npm publish --tag next)"},
-		{func() map[string]any { return toolCall("bash_background", map[string]any{"command": "npm publish"}) }, "npm publish", "Bash(npm publish *)", "Bash(npm publish)"},
-		{func() map[string]any { return bashCall("npm publish \x1b[2J\u202e\nls") }, "npm publish \\u001b[2J\\u202e\nls", "Bash(npm publish *)", ""},
+		{func() map[string]any { return toolCall("bash_background", map[string]any{"command": "npm publish"}) }, "npm publish", "Bash(npm publish *)", "bash_background(npm publish)"},
+		{func() map[string]any { return bashCall("npm publish \x1b[2J\u202e\u3164\u2800\ufe0f\nls") }, "npm publish \\u001b[2J\\u202e\\u3164\\u2800\\ufe0f\nls", "Bash(npm publish *)", ""},
 		{func() map[string]any { return bashCall("export PATH=x") }, "export PATH=x", "Bash(export *)", ""},
 		{func() map[string]any { return toolCall("read", map[string]any{"path": "vault/a"}) }, "vault/a", "Read(vault/**)", "Read(/" + repo + "/vault/a)"},
 		{func() map[string]any { return toolCall("grep", map[string]any{"pattern": "needle", "path": "vault"}) }, "needle", "Read(vault/**)", ""},
 		{func() map[string]any { return fileCall("edit", "link.txt") }, "link.txt (leads to " + repo + "/real.txt)", "Edit", "Edit(/" + repo + "/real.txt)"},
+		// Pi drops ".." before it follows links.
+		{func() map[string]any { return fileCall("edit", "away/../a.txt") }, "away/../a.txt\n", "Edit", "Edit(/" + repo + "/a.txt)"},
+		{func() map[string]any { return fileCall("write", "vault/b") }, "vault/b", "Read(vault/**)", "Write(/" + repo + "/vault/b)"},
 		{func() map[string]any { return fileCall("edit", ".git/config") }, ".git/config", "Edit", ""},
 		{func() map[string]any {
 			return toolCall("fetch_content", map[string]any{"url": "https://example.com/a"})
@@ -615,7 +620,7 @@ func TestPiAskRulesAskTheUser(t *testing.T) {
 			return toolCall("fetch_content", map[string]any{"urls": []string{"https://ok.org", "https://example.com"}})
 		}, "https://ok.org", "WebFetch(domain:example.com)", ""},
 		{func() map[string]any { return toolCall("mcp__srv__go", map[string]any{"a": "b"}) }, `{"a":"b"}`, "mcp__srv", "mcp__srv__go"},
-		{func() map[string]any { return toolCall("web_search", map[string]any{"query": "bushi"}) }, "bushi", "WebSearch", "WebSearch"},
+		{func() map[string]any { return toolCall("web_search", map[string]any{"query": "bushi"}) }, "bushi", "WebSearch", "web_search"},
 	} {
 		r := relay("tool-call", screen(tc.call(), "Bash(npm *)", "Edit", "Read"))
 		if !r.Block || !strings.Contains(r.Ask, tc.shows) || !strings.Contains(r.Ask, "The rule "+tc.asks+" of "+path) || r.Rule != tc.rule || !strings.Contains(r.Reason, "the user refused it") {
@@ -642,17 +647,11 @@ func TestPiAskRulesAskTheUser(t *testing.T) {
 			t.Errorf("%s: %+v", command, r)
 		}
 	}
+	putPermissions(t, agentDir, `{"permissions":{"ask":["Bash(npm publish *)"]}}`)
+	if r := relay("tool-call", screen(bashCall("npm publish"))); r.Ask == "" || r.Notice == "" {
+		t.Errorf("without a deny list: %+v", r)
+	}
 	if r := relay("tool-call", bashCall("npm publish")); !r.Block || r.Ask != "" || !strings.Contains(r.Reason, "no screen") || !strings.Contains(r.Reason, "Bash(npm publish *)") {
 		t.Errorf("without a screen: %+v", r)
-	}
-}
-
-func TestPiLearnsAtTheStartWhetherTheUserIsAsked(t *testing.T) {
-	_, agentDir, relay := piSession(t)
-	for rules, want := range map[string]bool{`"deny":[]`: false, `"ask":["Edit"],"deny":[]`: true} {
-		putPermissions(t, agentDir, `{"permissions":{`+rules+`}}`)
-		if r := relay("session-start", map[string]any{"reason": "startup"}); r.Asks != want {
-			t.Errorf("%s: %+v", rules, r)
-		}
 	}
 }

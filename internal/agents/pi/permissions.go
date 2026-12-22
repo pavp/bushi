@@ -56,7 +56,7 @@ func readPermissions(dir string) (permissionRules, error) {
 		return permissionRules{}, err
 	}
 	if f.Permissions.Deny == nil {
-		return permissionRules{}, errors.New("it has no permissions.deny list")
+		return f.Permissions, errors.New("it has no permissions.deny list")
 	}
 	return f.Permissions, nil
 }
@@ -86,12 +86,6 @@ var ruleTools = map[string]string{
 	"web_search": "WebSearch", "source_check": "WebSearch", "fetch_content": "WebFetch",
 }
 
-// Asks reports whether some calls of a session wait for the user's answer.
-func Asks(dir string) bool {
-	rules, err := readPermissions(dir)
-	return err == nil && len(rules.Ask) > 0
-}
-
 // CheckPermissions refuses a tool call that a deny rule matches or that would change the rules themselves or
 // Bushi's package, and refused reports whether it did; d holds a question for one that an ask rule matches. notice tells the user when their rules cannot be read.
 func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice string) {
@@ -117,7 +111,7 @@ func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice s
 		return refuse(e, "permission-rule", fmt.Sprintf("the rule %s of %s denies it. Do not look for another way to do the same: tell the user, who can change the rule", rule, source)), true, notice
 	}
 	if rule, asked := c.denied(rules.Ask); asked {
-		return c.ask(fmt.Sprintf("The rule %s of %s asks before it runs.", rule, source), notice)
+		return c.ask(fmt.Sprintf("The rule %s of %s asks before it runs.", rule, permissionsPath(e.StateDir)), notice)
 	}
 	return agents.Decision{}, false, notice
 }
@@ -287,13 +281,16 @@ func (c call) sessionRule() (rule string) {
 		}
 		// What no rule could allow changes what later commands do.
 		if _, allowed := permission.AllowedCommand(missing, c.Tool.Command, c.dirs); allowed {
-			rule = "Bash(" + c.Tool.Command + ")"
+			rule = c.tool + "(" + c.Tool.Command + ")"
+			if c.ToolName == backgroundTool {
+				rule = c.ToolName + "(" + c.Tool.Command + ")"
+			}
 		}
 	case "Read":
 		rule = "Read(/" + permission.Resolve(toolPath(c.text("path")), c.dirs) + ")"
 	case "Edit", "Write":
 		if path := toolPath(c.text("path")); !permission.Protected(path, c.dirs) {
-			rule = "Edit(/" + permission.Resolve(path, c.dirs) + ")"
+			rule = c.tool + "(/" + permission.Resolve(path, c.dirs) + ")"
 		}
 	case "WebFetch":
 		if addresses := c.addresses(); len(addresses) == 2 && addresses[0] == "" || len(addresses) == 1 {
@@ -303,7 +300,7 @@ func (c call) sessionRule() (rule string) {
 		}
 	case "Grep", "Glob", "LS", "PowerShell":
 	default:
-		rule = c.tool
+		rule = c.ToolName
 	}
 	if rule != visible(rule) || strings.Contains(rule, "\n") {
 		return ""
@@ -315,7 +312,8 @@ func (c call) sessionRule() (rule string) {
 func visible(text string) string {
 	var b strings.Builder
 	for _, r := range text {
-		if r == '\n' || unicode.IsPrint(r) {
+		blank := r == '\u2800' || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+		if r == '\n' || unicode.IsPrint(r) && !blank {
 			b.WriteRune(r)
 		} else {
 			fmt.Fprintf(&b, "\\u%04x", r)

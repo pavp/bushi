@@ -221,17 +221,15 @@ test("calls that overlap ask one at a time, and one the user stopped meanwhile i
 	assert.equal(open.length, 2);
 });
 
-test("a call bushi could not check is asked where the session asks, refused without a screen, and runs elsewhere", async () => {
-	for (const [asks, hasUI, answer, runs] of [[true, true, 0, true], [true, true, 1, false], [true, false, 0, false], [false, true, 1, true]]) {
+test("a call bushi could not check is asked where the user has ask rules, refused without a screen, and runs elsewhere", async () => {
+	for (const [asks, hasUI, answer, runs] of [[true, true, 0, true], [true, true, 1, false], [true, false, 0, false], [false, true, 1, true], [undefined, true, 1, true]]) {
 		const s = await asking({}, (choices) => choices[answer], { hasUI });
-		writeFileSync(join(s.agentDir, "fake-bushi.sh"), `[ "$4" = session-start ] && echo '{"asks":${asks}}' && exit 0\nexit 3\n`);
-		await s.emit("session_shutdown", { reason: "quit" });
-		s.emit("session_start", { reason: "startup" });
-		await s.start();
-		const result = await s.emit("tool_call", { toolName: "bash", toolCallId: "1", input: { command: "rm \u202e x" } });
+		writeFileSync(join(s.agentDir, "fake-bushi.sh"), "exit 3\n");
+		if (asks !== undefined) writeFileSync(join(s.agentDir, "bushi", "permissions.json"), JSON.stringify({ permissions: { ask: asks ? ["Edit"] : [], deny: [] } }));
+		const result = await s.emit("tool_call", { toolName: "bash", toolCallId: "1", input: { command: "rm \u202e\u3164\u2800\u00a0 x" } });
 		assert.equal(result === undefined, runs, JSON.stringify([asks, hasUI, answer, result]));
 		assert.equal(s.questions.length, asks && hasUI ? 1 : 0);
-		if (asks && hasUI) assert.match(s.questions[0][0], /could not check[^]*bash[^]*rm \\u202e x/);
+		if (asks && hasUI) assert.match(s.questions[0][0], /could not check[^]*bash[^]*rm \\u202e\\u3164\\u2800\\u00a0 x/);
 		if (!runs) assert.match(result.reason, /could not check/);
 	}
 });

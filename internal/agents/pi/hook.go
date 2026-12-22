@@ -202,7 +202,7 @@ func field(input map[string]json.RawMessage, key string) (string, error) {
 // reply is what the extension applies: a blocked call with its reason, text for the model, or a notice for the user.
 // With Reload, Pi reloads before Notice is shown, once the user agrees to Confirm if there is one; Later is shown
 // instead when it did not reload. A call with Ask is blocked unless the user agrees to it, and Rule is what they may
-// allow for the session. Asks says that some calls of the session are asked about.
+// allow for the session.
 type reply struct {
 	Block   bool   `json:"block,omitempty"`
 	Reason  string `json:"reason,omitempty"`
@@ -213,13 +213,12 @@ type reply struct {
 	Later   string `json:"later,omitempty"`
 	Ask     string `json:"ask,omitempty"`
 	Rule    string `json:"rule,omitempty"`
-	Asks    bool   `json:"asks,omitempty"`
 }
 
 // EncodeDecision writes d as the extension's reply; the zero decision writes nothing. A finished call cannot
 // be blocked, so what flags it goes to the model as text, and so does what keeps a run from ending.
 func EncodeDecision(d agents.Decision, out io.Writer) error {
-	r := reply{Block: d.Deny, Reason: d.DenyReason, Context: cmp.Or(d.Context, strings.TrimSuffix(d.Text, "\n")), Notice: d.UserMessage, Asks: d.Asks}
+	r := reply{Block: d.Deny, Reason: d.DenyReason, Context: cmp.Or(d.Context, strings.TrimSuffix(d.Text, "\n")), Notice: d.UserMessage}
 	if q := d.Question; q != nil && !d.Deny {
 		r.Block, r.Reason, r.Ask, r.Rule = true, q.Refusal, q.Text, q.Rule
 	}

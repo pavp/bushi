@@ -117,10 +117,8 @@ type Decision struct {
 	Context     string
 	// UpdatedInput replaces the whole tool input, so it carries every field of the call.
 	UpdatedInput map[string]json.RawMessage
-	// Question makes a tool call wait for the user, on a runtime that does not ask by itself; Asks tells it that some
-	// calls of the session do.
+	// Question makes a tool call wait for the user, on a runtime that does not ask by itself.
 	Question *Question
-	Asks     bool
 	// Text is a plain-text answer for events that take no structured reply.
 	Text string
 }
