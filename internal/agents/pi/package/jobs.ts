@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createLocalBashOperations } from "@earendil-works/pi-coding-agent";
 
@@ -52,19 +53,26 @@ type Job = {
 const logLimit = 20 * 1024 * 1024;
 const tailBytes = 32 * 1024;
 
+// plain is text as a terminal would leave it, without codes that act on the one it is shown in.
+const plain = (text: string) =>
+	stripVTControlCharacters(text)
+		.split("\n")
+		.map((line) => line.replace(/\r+$/, "").replace(/^.*\r/, "").replaceAll("\t", "    ").replace(/[\x00-\x1f\x7f-\x9f]/g, ""))
+		.join("\n");
+
 // lastLines are at most so many of the last lines written, each cut to its own end.
 function lastLines({ last, size }: Job, lines: number): string {
 	let text = last.toString("utf8").trimEnd();
 	// What the cut left of a line or of a character.
 	if (size > last.length) text = text.slice(text.indexOf("\n") + 1).replace(/^\ufffd+/, "");
-	return text.split("\n").slice(-lines).map((line) => line.slice(-2000)).join("\n");
+	return plain(text).trimEnd().split("\n").slice(-lines).map((line) => line.slice(-2000)).join("\n");
 }
 
 function describe(job: Job, lines = 20): string {
 	const { id, end = "is running", command, log, size } = job;
 	const text = lastLines(job, lines);
 	const cut = size > logLimit ? ` (only the first ${logLimit / 1024 / 1024} MB of its output)` : "";
-	return `${id} ${end}\nCommand: ${command.slice(0, 500)}\nLog: ${log}${cut}\n${text ? `Last lines:\n${text}` : "It has written no output"}`;
+	return `${id} ${end}\nCommand: ${plain(command.slice(0, 500))}\nLog: ${log}${cut}\n${text ? `Last lines:\n${text}` : size > 0 ? "It has written only blank lines" : "It has written no output"}`;
 }
 
 // createJobs keeps the commands of one session; onEnd gets what to say of one that ended without being stopped.

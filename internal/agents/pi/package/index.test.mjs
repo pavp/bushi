@@ -379,7 +379,7 @@ test("a failing Pi context stops nothing either", async () => {
 
 // until waits for what a background command does on its own.
 async function until(what, check) {
-	for (const began = Date.now(); !check(); await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(Date.now() - began < 5000, "no " + what);
+	for (const began = Date.now(); !(await check()); await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(Date.now() - began < 5000, "no " + what);
 }
 
 const alive = (pid) => {
@@ -610,4 +610,65 @@ test("a log stops at its size limit, and the agent still reads the last lines an
 	const small = await inBackground(s, "c2", "echo little");
 	await until("second notice", () => s.sent.length > 1);
 	assert.ok(!s.sent[1][0].content.includes("only the first"), small);
+});
+
+const boundary = (extra) => ({ entries: [], toolResults: [], outcome: "completed", context: { contextMessages: [] }, ...extra });
+const starting = () => ({ systemPromptOptions: { sections: {} } });
+
+test("a command that ends during a run is told with the turn's results or before the run settles, never in the queue Escape empties", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	await s.emit("before_agent_start", starting());
+	const first = await inBackground(s, "c1", "exit 3");
+	await until("end", async () => /exit code 3/.test(await s.follow("bash_output", { id: jobId(first) })));
+	const turn = await s.emit("turn_end", boundary({ toolResults: [{}] }));
+	assert.equal(turn.entries.length, 1);
+	assert.ok(turn.entries[0].display && turn.entries[0].content.startsWith(jobId(first) + " ended"));
+	const second = await inBackground(s, "c2", "exit 4");
+	await until("end", async () => /exit code 4/.test(await s.follow("bash_output", { id: jobId(second) })));
+	assert.equal(await s.emit("turn_end", boundary()), undefined);
+	const settle = await s.emit("agent_before_settle", boundary());
+	assert.ok(settle.continue && settle.entries.length === 1 && settle.entries[0].content.startsWith(jobId(second) + " ended"));
+	await s.emit("agent_settled", { aborted: false });
+	assert.deepEqual(s.sent, []);
+});
+
+for (const [how, end, wakes] of [["Escape ended", { aborted: true }, false], ["ended by itself", { aborted: false }, true]]) {
+	test("a command that ended too late for a run that " + how + " is still told", async () => {
+		const s = await session("exit 0\n");
+		s.emit("session_start", { reason: "startup" });
+		await s.emit("before_agent_start", starting());
+		const log = await inBackground(s, "c1", "exit 3");
+		await until("end", async () => /exit code 3/.test(await s.follow("bash_output", { id: jobId(log) })));
+		await s.emit("agent_settled", end);
+		assert.equal(s.sent.length, 1);
+		assert.ok(s.sent[0][0].content.startsWith(jobId(log) + " ended"));
+		assert.equal(s.sent[0][1].triggerTurn, wakes);
+	});
+}
+
+test("a command that ends while Pi takes in the user's message waits for that message's run", async () => {
+	const s = await session("sleep 0.6\n");
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", "sleep 0.2; exit 3");
+	const input = s.emit("input", { text: "hi", source: "interactive" });
+	await until("end", async () => /exit code 3/.test(await s.follow("bash_output", { id: jobId(log) })));
+	await input;
+	assert.deepEqual(s.sent, []);
+	await s.emit("before_agent_start", starting());
+	assert.equal(s.sent.length, 1);
+	assert.deepEqual([s.sent[0][0].display, s.sent[0][1]], [true, { triggerTurn: false }]);
+});
+
+test("control codes of the output or the command never reach the terminal, and blank output is not called none", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	await inBackground(s, "c1", "printf '\\033[2J\\033[3J\\033c\\033]0;title\\007\\033[31mred\\033[0m\\a\\n10%%\\r20%%\\r\\nend\\r\\n' # \u001b[2J");
+	await until("notice", () => s.sent.length > 0);
+	const { content } = s.sent[0][0];
+	assert.doesNotMatch(content, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+	assert.ok(content.endsWith("\nred\n20%\nend"), JSON.stringify(content));
+	await inBackground(s, "c2", "printf '\\n\\n'");
+	await until("second notice", () => s.sent.length > 1);
+	assert.match(s.sent[1][0].content, /only blank lines/);
 });
