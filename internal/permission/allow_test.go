@@ -100,10 +100,14 @@ func TestAllowRulesLookPastSafeVariablesOnly(t *testing.T) {
 		{"Bash(FOO=bar *)", []string{"FOO=bar npm test", "NODE_ENV=x FOO=bar npm test"}, []string{"FOO=baz npm test", "'FOO=bar' npm test", "FOO=bar PATH=. x"}},
 		{"Bash(PATH=. npm test)", nil, []string{"PATH=. npm test"}},
 		{"Bash(* test)", []string{"FOO=bar npm test"}, []string{"PATH=. npm test", "PATH+=:. npm test", "LD_PRELOAD=x npm test"}},
-		{"Bash(export *)", []string{"export A=b"}, []string{"export PATH=.", "export A=b 'PATH=.'", "command export PATH=.", "PATH=. export A"}},
+		{"Bash(export *)", []string{"export A=b", "export A=\"$B\""}, []string{"export {PATH=.,b=1}", "export \"${x:-PATH=.}\"", "export P\\\nATH=.", "export PATH=.", "export A=b 'PATH=.'", "command export PATH=.", "PATH=. export A"}},
 		{"Bash(unset *)", []string{"unset A"}, []string{"unset PATH", "unset -v PATH", "unset 'a[$(rm x)]'"}},
-		{"Bash(read *)", []string{"read -r line"}, []string{"read -r IFS", "read -raPATH"}},
-		{"Bash(printf *)", []string{"printf %s x"}, []string{"printf -v PATH .", "printf -vPATH ."}},
+		{"Bash(read *)", []string{"read -r line"}, []string{"read -r IFS", "read -raPATH", "for v in PATH; do read \"$v\"; done"}},
+		{"Bash(printf *)", []string{"printf %s x", "printf '%s' \"$x\""}, []string{"printf -v PATH .", "printf -vPATH .", "printf {-v,PATH,.}", "printf $x PATH ."}},
+		{"Bash(declare *)", []string{"declare -r x=1"}, []string{"declare -i x='a[$(rm x)]'", "declare -n r=PATH", "declare $x", "declare $'x''a[$(rm x)]'=1", "declare $\"PATH\"=."}},
+		{"Bash(test *)", []string{"test -n x"}, []string{"test $op 'a[$(rm x)]'"}},
+		{"Bash(hash *)", nil, []string{"hash -p ./x npm"}},
+		{"Bash(mapfile *)", nil, []string{"mapfile -C 'rm x' a"}},
 	})
 }
 
@@ -114,6 +118,20 @@ func TestShellTextThatHidesAnEffectIsNotAllowed(t *testing.T) {
 		// Bash runs the substitution inside the value of y.
 		"for y in 'a[$(rm x)]'; do npm $((y)); done", "for y in 'a[$(rm x)]'; do npm ${!y}; done", "for y in '$(rm x)'; do npm ${y@P}; done",
 		"for y in 'a[$(rm x)]'; do npm ${a[y]} ${a:y}; done", "for y in 'a[$(rm x)]'; do [[ $y -eq 1 ]]; npm x; done", "[[ -v 'a[$(rm x)]' ]]; npm x",
+	}}})
+}
+
+// Bash, 3.2 above all, runs text here that the parser reads as quoted or as part of something else.
+func TestTextTheParserMayMisreadIsNotAllowed(t *testing.T) {
+	checkAllowed(t, []allowCase{{"Bash(npm *)", []string{
+		"npm x \"${y:-z}\" 'it is $(rm x)'", "npm x \\\n  --y", "npm x \"$(npm <<'EOF'\nfeat(x): do it\nEOF\n)\"", "npm <<'EOF'\nit's\nEOF", "npm @(a|b)",
+	}, []string{
+		"npm \"${x:-'$(rm x)'}\"", "npm \"${HOME//a/'`rm x`'}\"", "npm <<EOF\n${x:-'$(rm x)'}\nEOF", "npm \"$\\\n(rm x)\"",
+		"npm <<EO\nE\\\nO\nrm x\nEO\n", "npm <<EO\n\\\nEO\nrm x\nEO\n", "npm <<$'E\\x4f'\nEO\nrm x\nE\\x4f\n",
+		"npm \"$(npm <<E\nE)\nrm x\nE\n)\"", "npm \"$(npm <<'E'\n)\"; rm x; npm \"$(\nE\n)\"", "npm \"$(npm <<'E'\n'\nE\n)\" ' ) \" ; rm x #'",
+		"npm \"$(npm a # '\n)\" ' ) \"; rm x #'", "npm \"$(case x in x) npm '\"; rm x; npm \"' ;; esac)\"", "npm `npm '`; rm x; npm `'`",
+		"npm \"$(npm <<E)\"\nrm x\n", "npm <<E; npm <<'E'\\;\nrm x\n",
+		"npm @($(rm x))", "npm /*(e:'rm x':)",
 	}}})
 }
 

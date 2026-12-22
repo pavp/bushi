@@ -22,6 +22,9 @@ func AllowedCommand(rules []string, command string, readOnly func(words []string
 		return []string{command}, false
 	}
 	specifiers, all := allowRules(rules)
+	if !all && joinedLine.MatchString(command) {
+		return []string{command}, false
+	}
 	ask := func(part string) {
 		if !slices.Contains(missing, part) {
 			missing = append(missing, part)
@@ -35,18 +38,21 @@ func AllowedCommand(rules []string, command string, readOnly func(words []string
 			if target := redirectTarget(command, n); target != "" {
 				ask(target)
 			}
+			if !all && isHeredoc(n) && misreadHeredoc(command, n) {
+				ask(n.Op.String() + source(command, n.Word))
+			}
 		case *syntax.TimeClause:
 			if n.Stmt != nil {
 				timed[n.Stmt.Cmd] = true
 			}
 		case *syntax.CallExpr:
 			commands++
-			if !all && !allowedWords(specifiers, commandWords(command, n), len(n.Assigns), timed[n], slices.ContainsFunc(n.Args, expands), readOnly) {
+			if !all && !allowedWords(specifiers, commandWords(command, n), len(n.Assigns), timed[n], unsureWords(n), readOnly) {
 				ask(source(command, n))
 			}
 		case *syntax.DeclClause:
 			commands++
-			if !all && !allowedWords(specifiers, commandWords(command, n), len(n.Assigns), timed[n], false, readOnly) {
+			if !all && !allowedWords(specifiers, commandWords(command, n), len(n.Assigns), timed[n], unsureWords(n), readOnly) {
 				ask(source(command, n))
 			}
 		case *syntax.LetClause:
@@ -105,13 +111,16 @@ var (
 	setters = []string{"[", "declare", "export", "getopts", "local", "mapfile", "printf", "read", "readarray", "readonly", "test",
 		"typeset", "unset", "wait"}
 	setsOperand = regexp.MustCompile(`^(?:-v|\w+\[|(?:-\w*)?` + shellVariables + ")")
+	// An integer's value is evaluated as arithmetic, and a name reference sets another variable.
+	evaluates = regexp.MustCompile(`^[-+]\w*[in]`)
+	declaring = []string{"declare", "export", "local", "readonly", "typeset"}
 	// A loop sets a variable that is already exported for every program in it, and no rule sees its value.
 	exportedName = regexp.MustCompile(`^[A-Z][A-Z0-9_]+$`)
 )
 
 // allowedWords reports whether a rule or readOnly allows one simple command, given its words with the assignments
-// first. expanding is whether the shell may turn one of its words into others.
-func allowedWords(rules []allowRule, words []string, assigns int, timed, expanding bool, readOnly func([]string) bool) bool {
+// first. unsure holds, for each word after them, whether the shell may make something else of it.
+func allowedWords(rules []allowRule, words []string, assigns int, timed bool, unsure []bool, readOnly func([]string) bool) bool {
 	if slices.ContainsFunc(words[:assigns], setsShell.MatchString) {
 		return false
 	}
@@ -135,16 +144,44 @@ func allowedWords(rules []allowRule, words []string, assigns int, timed, expandi
 			forms = append(forms, strings.Join(run, " "))
 		}
 	}
-	if len(run) > 0 && slices.Contains(setters, run[0]) && slices.ContainsFunc(run[1:], setsOperand.MatchString) {
+	if len(run) > 0 && setsVariable(run, unsure[len(unsure)-len(run)+strings.Count(run[len(run)-1], xargsInput):]) {
 		return false
 	}
-	exactOnly := len(run) > 0 && needsExactRule(run, expanding)
+	exactOnly := len(run) > 0 && needsExactRule(run, slices.Contains(unsure, true))
 	if slices.ContainsFunc(rules, func(r allowRule) bool {
 		return (r.exact || !exactOnly) && slices.ContainsFunc(forms, r.pattern.MatchString)
 	}) {
 		return true
 	}
 	return readOnly != nil && len(run) > 0 && safe == assigns && !exactOnly && !slices.Contains(run, xargsInput) && readOnly(run)
+}
+
+// setsVariable reports whether a builtin sets a variable it must not, or one that its words do not name.
+func setsVariable(words []string, unsure []bool) bool {
+	if !slices.Contains(setters, words[0]) {
+		return false
+	}
+	if words[0] == "printf" {
+		// After its format, printf only prints.
+		unsure = unsure[:min(2, len(unsure))]
+	}
+	return slices.Contains(unsure[1:], true) || slices.ContainsFunc(words[1:], setsOperand.MatchString) ||
+		slices.Contains(declaring, words[0]) && slices.ContainsFunc(words[1:], evaluates.MatchString)
+}
+
+func unsureWords(n syntax.Node) (unsure []bool) {
+	switch n := n.(type) {
+	case *syntax.CallExpr:
+		for _, w := range n.Args {
+			unsure = append(unsure, expands(w))
+		}
+	case *syntax.DeclClause:
+		unsure = []bool{false}
+		for _, a := range n.Args {
+			unsure = append(unsure, a.Naked && a.Value != nil && expands(a.Value))
+		}
+	}
+	return unsure
 }
 
 // xargsInput stands for the operands xargs adds, so that an exact rule does not match without them.
@@ -177,7 +214,7 @@ var findActions = []string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-rm
 // show: an exec wrapper, or find with an action or with a word that may expand to one.
 func needsExactRule(words []string, expanding bool) bool {
 	switch path.Base(words[0]) {
-	case "watch", "setsid", "ionice", "flock":
+	case "watch", "setsid", "ionice", "flock", "hash", "mapfile", "readarray":
 		return true
 	case "find":
 		return expanding || slices.ContainsFunc(words, func(w string) bool { return w == xargsInput || slices.Contains(findActions, w) })
@@ -185,22 +222,73 @@ func needsExactRule(words []string, expanding bool) bool {
 	return false
 }
 
-// expands reports whether the shell, or an escape wordText leaves as written, may make something else of w.
+// expands reports whether the shell may make something else of w than the text the rules are matched against.
 func expands(w *syntax.Word) bool {
 	return slices.ContainsFunc(w.Parts, func(part syntax.WordPart) bool {
 		switch part := part.(type) {
 		case *syntax.Lit:
 			return strings.ContainsAny(part.Value, "*?[{")
 		case *syntax.SglQuoted:
-			return part.Dollar && strings.Contains(part.Value, `\`)
+			return part.Dollar
 		case *syntax.DblQuoted:
-			return slices.ContainsFunc(part.Parts, func(inner syntax.WordPart) bool {
+			return part.Dollar || slices.ContainsFunc(part.Parts, func(inner syntax.WordPart) bool {
 				_, literal := inner.(*syntax.Lit)
 				return !literal
 			})
 		}
 		return true
 	})
+}
+
+var (
+	// joinedLine is a line continued inside a word, which Bash joins before it looks for what the parser looks for.
+	joinedLine = regexp.MustCompile(`\S\\\n`)
+	delimiter  = regexp.MustCompile(`^(?:\w+|'\w+'|"\w+"|\\\w+)$`)
+	plainGlob  = regexp.MustCompile(`^.\([\w.|*?/-]*\)$`)
+	expansion  = regexp.MustCompile("(?:^|[^\\\\])(?:\\$[({]|[<>]\\(|`)")
+	// Bash 3.2, the one macOS has, finds the end of $(...) without knowing comments or these quotes.
+	oddInside = regexp.MustCompile(`[\s;&|()]#|\$'`)
+)
+
+func isHeredoc(r *syntax.Redirect) bool { return r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc }
+
+// misreadHeredoc reports whether Bash may end a heredoc before the parser does. The parser leaves a joined line that
+// starts the text out of it.
+func misreadHeredoc(script string, r *syntax.Redirect) bool {
+	word := source(script, r.Word)
+	return r.Hdoc == nil || !delimiter.MatchString(word) || !strings.ContainsAny(word, `'"\`) && strings.Contains(script[r.Word.End().Offset():r.Hdoc.End().Offset()], "\\\n")
+}
+
+// misreadSubstitution reports whether Bash 3.2 may end n, a $(...), before the parser does: it counts parentheses and
+// quotes in heredocs and in case patterns too.
+func misreadSubstitution(script string, n syntax.Node) (misread bool) {
+	syntax.Walk(n, func(inner syntax.Node) bool {
+		switch inner := inner.(type) {
+		case *syntax.CaseClause:
+			misread = true
+		case *syntax.Redirect:
+			if !isHeredoc(inner) {
+				break
+			}
+			if inner.Hdoc == nil || inner.Hdoc.Pos().Offset() >= n.End().Offset() {
+				misread = true
+				break
+			}
+			open := 0
+			for _, c := range source(script, inner.Hdoc) {
+				switch c {
+				case '(':
+					open++
+				case ')':
+					open--
+				}
+				misread = misread || open < 0 || strings.ContainsRune("'\"`\\#", c)
+			}
+			misread = misread || open != 0
+		}
+		return !misread
+	})
+	return misread || oddInside.MatchString(source(script, n))
 }
 
 // hidesEffect reports whether n may set a variable or run a command that its text does not show. Bash evaluates the
@@ -212,6 +300,15 @@ func hidesEffect(script string, n syntax.Node) bool {
 	switch n := n.(type) {
 	case *syntax.CoprocClause:
 		return true
+	case *syntax.CmdSubst:
+		// Bash ends a backquoted command at the next backquote, quoted or not.
+		return n.Backquotes && strings.ContainsAny(source(script, n), "'\"\\#<") || misreadSubstitution(script, n)
+	case *syntax.ProcSubst:
+		return misreadSubstitution(script, n)
+	case *syntax.ExtGlob:
+		return !plainGlob.MatchString(source(script, n))
+	case *syntax.Lit:
+		return expansion.MatchString(n.Value)
 	case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.CStyleLoop:
 		return names(n)
 	case *syntax.Assign:
@@ -219,6 +316,10 @@ func hidesEffect(script string, n syntax.Node) bool {
 	case *syntax.ArrayElem:
 		return n.Index != nil
 	case *syntax.ParamExp:
+		// Single quotes do not quote in a double-quoted expansion.
+		if strings.Contains(source(script, n), "'") {
+			return true
+		}
 		if n.Exp != nil && slices.Contains([]syntax.ParExpOperator{syntax.AssignUnset, syntax.AssignUnsetOrNull, syntax.OtherParamOps}, n.Exp.Op) {
 			return true
 		}
