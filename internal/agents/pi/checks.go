@@ -80,7 +80,7 @@ func (a Adapter) binaryFinding() check.Finding {
 		_, err = exec.LookPath(relay.Bin)
 	}
 	if err != nil {
-		return finding("pi-bushi-binary", check.Fail, fmt.Sprintf("Pi cannot run the bushi that %s names, so none of Bushi's checks run there: %v", path, err), "run "+host.Install)
+		return finding("pi-bushi-binary", check.Fail, fmt.Sprintf("Pi cannot run the bushi that %s names, so none of Bushi's checks run there: %v", path, err), "run bushi install")
 	}
 	return finding("pi-bushi-binary", check.OK, "Pi runs "+relay.Bin, "")
 }

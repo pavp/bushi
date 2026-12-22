@@ -17,6 +17,10 @@ func TestTheExtension(t *testing.T) {
 		}
 		t.Skipf("node 22.18 or later is needed: %q, %v", out, err)
 	}
+	// Reading the file makes it an input of Go's test cache, which does not see what node reads.
+	if _, err := os.ReadFile("package/index.test.mjs"); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("node", "--test", "--test-reporter=tap", "package/index.test.mjs")
 	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -20,19 +20,21 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
 			stdio: ["pipe", "pipe", "ignore"],
 		});
-		const timer = setTimeout(() => {
-			child.kill("SIGKILL");
-			child.stdout.destroy();
-			reject(new Error(`no answer in ${timeoutMs} ms`));
-		}, timeoutMs);
-		let out = "";
-		child.stdout.setEncoding("utf8").on("data", (text) => (out += text));
-		// A bushi that exits without reading its input breaks the pipe; its exit code tells what happened.
-		child.stdin.on("error", () => {});
 		child.on("error", (error) => {
 			clearTimeout(timer);
 			reject(error);
 		});
+		const timer = setTimeout(() => {
+			child.kill("SIGKILL");
+			child.stdout?.destroy();
+			reject(new Error(`no answer in ${timeoutMs} ms`));
+		}, timeoutMs);
+		// Out of file descriptors, Node gives a child without pipes and reports the error afterwards.
+		if (!child.stdout) return;
+		let out = "";
+		child.stdout.setEncoding("utf8").on("data", (text) => (out += text));
+		// A bushi that exits without reading its input breaks the pipe; its exit code tells what happened.
+		child.stdin.on("error", () => {});
 		child.on("close", (code, signal) => {
 			clearTimeout(timer);
 			if (code !== 0) return reject(new Error(`exit ${code ?? signal}`));
@@ -48,6 +50,10 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 	});
 }
 
+// undelivered holds, by session id, why each session that has had no run yet started. It outlives this module,
+// since a reload replaces the instance that was holding the answer for the first run.
+const undelivered: Map<string, string> = ((globalThis as any)[Symbol.for("bushi.undelivered")] ??= new Map());
+
 export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	let warned = false;
 	let start: Promise<Reply> | undefined;
@@ -57,7 +63,9 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	async function relay(event: string, fields: object, ctx: ExtensionContext): Promise<Reply> {
 		try {
 			const reply = await run(event, { cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(), ...fields }, timeoutMs);
-			if (reply.notice) ctx.ui.notify(reply.notice, "info");
+			try {
+				if (reply.notice) ctx.ui.notify(reply.notice, "info");
+			} catch {} // A reload while bushi answered leaves this context stale.
 			return reply;
 		} catch (error) {
 			try {
@@ -74,18 +82,22 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 
 	pi.on("session_start", (event, ctx) => {
 		warned = false;
+		const id = ctx.sessionManager.getSessionId();
+		const reason = event.reason === "reload" ? (undelivered.get(id) ?? "reload") : event.reason;
+		if (reason !== "reload") undelivered.set(id, reason);
 		// Not awaited, so Pi opens at once; the first run waits for it.
-		start = relay("session-start", { reason: event.reason }, ctx);
+		start = relay("session-start", { reason }, ctx);
 	});
 
 	pi.on("input", async (event, ctx) => {
 		await relay("input", { text: event.text, source: event.source }, ctx);
 	});
 
-	pi.on("before_agent_start", async (event) => {
+	pi.on("before_agent_start", async (event, ctx) => {
 		event.systemPromptOptions.sections.bushi = instructions;
 		const reply = await start;
 		start = undefined;
+		undelivered.delete(ctx.sessionManager.getSessionId());
 		if (reply?.context) return { message: { customType: "bushi", content: reply.context, display: false } };
 	});
 }

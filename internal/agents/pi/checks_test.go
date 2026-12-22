@@ -154,7 +154,7 @@ func TestDoctorFailsWhenTheExtensionCannotRunBushi(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "bushi")
 	put(t, bin, "")
 	put(t, settings, `{"bin":"`+bin+`"}`)
-	if f := findingOf(t, a, "pi-bushi-binary"); f.Level != check.Fail || !strings.Contains(f.Message, bin) || !strings.Contains(f.Remedy, "bushi install --runtime pi") {
+	if f := findingOf(t, a, "pi-bushi-binary"); f.Level != check.Fail || !strings.Contains(f.Message, bin) || f.Remedy != "run bushi install" {
 		t.Errorf("a bushi that is not executable: %+v", f)
 	}
 	if err := os.Chmod(bin, 0o755); err != nil {

@@ -1,5 +1,6 @@
 // Run by TestTheExtension in extension_test.go: the extension against a fake Pi and a fake bushi.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,14 +22,19 @@ async function session(script, { timeoutMs = 5000, hasUI = true } = {}) {
 	writeFileSync(join(pkg, "bushi.json"), JSON.stringify({ bin }));
 	const handlers = {};
 	const notices = [];
-	const { default: extension } = await import(pathToFileURL(join(pkg, "index.ts")).href);
-	extension({ on: (name, handler) => (handlers[name] = handler) }, timeoutMs);
+	// load is what Pi does on start and on reload: a new instance of the module takes over the events.
+	let loads = 0;
+	const load = async () => {
+		const { default: extension } = await import(pathToFileURL(join(pkg, "index.ts")).href + "?" + loads++);
+		extension({ on: (name, handler) => (handlers[name] = handler) }, timeoutMs);
+	};
+	await load();
 	const ctx = { cwd: agentDir, hasUI, ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
 	const start = () => {
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { agentDir, notices, start, emit: (name, event) => handlers[name](event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { agentDir, notices, load, start, emit: (name, event) => handlers[name](event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -43,6 +49,37 @@ test("the session start reaches the model once, and the notice reaches the user"
 	assert.deepEqual(s.notices, [["info", "look"]]);
 	assert.equal(readFileSync(join(s.agentDir, "session-start.args"), "utf8").trim(), "hook --runtime pi session-start");
 	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "session-start.json"), "utf8")), { cwd: s.agentDir, sessionId: "s1", reason: "startup" });
+});
+
+test("a reload before the first run still delivers the session start, and one after it does not", async () => {
+	const s = await session(`case "$(cat)" in *resume*) echo '{"context":"the task"}';; esac\n`);
+	const reload = async () => {
+		await s.load();
+		s.emit("session_start", { reason: "reload" });
+	};
+	s.emit("session_start", { reason: "resume" });
+	await reload();
+	await reload();
+	assert.equal((await s.start()).result?.message.content, "the task");
+	await reload();
+	assert.equal((await s.start()).result, undefined);
+});
+
+test("a process out of file descriptors goes on", async () => {
+	const s = await session("exit 0\n");
+	const script = `
+		import { openSync } from "node:fs";
+		const { default: extension } = await import(${JSON.stringify(pathToFileURL(join(s.agentDir, "bushi", "package", "index.ts")).href)});
+		const handlers = {};
+		extension({ on: (name, handler) => (handlers[name] = handler) }, 200);
+		const ctx = { cwd: "/", ui: { notify: (text, level) => process.stdout.write(level) }, sessionManager: { getSessionId: () => "s1" } };
+		process.stdout.write("full:");
+		try { for (;;) openSync("/dev/null"); } catch (error) { if (error.code !== "EMFILE") throw error; }
+		await handlers.input({ text: "a", source: "interactive" }, ctx);
+		await new Promise((resolve) => setTimeout(resolve, 400));
+	`;
+	const run = spawnSync("sh", ["-c", 'ulimit -n 128 && exec "$0" --input-type=module -e "$1"', process.execPath, script], { encoding: "utf8" });
+	assert.deepEqual([run.status, run.stdout], [0, "full:warning"], run.stderr);
 });
 
 test("what the user types is relayed before the run starts and stays as typed", async () => {
