@@ -143,7 +143,18 @@ test("Pi's own checked tools run one at a time, each call checked after the one 
 	const shell = { shellPath: "/bin/zsh", commandPrefix: "set -e" };
 	const one = (name, options) => ({ name, cwd: s.agentDir, options, executionMode: "sequential" });
 	assert.deepEqual(s.registered.sort((a, b) => (a.name < b.name ? -1 : 1)), [one("bash", shell), one("edit", undefined), one("powershell", undefined)]);
-	assert.deepEqual([s.log(), s.notices], ["", []]);
+	assert.equal(s.log(), "");
+	assert.deepEqual(s.notices, [["warning", "Another extension provides Pi's write tool: Bushi checks each call to it, but calls sent together are checked before any of them runs"]]);
+});
+
+test("Pi's own tools raise no warning, and a later session in the same process keeps them in order", async () => {
+	const tools = [["bash", "builtin"], ["edit", "builtin"]];
+	const s = await session("exit 0\n", { tools });
+	s.emit("session_start", { reason: "startup" });
+	for (const tool of tools) tool[1] = "local";
+	s.emit("session_start", { reason: "new" });
+	assert.deepEqual(s.registered.map((tool) => tool.name), ["bash", "edit", "bash", "edit"]);
+	assert.deepEqual(s.notices, []);
 });
 
 test("a result waits for the calls its script left running, and a later call never gets their text", async () => {

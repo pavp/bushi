@@ -93,19 +93,29 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		} catch {}
 	}
 
+	const inOrder = new Set<string>();
+
 	// Pi checks every call of a message before it runs any of them, so a commit would be judged before the
 	// git add sent with it. A sequential tool makes Pi check and run the message's calls one by one. A
-	// tool another extension provides is left as it is.
+	// tool another extension provides is left as it is, and the user is told.
 	function runInOrder(ctx: ExtensionContext) {
 		const { shellPath, shellCommandPrefix: commandPrefix } = pi.getSettings();
-		const own = new Set(pi.getAllTools().filter((tool) => tool.sourceInfo.source === "builtin").map((tool) => tool.name));
+		const others: string[] = [];
+		for (const { name, sourceInfo } of pi.getAllTools()) {
+			if (!checked.has(name)) continue;
+			if (sourceInfo.source === "builtin") inOrder.add(name);
+			else if (!inOrder.has(name)) others.push(name);
+		}
 		const tools: any[] = [
 			piTools.createBashToolDefinition(ctx.cwd, { shellPath, commandPrefix }),
 			piTools.createPowerShellToolDefinition(ctx.cwd),
 			piTools.createEditToolDefinition(ctx.cwd),
 			piTools.createWriteToolDefinition(ctx.cwd),
 		];
-		for (const tool of tools) if (own.has(tool.name)) pi.registerTool({ ...tool, executionMode: "sequential" });
+		for (const tool of tools) if (inOrder.has(tool.name)) pi.registerTool({ ...tool, executionMode: "sequential" });
+		if (others.length === 0) return;
+		const [provided, them] = others.length === 1 ? [`${others[0]} tool`, "it"] : [`${others.join(", ")} tools`, "them"];
+		ctx.ui.notify(`Another extension provides Pi's ${provided}: Bushi checks each call to ${them}, but calls sent together are checked before any of them runs`, "warning");
 	}
 
 	pi.on("session_start", (event, ctx) => {
