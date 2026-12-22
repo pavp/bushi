@@ -3,6 +3,7 @@ package atomicfile
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -17,6 +18,30 @@ func TestWriteCreatesFileWithMode(t *testing.T) {
 		t.Error("changed = false for a new file")
 	}
 	assertFile(t, path, "{}\n", 0o600)
+}
+
+func TestAProgramOutsideTestsFlushesToTheDisk(t *testing.T) {
+	if out, err := exec.Command("go", "run", "./testdata/sync").CombinedOutput(); err != nil {
+		t.Errorf("%v: %s", err, out)
+	}
+}
+
+func TestWriteFlushesToTheDisk(t *testing.T) {
+	skipSync = false
+	defer func() { skipSync = true }()
+	path := filepath.Join(t.TempDir(), "new.json")
+	if _, err := Write(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertFile(t, path, "{}\n", 0o600)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := Sync(f); err == nil {
+		t.Error("a closed file was flushed")
+	}
 }
 
 func TestWriteKeepsExistingMode(t *testing.T) {
