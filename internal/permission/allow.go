@@ -15,10 +15,10 @@ import (
 const maxCommand = 10000
 
 // AllowedCommand reports whether allow rules let a Bash command run without asking. Where DeniedCommand errs towards
-// matching, it errs towards asking: every simple command in it must match a rule or be readOnly, which gets the words
-// of one, quotes, safe variables and wrappers removed; a nil readOnly accepts none. missing holds the source of each
+// matching, it errs towards asking: every simple command in it must match a rule or only read paths that inside
+// accepts, which gets them absolute but not cleaned; a nil inside accepts none. missing holds the source of each
 // part no rule allows, a file redirection as its operator and target, or the whole command when it cannot be read.
-func AllowedCommand(rules []string, command string, dirs Dirs, readOnly func(words []string) bool) (missing []string, allowed bool) {
+func AllowedCommand(rules []string, command string, dirs Dirs, inside func(path string) bool) (missing []string, allowed bool) {
 	if utf8.RuneCountInString(command) > maxCommand {
 		return []string{command}, false
 	}
@@ -31,12 +31,15 @@ func AllowedCommand(rules []string, command string, dirs Dirs, readOnly func(wor
 			missing = append(missing, part)
 		}
 	}
-	commands, moves := 0, movesAway(command)
+	commands, places := 0, workingDirs(command, dirs)
+	readOnly := func(words []string, unsure []bool) bool {
+		return inside != nil && readsOnly(words, unsure, places, inside)
+	}
 	timed := map[syntax.Command]bool{}
 	_, ok := walkScript(command, func(n syntax.Node) bool {
 		switch n := n.(type) {
 		case *syntax.Redirect:
-			if target := redirectTarget(command, n); target != "" && !allowedRedirect(rules, command, n, dirs, moves) {
+			if target := redirectTarget(command, n); target != "" && !allowedRedirect(rules, command, n, dirs, !slices.Equal(places, []string{dirs.Cwd})) {
 				ask(target)
 			}
 			if !all && isHeredoc(n) && misreadHeredoc(command, n) {
@@ -115,7 +118,7 @@ var (
 
 // allowedWords reports whether a rule or readOnly allows one simple command, given its words with the assignments
 // first. unsure holds, for each word after them, whether the shell may make something else of it.
-func allowedWords(rules []allowRule, words []string, assigns int, timed bool, unsure []bool, readOnly func([]string) bool) bool {
+func allowedWords(rules []allowRule, words []string, assigns int, timed bool, unsure []bool, readOnly func(words []string, unsure []bool) bool) bool {
 	if slices.ContainsFunc(words[:assigns], setsShell.MatchString) {
 		return false
 	}
@@ -150,7 +153,7 @@ func allowedWords(rules []allowRule, words []string, assigns int, timed bool, un
 	}) {
 		return true
 	}
-	return readOnly != nil && len(run) > 0 && safe == assigns && !exactOnly && !slices.Contains(run, xargsInput) && readOnly(run)
+	return len(run) > 0 && safe == assigns && !exactOnly && !slices.Contains(run, xargsInput) && readOnly(run, unsure[len(unsure)-len(run):])
 }
 
 // setsVariable reports whether a builtin sets a variable it must not, or one that its words do not name.
@@ -230,9 +233,8 @@ func expands(w *syntax.Word) bool {
 }
 
 var (
-	// misreadText is a line continued inside a word, which Bash joins before it looks for what the parser looks for,
-	// a control character the parser takes for a
-	// blank, or $ before what Bash 3.2 reads as a substitution or a quote of its own.
+	// misreadText is a line continued inside a word, which Bash joins before it looks for what the parser looks for, a
+	// control character the parser takes for a blank, or $$ before what Bash 3.2 reads as a substitution or a quote.
 	misreadText = regexp.MustCompile(`\S\\\n|[\x00-\x08\x0b-\x1f\x7f]|\$\$[^\w\s./:,;)"-]`)
 	plainName   = regexp.MustCompile(`^\$(?:\w+|\{\w+\}|[@*#?$!-])$`)
 	delimiter   = regexp.MustCompile(`^(?:\w+|'\w+'|"\w+"|\\\w+)$`)
@@ -360,28 +362,50 @@ var movers = []string{".", "alias", "bind", "builtin", "caller", "cd", "chdir", 
 	"dirs", "disown", "enable", "eval", "exec", "fc", "hash", "help", "history", "jobs", "logout", "mapfile", "popd", "pushd",
 	"readarray", "set", "shopt", "source", "suspend", "trap", "unalias"}
 
-var plainCommand = regexp.MustCompile(`^[\w./+-]+$`)
+var plainCommand = regexp.MustCompile(`^(?:[\w./+-]+|\[)$`)
 
-// movesAway reports whether a script may change its working directory: a command does so only as one of movers, so the
-// name of every command must be plain text and none of them.
-func movesAway(script string) (moves bool) {
-	if strings.Contains(script, "BASH_ALIASES") {
-		return true
-	}
+// workingDirs returns the directories where the commands of a script may run, cwd first, or none when its text does not
+// tell: only a plain cd outside loops and functions does, so the name of every command must be plain text and none of
+// the other movers.
+func workingDirs(script string, dirs Dirs) []string {
+	places, known, loops := []string{dirs.Cwd}, !strings.Contains(script, "BASH_ALIASES"), uint(0)
 	walkScript(script, func(n syntax.Node) bool {
 		switch n := n.(type) {
 		case *syntax.FuncDecl:
-			moves = true
+			known = false
+		case *syntax.WhileClause, *syntax.ForClause:
+			loops = max(loops, n.End().Offset())
 		case *syntax.CallExpr:
-			if len(n.Args) > 0 {
-				name := source(script, n.Args[0])
-				moves = moves || !plainCommand.MatchString(name) || slices.Contains(movers, name)
+			if len(n.Args) == 0 {
+				break
+			}
+			name := source(script, n.Args[0])
+			if name != "cd" {
+				known = known && plainCommand.MatchString(name) && !slices.Contains(movers, name)
+				break
+			}
+			known = known && len(n.Args) == 2 && plainCommand.MatchString(source(script, n.Args[1])) && n.Pos().Offset() >= loops
+			if !known {
+				break
+			}
+			target := source(script, n.Args[1])
+			known = !strings.HasPrefix(target, "-") && !strings.Contains(target, "..")
+			for _, dir := range places {
+				if dir = absolute(target, dir); !slices.ContainsFunc(places, func(place string) bool { return realPath(place) == realPath(dir) }) {
+					places = append(places, dir)
+				}
 			}
 		}
-		return !moves
+		return known && len(places) < maxPlaces
 	})
-	return moves
+	if !known || len(places) >= maxPlaces {
+		return nil
+	}
+	return places
 }
+
+// maxPlaces bounds the directories of a script, which each cd may double.
+const maxPlaces = 16
 
 // redirectTarget returns the operator and the file of a redirection, or nothing when no file is behind it.
 func redirectTarget(script string, r *syntax.Redirect) string {
