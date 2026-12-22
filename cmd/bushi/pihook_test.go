@@ -849,8 +849,8 @@ func TestPiPermissionsCommandShowsWhatEachRuleDoes(t *testing.T) {
 	// A rule that would match nothing is not worth adding, and the user must know.
 	for _, tc := range []struct{ list, rule, problem string }{
 		{"deny", "Bash(npm publish *)", ""}, {"deny", "Bash", ""}, {"ask", "Read(~/x/**)", ""}, {"deny", "Edit(/a)", ""}, {"allow", "WebFetch(domain:a.org)", ""}, {"deny", "mcp__srv", ""},
-		{"deny", "mcp__srv__*", ""}, {"deny", "codemode", ""}, {"deny", "bash_background", ""}, {"deny", "Write", ""}, {"deny", "Write(*)", ""}, {"deny", "Bash(export *)", ""}, {"remove", "Bash(npm", ""},
-		{"deny", "Bash(npm", "Tool(what)"}, {"deny", "bash(rm *)", "Bash"}, {"deny", "read", "Read"}, {"ask", "Write(a)", "Edit(...)"}, {"ask", "Grep(a)", "Read(...)"}, {"deny", "WebFetch(https://a.org)", "domain:"},
+		{"deny", "Bash(bushi uninstall *)", ""}, {"deny", "mcp__srv__*", ""}, {"deny", "codemode", ""}, {"deny", "bash_background", ""}, {"deny", "Write", ""}, {"deny", "Write(*)", ""}, {"deny", "Bash(export *)", ""}, {"remove", "Bash(npm", ""},
+		{"deny", "Bash(npm", "Tool(what)"}, {"deny", "npm publish *", "Tool(what)"}, {"deny", "bash(rm *)", "Bash"}, {"deny", "read", "Read"}, {"ask", "Write(a)", "Edit(...)"}, {"ask", "Grep(a)", "Read(...)"}, {"deny", "WebFetch(https://a.org)", "domain:"},
 		{"deny", "mcp__srv(x)", "parentheses"}, {"deny", "codemode(x)", "parentheses"}, {"allow", "Bash(export *)", "always asked"},
 	} {
 		r := relay("permissions", map[string]any{"list": tc.list, "rule": tc.rule})

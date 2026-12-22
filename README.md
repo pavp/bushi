@@ -31,7 +31,7 @@ In Pi, Bushi checks tool calls before they run, those made from codemode scripts
 ```
 
 - Rules use [Claude Code's syntax](https://code.claude.com/docs/en/permissions) and tool names. With a path, `Read(...)` covers Pi's read, grep, find and ls, and `Edit(...)` covers edit and write. Without one, a name covers a single tool: `Read`, `Grep`, `Glob` (find), `LS`, `Edit`, `Write` or `Bash`; to make Pi read-only, deny `Edit`, `Write` and `Bash`. `WebSearch` covers web_search and source_check, `WebFetch` covers fetch_content, and MCP tools are `mcp__<server>` or `mcp__<server>__<tool>`. Any tool not named here goes by its Pi name, such as `codemode`. A path that starts with one slash is relative to the agent directory.
-- `deny` rules refuse a call and `ask` rules ask you first, in every mode. `allow` rules run a call without asking, in the modes that ask. What sets shell variables, such as `export`, is asked about whatever `allow` says.
+- `deny` rules refuse a call in every mode. `ask` rules ask you first, also when an `allow` rule matches; in `dontAsk` they refuse. `allow` rules run a call without asking, in the modes that ask. Only `Bash` as a whole, never `Bash(export *)`, allows what sets shell variables.
 - `/bushi:permissions` shows the rules and what each does. `/bushi:permissions deny Bash(npm publish *)` adds one, with `ask` and `allow` for the other lists, and `/bushi:permissions remove Bash(npm publish *)` takes it out. Changes hold from the next call on.
 - A rule for `rm` also covers `/bin/rm` and `xargs rm`. A `Read` or `Edit` rule also covers the common commands that name the file, such as `cat`, `sed`, `cp` or a redirection.
 - Rules stop slips, not a determined program. They do not see inside `sh -c`, scripts or other programs, options before a subcommand (`git -C dir push`), files named by a glob (`cat *.txt`), a full path to the command that reads a file (`/bin/cat file`), `git diff --no-index`, or what a search of a parent directory finds.
@@ -47,10 +47,10 @@ In Pi, Bushi checks tool calls before they run, those made from codemode scripts
 | `acceptEdits` | The same, and changing files of the working directory, with `mkdir`, `touch`, `rm`, `mv`, `cp` and `sed` too |
 | `dontAsk` | The same as `default`; everything else is refused, not asked |
 
-- Files that can run code or change settings, such as those in `.git` or `.npmrc`, are always asked about in `default` and `acceptEdits`.
-- "Do not ask again in this session" shows the rule it adds. For a call the mode asks about it may cover more than that call, such as `Bash(npm test *)`; for one an `ask` rule matches, only the same call.
+- Files that can run code or change settings, such as those in `.git` or `.npmrc`, are asked about before a change in `default` and `acceptEdits`, unless an `allow` rule covers the command that makes it.
+- "Do not ask again in this session" shows the rule it adds. For a call the mode asks about it may cover more than that call, such as `Bash(npm test *)`; for one an `ask` rule matches, only the same command, file, site or tool.
 - Without a screen to ask on, as in `pi -p`, what would be asked is refused.
-- Both commands and F8 work only in Pi's terminal interface, and no `bushi` command changes the mode or the rules, so the agent cannot. Pi has no plan mode.
+- Both commands and F8 work only in Pi's terminal interface, and no `bushi` command edits the mode or the rules. `bushi uninstall` does delete them, so where the agent runs commands without asking, a `Bash(bushi uninstall *)` rule in `deny` keeps it from doing that. Pi has no plan mode.
 
 When a run completes, Bushi's stop checks send the agent on, at most once per run, for an undeclared high-risk change or a finished group of slices you have not said when to deliver. A plan that waits for your approval, and high-risk commits nobody verified, are told to you once per session: Pi cannot launch Bushi's verifier yet, so verify them from Claude Code or publish them yourself.
 

@@ -96,6 +96,9 @@ function changeRules(change: (rules: any) => void) {
 	const path = realpathSync(rulesPath);
 	const file = JSON.parse(readFileSync(path, "utf8"));
 	if (!chosen().mode) throw new Error("its rules cannot be read");
+	const known = ["allow", "ask", "deny", "defaultMode"];
+	const other = Object.keys(file.permissions).find((key) => !known.includes(key) && known.some((name) => name.toLowerCase() === key.toLowerCase()));
+	if (other) throw new Error(`it has ${other} with other capitals`);
 	change(file.permissions);
 	// What the agent may have left there is not written through.
 	rmSync(path + ".tmp", { force: true });

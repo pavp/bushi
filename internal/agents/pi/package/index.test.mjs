@@ -1040,6 +1040,14 @@ test("/bushi:permissions shows what bushi says, and adds or removes one rule onc
 		await command("remove Bash(y)");
 	}
 	s.ctx.mode = "tui";
+	// Bushi reads a key in any case, and the last one wins.
+	const capital = '{"permissions":{"Deny":["Bash(x)"]}}';
+	writeFileSync(s.rules, capital);
+	await command("deny Bash(y)");
+	assert.match(last(), /could not be changed[^]*Deny/);
+	assert.equal(readFileSync(s.rules, "utf8"), capital);
+	writeFileSync(s.rules, text);
+	s.ctx.mode = "tui";
 	writeFileSync(join(s.agentDir, "fake-bushi.sh"), "exit 3\n");
 	await command("remove Bash(y)");
 	assert.match(last(), /did not answer/);

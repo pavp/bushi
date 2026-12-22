@@ -455,7 +455,7 @@ func RuleProblem(rule string) string {
 	name, specifier, ok := splitRule(rule)
 	kind := fileKinds[name]
 	switch {
-	case !ok:
+	case !ok || strings.ContainsAny(name, " \t"):
 		return "a rule is written Tool or Tool(what)"
 	case specifier == "" || name == "Bash" || name == kind || specifier == "*" && !strings.HasPrefix(name, "mcp__"):
 		return ""
