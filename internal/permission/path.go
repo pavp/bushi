@@ -10,8 +10,8 @@ import (
 )
 
 // Dirs are the directories path rules start from: the session's, the user's home and the one that holds the
-// rules file.
-type Dirs struct{ Cwd, Home, Rules string }
+// rules file. Agent is Pi's own, whose files are protected.
+type Dirs struct{ Cwd, Home, Rules, Agent string }
 
 // DeniedFile returns the first of rules that refuses tool on path. Edit and Write answer to Edit and Read
 // rules, and every other tool to Read rules; a path rule named after another tool matches nothing.
@@ -81,9 +81,13 @@ func AllowedTool(rules []string, tool string) bool {
 var fileKinds = map[string]string{"Read": "Read", "Grep": "Read", "Glob": "Read", "LS": "Read", "Edit": "Edit", "Write": "Edit"}
 
 // AllowedFile reports whether a rule allows tool, one of fileKinds, on path. Where DeniedFile errs towards matching,
-// it errs towards asking: the path as written and the file it leads to must both match, with the same case.
+// it errs towards asking: the path as written and the file it leads to must both match, with the same case, and no rule allows a write to
+// a protected path.
 func AllowedFile(rules []string, tool, path string, dirs Dirs) bool {
 	kind := fileKinds[tool]
+	if kind == "Edit" && Protected(path, dirs) {
+		return false
+	}
 	if AllowedTool(rules, tool) || kind == "Read" && AllowedTool(rules, kind) {
 		return true
 	}
@@ -92,8 +96,7 @@ func AllowedFile(rules []string, tool, path string, dirs Dirs) bool {
 	}
 	compiled := compileRules(rules, kind, dirs, true)
 	path = absolute(expandHome(path, dirs.Home), dirs.Cwd)
-	// Pi drops ".." from the name before it follows links, and a shell does not.
-	for _, p := range []string{filepath.Clean(path), realPath(path), realPath(filepath.Clean(path))} {
+	for _, p := range spellings(path) {
 		if blockedBy(compiled, p) == "" {
 			return false
 		}

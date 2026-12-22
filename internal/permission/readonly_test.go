@@ -1,14 +1,11 @@
 package permission
 
 import (
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
 func TestReadOnlyCommandsNeedNoRule(t *testing.T) {
 	dirs := Dirs{Cwd: "/w", Home: "/home"}
-	inside := func(path string) bool { return strings.HasPrefix(filepath.Clean(path)+"/", "/w/") }
 	for want, commands := range map[bool][]string{
 		true: {
 			"ls", "ls -la src *.ts .github/*", "cat a 'b c' /w/x", "head -n 5 a", "tail -20 a", "wc -l a", "stat -f %m a", "du -sh .", "diff -u a b", "pwd", "pwd -P",
@@ -31,7 +28,7 @@ func TestReadOnlyCommandsNeedNoRule(t *testing.T) {
 			"find . -name *",
 			// Words a program reads otherwise than as they look: a value, a cluster, a path after a test.
 			"git diff --no-index --line-prefix -- --output=../x a b", "git diff -S -- --output=../x a", "git diff --src-prefix -- --output=../x", "git ls-files -x -- -X../x",
-			"git diff -pO../x", "git ls-files -oX../x", "git log --format=%G?", "git log --format='%-G?'", "git log --format='% G?'", "git log --pretty=format:%+GG",
+			"git diff -pO../x", "git ls-files -oX../x", "git log --format=%G?", "git log --format='% %GS'", "git log --format='%-G?'", "git log --format='% G?'", "git log --pretty=format:%+GG",
 			// Links met on the way may lead outside.
 			"find -L . -mtime -7", "ls -LR", "du -aL", "diff -r a b", "diff --recursive a b", "grep -R a .",
 			"git log --show-signature", "du --exclude -- --files0-from=a", "du -0X../x .", "du --f=a", "diff -x -- --to-file=../x a",
@@ -45,11 +42,11 @@ func TestReadOnlyCommandsNeedNoRule(t *testing.T) {
 			// After a move.
 			"cd", "cd -", "cd ..", "cd /etc", "cd $x", "cd src/..", "cd /etc && ls", "cd src && git status", "cd src && cat ../../x", "cd src && ls > /dev/tcp/a/1", "cd ../w && ls",
 			"while npm x; do cd src; done; ls", "pushd src; ls", "f() { cd src; }; ls",
-			"ls > x", "cat < x",
+			"ls > x", "ls a[bc]", "cat < ../x",
 		},
 	} {
 		for _, command := range commands {
-			if missing, allowed := AllowedCommand([]string{"Bash(npm *)"}, command, dirs, inside); allowed != want {
+			if missing, allowed := AllowedCommand([]string{"Bash(npm *)"}, command, dirs); allowed != want {
 				t.Errorf("%q: allowed %v, missing %q, want %v", command, allowed, missing, want)
 			}
 		}
@@ -58,11 +55,11 @@ func TestReadOnlyCommandsNeedNoRule(t *testing.T) {
 	for command, want := range map[string]bool{
 		"cd /etc; cat passwd": false, "cd /etc; cat /w/a": true, "cd /etc; echo a": true, "cd $x; ls": false, "cd /w; ls": true, "eval npm; cat a": false, "eval npm; pwd": true,
 	} {
-		if missing, allowed := AllowedCommand([]string{"Bash(cd *)", "Bash(eval *)"}, command, dirs, inside); allowed != want {
+		if missing, allowed := AllowedCommand([]string{"Bash(cd *)", "Bash(eval *)"}, command, dirs); allowed != want {
 			t.Errorf("%q: allowed %v, missing %q, want %v", command, allowed, missing, want)
 		}
 	}
-	if _, allowed := AllowedCommand(nil, "ls", dirs, nil); allowed {
+	if _, allowed := AllowedCommand(nil, "ls", Dirs{}); allowed {
 		t.Error("ls is allowed with no directory to read")
 	}
 }
