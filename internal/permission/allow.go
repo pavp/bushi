@@ -50,12 +50,7 @@ func AllowedCommand(rules []string, command string, readOnly func(words []string
 			if !all && !allowedWords(specifiers, commandWords(command, n), len(n.Assigns), timed[n], unsureWords(n), readOnly) {
 				ask(source(command, n))
 			}
-		case *syntax.DeclClause:
-			commands++
-			if !all && !allowedWords(specifiers, commandWords(command, n), len(n.Assigns), timed[n], unsureWords(n), readOnly) {
-				ask(source(command, n))
-			}
-		case *syntax.LetClause:
+		case *syntax.DeclClause, *syntax.LetClause:
 			commands++
 			if !all {
 				ask(source(command, n))
@@ -108,12 +103,11 @@ var (
 	setsShell = regexp.MustCompile("^" + shellVariables)
 	// setters are the builtins that set the variables their operands name. Bash runs a substitution in an index
 	// even when it is quoted, and -v takes a name in printf and test.
-	setters = []string{"[", "declare", "export", "getopts", "local", "mapfile", "printf", "read", "readarray", "readonly", "test",
-		"typeset", "unset", "wait"}
+	setters     = []string{"[", "printf", "test", "unset", "wait"}
 	setsOperand = regexp.MustCompile(`^(?:-v|\w+\[|(?:-\w*)?` + shellVariables + ")")
-	// Bash evaluates what an integer or an array is set to, and a name reference sets another variable.
-	evaluates = regexp.MustCompile(`^[-+]\w*[aAin]`)
-	declaring = []string{"declare", "export", "local", "read", "readonly", "typeset"}
+	// Bash runs a substitution held in what these set, when the variable is an integer or an array, and some are so by
+	// themselves. No rule tells the safe uses apart.
+	alwaysAsked = []string{"declare", "export", "getopts", "let", "local", "mapfile", "read", "readarray", "readonly", "typeset"}
 	// A loop sets a variable that is already exported for every program in it, and no rule sees its value.
 	exportedName = regexp.MustCompile(`^[A-Z][A-Z0-9_]+$`)
 )
@@ -136,17 +130,15 @@ func allowedWords(rules []allowRule, words []string, assigns int, timed bool, un
 	run := words[assigns:]
 	for next := run; len(next) > 0; next = unwrapAllowed(run) {
 		run = next
-		// Joined by spaces, a quoted name such as 'npm test' or 'A=b' would read as other words.
-		if len(forms) > maxWrappers || strings.ContainsAny(run[0], " \t\n") || assignment.MatchString(run[0]) {
+		// Joined by spaces, a quoted name such as 'npm test' or 'A=b' would read as other words, and a name the shell
+		// expands may be any command.
+		if len(forms) > maxWrappers || strings.ContainsAny(run[0], " \t\n$`*?{") || assignment.MatchString(run[0]) ||
+			slices.Contains(alwaysAsked, strings.ReplaceAll(run[0], `\`, "")) {
 			return false
 		}
 		if safe == assigns {
 			forms = append(forms, strings.Join(run, " "))
 		}
-	}
-	// After a wrapper the parser no longer tells an assignment from a word.
-	if len(run) > 0 && len(run) < len(words)-assigns && slices.Contains(declaring, run[0]) {
-		return false
 	}
 	if len(run) > 0 && setsVariable(run, unsure[len(unsure)-len(slices.DeleteFunc(slices.Clone(run), func(w string) bool { return w == xargsInput })):]) {
 		return false
@@ -169,37 +161,14 @@ func setsVariable(words []string, unsure []bool) bool {
 		// After its format, printf only prints.
 		unsure = unsure[:min(2, len(unsure))]
 	}
-	return slices.Contains(unsure[1:], true) || slices.ContainsFunc(words[1:], setsOperand.MatchString) ||
-		slices.Contains(declaring, words[0]) && slices.ContainsFunc(words[1:], evaluates.MatchString)
+	return slices.Contains(unsure[1:], true) || slices.ContainsFunc(words[1:], setsOperand.MatchString)
 }
 
-func unsureWords(n syntax.Node) (unsure []bool) {
-	switch n := n.(type) {
-	case *syntax.CallExpr:
-		for _, w := range n.Args {
-			unsure = append(unsure, expands(w))
-		}
-	case *syntax.DeclClause:
-		unsure = []bool{false}
-		for _, a := range n.Args {
-			unsure = append(unsure, a.Value != nil && (a.Naked && expands(a.Value) || quotesCode(a.Value)))
-		}
+func unsureWords(n *syntax.CallExpr) (unsure []bool) {
+	for _, w := range n.Args {
+		unsure = append(unsure, expands(w))
 	}
 	return unsure
-}
-
-// quotesCode reports whether quotes in w hold what Bash 3.2 runs once it is the value of an array.
-func quotesCode(w *syntax.Word) (found bool) {
-	syntax.Walk(w, func(n syntax.Node) bool {
-		switch n := n.(type) {
-		case *syntax.SglQuoted:
-			found = found || strings.ContainsAny(n.Value, "$`(")
-		case *syntax.Lit:
-			found = found || strings.ContainsAny(n.Value, `\(`)
-		}
-		return !found
-	})
-	return found
 }
 
 // xargsInput stands for the operands xargs adds, so that an exact rule does not match without them. No
@@ -233,7 +202,7 @@ var findActions = []string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-rm
 // show: an exec wrapper, or find with an action or with a word that may expand to one.
 func needsExactRule(words []string, expanding bool) bool {
 	switch path.Base(words[0]) {
-	case "watch", "setsid", "ionice", "flock", "hash", "mapfile", "readarray":
+	case "watch", "setsid", "ionice", "flock", "hash":
 		return true
 	case "find":
 		return expanding || slices.ContainsFunc(words, func(w string) bool { return w == xargsInput || slices.Contains(findActions, w) })
