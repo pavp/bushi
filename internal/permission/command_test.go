@@ -131,6 +131,38 @@ func TestCommandRulesKeepTheirPlaceInHardScripts(t *testing.T) {
 	}}})
 }
 
+func TestARuleCopiedFromACommandMatchesIt(t *testing.T) {
+	for _, command := range []string{
+		"grep \"foo\\|bar\" f",
+		"grep \"a\\.b\" f",
+		"sed -i \"s/\\s*$//\" f",
+		"kill $(pgrep \"x\")",
+		"echo \"$(date \"+%F\")\"",
+		"rm $'a'",
+		"rm  a",
+		"A=\"b c\" rm",
+		"rm ${x:-\"a\"}",
+		"ls > \"out 1\"",
+		"ls | cat",
+		"! ls",
+		"ls # note",
+	} {
+		checkCommands(t, []commandCase{{"Bash(" + command + ")", []string{command}, []string{"ls", command + " more"}}})
+	}
+	for _, command := range []string{
+		"grep \"foo\\|bar\" f",
+		"grep \"a\\.b\" f",
+		"kill $(pgrep \"x\")",
+		"echo \"$(date \"+%F\")\"",
+		"rm $'a'",
+		"rm  a",
+		"A=\"b c\" rm",
+		"rm ${x:-\"a\"}",
+	} {
+		checkCommands(t, []commandCase{{"Bash(" + command + " *)", []string{command, command + " more"}, []string{"ls"}}})
+	}
+}
+
 func TestCommandRulesReachWhatTheParserRefuses(t *testing.T) {
 	// Bash runs this line and the parser refuses it.
 	const refused = "op=+; n=$((1 $op 2)); "
@@ -139,7 +171,7 @@ func TestCommandRulesReachWhatTheParserRefuses(t *testing.T) {
 		{"Bash(git push * dev)", []string{refused + "# it's fine\ngit push origin \"dev\""}, nil},
 		{"Bash(rm *)", []string{refused + "# it's\n\"rm\" y"}, nil},
 		{"Bash(rm -rf /)", []string{
-			refused + "cat <<EOF\nit's\nEOF\nrm -rf \"/\"", refused + "# it's\n\\rm -rf /",
+			refused + "cat <<EOF\nit's\nEOF\nrm -rf \"/\"", refused + "# it's\n\\rm -rf /", refused + "# a\\\nrm -rf /",
 			refused + "rm -rf /", refused + "rm -rf / 2>/dev/null", refused + "rm -rf / # note", refused + "rm \\\n -rf /", refused + "r\\\nm -rf /",
 			refused + `"rm" -rf '/'`, refused + "true;rm -rf /;true", refused + "echo $(rm -rf /)", "rm -rf /; " + refused,
 		}, []string{refused + "rm -rf /tmp", refused + "ls"}},

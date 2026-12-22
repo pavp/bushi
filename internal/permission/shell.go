@@ -33,6 +33,20 @@ func shellCommands(script string) (commands [][]string, unread string) {
 	return commands, unread
 }
 
+// ruleWords returns the text of a rule as commandForms writes the command it describes. A rule that is more
+// than one plain command keeps what the reading would drop, such as a redirection.
+func ruleWords(specifier string) string {
+	file, err := syntax.NewParser().Parse(strings.NewReader(specifier), "")
+	if err == nil && len(file.Stmts) == 1 {
+		s := file.Stmts[0]
+		whole := s.Pos().Offset() == 0 && int(s.End().Offset()) == len(specifier)
+		if words := commandWords(specifier, s.Cmd); whole && len(s.Redirs) == 0 && !s.Negated && len(words) > 0 {
+			return strings.Join(words, " ")
+		}
+	}
+	return unquote(specifier)
+}
+
 // commandWords returns the words of n when it is a simple command, a declaration or a timed one.
 func commandWords(script string, n syntax.Node) (words []string) {
 	switch n := n.(type) {

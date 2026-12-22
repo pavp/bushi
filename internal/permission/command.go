@@ -21,7 +21,7 @@ func DeniedCommand(rules []string, command string) (rule string, denied bool) {
 		if specifier == "" || specifier == "*" {
 			return rule, true
 		}
-		if slices.ContainsFunc(forms, regexp.MustCompile("(?s)^"+commandPattern(unquote(specifier))+"$").MatchString) {
+		if specifier == command || slices.ContainsFunc(forms, regexp.MustCompile("(?s)^"+commandPattern(ruleWords(specifier))+"$").MatchString) {
 			return rule, true
 		}
 		// A rule made only of shell operators has no words to look for.
@@ -59,7 +59,7 @@ func commandPattern(specifier string) string {
 	return wildcard(specifier)
 }
 
-// unquote drops the quotes and backslashes of a rule, as the shell does with those of the command it describes.
+// unquote drops the quotes and backslashes of a text the parser gives no words for.
 func unquote(s string) string {
 	var out strings.Builder
 	quote := rune(0)
@@ -100,7 +100,8 @@ func commandForms(command string) (forms, unread []string) {
 		}
 	}
 	if rest != "" {
-		unread = append(unread, plainWords(rest))
+		// A backslash that ends a comment does not join the next line.
+		unread = append(unread, plainWords(rest), plainWords(strings.ReplaceAll(rest, "\\\n", "\n")))
 	}
 	return forms, unread
 }
