@@ -110,10 +110,25 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	// sentOn is whether bushi already kept this run from ending.
 	let sentOn = false;
 
-	const jobs = createJobs((text) => {
+	// notices tell how background commands ended. During a run they wait here for its next boundary: Escape empties
+	// Pi's own queue.
+	let notices: string[] = [];
+	let running = false;
+	// taking is whether Pi takes in a message of the user's: a run started then would make it refuse the message.
+	let taking = false;
+	let taken: ReturnType<typeof setTimeout> | undefined;
+	const ended = () => ({ ...message([notices.splice(0).join("\n\n")]), display: true });
+	const tell = (options: { deliverAs?: "steer"; triggerTurn: boolean }) => {
 		try {
-			pi.sendMessage({ ...message([text]), display: true }, { deliverAs: "steer", triggerTurn: true });
+			if (notices.length > 0) pi.sendMessage(ended(), options);
 		} catch {} // The session has just closed.
+	};
+	const wake = () => {
+		if (!running && !taking) tell({ deliverAs: "steer", triggerTurn: true });
+	};
+	const jobs = createJobs((text) => {
+		notices.push(text);
+		wake();
 	});
 	// passed holds the background calls bushi let pass, or is still checking, that have not started: a script's
 	// calls are checked at the same time, and each must count the others.
@@ -209,11 +224,35 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		}
 	});
 
-	pi.on("session_shutdown", () => jobs.stopAll());
+	pi.on("session_shutdown", () => {
+		clearTimeout(taken);
+		return jobs.stopAll();
+	});
 
 	pi.on("input", async (event, ctx) => {
+		taking = true;
+		clearTimeout(taken);
 		const { context } = await relay("input", { text: event.text, source: event.source }, ctx);
 		if (context) unsaid.push(context);
+		// Busy without a run: Pi compacts before it starts the message's.
+		const compacting = () => {
+			try {
+				return !running && !ctx.isIdle();
+			} catch {
+				return false; // The session has closed, and an error in a timer would end Pi.
+			}
+		};
+		// No run follows a message another extension handles or Pi has no model for.
+		const wait = () => {
+			clearTimeout(taken);
+			taken = setTimeout(() => {
+				if (compacting()) return wait();
+				taking = false;
+				wake();
+			}, timeoutMs);
+			taken.unref();
+		};
+		wait();
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
@@ -274,7 +313,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const usage = () => ({ usage: ctx.getContextUsage(), compaction: pi.getSettings().compaction, model: ctx.model && `${ctx.model.provider}/${ctx.model.id}` });
 		const { context } = await relay("turn-end", usage, ctx);
 		const texts = [...unsaid.splice(0), context ?? ""].filter(Boolean);
-		if (texts.length > 0) return { entries: [...event.entries, { type: "custom_message" as const, ...message(texts) }] };
+		const messages = [...(texts.length > 0 ? [message(texts)] : []), ...(notices.length > 0 ? [ended()] : [])];
+		if (messages.length > 0) return { entries: [...event.entries, ...messages.map((said) => ({ type: "custom_message" as const, ...said }))] };
 	});
 
 	// answering is whether the agent loop runs: Pi also compacts before it starts and after it ends.
@@ -297,7 +337,15 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		else unsaid.push(context);
 	});
 
+	pi.on("agent_settled", (event) => {
+		running = false;
+		// The user who pressed Escape wants no new run.
+		if (event.aborted) tell({ triggerTurn: false });
+		else wake();
+	});
+
 	pi.on("agent_before_settle", async (event, ctx) => {
+		if (notices.length > 0 && event.outcome === "completed") return { entries: [...event.entries, { type: "custom_message" as const, ...ended() }], continue: true };
 		if (sentOn) return;
 		const last: any = event.context.contextMessages.findLast((message) => message.role === "assistant");
 		const lastMessage = (last?.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("\n");
@@ -308,6 +356,9 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
+		running = true;
+		taking = false;
+		clearTimeout(taken);
 		// Not on agent_start, which fires again when bushi sends the run on.
 		sentOn = false;
 		event.systemPromptOptions.sections.bushi = instructions;
@@ -324,6 +375,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		start = undefined;
 		undelivered.delete(ctx.sessionManager.getSessionId());
 		const texts = [reply?.context ?? "", ...unsaid.splice(0)].filter(Boolean);
+		// Pi puts it before the message that starts the run.
+		tell({ triggerTurn: false });
 		if (texts.length > 0) return { message: message(texts) };
 	});
 }

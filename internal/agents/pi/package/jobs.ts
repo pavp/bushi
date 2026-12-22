@@ -1,14 +1,15 @@
 // The commands the agent runs in the background: their processes and their logs. Which ones may run is bushi's decision.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createLocalBashOperations } from "@earendil-works/pi-coding-agent";
 
 // signals are those Pi ends on in good order, with a listener of its own.
-const signals = ["SIGTERM", "SIGHUP"];
+const signals = ["SIGTERM", "SIGHUP"] as const;
 
 function shellPid(file: string): number {
 	try {
@@ -42,35 +43,36 @@ type Job = {
 	stop: AbortController;
 	ended: Promise<void>;
 	stopped: boolean;
+	// size is all it has written, more than the log keeps; last is the end of it.
+	size: number;
+	last: Buffer;
 	// end says how it ended; none while it runs.
 	end?: string;
 };
 
+const logLimit = 20 * 1024 * 1024;
 const tailBytes = 32 * 1024;
 
-// tail is the end of a log: at most so many lines, each cut to its own end.
-function tail(log: string, lines: number): string {
-	let file: number | undefined;
-	try {
-		file = openSync(log, "r");
-		const { size } = fstatSync(file);
-		const from = Math.max(0, size - tailBytes);
-		const data = Buffer.alloc(size - from);
-		readSync(file, data, 0, data.length, from);
-		let text = data.toString("utf8").trimEnd();
-		// What the cut left of a line or of a character.
-		if (from > 0) text = text.slice(text.indexOf("\n") + 1).replace(/^\ufffd+/, "");
-		return text.split("\n").slice(-lines).map((line) => line.slice(-2000)).join("\n");
-	} catch (error) {
-		return `The log cannot be read: ${(error as Error).message}`;
-	} finally {
-		if (file !== undefined) closeSync(file);
-	}
+// plain is text as a terminal would leave it, without codes that act on the one it is shown in.
+const plain = (text: string) =>
+	stripVTControlCharacters(text)
+		.split("\n")
+		.map((line) => line.replace(/\r+$/, "").replace(/^.*\r/, "").replaceAll("\t", "    ").replace(/[\x00-\x1f\x7f-\x9f]/g, ""))
+		.join("\n");
+
+// lastLines are at most so many of the last lines written, each cut to its own end.
+function lastLines({ last, size }: Job, lines: number): string {
+	let text = last.toString("utf8").trimEnd();
+	// What the cut left of a line or of a character.
+	if (size > last.length) text = text.slice(text.indexOf("\n") + 1).replace(/^\ufffd+/, "");
+	return plain(text).trimEnd().split("\n").slice(-lines).map((line) => line.slice(-2000)).join("\n");
 }
 
-function describe({ id, end = "is running", command, log }: Job, lines = 20): string {
-	const text = tail(log, lines);
-	return `${id} ${end}\nCommand: ${command.slice(0, 500)}\nLog: ${log}\n${text ? `Last lines:\n${text}` : "It has written no output"}`;
+function describe(job: Job, lines = 20): string {
+	const { id, end = "is running", command, log, size } = job;
+	const text = lastLines(job, lines);
+	const cut = size > logLimit ? ` (only the first ${logLimit / 1024 / 1024} MB of its output)` : "";
+	return `${id} ${end}\nCommand: ${plain(command.slice(0, 500))}\nLog: ${log}${cut}\n${text ? `Last lines:\n${text}` : size > 0 ? "It has written only blank lines" : "It has written no output"}`;
 }
 
 // createJobs keeps the commands of one session; onEnd gets what to say of one that ended without being stopped.
@@ -111,16 +113,19 @@ export function createJobs(onEnd: (text: string) => void) {
 		const id = `job_${randomBytes(3).toString("hex")}`;
 		const log = join(dir, `${id}.log`);
 		const file = openSync(log, "wx", 0o600);
-		const write = (data: Buffer | string) => {
-			try {
-				writeSync(file, data as string);
-			} catch {} // A full disk must not end Pi, which nothing else would catch this for.
-		};
 		// Pi does not tell the shell's pid. The shell waits for what the command leaves with &: once it ends, nothing
 		// leads to those processes. The trap comes after the user's prefix, which could replace it.
 		const pidFile = join(dir, `${id}.pid`);
 		const script = [`echo $$ > '${pidFile.replaceAll("'", "'\\''")}'`, commandPrefix, "trap wait EXIT", command].join("\n");
-		const job: Job = { id, command, log, pidFile, stop: new AbortController(), ended: Promise.resolve(), stopped: false };
+		const job: Job = { id, command, log, pidFile, stop: new AbortController(), ended: Promise.resolve(), stopped: false, size: 0, last: Buffer.alloc(0) };
+		const write = (data: Buffer) => {
+			const room = logLimit - job.size;
+			job.size += data.length;
+			job.last = Buffer.concat([job.last, data.subarray(-tailBytes)]).subarray(-tailBytes);
+			try {
+				if (room > 0) writeSync(file, data.subarray(0, room));
+			} catch {} // A full disk must not end Pi, which nothing else would catch this for.
+		};
 		jobs.set(id, job);
 		job.ended = shell
 			.exec(script, cwd, { onData: write, signal: job.stop.signal })

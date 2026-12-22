@@ -40,6 +40,16 @@ When a run completes, Bushi's stop checks send the agent on, at most once per ru
 
 Bushi tells you and the agent when the session's context use turns high or critical. It measures it against the size at which Pi compacts for the model in use (`compaction.reserveTokens` and its `modelOverrides`), or against the whole context window when automatic compaction is off. After Pi compacts, the agent gets the task document, its current task and any stop you asked for before it answers again.
 
+In Pi's interactive and RPC modes the agent can run commands in the background: `bash_background` starts one and answers at once, `bash_output` reads its last lines and `kill_shell` stops it with every process it started. When a command ends, the agent gets its exit code, last lines and log path, and takes a turn if it was idle; if it ended before you pressed Escape, the agent reads that with your next message. One the agent stopped is not announced. If another extension already provides one of these tools, Bushi adds none of them. The checks on `bash` and your `Bash` rules cover `bash_background` too, and a commit in the background is refused.
+
+- Up to 25 commands run at once. A command counts as running until the processes it left with `&` end too, so `watcher & npm test` is announced only when the watcher ends.
+- A log keeps the first 20 MB of the output, readable only by you. The last lines the agent reads are always the latest.
+- Quitting Pi, closing its terminal, changing session or reloading stops every command and removes the logs. A crash or a forced kill of Pi (`kill -9`) does neither: look for what still runs with `ps`.
+- Some processes can outlive their command and Pi: those that detach on their own (`disown`, `(command &)`, `setsid`, daemons, an `&` inside a script), those of a command that sets its own `EXIT` trap or ends with `exec` after an `&`, and one started in the instant of the stop.
+- With macOS's own bash (3.2), a fatal shell error such as an unset variable under `set -u` can end with exit code 0. Read the last lines before you trust a 0.
+- An `EXIT` trap in Pi's `shellCommandPrefix` does not run for these commands.
+- In rare cases, stopping a command whose shell has already ended can stop another program that got the same process number.
+
 Rules work on macOS, Linux and WSL. Bushi's agents and other permission modes are not in Pi yet.
 
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
