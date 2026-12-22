@@ -18,6 +18,10 @@ func TestDecodeEventReadsWhatTheExtensionRelays(t *testing.T) {
 		{"bash", "tool-call", `{"toolName":"bash","toolCallId":"c1/2","input":{"command":"git push","timeout":5},"cwd":"/w","sessionId":"s"}`, true,
 			agents.Event{Name: agents.PreToolUse, Cwd: "/w", SessionID: "s", ToolUseID: "c1/2", Tool: agents.ToolInput{Command: "git push"}}},
 		{"powershell", "tool-call", `{"toolName":"powershell","input":{"command":"git push"}}`, true, agents.Event{Name: agents.PreToolUse, Tool: agents.ToolInput{Command: "git push"}}},
+		{"background", "tool-call", `{"toolName":"bash_background","input":{"command":"npm test"},"mode":"tui","runningJobs":3}`, true,
+			agents.Event{Name: agents.PreToolUse, ToolName: "bash_background", Tool: agents.ToolInput{Command: "npm test", RunInBackground: true}, RunningJobs: 3}},
+		{"print mode", "tool-call", `{"toolName":"bash","input":{"command":"ls"},"mode":"print"}`, true, agents.Event{Name: agents.PreToolUse, Tool: agents.ToolInput{Command: "ls"}, OneAnswer: true}},
+		{"json mode", "tool-call", `{"toolName":"bash","input":{"command":"ls"},"mode":"json"}`, true, agents.Event{Name: agents.PreToolUse, Tool: agents.ToolInput{Command: "ls"}, OneAnswer: true}},
 		{"edit", "tool-call", `{"toolName":"edit","input":{"path":"a.go","edits":[{"oldText":"a","newText":"b"}]}}`, true, agents.Event{Name: agents.PreToolUse, Tool: agents.ToolInput{FilePath: "a.go"}}},
 		{"write result", "tool-result", `{"toolName":"write","input":{"path":"a.md","content":"x"}}`, true, agents.Event{Name: agents.PostToolUse, Tool: agents.ToolInput{FilePath: "a.md"}}},
 		{"failed result", "tool-result", `{"toolName":"bash","input":{"command":"git commit"},"isError":true}`, false, agents.Event{}},
@@ -49,7 +53,8 @@ func TestDecodeEventReadsWhatTheExtensionRelays(t *testing.T) {
 				t.Errorf("state directory %q, host %+v", got.StateDir, got.Host)
 			}
 			if got.Name != tc.want.Name || got.Cwd != tc.want.Cwd || got.SessionID != tc.want.SessionID || got.ToolUseID != tc.want.ToolUseID ||
-				got.Tool != tc.want.Tool || tc.want.ToolName != "" && got.ToolName != tc.want.ToolName || got.Source != tc.want.Source || got.Prompt != tc.want.Prompt || got.LastMessage != tc.want.LastMessage {
+				got.Tool != tc.want.Tool || tc.want.ToolName != "" && got.ToolName != tc.want.ToolName || got.Source != tc.want.Source || got.Prompt != tc.want.Prompt || got.LastMessage != tc.want.LastMessage ||
+				got.OneAnswer != tc.want.OneAnswer || got.RunningJobs != tc.want.RunningJobs {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})

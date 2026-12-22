@@ -48,7 +48,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 		extension(pi, timeoutMs);
 	};
 	await load();
-	const ctx = { cwd: agentDir, hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => ({ tokens: 7, contextWindow: 90, percent: 8 }), ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
+	const ctx = { cwd: agentDir, mode: "tui", hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => ({ tokens: 7, contextWindow: 90, percent: 8 }), ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
 	const start = () => {
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
@@ -115,7 +115,7 @@ test("a call bushi refuses is blocked with its reason, and any other call runs",
 	const s = await session(record + 'grep -q force "$PI_CODING_AGENT_DIR/tool-call.json" && echo \'{"block":true,"reason":"no force push","context":"see the plan"}\'\nexit 0\n');
 	assert.deepEqual(await s.emit("tool_call", call("bash", "c1", { command: "git push --force" })), { block: true, reason: "no force push\nsee the plan" });
 	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")), {
-		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false,
+		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false, mode: "tui",
 	});
 	assert.equal(await s.emit("tool_call", call("edit", "c2", { path: "a.go" })), undefined);
 });

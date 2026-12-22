@@ -38,6 +38,10 @@ type Event struct {
 	StopActive      bool
 	LastMessage     string
 	BackgroundTasks []any
+	// OneAnswer reports that the runtime exits after this answer, and RunningJobs how many background commands
+	// it runs; Claude Code decides on both itself, so its codec leaves them empty.
+	OneAnswer   bool
+	RunningJobs int
 	// Usage is the session's context usage as the runtime reports it; nil when it has to be read from the
 	// transcript.
 	Usage *Usage
@@ -61,7 +65,8 @@ type Host struct {
 	// Product is the runtime's name, and Install the command that installs Bushi for it.
 	Product string
 	Install string
-	// BackgroundOption is the shell tool's option that runs a command in the background, empty when it has none.
+	// BackgroundOption is the shell tool's option, or the tool, that runs a command in the background, empty when
+	// there is none.
 	BackgroundOption string
 	// NoVerifier says how high-risk commits get checked on a runtime that cannot launch a bushi-verifier.
 	NoVerifier string

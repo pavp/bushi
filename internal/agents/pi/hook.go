@@ -28,13 +28,17 @@ var hookNames = map[string]string{
 // it announces nothing.
 var sources = map[string]string{"startup": "startup", "new": "startup", "resume": "resume", "fork": "resume"}
 
-// host is what Bushi's handlers need to know of Pi, whose bash tool runs nothing in the background.
+// backgroundTool is the tool that runs a command in the background, which Pi's bash tool cannot do.
+const backgroundTool = "bash_background"
+
+// host is what Bushi's handlers need to know of Pi.
 var host = agents.Host{
-	Product:       "Pi",
-	Install:       "bushi install --runtime pi",
-	NoVerifier:    "Pi cannot launch a bushi-verifier yet: ask the user to verify these commits from Claude Code in this repository, or to publish from their own terminal.",
-	RenderVersion: RenderVersion,
-	ZoneWindow:    "usable context window",
+	Product:          "Pi",
+	Install:          "bushi install --runtime pi",
+	BackgroundOption: backgroundTool,
+	NoVerifier:       "Pi cannot launch a bushi-verifier yet: ask the user to verify these commits from Claude Code in this repository, or to publish from their own terminal.",
+	RenderVersion:    RenderVersion,
+	ZoneWindow:       "usable context window",
 }
 
 type wireEvent struct {
@@ -44,6 +48,8 @@ type wireEvent struct {
 	ToolCallID  string                     `json:"toolCallId"`
 	Input       map[string]json.RawMessage `json:"input"`
 	IsError     bool                       `json:"isError"`
+	Mode        string                     `json:"mode"`
+	RunningJobs int                        `json:"runningJobs"`
 	Reason      string                     `json:"reason"`
 	Text        string                     `json:"text"`
 	Source      string                     `json:"source"`
@@ -101,7 +107,8 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 	if err := json.NewDecoder(in).Decode(&w); err != nil {
 		return agents.Event{}, false, err
 	}
-	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.ToolCallID, ToolName: w.ToolName, RawTool: w.Input, StateDir: stateDir, Host: &host}
+	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.ToolCallID, ToolName: w.ToolName, RawTool: w.Input,
+		OneAnswer: w.Mode == "print" || w.Mode == "json", RunningJobs: w.RunningJobs, StateDir: stateDir, Host: &host}
 	switch e.Name {
 	case agents.PreToolUse, agents.PostToolUse:
 		// A failed call has nothing to check afterwards, as on Claude Code.
@@ -109,8 +116,9 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 			return e, false, nil
 		}
 		switch w.ToolName {
-		case "bash", "powershell":
+		case "bash", "powershell", backgroundTool:
 			e.Tool.Command, err = field(w.Input, "command")
+			e.Tool.RunInBackground = w.ToolName == backgroundTool
 		case "edit", "write":
 			e.Tool.FilePath, err = field(w.Input, "path")
 			e.Tool.FilePath = toolPath(e.Tool.FilePath)
