@@ -196,7 +196,7 @@ func pathRules(rule, specifier string, dirs Dirs) []pathRule {
 			r.base, pattern = filepath.Join(r.base, first), rest
 		}
 	}
-	r.pattern = gitignore(strings.ToLower(pattern), r.negated)
+	r.pattern = gitignore(pattern, r.negated)
 	real := r
 	real.base = realPath(r.base)
 	// blockedBy lowers the path the same way.
@@ -234,13 +234,15 @@ func gitignore(pattern string, negated bool) *regexp.Regexp {
 	}
 	compiled, err := regexp.Compile("(?is)^" + out.String() + "$")
 	if err != nil {
-		return regexp.MustCompile("(?is)^" + regexp.QuoteMeta(pattern) + "$")
+		return regexp.MustCompile("(?is)^" + regexp.QuoteMeta(strings.ToLower(pattern)) + "$")
 	}
 	return compiled
 }
 
 var segmentToken = regexp.MustCompile(`(?s)\*+|\?|\[[!^]?\]?[^\]]*\]|\\.|.`)
 
+// segmentPattern lowers the text as blockedBy lowers the path, but not a class: [A-z] would lose the characters
+// between the two cases.
 func segmentPattern(segment string) string {
 	return segmentToken.ReplaceAllStringFunc(segment, func(token string) string {
 		switch {
@@ -254,9 +256,9 @@ func segmentPattern(segment string) string {
 			}
 			return token
 		case token[0] == '\\' && len(token) > 1:
-			return regexp.QuoteMeta(token[1:])
+			return regexp.QuoteMeta(strings.ToLower(token[1:]))
 		}
-		return regexp.QuoteMeta(token)
+		return regexp.QuoteMeta(strings.ToLower(token))
 	})
 }
 

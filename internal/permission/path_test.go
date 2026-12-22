@@ -73,6 +73,8 @@ func TestPathRulesFollowTheDocumentedPatterns(t *testing.T) {
 		{"Read(/data/x)", []string{d.Rules + "/Data/x"}, nil},
 		{"Read(İstanbul.txt)", []string{"İstanbul.txt"}, nil},
 		{"Read(~/İx/[A-C]*)", []string{"~/İx/b", "~/İX/B"}, []string{"~/İx/d"}},
+		{"Read([A-z]*.txt)", []string{"_x.txt", "Bx.txt"}, []string{"1x.txt"}},
+		{"Read([0-Z]x)", []string{"bx", "1x"}, []string{"_x"}},
 		{"Read(**/**)", []string{"a", "a/b"}, nil},
 		{"Read(~/safe/**/**)", []string{"~/safe/a/b"}, []string{"~/x"}},
 		{"Read(!.env)", nil, []string{".env"}},
