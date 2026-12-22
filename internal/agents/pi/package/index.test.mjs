@@ -1,6 +1,6 @@
 // Run by TestTheExtension in extension_test.go: the extension against a fake Pi and a fake bushi.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,15 +28,21 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 	writeFileSync(join(lib, "index.js"), ["Bash", "PowerShell", "Edit", "Write"]
 		.map((name) => `export const create${name}ToolDefinition = (cwd, options) => ({ name: "${name.toLowerCase()}", cwd, options });\n`).join("") + `
 		import { spawn } from "node:child_process";
+		const shells = new Set();
+		const killGroup = (pid) => {
+			try {
+				process.kill(-pid, "SIGKILL");
+			} catch {}
+		};
+		// As Pi, which ends the shells before its extensions hear of the end.
+		for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => shells.forEach(killGroup));
 		export const createLocalBashOperations = ({ shellPath }) => ({ exec: (command, cwd, { onData, signal }) => new Promise((resolve, reject) => {
 			const child = spawn("/bin/sh", ["-c", command], { cwd, detached: true, env: { ...process.env, SHELL_PATH: shellPath } });
+			shells.add(child.pid);
+			child.on("exit", () => shells.delete(child.pid));
 			child.stdout.on("data", onData);
 			child.stderr.on("data", onData);
-			signal.addEventListener("abort", () => {
-				try {
-					process.kill(-child.pid, "SIGKILL");
-				} catch {}
-			});
+			signal.addEventListener("abort", () => killGroup(child.pid));
 			// Pi goes by the shell's end, whoever still holds its output.
 			child.on("exit", (exitCode) => setTimeout(() => (signal.aborted ? reject(new Error("aborted")) : resolve({ exitCode })), 100));
 		}) });`);
@@ -422,6 +428,22 @@ test("the end of a session also stops what a background command put in a process
 	await until("end of the process group", () => !alive(pid) && !alive(-pid));
 });
 
+for (const signal of ["SIGTERM", "SIGHUP"]) {
+	test("a " + signal + " also stops what a background command put in a process group of its own", async () => {
+		const s = await session("exit 0\n");
+		s.emit("session_start", { reason: "startup" });
+		const before = process.listenerCount(signal);
+		const log = await inBackground(s, "c1", 'set -m; sh -c \'echo "pid $$"; sleep 60; echo late\' & wait');
+		await until("output", () => /pid \d+\n/.test(readFileSync(log, "utf8")));
+		const pid = Number(readFileSync(log, "utf8").match(/pid (\d+)/)[1]);
+		process.emit(signal);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		await s.emit("session_shutdown", { reason: "quit" });
+		await until("end of the process group", () => !alive(pid) && !alive(-pid));
+		assert.equal(process.listenerCount(signal), before);
+	});
+}
+
 test("what a background command leaves running counts and stops with the session, whatever the user's prefix traps", async () => {
 	const s = await session(record, { prefix: "trap 'echo bye' EXIT" });
 	s.emit("session_start", { reason: "startup" });
@@ -491,13 +513,17 @@ test("a Pi that takes no background tool opens, and the user is told", async () 
 
 test("a pid file that is missing, empty or broken names no process to stop", async () => {
 	const s = await session("exit 0\n");
-	const { descendants } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "jobs.ts")).href);
+	const { processes } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "jobs.ts")).href);
 	const files = ["", "0\n", "1\n", "-1\n", "x\n"].map((text, i) => {
 		const file = join(s.agentDir, i + ".pid");
 		writeFileSync(file, text);
 		return file;
 	});
-	assert.deepEqual(await descendants([...files, join(s.agentDir, "missing.pid")]), []);
-	writeFileSync(files[0], process.pid + "\n");
-	assert.ok((await descendants(files)).includes(process.pid));
+	// A pid used again by a program this process did not start names none either.
+	writeFileSync(join(s.agentDir, "reused.pid"), process.pid + "\n");
+	assert.deepEqual(processes([...files, join(s.agentDir, "missing.pid"), join(s.agentDir, "reused.pid")]), []);
+	const child = spawn("sleep", ["60"]);
+	writeFileSync(files[0], child.pid + "\n");
+	assert.deepEqual(processes(files), [child.pid]);
+	child.kill();
 });
