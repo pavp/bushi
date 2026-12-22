@@ -1,6 +1,7 @@
 // Bushi's Pi extension: it only relays Bushi's content and decisions; policy lives in the bushi binary.
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as piTools from "@earendil-works/pi-coding-agent";
@@ -60,6 +61,7 @@ const checked = new Set(["bash", "powershell", "edit", "write"]);
 
 export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	let warned = false;
+	let ordered = false;
 	let start: Promise<Reply> | undefined;
 	// owed holds, by call id, what bushi said for the model that waits for that call's result.
 	const owed = new Map<string, string[]>();
@@ -82,13 +84,13 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		}
 	}
 
-	function failed(event: string, error: unknown, ctx: ExtensionContext) {
+	function failed(event: string, error: unknown, ctx: ExtensionContext, notice = "Bushi did not answer, so its checks are not running") {
 		try {
 			const time = new Date().toISOString().replace(/\.\d+Z$/, "Z");
 			appendFileSync(join(agentDir, "bushi", "hook.log"), `${time} ${event} ${String(error).replace(/\s+/g, " ")}\n`);
 		} catch {}
 		try {
-			if (!warned) ctx.ui.notify("Bushi did not answer, so its checks are not running; run bushi doctor --runtime pi", "warning");
+			if (!warned) ctx.ui.notify(`${notice}; run bushi doctor --runtime pi`, "warning");
 			warned = true;
 		} catch {}
 	}
@@ -99,7 +101,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	// git add sent with it. A sequential tool makes Pi check and run the message's calls one by one. A
 	// tool another extension provides is left as it is, and the user is told.
 	function runInOrder(ctx: ExtensionContext) {
-		const { shellPath, shellCommandPrefix: commandPrefix } = pi.getSettings();
+		const { shellPath: setPath, shellCommandPrefix: commandPrefix } = pi.getSettings();
+		const shellPath = setPath?.replace(/^~(?=$|\/)/, homedir());
 		const others: string[] = [];
 		for (const { name, sourceInfo } of pi.getAllTools()) {
 			if (!checked.has(name)) continue;
@@ -112,7 +115,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 			piTools.createEditToolDefinition(ctx.cwd),
 			piTools.createWriteToolDefinition(ctx.cwd),
 		];
+		const active = pi.getActiveTools();
 		for (const tool of tools) if (inOrder.has(tool.name)) pi.registerTool({ ...tool, executionMode: "sequential" });
+		// With --tools, a registration activates every tool the option allows, even one an extension turned off.
+		pi.setActiveTools(active);
 		if (others.length === 0) return;
 		const [provided, them] = others.length === 1 ? [`${others[0]} tool`, "it"] : [`${others.join(", ")} tools`, "them"];
 		ctx.ui.notify(`Another extension provides Pi's ${provided}: Bushi checks each call to ${them}, but calls sent together are checked before any of them runs`, "warning");
@@ -123,11 +129,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const id = ctx.sessionManager.getSessionId();
 		const reason = event.reason === "reload" ? (undelivered.get(id) ?? "reload") : event.reason;
 		if (reason !== "reload") undelivered.set(id, reason);
-		try {
-			runInOrder(ctx);
-		} catch (error) {
-			failed("session-start", error, ctx);
-		}
+		ordered = false;
 		// Not awaited, so Pi opens at once; the first run waits for it.
 		start = relay("session-start", { reason }, ctx);
 	});
@@ -156,12 +158,12 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	// nestedEnded waits for the calls id made: a script can end while bushi still reads what one of them did.
 	async function nestedEnded(id: string) {
 		const calls = [...(nested.get(id)?.values() ?? [])];
-		nested.delete(id);
 		if (calls.length === 0) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = new Promise((resolve) => (timer = setTimeout(resolve, timeoutMs)));
 		await Promise.race([Promise.all(calls.map((call) => call.ended)), late]);
 		clearTimeout(timer);
+		nested.delete(id);
 	}
 
 	pi.on("tool_call", async (event, ctx) => {
@@ -188,6 +190,15 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		event.systemPromptOptions.sections.bushi = instructions;
+		// Not at the session's start, where an extension loaded after this one may still provide a tool.
+		if (!ordered) {
+			ordered = true;
+			try {
+				runInOrder(ctx);
+			} catch (error) {
+				failed("tool-order", error, ctx, "Bushi could not put Pi's tools in order: it checks each call, but calls sent together are checked before any of them runs");
+			}
+		}
 		const reply = await start;
 		start = undefined;
 		undelivered.delete(ctx.sessionManager.getSessionId());
