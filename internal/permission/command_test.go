@@ -1,0 +1,106 @@
+package permission
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/pavp/bushi/internal/content"
+)
+
+type commandCase struct {
+	rule    string
+	matches []string
+	misses  []string
+}
+
+func checkCommands(t *testing.T, cases []commandCase) {
+	t.Helper()
+	for _, c := range cases {
+		for _, command := range append(slices.Clone(c.matches), c.misses...) {
+			want := slices.Contains(c.matches, command)
+			rule, denied := DeniedCommand([]string{"Bash(unrelated)", c.rule}, command)
+			if denied != want || denied && rule != c.rule {
+				t.Errorf("%s on %q: denied %v by %q, want %v", c.rule, command, denied, rule, want)
+			}
+		}
+	}
+}
+
+func TestCommandRulesFollowTheDocumentedWildcards(t *testing.T) {
+	checkCommands(t, []commandCase{
+		{"Bash", []string{"ls", "npm test"}, nil},
+		{"Bash(*)", []string{"ls", "npm test"}, nil},
+		{"*", []string{"ls"}, nil},
+		{"PowerShell", nil, []string{"ls"}},
+		{"Bash(npm run build)", []string{"npm run build"}, []string{"npm run build --watch"}},
+		{"Bash(npm run *)", []string{"npm run build", "npm run test --watch", "npm run"}, []string{"npm install"}},
+		{"Bash(git log * main)", []string{"git log --oneline main", "git log -5 main"}, []string{"git log main", "git push origin main"}},
+		{"Bash(git * main)", []string{"git merge main", "git push origin main", "git -c core.fsmonitor=x diff main"}, []string{"git log"}},
+		{"Bash(* --version)", []string{"node --version", "bash -c 'echo hi' --version"}, []string{"node -v"}},
+		{"Bash(ls *)", []string{"ls -la", "ls"}, []string{"lsof"}},
+		{"Bash(ls:*)", []string{"ls -la", "ls"}, []string{"lsof"}},
+		{"Bash(ls*)", []string{"ls -la", "lsof"}, nil},
+		{"Bash(* --help *)", []string{"npm --help x"}, []string{"npm --help"}},
+		{"Bash(git:* push)", nil, []string{"git push", "git origin push"}},
+		{"Bash(a.c)", []string{"a.c"}, []string{"abc"}},
+	})
+}
+
+func TestCommandRulesReadTheWordsWhateverTheirSpelling(t *testing.T) {
+	checkCommands(t, []commandCase{
+		{"Bash(rm -rf /)", []string{
+			"rm  -rf\t/", `"rm" -rf '/'`, `\rm -rf /`, "rm -rf \\\n/", "rm -rf / > /dev/null", "2>/dev/null rm -rf /",
+			"rm -rf / 2>&1", "rm -rf / &>log", "rm -rf / # note", "rm -rf / <<<x", "$'rm' -rf /",
+		}, []string{"rm -rf /tmp", `rm "-rf /"x`, "# rm -rf /", "echo '; rm -rf /'"}},
+		{`Bash(git commit -m "wip *")`, []string{`git commit -m "wip x"`, "git commit -m 'wip x'"}, []string{"git commit -m x"}},
+	})
+}
+
+func TestCommandRulesReachEverySubcommand(t *testing.T) {
+	checkCommands(t, []commandCase{{"Bash(rm *)", []string{
+		"cd /tmp && rm -f x", "true || rm x", "true; rm x", "echo x | rm x", "true |& rm x", "rm x & wait", "sleep 1 & rm x", "true\nrm x",
+		"rm x &&", "echo a >&2&& rm x", "(rm x)", "((rm x); true)", "{ rm x; }", "! rm x",
+		"for i in 1; do rm $i; done", "while rm x; do :; done", "if true; then rm x; elif rm y; then :; else :; fi",
+		"case x in x) rm x;; esac", "case x in\n(x) rm x;;\nesac", "f() { rm x; }; f", "function f { rm x; }", "coproc rm x",
+		"echo $(rm x)", `echo "$(rm x)"`, `echo "a $(echo "$(rm x)")"`, "echo `rm x`", "echo \"`rm x`\"", "echo `echo \\`rm x\\``",
+		"X=$(rm x)", "echo ${X:-$(rm x)}", `echo "$(case x in x) rm x;; esac)"`, "a=($(rm x))", "cat <(rm x)", "tee >(rm x)", "echo > $(rm x)",
+		"cat <<EOF\n$(rm x)\nEOF", "cat <<EOF\nx\nEOF\nrm x", "cat <<-'EOF'\nx\n\tEOF\nrm x",
+		"echo $((1<<2))\nrm x", "((y = 1<<2))\nrm x", "echo $((1 + $(rm x)))", "echo $'it\\'s'; rm x", "echo a#b; rm x",
+	}, []string{
+		"echo rm x", "echo 'a; rm x'", `echo "a; rm x"`, "echo '$(rm x)'", `echo "\$(rm x)"`, "echo a\\;rm x", "echo $(date) rm x",
+		"cat <<EOF\nrm x\nEOF", "cat <<'EOF'\n$(rm x)\nEOF", "a=(rm x)", "rm() { :; }", "rm () { :; }", "case x in rm) :;; esac",
+		"case x in\na) :;;\nrm) :;;\nesac", "for rm in x; do :; done", "echo x > rm",
+	}}})
+}
+
+func TestCommandRulesLookThroughWrappers(t *testing.T) {
+	checkCommands(t, []commandCase{
+		{"Bash(rm *)", []string{
+			"timeout 5 rm x", "timeout -s KILL -k 1 5 rm x", "timeout --signal=KILL 5 rm x", "timeout --signal KILL 5 rm x",
+			"time rm x", "time -p rm x", "nice rm x", "nice -n 5 rm x", "nice -n5 rm x", "nice -5 rm x", "nohup rm x", "stdbuf -oL -e 0 rm x",
+			"command rm x", "command -p rm x", "command -- rm x", "builtin rm x", "noglob rm x", "nohup nice rm x", "echo x | xargs rm",
+			"FOO=bar rm -rf tmp/", "A=1 B+=2 C[0]=3 rm x", "env rm x", "env -i -u FOO BAR=1 rm x", "nohup env A=1 timeout 5 rm x",
+		}, []string{
+			"command -v rm", "command -V rm", "nocorrect rm x", "echo x | xargs -n1 rm", "npx rm x", "docker exec c rm x", "find . -exec rm {} ;",
+			"timeout", "timeout 5", "nice -n", "FOO=bar",
+		}},
+		{"Bash(nohup *)", []string{"nohup ls"}, []string{"ls"}},
+		{"Bash(FOO=bar *)", []string{"FOO=bar ls"}, []string{"ls"}},
+	})
+}
+
+func TestCommandRulesLeaveTheDocumentedOtherForms(t *testing.T) {
+	checkCommands(t, []commandCase{
+		{"Bash(rm *)", nil, []string{"/bin/rm -rf build/", "bash -c 'rm -rf build/'", "sh -c 'rm x'"}},
+		{"Bash(git push *)", []string{"git push origin main"}, []string{"git -C . push origin main", "git -c push.default=current push origin main"}},
+		{"Bash(npm test", nil, []string{"npm test"}},
+	})
+}
+
+func TestTheBaseDenyCommandsAreRefused(t *testing.T) {
+	for _, command := range content.BaseDeny().Commands {
+		if _, denied := DeniedCommand([]string{"Bash(" + command + ")"}, "cd / && "+command); !denied {
+			t.Errorf("%q ran", command)
+		}
+	}
+}
