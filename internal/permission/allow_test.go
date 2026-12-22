@@ -91,6 +91,19 @@ func TestAllowRulesLookThroughTheDocumentedWrappers(t *testing.T) {
 	})
 }
 
+// Bash runs a command held in the value of some variables, so no rule but one for every command allows these.
+func TestBuiltinsThatSetVariablesAreAlwaysAsked(t *testing.T) {
+	for _, name := range []string{"declare", "typeset", "local", "readonly", "export", "read", "let", "getopts", "mapfile", "readarray"} {
+		checkAllowed(t, []allowCase{
+			{"Bash", []string{name + " A=b"}, nil},
+			{"Bash(" + name + " *)", nil, []string{name + " A", name + " A=b", name + " OPTIND=v", "command " + name + " A=b", "builtin " + name + " A", "time " + name + " A=b",
+				"nohup time " + name + " A", "\\" + name + " A", "'" + name + "' A", name[:2] + "''" + name[2:] + " A", "A=b " + name + " A", "xargs " + name}},
+			{"Bash(" + name + " A=b)", nil, []string{name + " A=b"}},
+			{"Bash(* --help)", []string{"npm --help"}, []string{name + " OPTIND=v --help", "x=" + name + "; $x OPTIND=v --help"}},
+		})
+	}
+}
+
 func TestAllowRulesLookPastSafeVariablesOnly(t *testing.T) {
 	checkAllowed(t, []allowCase{
 		{"Bash(npm test *)", []string{"NODE_ENV=test npm test", "NODE_ENV='a b' LANG=C npm test"}, []string{
@@ -100,14 +113,10 @@ func TestAllowRulesLookPastSafeVariablesOnly(t *testing.T) {
 		{"Bash(FOO=bar *)", []string{"FOO=bar npm test", "NODE_ENV=x FOO=bar npm test"}, []string{"FOO=baz npm test", "'FOO=bar' npm test", "FOO=bar PATH=. x"}},
 		{"Bash(PATH=. npm test)", nil, []string{"PATH=. npm test"}},
 		{"Bash(* test)", []string{"FOO=bar npm test"}, []string{"PATH=. npm test", "PATH+=:. npm test", "LD_PRELOAD=x npm test"}},
-		{"Bash(export *)", []string{"export A=b", "export A=\"$B\""}, []string{"export {PATH=.,b=1}", "export \"${x:-PATH=.}\"", "export P\\\nATH=.", "export PATH=.", "export A=b 'PATH=.'", "command export PATH=.", "PATH=. export A"}},
 		{"Bash(unset *)", []string{"unset A"}, []string{"unset PATH", "unset -v PATH", "unset 'a[$(rm x)]'"}},
-		{"Bash(read *)", []string{"read -r line"}, []string{"read -r IFS", "read -raPATH", "for v in PATH; do read \"$v\"; done"}},
-		{"Bash(printf *)", []string{"printf %s x", "printf '%s' \"$x\""}, []string{"printf -v PATH .", "printf -vPATH .", "printf {-v,PATH,.}", "printf $x PATH ."}},
-		{"Bash(declare *)", []string{"declare -r x=1"}, []string{"declare -i x='a[$(rm x)]'", "declare -n r=PATH", "declare $x", "declare $'x''a[$(rm x)]'=1", "declare $\"PATH\"=."}},
+		{"Bash(printf *)", []string{"printf %s x", "printf '%s' \"$x\""}, []string{"printf -v PATH .", "printf -vPATH .", "printf {-v,PATH,.}", "printf $x PATH .", "printf {-v,PATH,.} '$stdin'"}},
 		{"Bash(test *)", []string{"test -n x"}, []string{"test $op 'a[$(rm x)]'"}},
 		{"Bash(hash *)", nil, []string{"hash -p ./x npm"}},
-		{"Bash(mapfile *)", nil, []string{"mapfile -C 'rm x' a"}},
 	})
 }
 
@@ -131,7 +140,8 @@ func TestTextTheParserMayMisreadIsNotAllowed(t *testing.T) {
 		"npm \"$(npm <<E\nE)\nrm x\nE\n)\"", "npm \"$(npm <<'E'\n)\"; rm x; npm \"$(\nE\n)\"", "npm \"$(npm <<'E'\n'\nE\n)\" ' ) \" ; rm x #'",
 		"npm \"$(npm a # '\n)\" ' ) \"; rm x #'", "npm \"$(case x in x) npm '\"; rm x; npm \"' ;; esac)\"", "npm `npm '`; rm x; npm `'`",
 		"npm \"$(npm <<E)\"\nrm x\n", "npm <<E; npm <<'E'\\;\nrm x\n",
-		"npm @($(rm x))", "npm /*(e:'rm x':)",
+		"npm hi\r#; rm x", "npm <<E\n${x:-\nE\nrm x\n}\n", "npm <<E\n$(npm \"\nE\nrm x\nnpm \")\nE\n", "npm \"$(npm ${x#)} '\"; rm x; npm \"')\"",
+		"npm \"$(npm \")\" '\"; rm x; npm \"')\"", "npm @($(rm x))", "npm /*(e:'rm x':)",
 	}}})
 }
 
