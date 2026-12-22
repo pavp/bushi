@@ -46,8 +46,8 @@ func usageReport(input agents.Event) []string {
 		zone := zones.Classify(u.Used, zones.Limits{Window: u.Window, Backstop: backstopK(hookConfig(input.StateDir), window) * 1000})
 		used = fmt.Sprintf("Context: %dK of %dK tokens (%d%%), zone %s", u.Used/1000, u.Window/1000, u.Used*100/u.Window, zone)
 	}
-	if !u.Compacts {
+	if u.CompactsAt == nil {
 		return []string{used, "Automatic compaction is off"}
 	}
-	return []string{used, fmt.Sprintf("%s compacts this session at %dK tokens", product, u.Window/1000)}
+	return []string{used, fmt.Sprintf("%s compacts this session at %dK tokens", product, *u.CompactsAt/1000)}
 }

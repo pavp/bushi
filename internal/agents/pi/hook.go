@@ -98,10 +98,11 @@ func (w wireEvent) usage() *agents.Usage {
 		return whole
 	}
 	reserve := w.reserve()
+	whole.CompactsAt = new(max(whole.Window-reserve, 0))
 	if reserve >= whole.Window {
 		return whole
 	}
-	return &agents.Usage{Used: whole.Used, Window: whole.Window - reserve, Source: "pi context window less compaction.reserveTokens", Unmeasured: whole.Unmeasured, Compacts: true}
+	return &agents.Usage{Used: whole.Used, Window: whole.Window - reserve, Source: "pi context window less compaction.reserveTokens", Unmeasured: whole.Unmeasured, CompactsAt: whole.CompactsAt}
 }
 
 // reserve is how much of the window Pi keeps free: the model's own setting, else ownReserve.

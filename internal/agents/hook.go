@@ -60,10 +60,10 @@ type Event struct {
 type Usage struct {
 	Used   int
 	Window int
-	// Unmeasured reports that Used is not known yet, and Compacts that Window is the size at which the runtime
-	// compacts the session, not the model's whole window. Only the context report reads them.
+	// Unmeasured reports that Used is not known yet, and CompactsAt is the size at which the runtime compacts the
+	// session, nil when it never does by itself. Only the context report reads them.
 	Unmeasured bool
-	Compacts   bool
+	CompactsAt *int
 	// Source says where Window comes from, for the zone log.
 	Source string
 }

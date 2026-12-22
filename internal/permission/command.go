@@ -1,4 +1,4 @@
-// Package permission matches tool calls against deny rules written in Claude Code's rule syntax
+// Package permission matches tool calls against permission rules written in Claude Code's rule syntax
 // (https://code.claude.com/docs/en/permissions.md).
 package permission
 

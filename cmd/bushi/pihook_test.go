@@ -306,6 +306,7 @@ func TestTheContextReportInPi(t *testing.T) {
 	}{
 		{"in use", 101000, nil, []string{"Context: 101K of 183K tokens (55%), zone high", "Pi compacts this session at 183K tokens", none}},
 		{"compaction off", 20000, map[string]any{"compaction": map[string]any{"enabled": false}}, []string{"Context: 20K of 200K tokens (10%), zone normal", "Automatic compaction is off", none}},
+		{"a reserve over the window", 5000, map[string]any{"compaction": map[string]any{"reserveTokens": 300000}}, []string{"Context: 5K of 200K tokens (2%), zone normal", "Pi compacts this session at 0K tokens", none}},
 		{"just compacted", nil, nil, []string{"Context: not known until the next answer", "Pi compacts this session at 183K tokens", none}},
 		{"no window", nil, map[string]any{"usage": nil}, []string{"Context: Pi does not know this model's context window", none}},
 		{"jobs", 20000, map[string]any{"jobs": []string{"job_1: npm run dev", "job_2: make"}}, []string{"Context: 20K of 183K tokens (10%), zone normal", "Pi compacts this session at 183K tokens", none, "Running in the background:", "  job_1: npm run dev", "  job_2: make"}},
