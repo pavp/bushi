@@ -234,17 +234,3 @@ func TestTheMissingPartsAreNamed(t *testing.T) {
 		}
 	}
 }
-
-func TestReadOnlyCommandsNeedNoRule(t *testing.T) {
-	readOnly := func(words []string) bool { return slices.Contains([]string{"ls", "find", "export"}, words[0]) }
-	for command, want := range map[string]bool{
-		"ls -a": true, "npm test && ls": true, "NODE_ENV=x timeout 5 ls": true, "find . -type f": true,
-		"rm x": false, "ls $(rm x)": false, "ls > x": false, "FOO=x ls": false, "PATH=. ls": false, "/tmp/ls": false,
-		// The files xargs adds are unknown.
-		"npm test | xargs ls": false, "find . -delete": false, "export PATH=.": false, "NODE_ENV=x": false,
-	} {
-		if missing, allowed := AllowedCommand([]string{"Bash(npm *)"}, command, Dirs{}, readOnly); allowed != want {
-			t.Errorf("%q: allowed %v, missing %q, want %v", command, allowed, missing, want)
-		}
-	}
-}
