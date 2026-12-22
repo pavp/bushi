@@ -110,7 +110,11 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	// sentOn is whether bushi already kept this run from ending.
 	let sentOn = false;
 
-	const jobs = createJobs();
+	const jobs = createJobs((text) => {
+		try {
+			pi.sendMessage({ ...message([text]), display: true }, { deliverAs: "steer", triggerTurn: true });
+		} catch {} // The session has just closed.
+	});
 	// passed holds the background calls bushi let pass, or is still checking, that have not started: a script's
 	// calls are checked at the same time, and each must count the others.
 	const passed = new Set<string>();
@@ -120,28 +124,49 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		return { shellPath: shellPath?.replace(/^~(?=$|\/)/, homedir()), commandPrefix: shellCommandPrefix };
 	};
 
-	function registerBackgroundTool() {
-		if (pi.getAllTools().some(({ name }) => name === backgroundTool)) return;
+	function registerBackgroundTools() {
+		const names = [backgroundTool, "bash_output", "kill_shell"];
+		const taken = pi.getAllTools().map(({ name }) => name).filter((name) => names.includes(name));
+		if (taken.includes(backgroundTool)) return;
+		if (taken.length > 0) throw new Error(`another extension provides ${taken.join(" and ")}`);
 		inOrder.add(backgroundTool);
+		const id = { type: "string", description: "Id that bash_background gave" };
+		const says = (text: string) => ({ content: [{ type: "text" as const, text }], details: undefined });
 		const active = pi.getActiveTools();
 		pi.registerTool({
 			name: backgroundTool,
 			label: "Background command",
-			description: "Run a shell command in the background: the call returns at once with the command's id and the path of the log its output goes to. For servers, watchers and long builds or tests; use bash for a command whose result you need before you go on. It counts as running until every process it left with & has ended, and it is stopped when the session ends.",
+			description: "Run a shell command in the background: the call returns at once with the command's id and the path of the log its output goes to. For servers, watchers and long builds or tests; use bash for a command whose result you need before you go on. You are told when it ends, so do not wait or check for that; read its output with bash_output and stop it with kill_shell. It counts as running until every process it left with & has ended, and it is stopped when the session ends.",
 			promptSnippet: "Run a shell command in the background",
 			parameters: { type: "object", properties: { command: { type: "string", description: "Shell command to run" } }, required: ["command"] } as any,
 			executionMode: "sequential",
 			async execute(callId: string, { command }: any, _signal: unknown, _onUpdate: unknown, ctx: ExtensionContext) {
 				const { id, log } = jobs.start(command, ctx.cwd, shellSettings());
 				passed.delete(callId);
-				return { content: [{ type: "text" as const, text: `Started in the background as ${id}. Its output goes to ${log}` }], details: undefined };
+				return says(`Started in the background as ${id}. Its output goes to ${log}`);
 			},
 		});
-		keepActive(active, backgroundTool);
+		pi.registerTool({
+			name: "bash_output",
+			label: "Background output",
+			description: "Read whether a command started with bash_background still runs or how it ended, and the last lines of its output.",
+			promptSnippet: "Read the output of a background command",
+			parameters: { type: "object", properties: { id, lines: { type: "integer", minimum: 1, description: "How many of the last lines to read, 20 by default" } }, required: ["id"] } as any,
+			execute: async (_callId: string, { id, lines }: any) => says(jobs.output(id, lines)),
+		});
+		pi.registerTool({
+			name: "kill_shell",
+			label: "Stop background command",
+			description: "Stop a command started with bash_background and every process it started.",
+			promptSnippet: "Stop a background command",
+			parameters: { type: "object", properties: { id }, required: ["id"] } as any,
+			execute: async (_callId: string, { id }: any) => says(await jobs.stopOne(id)),
+		});
+		keepActive(active, names);
 	}
 
 	// With --tools, a registration activates every tool the option allows, even one an extension turned off.
-	const keepActive = (active: string[], added?: string) => pi.setActiveTools([...active, ...pi.getActiveTools().filter((name) => name === added)]);
+	const keepActive = (active: string[], added: string[] = []) => pi.setActiveTools([...active, ...pi.getActiveTools().filter((name) => added.includes(name))]);
 
 	// Pi checks every call of a message before it runs any of them, so a commit would be judged before the
 	// git add sent with it. A sequential tool makes Pi check and run the message's calls one by one. A
@@ -178,9 +203,9 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		// Not awaited, so Pi opens at once; the first run waits for it.
 		start = relay("session-start", { reason }, ctx);
 		try {
-			registerBackgroundTool();
+			registerBackgroundTools();
 		} catch (error) {
-			failed("background-tool", error, ctx, "Bushi could not add its tool for background commands");
+			failed("background-tool", error, ctx, "Bushi could not add its tools for background commands");
 		}
 	});
 

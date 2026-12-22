@@ -1,7 +1,7 @@
 // The commands the agent runs in the background: their processes and their logs. Which ones may run is bushi's decision.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -34,18 +34,73 @@ export function processes(files: string[]): number[] {
 	}
 }
 
-export function createJobs() {
-	const running = new Map<string, { stop: AbortController; ended: Promise<void>; pidFile: string }>();
+type Job = {
+	id: string;
+	command: string;
+	log: string;
+	pidFile: string;
+	stop: AbortController;
+	ended: Promise<void>;
+	stopped: boolean;
+	// end says how it ended; none while it runs.
+	end?: string;
+};
+
+const tailBytes = 32 * 1024;
+
+// tail is the end of a log: at most so many lines, each cut to its own end.
+function tail(log: string, lines: number): string {
+	let file: number | undefined;
+	try {
+		file = openSync(log, "r");
+		const { size } = fstatSync(file);
+		const from = Math.max(0, size - tailBytes);
+		const data = Buffer.alloc(size - from);
+		readSync(file, data, 0, data.length, from);
+		let text = data.toString("utf8").trimEnd();
+		// What the cut left of a line or of a character.
+		if (from > 0) text = text.slice(text.indexOf("\n") + 1).replace(/^\ufffd+/, "");
+		return text.split("\n").slice(-lines).map((line) => line.slice(-2000)).join("\n");
+	} catch (error) {
+		return `The log cannot be read: ${(error as Error).message}`;
+	} finally {
+		if (file !== undefined) closeSync(file);
+	}
+}
+
+function describe({ id, end = "is running", command, log }: Job, lines = 20): string {
+	const text = tail(log, lines);
+	return `${id} ${end}\nCommand: ${command.slice(0, 500)}\nLog: ${log}\n${text ? `Last lines:\n${text}` : "It has written no output"}`;
+}
+
+// createJobs keeps the commands of one session; onEnd gets what to say of one that ended without being stopped.
+export function createJobs(onEnd: (text: string) => void) {
+	const jobs = new Map<string, Job>();
+	const running = () => [...jobs.values()].filter(({ end }) => !end);
 	let dir: string | undefined;
 
-	// killTrees ends each shell and what it started: Pi stops the shell's process group only, which a command such
-	// as timeout leaves.
-	function killTrees() {
-		for (const pid of processes([...running.values()].map(({ pidFile }) => pidFile))) {
+	function find(id: string): Job {
+		const job = jobs.get(id);
+		if (!job) throw new Error(`This session has no background command ${id}: a reload or a change of session ends them all and removes their logs`);
+		return job;
+	}
+
+	// kill ends each shell and what it started: Pi stops the shell's process group only, which a command such as
+	// timeout leaves.
+	function kill(stopping: Job[]) {
+		for (const job of stopping) job.stopped = true;
+		for (const pid of processes(stopping.map(({ pidFile }) => pidFile))) {
 			try {
 				process.kill(pid, "SIGKILL");
 			} catch {} // It has just ended.
 		}
+	}
+	const killAll = () => kill(running());
+
+	async function stop(stopping: Job[]) {
+		kill(stopping);
+		for (const job of stopping) job.stop.abort();
+		await Promise.race([Promise.all(stopping.map(({ ended }) => ended)), sleep(2000, undefined, { ref: false })]);
 	}
 
 	function start(command: string, cwd: string, { shellPath, commandPrefix = "" }: { shellPath?: string; commandPrefix?: string }): { id: string; log: string } {
@@ -65,30 +120,35 @@ export function createJobs() {
 		// leads to those processes. The trap comes after the user's prefix, which could replace it.
 		const pidFile = join(dir, `${id}.pid`);
 		const script = [`echo $$ > '${pidFile.replaceAll("'", "'\\''")}'`, commandPrefix, "trap wait EXIT", command].join("\n");
-		const stop = new AbortController();
-		const ended = shell
-			.exec(script, cwd, { onData: write, signal: stop.signal })
-			.then(() => {}, (error) => write(`${error.message}\n`))
-			.finally(() => {
+		const job: Job = { id, command, log, pidFile, stop: new AbortController(), ended: Promise.resolve(), stopped: false };
+		jobs.set(id, job);
+		job.ended = shell
+			.exec(script, cwd, { onData: write, signal: job.stop.signal })
+			.then(({ exitCode }) => `ended with exit code ${exitCode}`, (error) => `could not run: ${error.message}`)
+			.then((end) => {
 				closeSync(file);
-				running.delete(id);
+				job.end = job.stopped ? "was stopped" : end;
+				if (!job.stopped) onEnd(describe(job));
 			});
-		running.set(id, { stop, ended, pidFile });
 		// On a signal Pi stops the shells before it tells the extensions, and then nothing leads to their processes.
-		for (const signal of signals) process.off(signal, killTrees).prependListener(signal, killTrees);
+		for (const signal of signals) process.off(signal, killAll).prependListener(signal, killAll);
 		return { id, log };
 	}
 
 	// stopAll ends every command with the processes it started, and removes the logs.
 	async function stopAll() {
-		const jobs = [...running.values()];
-		killTrees();
-		for (const { stop } of jobs) stop.abort();
-		await Promise.race([Promise.all(jobs.map(({ ended }) => ended)), sleep(2000, undefined, { ref: false })]);
+		await stop(running());
 		if (dir) rmSync(dir, { recursive: true, force: true });
 		dir = undefined;
-		for (const signal of signals) process.off(signal, killTrees);
+		for (const signal of signals) process.off(signal, killAll);
 	}
 
-	return { start, stopAll, running: () => running.size };
+	async function stopOne(id: string): Promise<string> {
+		const job = find(id);
+		if (job.end) return `${id} had already ended: it ${job.end}`;
+		await stop([job]);
+		return `${id} ${job.end ?? "is still stopping"}`;
+	}
+
+	return { start, stopAll, stopOne, output: (id: string, lines?: number) => describe(find(id), lines), running: () => running().length };
 }

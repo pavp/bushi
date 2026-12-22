@@ -366,7 +366,7 @@ func TestPiToolCallsMeetTheUsersPermissionRules(t *testing.T) {
 
 func TestABareRuleNameCoversOnePiTool(t *testing.T) {
 	_, agentDir, relay := piSession(t)
-	tools := map[string]string{"read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write", "bash": "Bash", "bash_background": "Bash",
+	tools := map[string]string{"read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write", "bash": "Bash", "bash_background": "Bash", "bash_output": "bash_output", "kill_shell": "kill_shell",
 		"web_search": "WebSearch", "source_check": "WebSearch", "fetch_content": "WebFetch", "codemode": "codemode"}
 	for _, rule := range tools {
 		putPermissions(t, agentDir, `{"permissions":{"deny":["`+rule+`"]}}`)
