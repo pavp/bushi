@@ -231,8 +231,9 @@ func expands(w *syntax.Word) bool {
 
 var (
 	// misreadText is a line continued inside a word, which Bash joins before it looks for what the parser looks for,
-	// or a control character the parser takes for a blank.
-	misreadText = regexp.MustCompile(`\S\\\n|[\x00-\x08\x0b-\x1f\x7f]`)
+	// a control character the parser takes for a
+	// blank, or $ before what Bash 3.2 reads as a substitution or a quote of its own.
+	misreadText = regexp.MustCompile(`\S\\\n|[\x00-\x08\x0b-\x1f\x7f]|\$\$[^\w\s./:,;)"-]`)
 	plainName   = regexp.MustCompile(`^\$(?:\w+|\{\w+\}|[@*#?$!-])$`)
 	delimiter   = regexp.MustCompile(`^(?:\w+|'\w+'|"\w+"|\\\w+)$`)
 	plainGlob   = regexp.MustCompile(`^.\([\w.|*?/-]*\)$`)
