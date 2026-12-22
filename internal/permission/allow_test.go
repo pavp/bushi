@@ -17,7 +17,7 @@ func checkAllowed(t *testing.T, cases []allowCase) {
 	for _, c := range cases {
 		for _, command := range append(slices.Clone(c.allowed), c.asked...) {
 			want := slices.Contains(c.allowed, command)
-			missing, allowed := AllowedCommand([]string{"Read", "Bash(unrelated)", c.rule}, command, nil)
+			missing, allowed := AllowedCommand([]string{"WebFetch", "Bash(unrelated)", c.rule}, command, Dirs{}, nil)
 			if allowed != want || allowed != (len(missing) == 0) {
 				t.Errorf("%s on %q: allowed %v, missing %q, want %v", c.rule, command, allowed, missing, want)
 			}
@@ -163,6 +163,30 @@ func TestARedirectToAFileIsNotAllowed(t *testing.T) {
 	}}})
 }
 
+func TestARedirectNeedsARuleForItsFile(t *testing.T) {
+	d := project(t)
+	rules := []string{"Bash(npm *)", "Bash(cd *)", "Edit(out/**)", "Edit(//dev/**)", "Edit(keys/**)", "Read(in/**)", "Edit(~/logs/**)"}
+	for command, want := range map[string]string{
+		"npm test > out/log": "", "npm test >> 'out/a b' 2>&1": "", "npm test &> ./out/log": "", "npm test >| out/log": "", "npm test < in/x > out/log": "",
+		"cd sub; npm test > " + d.Cwd + "/out/log": "", "npm test > " + d.Home + "/logs/x": "",
+		"npm test > in/x": "> in/x", "npm test < out/x": "< out/x", "npm test <> out/x": "<> out/x", "npm test > out/../in/x": "> out/../in/x",
+		// What the shell makes of these is not known here, or leaves the directory the rule starts from.
+		"npm test > ~/logs/x": "> ~/logs/x", "npm test > out/*": "> out/*", "npm test > out/$x": "> out/$x", "npm test > \"out/$x\"": "> out/$x", "npm test > out/{a,b}": "> out/{a,b}",
+		"cd sub; npm test > out/log": "> out/log", "npm test > out/log; command cd sub": "> out/log",
+		// Bash opens a connection.
+		"npm test > /dev/tcp/example.com/80": "> /dev/tcp/example.com/80",
+		"npm test > keys/id":                 "> keys/id",
+	} {
+		missing, allowed := AllowedCommand(rules, command, d, nil)
+		if allowed != (want == "") || strings.Join(missing, ";") != want {
+			t.Errorf("%q: allowed %v, missing %q, want %q", command, allowed, missing, want)
+		}
+	}
+	if missing, allowed := AllowedCommand([]string{"Bash", "Edit"}, "npm test > /anywhere/x", d, nil); !allowed {
+		t.Errorf("a bare Edit rule: missing %q", missing)
+	}
+}
+
 func TestTheMissingPartsAreNamed(t *testing.T) {
 	for command, want := range map[string][]string{
 		"npm test && rm -rf 'a b'; rm -rf 'a b' | ls": {"rm -rf 'a b'"},
@@ -171,7 +195,7 @@ func TestTheMissingPartsAreNamed(t *testing.T) {
 		"npm test &&":                                 {"npm test &&"},
 		"((1))":                                       {"((1))"},
 	} {
-		missing, allowed := AllowedCommand([]string{"Bash(npm *)", "Bash(ls)"}, command, nil)
+		missing, allowed := AllowedCommand([]string{"Bash(npm *)", "Bash(ls)"}, command, Dirs{}, nil)
 		if allowed || !slices.Equal(missing, want) {
 			t.Errorf("%q: allowed %v, missing %q, want %q", command, allowed, missing, want)
 		}
@@ -186,7 +210,7 @@ func TestReadOnlyCommandsNeedNoRule(t *testing.T) {
 		// The files xargs adds are unknown.
 		"npm test | xargs ls": false, "find . -delete": false, "export PATH=.": false, "NODE_ENV=x": false,
 	} {
-		if missing, allowed := AllowedCommand([]string{"Bash(npm *)"}, command, readOnly); allowed != want {
+		if missing, allowed := AllowedCommand([]string{"Bash(npm *)"}, command, Dirs{}, readOnly); allowed != want {
 			t.Errorf("%q: allowed %v, missing %q, want %v", command, allowed, missing, want)
 		}
 	}

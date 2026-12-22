@@ -2,6 +2,7 @@ package permission
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ const maxCommand = 10000
 // matching, it errs towards asking: every simple command in it must match a rule or be readOnly, which gets the words
 // of one, quotes, safe variables and wrappers removed; a nil readOnly accepts none. missing holds the source of each
 // part no rule allows, a file redirection as its operator and target, or the whole command when it cannot be read.
-func AllowedCommand(rules []string, command string, readOnly func(words []string) bool) (missing []string, allowed bool) {
+func AllowedCommand(rules []string, command string, dirs Dirs, readOnly func(words []string) bool) (missing []string, allowed bool) {
 	if utf8.RuneCountInString(command) > maxCommand {
 		return []string{command}, false
 	}
@@ -30,12 +31,12 @@ func AllowedCommand(rules []string, command string, readOnly func(words []string
 			missing = append(missing, part)
 		}
 	}
-	commands := 0
+	commands, moves := 0, movesAway(command)
 	timed := map[syntax.Command]bool{}
 	_, ok := walkScript(command, func(n syntax.Node) bool {
 		switch n := n.(type) {
 		case *syntax.Redirect:
-			if target := redirectTarget(command, n); target != "" {
+			if target := redirectTarget(command, n); target != "" && !allowedRedirect(rules, command, n, dirs, moves) {
 				ask(target)
 			}
 			if !all && isHeredoc(n) && misreadHeredoc(command, n) {
@@ -332,6 +333,29 @@ func hidesEffect(script string, n syntax.Node) bool {
 		return slices.Contains(arithmetic, n.Op) && (names(n.X) || names(n.Y))
 	}
 	return false
+}
+
+// allowedRedirect reports whether Edit and Read rules allow the file of a redirection, as they do for the file tools.
+// Its name must be plain text, and a relative one needs a script that never moves to another directory.
+func allowedRedirect(rules []string, script string, r *syntax.Redirect, dirs Dirs, moves bool) bool {
+	target := wordText(script, r.Word)
+	if r.N != nil && strings.HasPrefix(r.N.Value, "{") || expands(r.Word) || strings.HasPrefix(target, "~") ||
+		strings.HasPrefix(filepath.Clean(target), "/dev/") || !strings.HasPrefix(target, "/") && moves {
+		return false
+	}
+	reads := r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut
+	return (!reads || AllowedFile(rules, "Read", target, dirs)) && (r.Op == syntax.RdrIn || AllowedFile(rules, "Edit", target, dirs))
+}
+
+// movesAway reports whether a script has a word that changes the working directory.
+func movesAway(script string) (moves bool) {
+	walkScript(script, func(n syntax.Node) bool {
+		if w, ok := n.(*syntax.Word); ok {
+			moves = moves || slices.Contains([]string{"cd", "pushd", "popd"}, wordText(script, w))
+		}
+		return !moves
+	})
+	return moves
 }
 
 // redirectTarget returns the operator and the file of a redirection, or nothing when no file is behind it.

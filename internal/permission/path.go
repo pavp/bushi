@@ -21,11 +21,11 @@ func DeniedFile(rules []string, tool, path string, dirs Dirs) (rule string, deni
 	}
 	path = absolute(expandHome(path, dirs.Home), dirs.Cwd)
 	if tool == "Edit" || tool == "Write" {
-		if rule, denied := deniedPath(compileRules(rules, "Edit", dirs), path); denied {
+		if rule, denied := deniedPath(compileRules(rules, "Edit", dirs, false), path); denied {
 			return rule, true
 		}
 	}
-	return deniedPath(compileRules(rules, "Read", dirs), path)
+	return deniedPath(compileRules(rules, "Read", dirs, false), path)
 }
 
 // DeniedTool returns the first of rules that refuses every use of tool. mcp__server names all its tools.
@@ -57,6 +57,67 @@ func DeniedURL(rules []string, address string) (rule string, denied bool) {
 		}
 	}
 	return "", false
+}
+
+// AllowedTool reports whether a rule allows every use of tool. A wildcard counts only after mcp__server__, and
+// mcp__server covers no tool whose server could be a longer name.
+func AllowedTool(rules []string, tool string) bool {
+	return slices.ContainsFunc(rules, func(rule string) bool {
+		rule = strings.TrimSpace(rule)
+		name, specifier, ok := splitRule(rule)
+		server, mcp := strings.CutPrefix(name, "mcp__")
+		if !ok || !mcp {
+			return ok && name == tool && (rule == name || specifier == "*" && fileKinds[tool] == "")
+		}
+		server, _, one := strings.Cut(server, "__")
+		if rest, ok := strings.CutPrefix(tool, name+"__"); !one {
+			return ok && rule == name && !strings.Contains(rest, "__")
+		}
+		return rule == name && server != "" && !strings.Contains(server, "*") && regexp.MustCompile("^"+wildcard(name)+"$").MatchString(tool)
+	})
+}
+
+// fileKinds are the file tools, with the rules whose paths they answer to.
+var fileKinds = map[string]string{"Read": "Read", "Grep": "Read", "Glob": "Read", "LS": "Read", "Edit": "Edit", "Write": "Edit"}
+
+// AllowedFile reports whether a rule allows tool, one of fileKinds, on path. Where DeniedFile errs towards matching,
+// it errs towards asking: the path as written and the file it leads to must both match, with the same case.
+func AllowedFile(rules []string, tool, path string, dirs Dirs) bool {
+	kind := fileKinds[tool]
+	if AllowedTool(rules, tool) || kind == "Read" && AllowedTool(rules, kind) {
+		return true
+	}
+	if slices.Contains(rules, tool+"(*)") {
+		rules = append(slices.Clone(rules), kind+"(*)")
+	}
+	compiled := compileRules(rules, kind, dirs, true)
+	path = absolute(expandHome(path, dirs.Home), dirs.Cwd)
+	// Pi drops ".." from the name before it follows links, and a shell does not.
+	for _, p := range []string{filepath.Clean(path), realPath(path), realPath(filepath.Clean(path))} {
+		if blockedBy(compiled, p) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+var plainHost = regexp.MustCompile("^[A-Za-z0-9.-]+$")
+
+// AllowedURL reports whether a rule allows a fetch of address. An address that programs may read in two ways
+// matches no domain.
+func AllowedURL(rules []string, address string) bool {
+	if AllowedTool(rules, "WebFetch") {
+		return true
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.User != nil || strings.Contains(address, `\`) || !plainHost.MatchString(u.Hostname()) {
+		return false
+	}
+	return slices.ContainsFunc(rules, func(rule string) bool {
+		name, specifier, _ := splitRule(rule)
+		pattern, ok := strings.CutPrefix(specifier, "domain:")
+		return name == "WebFetch" && ok && domainPattern(domain(pattern)).MatchString(domain(u.Hostname()))
+	})
 }
 
 var urlScheme = regexp.MustCompile("(?i)^(https?:|[a-z][a-z0-9+.-]*://)")
@@ -100,12 +161,14 @@ type pathRule struct {
 	carvable, negated bool
 }
 
-// compileRules reads the path rules of kind, Read or Edit.
-func compileRules(rules []string, kind string, dirs Dirs) []pathRule {
+// compileRules reads the path rules of kind, Read or Edit. Read as allow rules they match less: only the case
+// written, src/** only at the working directory, no negation, and a link in the rule is not followed, since what it
+// leads to can change.
+func compileRules(rules []string, kind string, dirs Dirs, allow bool) []pathRule {
 	var compiled []pathRule
 	for _, rule := range rules {
 		if name, specifier, ok := splitRule(rule); ok && name == kind && specifier != "" {
-			compiled = append(compiled, pathRules(rule, specifier, dirs)...)
+			compiled = append(compiled, pathRules(rule, specifier, dirs, allow)...)
 		}
 	}
 	return compiled
@@ -114,6 +177,8 @@ func compileRules(rules []string, kind string, dirs Dirs) []pathRule {
 // deniedPath returns the rule that matches the absolute path or the file it leads to.
 func deniedPath(rules []pathRule, path string) (string, bool) {
 	for _, p := range []string{filepath.Clean(path), realPath(path)} {
+		// The rules are in lower case too.
+		p = strings.ToLower(p)
 		if rule := blockedBy(rules, p); rule != "" {
 			return rule, true
 		}
@@ -132,7 +197,6 @@ func absolute(path, dir string) string {
 // blockedBy reads rules as git reads a .gitignore: from the top directory down to path, the last rule that
 // matches decides, and nothing reopens what is inside a blocked directory.
 func blockedBy(rules []pathRule, path string) string {
-	path = strings.ToLower(path)
 	for i := 1; i <= len(path); i++ {
 		if i < len(path) && path[i] != '/' {
 			continue
@@ -141,7 +205,7 @@ func blockedBy(rules []pathRule, path string) string {
 		for _, r := range rules {
 			rel, ok := strings.CutPrefix(path[:i]+"/", strings.TrimSuffix(r.base, "/")+"/")
 			// Only ** covers the base itself.
-			if !ok || rel == "" && r.pattern.String() != everything || !r.pattern.MatchString(strings.TrimSuffix(rel, "/")) {
+			if !ok || rel == "" && !strings.HasSuffix(r.pattern.String(), everything) || !r.pattern.MatchString(strings.TrimSuffix(rel, "/")) {
 				continue
 			}
 			switch {
@@ -163,9 +227,12 @@ func blockedBy(rules []pathRule, path string) string {
 // pathRules reads a rule's path from the directory its first characters name: // the filesystem root, ~/ the
 // home, / the rules file's directory, anything else the working directory. A base reached through a symlink
 // gives a second rule at its real place.
-func pathRules(rule, specifier string, dirs Dirs) []pathRule {
+func pathRules(rule, specifier string, dirs Dirs, allow bool) []pathRule {
 	r := pathRule{rule: rule}
 	specifier, r.negated = strings.CutPrefix(specifier, "!")
+	if allow && r.negated {
+		return nil
+	}
 	pattern := strings.TrimSuffix(specifier, "/")
 	switch {
 	case r.negated:
@@ -183,12 +250,12 @@ func pathRules(rule, specifier string, dirs Dirs) []pathRule {
 	}
 	if r.carvable {
 		// A bare name, or one directory before /**, matches at any depth.
-		if first, rest, _ := strings.Cut(pattern, "/"); first != "**" && (rest == "" || rest == "**") {
+		if first, rest, _ := strings.Cut(pattern, "/"); first != "**" && (rest == "" || rest == "**" && !allow) {
 			pattern = "**/" + pattern
 		}
 		pattern = strings.TrimPrefix(pattern, "/")
 	} else {
-		for {
+		for !allow {
 			first, rest, ok := strings.Cut(pattern, "/")
 			if !ok || strings.ContainsAny(first, `*?[\`) {
 				break
@@ -196,21 +263,29 @@ func pathRules(rule, specifier string, dirs Dirs) []pathRule {
 			r.base, pattern = filepath.Join(r.base, first), rest
 		}
 	}
-	r.pattern = gitignore(pattern, r.negated)
+	if r.pattern = gitignore(pattern, r.negated, allow); r.pattern == nil {
+		return nil
+	}
 	real := r
 	real.base = realPath(r.base)
-	// blockedBy lowers the path the same way.
-	r.base, real.base = strings.ToLower(r.base), strings.ToLower(real.base)
+	if !allow {
+		r.base, real.base = strings.ToLower(r.base), strings.ToLower(real.base)
+	}
 	if real.base == r.base {
 		return []pathRule{r}
 	}
 	return []pathRule{r, real}
 }
 
-const everything = "(?is)^.*$"
+const everything = ")^.*$"
 
-// gitignore compiles a pattern anchored at its base. Case never matters, as on macOS disks.
-func gitignore(pattern string, negated bool) *regexp.Regexp {
+// gitignore compiles a pattern anchored at its base. Case never matters, as on macOS disks, but in an allow rule,
+// where a pattern that does not compile gives nil.
+func gitignore(pattern string, negated, allow bool) *regexp.Regexp {
+	flags := "(?is)"
+	if allow {
+		flags = "(?s)"
+	}
 	var out strings.Builder
 	segments := slices.CompactFunc(strings.Split(pattern, "/"), func(a, b string) bool { return a == "**" && b == "**" })
 	for i, segment := range segments {
@@ -226,13 +301,16 @@ func gitignore(pattern string, negated bool) *regexp.Regexp {
 			// The directory itself counts, so listing or searching it is refused too.
 			out.WriteString("(?:/.*)?")
 		default:
-			out.WriteString(segmentPattern(segment))
+			out.WriteString(segmentPattern(segment, allow))
 			if !last && !(segments[i+1] == "**" && i+2 == len(segments)) {
 				out.WriteString("/")
 			}
 		}
 	}
-	compiled, err := regexp.Compile("(?is)^" + out.String() + "$")
+	compiled, err := regexp.Compile(flags + "^" + out.String() + "$")
+	if err != nil && allow {
+		return nil
+	}
 	if err != nil {
 		return regexp.MustCompile("(?is)^" + regexp.QuoteMeta(strings.ToLower(pattern)) + "$")
 	}
@@ -241,9 +319,13 @@ func gitignore(pattern string, negated bool) *regexp.Regexp {
 
 var segmentToken = regexp.MustCompile(`(?s)\*+|\?|\[[!^]?\]?[^\]]*\]|\\.|.`)
 
-// segmentPattern lowers the text as blockedBy lowers the path, but not a class: [A-z] would lose the characters
-// between the two cases.
-func segmentPattern(segment string) string {
+// segmentPattern lowers the text of a deny rule as the path is lowered, but not a class: [A-z] would lose the
+// characters between the two cases.
+func segmentPattern(segment string, allow bool) string {
+	fold := strings.ToLower
+	if allow {
+		fold = strings.Clone
+	}
 	return segmentToken.ReplaceAllStringFunc(segment, func(token string) string {
 		switch {
 		case token[0] == '*':
@@ -251,14 +333,17 @@ func segmentPattern(segment string) string {
 		case token == "?":
 			return "[^/]"
 		case token[0] == '[' && len(token) > 1:
+			if allow && (token[1] == '!' || token[1] == '^') {
+				return "[^/" + token[2:]
+			}
 			if token[1] == '!' {
 				return "[^" + token[2:]
 			}
 			return token
 		case token[0] == '\\' && len(token) > 1:
-			return regexp.QuoteMeta(strings.ToLower(token[1:]))
+			return regexp.QuoteMeta(fold(token[1:]))
 		}
-		return regexp.QuoteMeta(strings.ToLower(token))
+		return regexp.QuoteMeta(fold(token))
 	})
 }
 
@@ -307,7 +392,7 @@ type fileUse struct {
 // Claude Code reads them from, and redirections. A relative path is tried from the session's directory and from
 // the one the last cd moved to, since a cd in a subshell or a failed one leaves the first.
 func deniedFiles(rules []string, commands [][]string, redirects []fileUse, dirs Dirs) (rule string, denied bool) {
-	reads, edits := compileRules(rules, "Read", dirs), compileRules(rules, "Edit", dirs)
+	reads, edits := compileRules(rules, "Read", dirs, false), compileRules(rules, "Edit", dirs, false)
 	vars := map[string]string{"HOME": dirs.Home, "PWD": dirs.Cwd}
 	expand := func(text string) string {
 		return expandHome(os.Expand(strings.ReplaceAll(text, "$(pwd)", "$PWD"), func(name string) string { return vars[name] }), dirs.Home)
