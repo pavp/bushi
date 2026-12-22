@@ -158,14 +158,24 @@ func (m *Model) open() {
 // directory and its default has no Bushi; a recorded install that is gone leaves the shell's directory.
 func (m *Model) openOnlyRecorded() {
 	s := m.status
-	if m.statusErr != nil || s.Installed || s.ShellNamesDir || len(s.Recorded) != 1 || m.ops.Select(s.Recorded[0]) != nil {
+	if m.statusErr != nil || s.Installed || s.ShellNamesDir || len(s.Recorded) != 1 || m.ops.Select(candidateAt(s, s.Recorded[0])) != nil {
 		return
 	}
 	m.refresh()
 	if m.statusErr != nil || !m.status.Installed {
-		_ = m.ops.Select(s.ConfigDir)
+		_ = m.ops.Select(candidateAt(s, s.ConfigDir))
 		m.refresh()
 	}
+}
+
+// candidateAt is the candidate of s at dir, or Claude Code's install there when s lists none.
+func candidateAt(s ops.Status, dir string) ops.Candidate {
+	for _, c := range s.Candidates {
+		if c.Dir == dir {
+			return c
+		}
+	}
+	return ops.Candidate{Dir: dir}
 }
 
 // refresh re-reads what the home screen shows about the install.

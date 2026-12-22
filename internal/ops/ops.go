@@ -106,6 +106,7 @@ type Ops interface {
 	// RestartEngram restarts it per p, writing its progress to out.
 	EngramRestartPlan(ctx context.Context) engram.Plan
 	RestartEngram(p engram.Plan, out io.Writer) error
-	// Select points every later call, and the programs they start, at another config directory.
-	Select(configDir string) error
+	// Select points every later call, and the programs they start, at another install: the directory c names,
+	// read as c.Runtime reads it, empty being Claude Code. Its other fields are not used.
+	Select(c Candidate) error
 }

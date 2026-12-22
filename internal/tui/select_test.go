@@ -170,6 +170,19 @@ func TestEnterOnTheShellsTargetOffersToInstallThere(t *testing.T) {
 	}
 }
 
+func TestOpeningAnInstallNamesItsRuntime(t *testing.T) {
+	f, _ := severalRecorded(t)
+	f.status.Candidates[1].Runtime = "pi"
+	if press(t, New(f), "down", "enter"); f.selectedRuntime != "pi" {
+		t.Errorf("the selector opened runtime %q, want the candidate's", f.selectedRuntime)
+	}
+	f = onlyRecorded()
+	f.status.Candidates = []ops.Candidate{{Dir: "/u/.claude-bushi", Runtime: "pi", Recorded: true}, {Dir: "/u/.claude", Shell: true}}
+	if New(f); f.selectedRuntime != "pi" {
+		t.Errorf("the start opened runtime %q, want the candidate's", f.selectedRuntime)
+	}
+}
+
 func TestEnterOnAMissingDirectoryStaysOnTheSelector(t *testing.T) {
 	f, _ := severalRecorded(t)
 	m, cmd := press(t, New(f), "down", "down", "down", "enter")
