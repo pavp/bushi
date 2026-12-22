@@ -36,15 +36,19 @@ var (
 		`\.npmrc|\.yarnrc(?:\.yml)?|\.pnp\.cjs|\.pnp\.loader\.mjs|\.pnpmfile\.cjs|\.?bunfig\.toml|\.bazel(?:rc|version|iskrc)|` +
 		`\.pre-commit-config\.yaml|\.?lefthook\.ya?ml|(?:gradle|maven)-wrapper\.properties|\.devcontainer\.json|\.ripgreprc|` +
 		`pyrightconfig\.json|\.mcp\.json|\.claude\.json)(?:/|$)`)
+	// folded are the characters a macOS disk takes for ASCII letters.
+	folded   = strings.NewReplacer("\u017f", "s", "\u212a", "k", "\u00df", "ss", "\u1e9e", "ss", "\ufb00", "ff", "\ufb01", "fi", "\ufb02", "fl", "\ufb03", "ffi", "\ufb04", "ffl", "\ufb05", "st", "\ufb06", "st")
 	worktree = regexp.MustCompile(`/\.claude/worktrees/[^/]+/`)
 )
+
+func fold(path string) string { return strings.ToLower(folded.Replace(path)) }
 
 // Protected reports whether a write to path needs an answer whatever the allow rules say: it holds repository state, or
 // configuration that runs programs.
 func Protected(path string, dirs Dirs) bool {
 	return slices.ContainsFunc(spellings(absolute(expandHome(path, dirs.Home), dirs.Cwd)), func(p string) bool {
-		inAgent := dirs.Agent != "" && (within(strings.ToLower(p), strings.ToLower(filepath.Clean(dirs.Agent))) ||
-			within(strings.ToLower(p), strings.ToLower(realPath(dirs.Agent))))
+		p = fold(p)
+		inAgent := dirs.Agent != "" && (within(p, fold(filepath.Clean(dirs.Agent))) || within(p, fold(realPath(dirs.Agent))))
 		return inAgent || protectedName.MatchString(worktree.ReplaceAllString(p, "/"))
 	})
 }
@@ -52,7 +56,7 @@ func Protected(path string, dirs Dirs) bool {
 const maxMatches = 1000
 
 // globInside reports whether every file a shell pattern may match from dir is in the working directory. Bash and Go
-// read classes differently, and a match that starts with a dash is an option.
+// read classes differently, a match that starts with a dash is an option, and ? may be one byte or one character.
 func globInside(pattern, dir string, dirs Dirs) bool {
 	if strings.Contains(pattern, "[") {
 		return false
@@ -61,7 +65,7 @@ func globInside(pattern, dir string, dirs Dirs) bool {
 	if filepath.IsAbs(pattern) {
 		root, pattern = "/", strings.TrimLeft(pattern, "/")
 	}
-	matches, err := fs.Glob(os.DirFS(root), path.Clean(pattern))
+	matches, err := fs.Glob(os.DirFS(root), path.Clean(strings.ReplaceAll(pattern, "?", "*")))
 	return err == nil && len(matches) <= maxMatches && !slices.ContainsFunc(matches, func(match string) bool {
 		return strings.HasPrefix(match, "-") || !InWorkingDir(absolute(match, root), dirs)
 	})
@@ -82,6 +86,8 @@ func teeStays(rules, words []string, unsure []bool, places []string, dirs Dirs) 
 			options = word != "--"
 			continue
 		}
+		// On macOS an option after a file is another file.
+		options = false
 		if unsure[i+1] || strings.HasPrefix(word, "-") || strings.HasPrefix(word, "~") || strings.ContainsAny(word, "\\\x00") || len(places) == 0 {
 			return false
 		}

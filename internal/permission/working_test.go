@@ -3,6 +3,7 @@ package permission
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,7 +41,7 @@ func TestProtectedPathsAreNeverAllowed(t *testing.T) {
 		true: {".git", ".git/config", "sub/.git/hooks/x", ".GIT/config", ".config/git/config", ".vscode/x", ".idea/x", ".husky/x", ".cargo/x", ".devcontainer/x", ".yarn/x", ".mvn/x",
 			".claude/settings.json", ".pi/x", "~/.agents/x", ".gitconfig", ".gitmodules", ".bashrc", "~/.zshenv", ".profile", ".envrc", ".npmrc", ".yarnrc.yml", ".pnp.cjs", "bunfig.toml",
 			".bazelrc", ".pre-commit-config.yaml", "lefthook.yml", "a/gradle-wrapper.properties", ".devcontainer.json", ".ripgreprc", "pyrightconfig.json", ".mcp.json",
-			d.Agent + "/x", "hooks/pre-commit", "settings", "sub/../.git/x"},
+			d.Agent + "/x", ".gitcon\ufb01g", ".con\ufb01g/git/config", ".hu\u017fky/x", strings.ToUpper(d.Agent) + "/x", "hooks/pre-commit", "settings", "sub/../.git/x"},
 		false: {"a", ".github/x", ".gitignore", "git/x", ".env", ".config/x", "bashrc", ".claude/worktrees/x/a", "/tmp/x"},
 	} {
 		for _, path := range paths {
@@ -65,8 +66,17 @@ func TestProtectedPathsAreNeverAllowed(t *testing.T) {
 	}
 }
 
+func TestTeeByItsPathWritesWhereTeeDoes(t *testing.T) {
+	if _, got := AllowedCommand([]string{"Bash(npm *)", "Bash(/usr/bin/tee *)"}, "npm x | /usr/bin/tee .git/x", project(t)); got {
+		t.Error("a protected path is written")
+	}
+}
+
 func TestCommandsReadThroughLinksOnlyInside(t *testing.T) {
 	d := project(t)
+	if err := os.Symlink("../../home/.ssh/id", filepath.Join(d.Cwd, "deep/\u00e9")); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"-n", "deep/vault/b"} {
 		if err := os.WriteFile(filepath.Join(d.Cwd, name), nil, 0o644); err != nil {
 			t.Fatal(err)
@@ -74,7 +84,7 @@ func TestCommandsReadThroughLinksOnlyInside(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		"cat plain.txt sub/link": true, "cat sub/pl*": true, "cat deep/*/a": true, "cat none*": true, "ls ./sub/*": true, "cat " + d.Cwd + "/sub/*.txt": true, "git log": true,
-		"cat keys/id": false, "cat */id": false, "cat k*": false, "ls *": false, "head /etc/host*": false, "cat [a-p]*": false, "cd keys && ls": false, "cd sub && cat ../keys/id": false,
+		"cat keys/id": false, "cat deep/??": false, "cat sub/plain.t?t": true, "diff plain.txt sub/plain.txt": true, "diff sub deep": false, "diff plain.txt sub": false, "diff -N sub/ deep": false, "cat */id": false, "cat k*": false, "ls *": false, "head /etc/host*": false, "cat [a-p]*": false, "cd keys && ls": false, "cd sub && cat ../keys/id": false,
 	}
 	for command, want := range allowed {
 		if missing, got := AllowedCommand(nil, command, d); got != want {
@@ -83,7 +93,7 @@ func TestCommandsReadThroughLinksOnlyInside(t *testing.T) {
 	}
 	for command, want := range map[string]bool{
 		"npm x | tee out.log": true, "npm x | tee -a -- a b": true, "npm x | tee": true, "cd sub && npm x | tee a": true, "npm x | tee " + d.Home + "/logs/x": true,
-		"npm x | tee ../x": false, "npm x | tee /etc/x": false, "npm x | tee keys/x": false, "npm x | tee $x": false, "npm x | tee a*": false, "npm x | tee ~/logs/x": false,
+		"npm x | tee ../x": false, "npm x | tee a -a": false, "npm x | tee /etc/x": false, "npm x | tee keys/x": false, "npm x | tee $x": false, "npm x | tee a*": false, "npm x | tee ~/logs/x": false,
 		"npm x | nohup tee ../x": false, "npm x | xargs tee": false, "npm x | tee --output-error=x ../y": false, "npm x | tee -- -a ../x": false,
 	} {
 		if missing, got := AllowedCommand([]string{"Bash(npm *)", "Bash(tee *)", "Bash(cd *)", "Edit(~/logs/**)"}, command, d); got != want {

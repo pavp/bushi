@@ -34,7 +34,7 @@ func AllowedCommand(rules []string, command string, dirs Dirs) (missing []string
 	commands, places := 0, workingDirs(command, dirs)
 	check := func(words []string, unsure []bool, ruled bool) bool {
 		if ruled {
-			return words[0] != "tee" || teeStays(rules, words, unsure, places, dirs)
+			return path.Base(words[0]) != "tee" || teeStays(rules, words, unsure, places, dirs)
 		}
 		return readsOnly(words, unsure, places, dirs)
 	}
@@ -159,7 +159,7 @@ func allowedWords(rules []allowRule, words []string, assigns int, timed bool, un
 	if slices.ContainsFunc(rules, func(r allowRule) bool {
 		return (r.exact || !exactOnly) && slices.ContainsFunc(forms, r.pattern.MatchString)
 	}) {
-		return len(run) == 0 || !(added && run[0] == "tee") && check(run, unsure, true)
+		return len(run) == 0 || !(added && path.Base(run[0]) == "tee") && check(run, unsure, true)
 	}
 	return len(run) > 0 && safe == assigns && !exactOnly && !added && check(run, unsure, false)
 }
