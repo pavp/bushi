@@ -46,6 +46,11 @@ func TestCommandRulesFollowTheDocumentedWildcards(t *testing.T) {
 		{"Bash(git:* push)", nil, []string{"git push", "git origin push"}},
 		{"Bash(;)", nil, []string{"ls", "ls; $((1 $op 2))"}},
 		{"Bash(* )", nil, []string{"ls"}},
+		{"Bash(* &)", nil, []string{"ls", "ls &"}},
+		{"Bash(*;)", nil, []string{"ls"}},
+		{"Bash(npm start &)", []string{"npm start &"}, []string{"npm start"}},
+		{"Bash(sleep * &)", nil, []string{"sleep 5"}},
+		{"Bash(ls;)", []string{"ls;"}, []string{"ls", "echo $(ls)"}},
 		{"Bash(a.c)", []string{"a.c"}, []string{"abc"}},
 	})
 }
