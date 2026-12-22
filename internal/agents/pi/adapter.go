@@ -16,7 +16,7 @@ const RuntimeID = "pi"
 const PackageSource = "bushi/package"
 
 // RenderVersion versions what this adapter renders, as claude.RenderVersion does for Claude Code.
-const RenderVersion = 1
+const RenderVersion = 2
 
 // MinVersion is the oldest Pi release Bushi was tested on; install refuses an older one.
 const MinVersion = "1.10.0"

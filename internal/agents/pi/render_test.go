@@ -48,6 +48,9 @@ func TestRenderWritesThePackageItsSkillsAndThenTheSettingsEntry(t *testing.T) {
 	if len(manifestJSON.Pi.Extensions) != 1 || manifestJSON.Pi.Extensions[0] != "./index.ts" || files[filepath.Join(pkg, "index.ts")] == "" {
 		t.Errorf("package.json extensions = %v with index.ts %q, want ./index.ts on disk", manifestJSON.Pi.Extensions, files[filepath.Join(pkg, "index.ts")])
 	}
+	if got := files[filepath.Join(pkg, "bushi.json")]; got != "{\"bin\":\"/opt/bin/bushi\"}\n" {
+		t.Errorf("bushi.json = %q, want the bushi that installed the package", got)
+	}
 	if files[filepath.Join(pkg, "skills", "bushi-x", "SKILL.md")] == "" || files[filepath.Join(pkg, "skills", "bushi-x", "references", "a.md")] != "a" {
 		t.Errorf("skill files missing: %v", files)
 	}
