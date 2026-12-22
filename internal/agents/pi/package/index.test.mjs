@@ -50,13 +50,16 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 	const notices = [];
 	const registered = [];
 	const background = [];
+	const followers = [];
+	// follow calls bash_output or kill_shell and returns what the model reads.
+	const follow = async (name, params) => (await followers.findLast((tool) => tool.name === name).execute("f", params, undefined, undefined, ctx)).content[0].text;
 	const sent = [];
 	const pi = {
 		on: (name, handler) => (handlers[name] = handler),
 		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: prefix, compaction: { reserveTokens: 9 } }),
 		getAllTools: () => tools.map(([name, source]) => ({ name, sourceInfo: { source } })),
 		// With --tools, Pi activates every tool it allows again on each registration.
-		registerTool: (tool) => (tool.name === "bash_background" ? background : registered).push(tool) && (active = [...tools.map(([name]) => name), ...background.map((tool) => tool.name)]),
+		registerTool: (tool) => (tool.name === "bash_background" ? background : ["bash_output", "kill_shell"].includes(tool.name) ? followers : registered).push(tool) && (active = [...tools.map(([name]) => name), ...[...background, ...followers].map((tool) => tool.name)]),
 		sendMessage: (message, options) => sent.push([message, options]),
 		getActiveTools: () => active,
 		setActiveTools: (names) => (active = names),
@@ -74,7 +77,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { background, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { background, follow, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -172,7 +175,7 @@ test("Pi's own checked tools run one at a time, each call checked after the one 
 	const shell = { shellPath: join(homedir(), "bin/zsh"), commandPrefix: "set -e" };
 	const one = (name, options) => ({ name, cwd: s.agentDir, options, executionMode: "sequential" });
 	assert.deepEqual(s.registered.sort((a, b) => (a.name < b.name ? -1 : 1)), [one("bash", shell), one("edit", undefined), one("powershell", undefined)]);
-	assert.deepEqual([s.log(), s.active()], ["", ["read", "bash_background"]]);
+	assert.deepEqual([s.log(), s.active()], ["", ["read", "bash_background", "bash_output", "kill_shell"]]);
 	assert.deepEqual(s.notices, [["warning", "Another extension provides Pi's write tool: Bushi checks each call to it, but calls sent together are checked before any of them runs"]]);
 });
 
@@ -508,7 +511,7 @@ test("a Pi that takes no background tool opens, and the user is told", async () 
 	const s = await session("exit 0\n", { tools: null });
 	s.emit("session_start", { reason: "startup" });
 	assert.match(s.log(), /^\S+ background-tool .+\n$/);
-	assert.deepEqual(s.notices, [["warning", "Bushi could not add its tool for background commands; run bushi doctor --runtime pi"]]);
+	assert.deepEqual(s.notices, [["warning", "Bushi could not add its tools for background commands; run bushi doctor --runtime pi"]]);
 });
 
 test("a pid file that is missing, empty or broken names no process to stop", async () => {
@@ -526,4 +529,71 @@ test("a pid file that is missing, empty or broken names no process to stop", asy
 	writeFileSync(files[0], child.pid + "\n");
 	assert.deepEqual(processes(files), [child.pid]);
 	child.kill();
+});
+
+const jobId = (log) => log.match(/job_[0-9a-f]+/)[0];
+
+test("the end of a background command is told once, with its exit code, last lines and log, and starts a turn", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", "seq 1 30; echo oops >&2; exit 3");
+	await until("notice", () => s.sent.length > 0);
+	const [{ customType, content, display }, options] = s.sent[0];
+	assert.deepEqual([customType, display, options], ["bushi", true, { deliverAs: "steer", triggerTurn: true }]);
+	assert.ok(content.startsWith(jobId(log) + " ended with exit code 3"), content);
+	assert.ok(content.includes("seq 1 30") && content.includes(log) && content.endsWith("\n29\n30\noops"), content);
+	assert.doesNotMatch(content, /^10$/m);
+	const later = await s.follow("bash_output", { id: jobId(log), lines: 2 });
+	assert.ok(later.includes("ended with exit code 3") && later.endsWith("\n30\noops") && !later.includes("\n29\n"), later);
+	await s.emit("session_shutdown", { reason: "quit" });
+	assert.equal(s.sent.length, 1);
+});
+
+test("a running background command is read without waiting, and one the agent stops ends with its processes and no notice", async () => {
+	const s = await session(record);
+	s.emit("session_start", { reason: "startup" });
+	const other = await inBackground(s, "c0", "sleep 60");
+	const log = await inBackground(s, "c1", 'set -m; sh -c \'echo "pid $$"; sleep 60; echo late\' & wait');
+	await until("output", () => /pid \d+\n/.test(readFileSync(log, "utf8")));
+	const text = await s.follow("bash_output", { id: jobId(log) });
+	assert.match(text, /^job_\w+ is running/);
+	const pid = Number(text.match(/pid (\d+)$/)[1]);
+	assert.match(await s.follow("bash_output", { id: jobId(other) }), /is running[^]*no output/);
+	assert.match(await s.follow("kill_shell", { id: jobId(log) }), /^job_\w+ was stopped/);
+	await until("end of the process group", () => !alive(pid) && !alive(-pid));
+	assert.match(await s.follow("bash_output", { id: jobId(log) }), /^job_\w+ was stopped/);
+	assert.match(await s.follow("kill_shell", { id: jobId(log) }), /^job_\w+ had already ended/);
+	await s.emit("tool_call", call("bash", "c2", { command: "ls" }));
+	assert.equal(runningJobs(s), 1);
+	await s.emit("session_shutdown", { reason: "quit" });
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.deepEqual(s.sent, []);
+});
+
+test("an id this session does not know is refused with what ends the commands of another", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", "sleep 60");
+	await s.emit("session_shutdown", { reason: "reload" });
+	await s.load();
+	s.emit("session_start", { reason: "reload" });
+	for (const name of ["bash_output", "kill_shell"]) await assert.rejects(s.follow(name, { id: jobId(log) }), /job_\w+.*reload/);
+});
+
+test("a long line and a long log are cut to their end", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", "yes é | head -n 60000; printf '%05000d' 7; echo end");
+	await until("notice", () => s.sent.length > 0);
+	const text = await s.follow("bash_output", { id: jobId(log), lines: 100000 });
+	assert.ok(text.length < 40000 && text.endsWith("7end") && !text.includes("\ufffd"), String(text.length));
+	assert.ok(text.split("\n").at(-1).length <= 2000);
+});
+
+test("a tool for background commands another extension provides keeps Bushi from adding its own, and the user is told", async () => {
+	const s = await session("exit 0\n", { tools: [["kill_shell", "npm:other"]] });
+	s.emit("session_start", { reason: "startup" });
+	assert.equal(s.background.length, 0);
+	assert.match(s.log(), /background-tool .*kill_shell/);
+	assert.equal(s.notices.length, 1);
 });
