@@ -1,7 +1,7 @@
 // Run by TestTheExtension in extension_test.go: the extension against a fake Pi and a fake bushi.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ const fakeBushi = join(mkdtempSync(join(tmpdir(), "bushi-fake-")), "bushi");
 writeFileSync(fakeBushi, '#!/bin/sh\n. "$PI_CODING_AGENT_DIR/fake-bushi.sh"\n', { mode: 0o755 });
 
 // session loads the extension from an agent directory whose bushi is the shell script given, null for none.
-async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = {}) {
+async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], prefix = "set -e" } = {}) {
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "bushi-pi-")));
 	const pkg = join(agentDir, "bushi", "package");
 	mkdirSync(pkg, { recursive: true });
@@ -32,8 +32,13 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 			const child = spawn("/bin/sh", ["-c", command], { cwd, detached: true, env: { ...process.env, SHELL_PATH: shellPath } });
 			child.stdout.on("data", onData);
 			child.stderr.on("data", onData);
-			signal.addEventListener("abort", () => process.kill(-child.pid, "SIGKILL"));
-			child.on("close", (exitCode) => (signal.aborted ? reject(new Error("aborted")) : resolve({ exitCode })));
+			signal.addEventListener("abort", () => {
+				try {
+					process.kill(-child.pid, "SIGKILL");
+				} catch {}
+			});
+			// Pi goes by the shell's end, whoever still holds its output.
+			child.on("exit", (exitCode) => setTimeout(() => (signal.aborted ? reject(new Error("aborted")) : resolve({ exitCode })), 100));
 		}) });`);
 	const handlers = {};
 	const notices = [];
@@ -42,7 +47,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 	const sent = [];
 	const pi = {
 		on: (name, handler) => (handlers[name] = handler),
-		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: "set -e", compaction: { reserveTokens: 9 } }),
+		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: prefix, compaction: { reserveTokens: 9 } }),
 		getAllTools: () => tools.map(([name, source]) => ({ name, sourceInfo: { source } })),
 		// With --tools, Pi activates every tool it allows again on each registration.
 		registerTool: (tool) => (tool.name === "bash_background" ? background : registered).push(tool) && (active = [...tools.map(([name]) => name), ...background.map((tool) => tool.name)]),
@@ -407,6 +412,39 @@ test("a background command answers at once and writes to a private log until the
 	await s.emit("session_shutdown", { reason: "quit" });
 });
 
+test("the end of a session also stops what a background command put in a process group of its own", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", 'set -m; sh -c \'echo "pid $$"; sleep 60; echo late\' & wait');
+	await until("output", () => /pid \d+\n/.test(readFileSync(log, "utf8")));
+	const pid = Number(readFileSync(log, "utf8").match(/pid (\d+)/)[1]);
+	await s.emit("session_shutdown", { reason: "quit" });
+	await until("end of the process group", () => !alive(pid) && !alive(-pid));
+});
+
+test("what a background command leaves running counts and stops with the session, whatever the user's prefix traps", async () => {
+	const s = await session(record, { prefix: "trap 'echo bye' EXIT" });
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", 'sleep 60 & echo "pid $!"');
+	await until("output", () => /pid \d+\n/.test(readFileSync(log, "utf8")));
+	const pid = Number(readFileSync(log, "utf8").match(/pid (\d+)/)[1]);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	await s.emit("tool_call", call("bash", "c2", { command: "ls" }));
+	assert.equal(runningJobs(s), 1);
+	await s.emit("session_shutdown", { reason: "quit" });
+	await until("end of the process the command left", () => !alive(pid));
+});
+
+test("a background command starts after something else removed the logs", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	rmSync(join(await inBackground(s, "c1", "sleep 60"), ".."), { recursive: true });
+	const log = await inBackground(s, "c2", "echo ready");
+	await until("output", () => readFileSync(log, "utf8") === "ready\n");
+	await s.emit("session_shutdown", { reason: "quit" });
+	assert.ok(!existsSync(join(log, "..")));
+});
+
 test("bushi hears how many background commands run, those it let pass and have not started included", async () => {
 	const s = await session(record + 'grep -q refused "$PI_CODING_AGENT_DIR/tool-call.json" && echo \'{"block":true,"reason":"no"}\'\nexit 0\n');
 	s.emit("session_start", { reason: "startup" });
@@ -449,4 +487,17 @@ test("a Pi that takes no background tool opens, and the user is told", async () 
 	s.emit("session_start", { reason: "startup" });
 	assert.match(s.log(), /^\S+ background-tool .+\n$/);
 	assert.deepEqual(s.notices, [["warning", "Bushi could not add its tool for background commands; run bushi doctor --runtime pi"]]);
+});
+
+test("a pid file that is missing, empty or broken names no process to stop", async () => {
+	const s = await session("exit 0\n");
+	const { descendants } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "jobs.ts")).href);
+	const files = ["", "0\n", "1\n", "-1\n", "x\n"].map((text, i) => {
+		const file = join(s.agentDir, i + ".pid");
+		writeFileSync(file, text);
+		return file;
+	});
+	assert.deepEqual(await descendants([...files, join(s.agentDir, "missing.pid")]), []);
+	writeFileSync(files[0], process.pid + "\n");
+	assert.ok((await descendants(files)).includes(process.pid));
 });

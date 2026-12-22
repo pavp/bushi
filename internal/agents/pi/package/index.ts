@@ -127,13 +127,12 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		pi.registerTool({
 			name: backgroundTool,
 			label: "Background command",
-			description: "Run a shell command in the background: the call returns at once with the command's id and the path of the log its output goes to. For servers, watchers and long builds or tests; use bash for a command whose result you need before you go on. The command is stopped when the session ends.",
+			description: "Run a shell command in the background: the call returns at once with the command's id and the path of the log its output goes to. For servers, watchers and long builds or tests; use bash for a command whose result you need before you go on. It counts as running until every process it left with & has ended, and it is stopped when the session ends.",
 			promptSnippet: "Run a shell command in the background",
 			parameters: { type: "object", properties: { command: { type: "string", description: "Shell command to run" } }, required: ["command"] } as any,
 			executionMode: "sequential",
 			async execute(callId: string, { command }: any, _signal: unknown, _onUpdate: unknown, ctx: ExtensionContext) {
-				const { shellPath, commandPrefix } = shellSettings();
-				const { id, log } = jobs.start(commandPrefix ? `${commandPrefix}\n${command}` : command, ctx.cwd, shellPath);
+				const { id, log } = jobs.start(command, ctx.cwd, shellSettings());
 				passed.delete(callId);
 				return { content: [{ type: "text" as const, text: `Started in the background as ${id}. Its output goes to ${log}` }], details: undefined };
 			},
