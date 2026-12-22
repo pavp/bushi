@@ -117,9 +117,9 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	// unanswered is what the user's file says of a call bushi did not answer about: ask, refuse, or let it run.
 	const unanswered = () => {
 		try {
-			const { ask = [], defaultMode } = JSON.parse(readFileSync(join(agentDir, "bushi", "permissions.json"), "utf8")).permissions;
+			const { ask, defaultMode } = JSON.parse(readFileSync(join(agentDir, "bushi", "permissions.json"), "utf8")).permissions;
 			if (defaultMode === "dontAsk") return "refuse";
-			return ask.length > 0 || (defaultMode || "bypassPermissions") !== "bypassPermissions" ? "ask" : "run";
+			return ask?.length > 0 || (defaultMode || "bypassPermissions") !== "bypassPermissions" ? "ask" : "run";
 		} catch {
 			return "run";
 		}

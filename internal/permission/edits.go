@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -14,9 +15,18 @@ var editors = map[string]*regexp.Regexp{
 	"mv": regexp.MustCompile("^-[finv]+$"), "cp": regexp.MustCompile("^-[finpv]+$"), "sed": regexp.MustCompile("^-(?:[nEr]+|i)$"),
 }
 
-// sedScript is one deletion, print or substitution. Other commands and flags of sed read and write files or run programs.
-var sedScript = regexp.MustCompile(`^(?:(?:\d+|\$|/[^/\\\n]+/)(?:,(?:\d+|\$|/[^/\\\n]+/))?)?(?:[dp]|s(?:` +
-	`/(?:[^/\\\n]|\\[^\n])*/(?:[^/\\\n]|\\[^\n])*/|\|(?:[^|\\\n]|\\[^\n])*\|(?:[^|\\\n]|\\[^\n])*\||#(?:[^#\\\n]|\\[^\n])*#(?:[^#\\\n]|\\[^\n])*#)[gpI\d]*)$`)
+// sedScript is one deletion, print or substitution. Other commands and flags of sed read and write files or run programs,
+// and brackets may hide the end of a pattern, so only plain sets are read.
+var sedScript = func() *regexp.Regexp {
+	pattern := func(end string) string { return `(?:[^\\\n\[` + end + `]|\\[^\n]|\[\^?[\w .,-]+\])` }
+	address := `(?:\d+|\$|/` + pattern("/") + `+/)`
+	var substitutions []string
+	for _, end := range []string{"/", "|", "#"} {
+		quoted := regexp.QuoteMeta(end)
+		substitutions = append(substitutions, quoted+pattern(end)+"*"+quoted+`(?:[^\\\n`+end+`]|\\[^\n])*`+quoted)
+	}
+	return regexp.MustCompile("^(?:" + address + "(?:," + address + ")?)?(?:[dp]|s(?:" + strings.Join(substitutions, "|") + `)[gpI\d]*)$`)
+}()
 
 // editsInside reports whether a command only changes files of the working directory that are not protected, from each
 // of places, where it may run.
@@ -39,8 +49,11 @@ func editsInside(words []string, unsure []bool, places []string, dirs Dirs) bool
 		} else if !accepted.MatchString(option) {
 			return false
 		}
-		// On macOS -i takes the suffix of a copy as its own word.
-		if name == "sed" && option == "-i" && len(args) > 0 && args[0] == "" {
+		// On macOS -i takes the next word as the suffix of a copy, whatever it is.
+		if name == "sed" && option == "-i" && runtime.GOOS == "darwin" {
+			if len(args) == 0 || args[0] != "" {
+				return false
+			}
 			args = args[1:]
 		}
 	}
@@ -64,9 +77,17 @@ func editsInside(words []string, unsure []bool, places []string, dirs Dirs) bool
 			isDir := err == nil && stat.IsDir()
 			if copies && i == len(args)-1 && isDir {
 				for _, source := range args[:i] {
-					files = append(files, filepath.Join(file, filepath.Base(absolute(source, dir))))
+					source = absolute(source, dir)
+					target := filepath.Join(file, filepath.Base(source))
+					if name == "mv" && movesProtected(source, target, dirs) {
+						return true
+					}
+					files = append(files, target)
 				}
 				continue
+			}
+			if name == "mv" && i == 0 && len(args) == 2 && movesProtected(file, absolute(args[1], dir), dirs) {
+				return true
 			}
 			// A copied directory could write through links in the one it lands on.
 			if isDir && (name == "cp" || holdsProtected(file, dirs)) {
@@ -84,4 +105,16 @@ func editsInside(words []string, unsure []bool, places []string, dirs Dirs) bool
 func holdsProtected(dir string, dirs Dirs) bool {
 	entries, err := os.ReadDir(dir)
 	return err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return Protected(filepath.Join(dir, e.Name()), dirs) })
+}
+
+// movesProtected reports whether a move from source to target puts a file in a protected place, or moves too many to look.
+func movesProtected(source, target string, dirs Dirs) bool {
+	seen := 0
+	return filepath.WalkDir(source, func(path string, _ os.DirEntry, err error) error {
+		seen++
+		if err == nil && (seen > maxMatches || Protected(target+strings.TrimPrefix(path, source), dirs)) {
+			return os.ErrPermission
+		}
+		return err
+	}) != nil
 }

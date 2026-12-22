@@ -274,7 +274,7 @@ func (c call) namesFileURL() bool {
 // does not ask refuses it.
 func (c call) ask(mode, rule, why, notice string) (d agents.Decision, refused bool, _ string) {
 	if mode == refuseMode {
-		return refuse(c.Event, "permission-mode", "Pi is in dontAsk mode, which refuses what no allow rule of permissions.json covers. "+why+" Do not look for another way to do the same: tell the user"), true, notice
+		return refuse(c.Event, "permission-mode", "Pi is in dontAsk mode, which refuses what it would ask about in default mode, unless an allow rule of permissions.json covers it. Do not look for another way to do the same: tell the user"), true, notice
 	}
 	if rule != "" && slices.Contains(c.SessionRules, rule) {
 		return agents.Decision{}, false, notice
@@ -410,7 +410,8 @@ func (c call) wideRules(allow []string) string {
 		for _, part := range missing {
 			if program := widened.FindString(part); program != "" {
 				part = strings.TrimSpace(program) + " *"
-			} else if strings.Contains(part, "*") {
+			} else if strings.ContainsAny(strings.ReplaceAll(c.Tool.Command, "||", ""), "*<|") {
+				// Nor would the rule show what the command reads, which may be a program.
 				return ""
 			}
 			rules = append(rules, "Bash("+part+")")
@@ -427,7 +428,7 @@ func (c call) wideRules(allow []string) string {
 				dir = permission.Resolve(".", c.dirs)
 			}
 		}
-		if dir == "/" || dir == permission.Resolve(c.dirs.Home, c.dirs) || strings.ContainsAny(dir, `*?[\!`) {
+		if strings.HasPrefix(permission.Resolve(c.dirs.Home, c.dirs)+"/", strings.TrimSuffix(dir, "/")+"/") || strings.ContainsAny(dir, `*?[\!`) {
 			return ""
 		}
 		rules = []string{kind + "(/" + dir + "/**)"}

@@ -195,10 +195,10 @@ test("an answer for the session may add several rules, and a later question is s
 });
 
 test("a call bushi could not check is asked in a mode that asks, and refused in dontAsk", async () => {
-	for (const [defaultMode, questions, runs] of [["default", 1, true], ["plan", 1, true], ["dontAsk", 0, false], ["bypassPermissions", 0, true]]) {
+	for (const [defaultMode, questions, runs] of [["default", 1, true], ["acceptEdits", 1, true], ["plan", 1, true], ["dontAsk", 0, false], ["bypassPermissions", 0, true]]) {
 		const s = await asking({}, (choices) => choices[0]);
 		writeFileSync(join(s.agentDir, "fake-bushi.sh"), "exit 3\n");
-		writeFileSync(join(s.agentDir, "bushi", "permissions.json"), JSON.stringify({ permissions: { defaultMode, deny: [] } }));
+		writeFileSync(join(s.agentDir, "bushi", "permissions.json"), JSON.stringify({ permissions: { defaultMode, ask: null, deny: [] } }));
 		assert.equal((await s.call("1")) === undefined, runs, defaultMode);
 		assert.equal(s.questions.length, questions, defaultMode);
 	}

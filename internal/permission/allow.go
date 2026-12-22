@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -32,11 +33,19 @@ func AllowedCommand(rules []string, command string, dirs Dirs) (missing []string
 		}
 	}
 	commands, places := 0, workingDirs(command, dirs)
+	// A line is checked before it runs, so what it changes may lead later commands elsewhere.
+	changes, moves, git := false, false, false
 	check := func(words []string, unsure []bool, ruled bool) bool {
+		git = git || path.Base(words[0]) == "git"
 		if ruled {
 			return path.Base(words[0]) != "tee" || teeStays(rules, words, unsure, places, dirs)
 		}
-		return readsOnly(words, unsure, places, dirs) || editsInside(words, unsure, places, dirs)
+		if readsOnly(words, unsure, places, dirs) {
+			return true
+		}
+		edits := editsInside(words, unsure, places, dirs)
+		changes, moves = changes || edits, moves || edits && words[0] == "mv"
+		return edits
 	}
 	timed := map[syntax.Command]bool{}
 	_, ok := walkScript(command, func(n syntax.Node) bool {
@@ -44,6 +53,8 @@ func AllowedCommand(rules []string, command string, dirs Dirs) (missing []string
 		case *syntax.Redirect:
 			if target := redirectTarget(command, n); target != "" && !allowedRedirect(rules, command, n, dirs, !slices.Equal(places, []string{dirs.Cwd})) {
 				ask(target)
+			} else if target != "" && n.Op != syntax.RdrIn {
+				changes = true
 			}
 			if !all && isHeredoc(n) && misreadHeredoc(command, n) {
 				ask(n.Op.String() + source(command, n.Word))
@@ -73,7 +84,8 @@ func AllowedCommand(rules []string, command string, dirs Dirs) (missing []string
 		}
 		return true
 	})
-	if !ok || commands == 0 {
+	_, err := os.Lstat(filepath.Join(dirs.Cwd, ".git"))
+	if !ok || commands == 0 || moves && commands > 1 || changes && git && err != nil {
 		return []string{command}, false
 	}
 	return missing, len(missing) == 0

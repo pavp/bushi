@@ -659,6 +659,7 @@ func TestPiAskRulesAskTheUser(t *testing.T) {
 func TestPiModesDecideWhatIsAsked(t *testing.T) {
 	repo, agentDir, relay := piSession(t)
 	outside, _ := filepath.EvalSymlinks(t.TempDir())
+	home, _ := filepath.EvalSymlinks(os.Getenv("HOME"))
 	logs := filepath.Join(outside, "bushi-jobs-x")
 	if err := os.Mkdir(logs, 0o700); err != nil {
 		t.Fatal(err)
@@ -710,6 +711,12 @@ func TestPiModesDecideWhatIsAsked(t *testing.T) {
 		{bashCall("cd . && npm ci && go vet ./..."), bashCall("go vet x"), "Bash(npm ci *)\nBash(go vet *)"},
 		{bashCall("rm -rf build"), nil, "Bash(rm -rf build)"},
 		{bashCall("sudo rm x"), nil, "Bash(sudo rm x)"},
+		// The rule would not show what the program reads and runs.
+		{bashCall("python3 - <<'EOF'\nprint(1)\nEOF"), nil, ""},
+		{bashCall("echo ls | bash"), nil, ""},
+		{bashCall("npm test 2>&1 | tail -5 || true"), nil, ""},
+		{bashCall("npm test 2>&1 | tail -5"), bashCall("npm test x"), "Bash(npm test *)"},
+		{toolCall("ls", map[string]any{"path": filepath.Dir(home)}), nil, ""},
 		{bashCall("rm *.o"), nil, ""},
 		{bashCall("export A=b"), nil, ""},
 		{fileCall("write", "a.go"), fileCall("edit", "b/c.go"), "Edit(/" + repo + "/**)"},
