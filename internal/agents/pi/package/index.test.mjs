@@ -72,7 +72,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 		extension(pi, timeoutMs);
 	};
 	await load();
-	const ctx = { cwd: agentDir, mode: "tui", hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => ({ tokens: 7, contextWindow: 90, percent: 8 }), ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
+	const ctx = { cwd: agentDir, mode: "tui", isIdle: () => true, hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => ({ tokens: 7, contextWindow: 90, percent: 8 }), ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
 	const start = () => {
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
@@ -671,4 +671,30 @@ test("control codes of the output or the command never reach the terminal, and b
 	await inBackground(s, "c2", "printf '\\n\\n'");
 	await until("second notice", () => s.sent.length > 1);
 	assert.match(s.sent[1][0].content, /only blank lines/);
+});
+
+test("the wait of an earlier message does not end that of a later one", async () => {
+	const s = await session("sleep 0.4\n", { timeoutMs: 1000 });
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", "sleep 1; exit 3");
+	await s.emit("input", { text: "handled elsewhere", source: "interactive" });
+	await new Promise((resolve) => setTimeout(resolve, 800));
+	const input = s.emit("input", { text: "hi", source: "interactive" });
+	await until("end", async () => /exit code 3/.test(await s.follow("bash_output", { id: jobId(log) })));
+	await input;
+	assert.deepEqual(s.sent, []);
+	await until("the end of the wait", () => s.sent.length > 0);
+	assert.equal(s.sent[0][1].triggerTurn, true);
+});
+
+test("a command that ends while Pi compacts before it answers a message waits for the answer's run", async () => {
+	const s = await session("exit 0\n", { timeoutMs: 1000 });
+	s.emit("session_start", { reason: "startup" });
+	s.ctx.isIdle = () => false;
+	await inBackground(s, "c1", "sleep 0.3; exit 3");
+	await s.emit("input", { text: "hi", source: "interactive" });
+	await new Promise((resolve) => setTimeout(resolve, 1500));
+	assert.deepEqual(s.sent, []);
+	await s.emit("before_agent_start", starting());
+	assert.deepEqual(s.sent[0][1], { triggerTurn: false });
 });

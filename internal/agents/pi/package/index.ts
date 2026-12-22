@@ -224,19 +224,35 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		}
 	});
 
-	pi.on("session_shutdown", () => jobs.stopAll());
+	pi.on("session_shutdown", () => {
+		clearTimeout(taken);
+		return jobs.stopAll();
+	});
 
 	pi.on("input", async (event, ctx) => {
 		taking = true;
+		clearTimeout(taken);
 		const { context } = await relay("input", { text: event.text, source: event.source }, ctx);
 		if (context) unsaid.push(context);
+		// Busy without a run: Pi compacts before it starts the message's.
+		const compacting = () => {
+			try {
+				return !running && !ctx.isIdle();
+			} catch {
+				return false; // The session has closed, and an error in a timer would end Pi.
+			}
+		};
 		// No run follows a message another extension handles or Pi has no model for.
-		clearTimeout(taken);
-		taken = setTimeout(() => {
-			taking = false;
-			wake();
-		}, timeoutMs);
-		taken.unref();
+		const wait = () => {
+			clearTimeout(taken);
+			taken = setTimeout(() => {
+				if (compacting()) return wait();
+				taking = false;
+				wake();
+			}, timeoutMs);
+			taken.unref();
+		};
+		wait();
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>

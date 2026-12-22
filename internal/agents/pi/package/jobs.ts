@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createLocalBashOperations } from "@earendil-works/pi-coding-agent";
 
 // signals are those Pi ends on in good order, with a listener of its own.
-const signals = ["SIGTERM", "SIGHUP"];
+const signals = ["SIGTERM", "SIGHUP"] as const;
 
 function shellPid(file: string): number {
 	try {
