@@ -3,14 +3,15 @@
 package permission
 
 import (
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-// DeniedCommand returns the first of rules that refuses a Bash command, for its words or for a file it names. Like Claude Code's, a rule matches how a
-// command is written, not the program it runs: /bin/rm, sh -c 'rm x' and git -C . push stay outside rules for
-// rm and git push.
+// DeniedCommand returns the first of rules that refuses a Bash command, for its words or for a file it names. A
+// rule for rm matches /bin/rm and xargs -n1 rm too, as Claude Code does against its documentation; sh -c 'rm x'
+// and git -C . push stay outside rules for rm and git push, as in both.
 func DeniedCommand(rules []string, command string, dirs Dirs) (rule string, denied bool) {
 	if rule, denied := DeniedTool(rules, "Bash"); denied {
 		return rule, true
@@ -30,7 +31,7 @@ func DeniedCommand(rules []string, command string, dirs Dirs) (rule string, deni
 		}
 		// A rule made only of shell operators has no words to look for.
 		if words := plainWords(specifier); words != "" &&
-			slices.ContainsFunc(unread, regexp.MustCompile("(?s)^(.* )?"+commandPattern(words)+"( .*)?$").MatchString) {
+			slices.ContainsFunc(unread, regexp.MustCompile("(?s)^(.* )?([^ ]*/)?"+commandPattern(words)+"( .*)?$").MatchString) {
 			return rule, true
 		}
 	}
@@ -100,6 +101,9 @@ func commandForms(commands [][]string, rest string) (forms, unread []string) {
 				break
 			}
 			forms = append(forms, strings.Join(words, " "))
+			if name := path.Base(words[0]); name != words[0] && !assignment.MatchString(words[0]) {
+				forms = append(forms, strings.Join(append([]string{name}, words[1:]...), " "))
+			}
 		}
 	}
 	if rest != "" {
@@ -130,8 +134,9 @@ var wrappers = map[string][]string{
 	"command": nil,
 	"builtin": nil,
 	"noglob":  nil,
-	"xargs":   nil,
-	"env":     {"-u", "--unset", "-C", "--chdir"},
+	"xargs": {"-I", "-J", "-L", "-n", "-P", "-s", "-S", "-R", "-E", "-d", "-a", "--max-args", "--max-procs", "--max-chars",
+		"--delimiter", "--arg-file", "--process-slot-var"},
+	"env": {"-u", "--unset", "-C", "--chdir"},
 }
 
 // unwrap returns the command words run once their leading assignment or wrapper is taken off, or nil when
@@ -141,6 +146,7 @@ func unwrap(words []string) []string {
 	if assignment.MatchString(name) || name == "--" {
 		return rest
 	}
+	name = path.Base(name)
 	values, ok := wrappers[name]
 	if !ok {
 		return nil
@@ -151,11 +157,11 @@ func unwrap(words []string) []string {
 		if option == "--" {
 			break
 		}
-		// xargs with options is not looked through, and command -v only looks a name up.
-		if name == "xargs" || name == "command" && strings.ContainsAny(option, "vV") {
+		// command -v only looks a name up.
+		if name == "command" && strings.ContainsAny(option, "vV") {
 			return nil
 		}
-		if slices.Contains(values, option) {
+		if takesNext(option, values) {
 			rest = rest[min(1, len(rest)):]
 		}
 	}
@@ -163,4 +169,18 @@ func unwrap(words []string) []string {
 		rest = rest[min(1, len(rest)):]
 	}
 	return rest
+}
+
+// takesNext reports whether the value of option is the word after it: in a cluster such as -0n, the first letter
+// that takes a value is the last one.
+func takesNext(option string, values []string) bool {
+	if strings.HasPrefix(option, "--") {
+		return slices.Contains(values, option)
+	}
+	for i := 1; i < len(option); i++ {
+		if slices.Contains(values, "-"+option[i:i+1]) {
+			return i == len(option)-1
+		}
+	}
+	return false
 }
