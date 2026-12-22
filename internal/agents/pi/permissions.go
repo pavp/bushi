@@ -126,7 +126,11 @@ type call struct {
 func (c call) denied(rules []string) (rule string, denied bool) {
 	switch c.tool {
 	case "Bash":
-		return permission.DeniedCommand(rules, c.Tool.Command, c.dirs)
+		if rule, denied := permission.DeniedCommand(rules, c.Tool.Command, c.dirs); denied || c.ToolName != backgroundTool {
+			return rule, denied
+		}
+		// Its own name lets a rule deny only what runs in the background.
+		return permission.DeniedTool(rules, c.ToolName)
 	case "Read", "Grep", "Glob", "LS", "Edit", "Write":
 		for _, path := range c.paths() {
 			if rule, denied := permission.DeniedFile(rules, c.tool, path, c.dirs); denied {

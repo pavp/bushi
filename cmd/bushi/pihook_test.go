@@ -110,6 +110,17 @@ func TestABackgroundCommandInPiMeetsTheChecksOfBash(t *testing.T) {
 	}
 }
 
+func TestARuleCanDenyOnlyBackgroundCommandsInPi(t *testing.T) {
+	_, agentDir, relay := piSession(t)
+	putPermissions(t, agentDir, `{"permissions":{"deny":["bash_background"]}}`)
+	if r := relay("tool-call", backgroundCall("npm test", "tui", 0)); !r.Block || !strings.Contains(r.Reason, "the rule bash_background of") {
+		t.Errorf("in the background: %+v", r)
+	}
+	if r := relay("tool-call", bashCall("npm test")); r != (piReply{}) {
+		t.Errorf("in the foreground: %+v", r)
+	}
+}
+
 func TestPiRefusesABackgroundCommandItCannotKeep(t *testing.T) {
 	_, agentDir, relay := piSession(t)
 	for _, tc := range []struct {
