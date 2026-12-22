@@ -8,18 +8,22 @@ import (
 	"strings"
 )
 
-// DeniedCommand returns the first of rules that refuses a Bash command. Like Claude Code's, a rule matches how a
+// DeniedCommand returns the first of rules that refuses a Bash command, for its words or for a file it names. Like Claude Code's, a rule matches how a
 // command is written, not the program it runs: /bin/rm, sh -c 'rm x' and git -C . push stay outside rules for
 // rm and git push.
-func DeniedCommand(rules []string, command string) (rule string, denied bool) {
-	forms, unread := commandForms(command)
+func DeniedCommand(rules []string, command string, dirs Dirs) (rule string, denied bool) {
+	if rule, denied := DeniedTool(rules, "Bash"); denied {
+		return rule, true
+	}
+	commands, uses, rest := shellCommands(command)
+	if rule, denied := deniedFiles(rules, commands, uses, dirs); denied {
+		return rule, true
+	}
+	forms, unread := commandForms(commands, rest)
 	for _, rule := range rules {
 		name, specifier, ok := splitRule(rule)
 		if !ok || !regexp.MustCompile("^"+wildcard(name)+"$").MatchString("Bash") {
 			continue
-		}
-		if specifier == "" || specifier == "*" {
-			return rule, true
 		}
 		if specifier == command || slices.ContainsFunc(forms, regexp.MustCompile("(?s)^"+commandPattern(ruleWords(specifier))+"$").MatchString) {
 			return rule, true
@@ -85,11 +89,10 @@ func unquote(s string) string {
 // maxWrappers bounds the forms of one command; what is left after them is matched as unread text.
 const maxWrappers = 50
 
-// commandForms returns every text a rule may match in command: each simple command, its words joined by one
-// space, and what is left of it as each wrapper is taken off. The unread texts come from what the parser could
+// commandForms returns every text a rule may match in a script: each simple command, its words joined by one
+// space, and what is left of it as each wrapper is taken off. The unread texts come from rest, what the parser could
 // not read: a rule matches one when its words appear anywhere in it.
-func commandForms(command string) (forms, unread []string) {
-	commands, rest := shellCommands(command)
+func commandForms(commands [][]string, rest string) (forms, unread []string) {
 	for _, words := range commands {
 		for n := 0; len(words) > 0; words = unwrap(words) {
 			if n++; n > maxWrappers {

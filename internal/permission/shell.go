@@ -8,8 +8,9 @@ import (
 
 // shellCommands returns the words, quotes removed, of each simple command a Bash script runs, those inside
 // subshells, substitutions, functions and control flow included. Bash runs the lines before a syntax error, and
-// a few scripts the parser refuses, so what it could not read is returned in unread.
-func shellCommands(script string) (commands [][]string, unread string) {
+// a few scripts the parser refuses, so what it could not read is returned in unread. redirects are the files it
+// opens by redirection.
+func shellCommands(script string) (commands [][]string, redirects []fileUse, unread string) {
 	read := 0
 	defer func() {
 		if recover() != nil {
@@ -17,6 +18,14 @@ func shellCommands(script string) (commands [][]string, unread string) {
 		}
 	}()
 	visit := func(n syntax.Node) bool {
+		if r, ok := n.(*syntax.Redirect); ok {
+			switch r.Op {
+			case syntax.RdrIn:
+				redirects = append(redirects, fileUse{path: wordText(script, r.Word), after: len(commands)})
+			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrInOut, syntax.RdrAll, syntax.AppAll:
+				redirects = append(redirects, fileUse{path: wordText(script, r.Word), write: true, after: len(commands)})
+			}
+		}
 		if words := commandWords(script, n); len(words) > 0 {
 			commands = append(commands, words)
 		}
@@ -30,7 +39,7 @@ func shellCommands(script string) (commands [][]string, unread string) {
 	if err != nil {
 		unread = script[read:]
 	}
-	return commands, unread
+	return commands, redirects, unread
 }
 
 // ruleWords returns the text of a rule as commandForms writes the command it describes. A rule that is more

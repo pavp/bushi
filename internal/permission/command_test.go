@@ -20,7 +20,7 @@ func checkCommands(t *testing.T, cases []commandCase) {
 	for _, c := range cases {
 		for _, command := range append(slices.Clone(c.matches), c.misses...) {
 			want := slices.Contains(c.matches, command)
-			rule, denied := DeniedCommand([]string{"Bash(unrelated)", c.rule}, command)
+			rule, denied := DeniedCommand([]string{"Bash(unrelated)", c.rule}, command, Dirs{})
 			if denied != want || denied && rule != c.rule {
 				t.Errorf("%s on %q: denied %v by %q, want %v", c.rule, command, denied, rule, want)
 			}
@@ -232,7 +232,7 @@ func TestCommandRulesLeaveTheDocumentedOtherForms(t *testing.T) {
 
 func TestTheBaseDenyCommandsAreRefused(t *testing.T) {
 	for _, command := range content.BaseDeny().Commands {
-		if _, denied := DeniedCommand([]string{"Bash(" + command + ")"}, "cd / && "+command); !denied {
+		if _, denied := DeniedCommand([]string{"Bash(" + command + ")"}, "cd / && "+command, Dirs{}); !denied {
 			t.Errorf("%q ran", command)
 		}
 	}
