@@ -84,7 +84,7 @@ func TestCommandsReadThroughLinksOnlyInside(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		"cat plain.txt sub/link": true, "cat sub/pl*": true, "cat deep/*/a": true, "cat none*": true, "ls ./sub/*": true, "cat " + d.Cwd + "/sub/*.txt": true, "git log": true,
-		"cat keys/id": false, "cat deep/??": false, "cat sub/plain.t?t": true, "diff plain.txt sub/plain.txt": true, "diff sub deep": false, "diff plain.txt sub": false, "diff -N sub/ deep": false, "cat */id": false, "cat k*": false, "ls *": false, "head /etc/host*": false, "cat [a-p]*": false, "cd keys && ls": false, "cd sub && cat ../keys/id": false,
+		"cat keys/id": false, "cat deep/??": false, "cat sub/plain.t?t": true, "diff plain.txt sub/plain.txt": true, "diff sub deep": false, "diff plain.txt sub": false, "diff -N sub/ deep": false, "diff su* dee*": false, "diff plain.txt su?": false, "diff plain.txt sub/pl*": false, "cat */id": false, "cat k*": false, "ls *": false, "head /etc/host*": false, "cat [a-p]*": false, "cd keys && ls": false, "cd sub && cat ../keys/id": false,
 	}
 	for command, want := range allowed {
 		if missing, got := AllowedCommand(nil, command, d); got != want {

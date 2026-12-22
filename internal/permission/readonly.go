@@ -62,8 +62,8 @@ func readsOnly(words []string, unsure []bool, places []string, dirs Dirs) bool {
 			return false
 		}
 		return len(places) > 0 && !slices.ContainsFunc(places, func(dir string) bool {
-			// Given a directory, diff follows the links in it.
-			if stat, err := os.Stat(absolute(path, dir)); name == "diff" && err == nil && stat.IsDir() {
+			// Given a directory, diff follows the links in it, and a pattern may match one.
+			if stat, err := os.Stat(absolute(path, dir)); name == "diff" && (expanding || err == nil && stat.IsDir()) {
 				return true
 			}
 			return !InWorkingDir(absolute(path, dir), dirs) || expanding && !globInside(path, dir, dirs)
