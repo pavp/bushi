@@ -34,6 +34,7 @@ func TestDecodeEventReadsWhatTheExtensionRelays(t *testing.T) {
 		{"completed run", "before-settle", `{"outcome":"completed","lastMessage":"Done.\nRisk: none"}`, true, agents.Event{Name: agents.Stop, LastMessage: "Done.\nRisk: none"}},
 		{"failed run", "before-settle", `{"outcome":"error","lastMessage":"x"}`, false, agents.Event{}},
 		{"aborted run", "before-settle", `{"outcome":"aborted","lastMessage":"x"}`, false, agents.Event{}},
+		{"compacted", "compacted", `{"cwd":"/w"}`, true, agents.Event{Name: agents.PreCompact, Cwd: "/w", Source: "compact"}},
 		{"unknown event", "retired", `{}`, false, agents.Event{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,6 +110,7 @@ func TestEncodeDecisionWritesTheExtensionsReply(t *testing.T) {
 		{"nothing", agents.Decision{}, ""},
 		{"refusal", agents.Decision{Deny: true, DenyReason: "no"}, `{"block":true,"reason":"no"}`},
 		{"context and notice", agents.Decision{Context: "c", UserMessage: "u"}, `{"context":"c","notice":"u"}`},
+		{"plain text", agents.Decision{Text: "t\n"}, `{"context":"t"}`},
 		{"flagged result", agents.Decision{Block: true, BlockReason: "fix it"}, `{"context":"fix it"}`},
 		{"flagged result with warnings", agents.Decision{Block: true, BlockReason: "fix it", Context: "w"}, `{"context":"fix it\nw"}`},
 	} {
