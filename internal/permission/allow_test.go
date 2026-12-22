@@ -103,8 +103,8 @@ func TestAllowRulesLookPastSafeVariablesOnly(t *testing.T) {
 		{"Bash(export *)", []string{"export A=b", "export A=\"$B\""}, []string{"export {PATH=.,b=1}", "export \"${x:-PATH=.}\"", "export P\\\nATH=.", "export PATH=.", "export A=b 'PATH=.'", "command export PATH=.", "PATH=. export A"}},
 		{"Bash(unset *)", []string{"unset A"}, []string{"unset PATH", "unset -v PATH", "unset 'a[$(rm x)]'"}},
 		{"Bash(read *)", []string{"read -r line"}, []string{"read -r IFS", "read -raPATH", "for v in PATH; do read \"$v\"; done"}},
-		{"Bash(printf *)", []string{"printf %s x", "printf '%s' \"$x\""}, []string{"printf -v PATH .", "printf -vPATH .", "printf {-v,PATH,.}", "printf $x PATH ."}},
-		{"Bash(declare *)", []string{"declare -r x=1"}, []string{"declare -i x='a[$(rm x)]'", "declare -n r=PATH", "declare $x", "declare $'x''a[$(rm x)]'=1", "declare $\"PATH\"=."}},
+		{"Bash(printf *)", []string{"printf %s x", "printf '%s' \"$x\""}, []string{"printf -v PATH .", "printf -vPATH .", "printf {-v,PATH,.}", "printf $x PATH .", "printf {-v,PATH,.} '$stdin'"}},
+		{"Bash(declare *)", []string{"declare -r x=1"}, []string{"declare -i x='a[$(rm x)]'", "declare -n r=PATH", "declare -a x='($(rm x))'", "declare x='($(rm x))'", "declare x=\"(\\$(rm x))\"", "command declare x=1", "declare $x", "declare $'x''a[$(rm x)]'=1", "declare $\"PATH\"=."}},
 		{"Bash(test *)", []string{"test -n x"}, []string{"test $op 'a[$(rm x)]'"}},
 		{"Bash(hash *)", nil, []string{"hash -p ./x npm"}},
 		{"Bash(mapfile *)", nil, []string{"mapfile -C 'rm x' a"}},
@@ -131,7 +131,8 @@ func TestTextTheParserMayMisreadIsNotAllowed(t *testing.T) {
 		"npm \"$(npm <<E\nE)\nrm x\nE\n)\"", "npm \"$(npm <<'E'\n)\"; rm x; npm \"$(\nE\n)\"", "npm \"$(npm <<'E'\n'\nE\n)\" ' ) \" ; rm x #'",
 		"npm \"$(npm a # '\n)\" ' ) \"; rm x #'", "npm \"$(case x in x) npm '\"; rm x; npm \"' ;; esac)\"", "npm `npm '`; rm x; npm `'`",
 		"npm \"$(npm <<E)\"\nrm x\n", "npm <<E; npm <<'E'\\;\nrm x\n",
-		"npm @($(rm x))", "npm /*(e:'rm x':)",
+		"npm hi\r#; rm x", "npm <<E\n${x:-\nE\nrm x\n}\n", "npm <<E\n$(npm \"\nE\nrm x\nnpm \")\nE\n", "npm \"$(npm ${x#)} '\"; rm x; npm \"')\"",
+		"npm \"$(npm \")\" '\"; rm x; npm \"')\"", "npm @($(rm x))", "npm /*(e:'rm x':)",
 	}}})
 }
 
