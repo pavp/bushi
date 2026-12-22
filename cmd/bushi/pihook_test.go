@@ -86,6 +86,56 @@ func TestPiToolCallsMeetBushisGuards(t *testing.T) {
 	}
 }
 
+func backgroundCall(command, mode string, running int) map[string]any {
+	call := toolCall("bash_background", map[string]any{"command": command})
+	call["mode"], call["runningJobs"] = mode, running
+	return call
+}
+
+func TestABackgroundCommandInPiMeetsTheChecksOfBash(t *testing.T) {
+	_, agentDir, relay := piSession(t)
+	rules := putPermissions(t, agentDir, `{"permissions":{"deny":["Bash(npm publish *)"]}}`)
+	for command, reason := range map[string]string{
+		"git push --force origin main":                   "force-pushes the default branch",
+		"cd x && npm publish --tag next":                 "Bash(npm publish *)",
+		"echo '{}' > " + rules:                           "permission rules",
+		"echo \"Risk: none\" && git commit -m 'feat: x'": "run it in the foreground, without bash_background or a trailing &",
+	} {
+		if r := relay("tool-call", backgroundCall(command, "tui", 0)); !r.Block || !strings.Contains(r.Reason, reason) {
+			t.Errorf("%s: %+v", command, r)
+		}
+	}
+	if r := relay("tool-call", backgroundCall("npm test", "tui", 0)); r != (piReply{}) {
+		t.Errorf("a command no check refuses: %+v", r)
+	}
+}
+
+func TestPiRefusesABackgroundCommandItCannotKeep(t *testing.T) {
+	_, agentDir, relay := piSession(t)
+	for _, tc := range []struct {
+		mode    string
+		running int
+		reason  string
+	}{{"tui", 24, ""}, {"rpc", 0, ""}, {"", 0, ""}, {"print", 0, "ends after one answer"}, {"json", 0, "ends after one answer"}, {"tui", 25, "25 background commands"}, {"rpc", 26, "26 background commands"}} {
+		r := relay("tool-call", backgroundCall("npm test", tc.mode, tc.running))
+		if r.Block != (tc.reason != "") || !strings.Contains(r.Reason, tc.reason) {
+			t.Errorf("%s mode with %d running: %+v", tc.mode, tc.running, r)
+		}
+	}
+	bash := bashCall("npm test")
+	bash["mode"], bash["runningJobs"] = "print", 25
+	if r := relay("tool-call", bash); r != (piReply{}) {
+		t.Errorf("a command in the foreground: %+v", r)
+	}
+	putPermissions(t, agentDir, "{")
+	if r := relay("tool-call", backgroundCall("npm test", "print", 0)); !r.Block || !strings.Contains(r.Notice, "base rules") {
+		t.Errorf("the notice about the rules is lost: %+v", r)
+	}
+	if got, err := os.ReadFile(hooklog.DenialsPath(agentDir)); err != nil || !strings.Contains(string(got), "background-command") {
+		t.Errorf("denials in the agent directory: %q, %v", got, err)
+	}
+}
+
 func TestAPiEditNamedByAFileURLIsRefused(t *testing.T) {
 	repo, agentDir, relay := piSession(t)
 	for _, tool := range []string{"edit", "write"} {
@@ -305,7 +355,7 @@ func TestPiToolCallsMeetTheUsersPermissionRules(t *testing.T) {
 
 func TestABareRuleNameCoversOnePiTool(t *testing.T) {
 	_, agentDir, relay := piSession(t)
-	tools := map[string]string{"read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write", "bash": "Bash",
+	tools := map[string]string{"read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write", "bash": "Bash", "bash_background": "Bash",
 		"web_search": "WebSearch", "source_check": "WebSearch", "fetch_content": "WebFetch", "codemode": "codemode"}
 	for _, rule := range tools {
 		putPermissions(t, agentDir, `{"permissions":{"deny":["`+rule+`"]}}`)

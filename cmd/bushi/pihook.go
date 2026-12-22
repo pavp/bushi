@@ -26,6 +26,9 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 	if e.Name == agents.PreToolUse {
 		var refused bool
 		d, refused, notice = pi.CheckPermissions(e)
+		if !refused {
+			d, refused = pi.CheckBackground(e)
+		}
 		guarded := e.Tool.Command != "" || e.Tool.FilePath != ""
 		if refused || !guarded {
 			d.UserMessage = notice

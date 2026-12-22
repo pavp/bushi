@@ -153,7 +153,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
-		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false }, ctx);
+		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode }, ctx);
 
 	pi.on("tool_execution_start", (event) => {
 		if (!event.parentToolCallId) return;

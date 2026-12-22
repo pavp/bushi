@@ -79,7 +79,7 @@ func (a Adapter) permissionsFinding() check.Finding {
 
 // ruleTools names Pi's tools, and pi-web-access's, as Claude Code's rules do; any other keeps its own name.
 var ruleTools = map[string]string{
-	"bash": "Bash", "powershell": "PowerShell", "read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write",
+	"bash": "Bash", backgroundTool: "Bash", "powershell": "PowerShell", "read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write",
 	"web_search": "WebSearch", "source_check": "WebSearch", "fetch_content": "WebFetch",
 }
 
