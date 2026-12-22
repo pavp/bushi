@@ -36,7 +36,9 @@ In Pi, Bushi checks tool calls before they run, those made from codemode scripts
 - The agent cannot edit that file or Bushi's package with its edit and write tools or with common shell commands. If the file is missing or cannot be read, the rules install writes apply, and Pi tells you.
 - If bushi is missing, fails or takes more than 5 seconds, the call runs unchecked, Pi tells you once per session, and `bushi doctor --runtime pi` shows why.
 
-Rules work on macOS, Linux and WSL. Bushi's agents, its stop checks, its context warnings and other permission modes are not in Pi yet.
+When a run completes, Bushi's stop checks send the agent on, at most once per run, for an undeclared high-risk change or a finished group of slices you have not said when to deliver. A plan that waits for your approval, and high-risk commits nobody verified, are told to you once per session: Pi cannot launch Bushi's verifier yet, so verify them from Claude Code or publish them yourself.
+
+Rules work on macOS, Linux and WSL. Bushi's agents, its context warnings and other permission modes are not in Pi yet.
 
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 

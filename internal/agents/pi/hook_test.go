@@ -31,6 +31,9 @@ func TestDecodeEventReadsWhatTheExtensionRelays(t *testing.T) {
 		{"typed", "input", `{"text":"yes","source":"interactive"}`, true, agents.Event{Name: agents.UserPromptSubmit, Prompt: "yes"}},
 		{"sent by an extension", "input", `{"text":"yes","source":"extension"}`, false, agents.Event{}},
 		{"sent by an unknown source", "input", `{"text":"yes"}`, false, agents.Event{}},
+		{"completed run", "before-settle", `{"outcome":"completed","lastMessage":"Done.\nRisk: none"}`, true, agents.Event{Name: agents.Stop, LastMessage: "Done.\nRisk: none"}},
+		{"failed run", "before-settle", `{"outcome":"error","lastMessage":"x"}`, false, agents.Event{}},
+		{"aborted run", "before-settle", `{"outcome":"aborted","lastMessage":"x"}`, false, agents.Event{}},
 		{"unknown event", "retired", `{}`, false, agents.Event{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -45,7 +48,7 @@ func TestDecodeEventReadsWhatTheExtensionRelays(t *testing.T) {
 				t.Errorf("state directory %q, host %+v", got.StateDir, got.Host)
 			}
 			if got.Name != tc.want.Name || got.Cwd != tc.want.Cwd || got.SessionID != tc.want.SessionID || got.ToolUseID != tc.want.ToolUseID ||
-				got.Tool != tc.want.Tool || tc.want.ToolName != "" && got.ToolName != tc.want.ToolName || got.Source != tc.want.Source || got.Prompt != tc.want.Prompt {
+				got.Tool != tc.want.Tool || tc.want.ToolName != "" && got.ToolName != tc.want.ToolName || got.Source != tc.want.Source || got.Prompt != tc.want.Prompt || got.LastMessage != tc.want.LastMessage {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})

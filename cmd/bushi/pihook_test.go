@@ -129,6 +129,10 @@ func TestATypedReplyInPiApprovesAWaitingPlan(t *testing.T) {
 	if r := edit(); !r.Block {
 		t.Fatalf("an edit passed while the plan waits: %+v", r)
 	}
+	settled := map[string]any{"outcome": "completed", "lastMessage": "The plan is ready."}
+	if r := relay("before-settle", settled); r.Context != "" || !strings.Contains(r.Notice, "waits for your approval") {
+		t.Errorf("a run that ends while the plan waits: %+v", r)
+	}
 	approval := "- L2 2026-12-22 approval: \"yes, chain\"\n"
 	relay("input", map[string]any{"text": "yes, chain", "source": "extension"})
 	write(approval)
@@ -151,6 +155,37 @@ func TestATypedReplyInPiApprovesAWaitingPlan(t *testing.T) {
 	}
 	if r := relay("tool-result", fileCall("write", doc)); r.Block || !strings.Contains(r.Context, "is invalid; fix it now") {
 		t.Errorf("an invalid document: %+v", r)
+	}
+}
+
+func TestARunThatCompletesInPiMeetsBushisStopChecks(t *testing.T) {
+	repo, _, relay := piSession(t)
+	settle := func(outcome, last string) piReply {
+		return relay("before-settle", map[string]any{"outcome": outcome, "lastMessage": last})
+	}
+	relay("session-start", map[string]any{"reason": "startup"})
+	if err := os.MkdirAll(filepath.Join(repo, "internal", "auth"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "internal", "auth", "a.go"), []byte("package auth\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, outcome := range []string{"error", "aborted"} {
+		if r := settle(outcome, "Done."); r != (piReply{}) {
+			t.Errorf("%s: %+v", outcome, r)
+		}
+	}
+	if r := settle("completed", "Done."); !strings.Contains(r.Context, "[R2]") || !strings.Contains(r.Context, "internal/auth/a.go") {
+		t.Errorf("an undeclared high-risk item: %+v", r)
+	}
+	if r := settle("completed", "Done."); r != (piReply{}) {
+		t.Errorf("the same work checked twice: %+v", r)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "internal", "auth", "a.go"), []byte("package auth // b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := settle("completed", "Done.\n\nRisk: security [R2] (auth)"); r != (piReply{}) {
+		t.Errorf("a declared item: %+v", r)
 	}
 }
 

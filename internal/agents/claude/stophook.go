@@ -24,7 +24,8 @@ import (
 // a bushi-verifier started on HEAD still runs in the background. It also blocks once per session when a
 // finished substack waits for the user's answer, deliver now or later; a missing declaration only tells the user,
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
-// since most delegated turns end with one.
+// since most delegated turns end with one. A runtime that cannot launch a bushi-verifier is not asked for one:
+// the user is told of the unverified commits once per session.
 func OnStop(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
 	if input.StopActive || input.AgentType != "" {
@@ -35,7 +36,7 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, nil
 	}
 	warning := settleWarning(root)
-	block, notice, err := riskLine(root, input)
+	block, notice, checked, err := riskLine(root, input)
 	if err != nil {
 		return agents.Decision{}, err
 	}
@@ -43,31 +44,66 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 	if block != "" {
 		rules = append(rules, ruleStopRisk)
 	}
-	if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
-		block = strings.TrimPrefix(block+"\n"+v, "\n")
-		rules = append(rules, ruleStopVerifier)
-	}
-	// A broken gate state must not cost the blocks already built above.
-	ask, err := substackAsk(root, input.StateDir, input.SessionID)
+	// A broken gate state must not cost the block already built above.
+	ask, asked, err := substackAsk(root, input.StateDir, input.SessionID)
 	if err != nil {
 		logGate("stop", err)
+	}
+	waiting, toldPlan, err := planNotice(root, input.StateDir, input.SessionID)
+	if err != nil {
+		logGate("stop", err)
+	}
+	verifies := hostOf(input).NoVerifier == ""
+	var unchecked, told string
+	var toldUnchecked onceRecord
+	if !verifies {
+		if unchecked, toldUnchecked, err = uncheckedNotice(root, input); err != nil {
+			logGate("stop", err)
+		}
+	}
+	if err := checked.save(input); err != nil {
+		return agents.Decision{}, err
+	}
+	ask, waiting, unchecked = asked.keep(input, ask), toldPlan.keep(input, waiting), toldUnchecked.keep(input, unchecked)
+	if verifies {
+		if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
+			block = strings.TrimPrefix(block+"\n"+v, "\n")
+			rules = append(rules, ruleStopVerifier)
+		}
+		told = blockedNotice(root)
 	}
 	if ask != "" {
 		block = strings.TrimPrefix(block+"\n"+stamp("%s", ask), "\n")
 		rules = append(rules, ruleStopSubstack)
 	}
-	waiting, err := planNotice(root, input.StateDir, input.SessionID)
-	if err != nil {
-		logGate("stop", err)
-	}
-	told := blockedNotice(root)
 	if block != "" {
-		return deny(input, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, told)})
+		return deny(input, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, unchecked, told)})
 	}
-	if msg := joinNotices(warning, notice, waiting, told); msg != "" {
+	if msg := joinNotices(warning, notice, waiting, unchecked, told); msg != "" {
 		return agents.Decision{UserMessage: msg}, nil
 	}
 	return agents.Decision{}, nil
+}
+
+// onceRecord is what a session remembers so that a check or a notice comes once; the zero value records nothing.
+// OnStop saves the records after its slow reads: a hook killed at its timeout has answered nothing, so it must
+// not use them up.
+type onceRecord struct{ kind, value string }
+
+func (r onceRecord) save(input agents.Event) error {
+	if r.kind == "" {
+		return nil
+	}
+	return sessionstate.Put(input.StateDir, r.kind, input.SessionID, r.value, time.Now())
+}
+
+// keep returns text once r is saved, or nothing when it cannot be, since text would then come at every stop.
+func (r onceRecord) keep(input agents.Event, text string) string {
+	if err := r.save(input); err != nil {
+		logGate("stop", err)
+		return ""
+	}
+	return text
 }
 
 func joinNotices(notices ...string) string {
@@ -113,61 +149,58 @@ func blockedNotice(root string) string {
 // planNotice tells the user, once per session and plan fingerprint, that the current branch's plan waits for
 // their approval, since the gate's refusal reaches only the model and only at its next edit; Stop never blocks
 // for it, so a plan the reply already asked about is not asked again.
-func planNotice(root, dir, session string) (string, error) {
+func planNotice(root, dir, session string) (notice string, record onceRecord, err error) {
 	file, found := planGateFile(root)
 	if optedOut(dir, config.OptOutPlanGate) || !found {
-		return "", nil
+		return "", onceRecord{}, nil
 	}
 	st, err := loadPlanGate(file)
 	if err != nil {
-		return "", err
+		return "", onceRecord{}, err
 	}
 	doc, _, _ := resolvePlan(root, st)
 	if doc == "" {
-		return "", nil
+		return "", onceRecord{}, nil
 	}
 	src, err := os.ReadFile(doc)
 	if err != nil {
-		return "", err
+		return "", onceRecord{}, err
 	}
 	prev, known, _ := planState(st, doc, src)
 	if !known {
-		return "", nil
+		return "", onceRecord{}, nil
 	}
 	a, keep := settle(prev, known, src)
 	if !keep || a.Approved || a.Skip == a.Fingerprint || finished(src) && a.Delivery == "" || oneSliceUnapproved(a, src) {
-		return "", nil
+		return "", onceRecord{}, nil
 	}
 	if dir == "" {
-		return "", errNoStateDir
+		return "", onceRecord{}, errNoStateDir
 	}
 	told := doc + " " + a.Fingerprint
 	if prev, _, err := sessionstate.Get(dir, "plan", session); err != nil || prev == told {
-		return "", err
-	}
-	if err := sessionstate.Put(dir, "plan", session, told, time.Now()); err != nil {
-		return "", err
+		return "", onceRecord{}, err
 	}
 	name, err := filepath.Rel(root, doc)
 	if err != nil {
 		name = doc
 	}
-	return stamp("the plan in %s waits for your approval: reply to approve it, or type \"bushi skip plan\" to go ahead without approving it.", name), nil
+	return stamp("the plan in %s waits for your approval: reply to approve it, or type \"bushi skip plan\" to go ahead without approving it.", name), onceRecord{"plan", told}, nil
 }
 
 // riskLine returns the block reason for raised items nobody declares, or the notice when nothing declares the
 // work, when the work changed since the last check. A commit's declaration declares committed work only, so
 // uncommitted paths answer to the reply's Risk line alone.
-func riskLine(root string, input agents.Event) (block, notice string, err error) {
+func riskLine(root string, input agents.Event) (block, notice string, checked onceRecord, err error) {
 	base := taskBase(root)
-	changed, err := workChanged(root, base, input.StateDir, input.SessionID)
+	changed, checked, err := workChanged(root, base, input.StateDir, input.SessionID)
 	if err != nil || !changed {
-		return "", "", err
+		return "", "", checked, err
 	}
 	head := headOrEmpty(root)
 	uncommitted, err := risk.ChangedPaths(root, head)
 	if err != nil {
-		return "", "", err
+		return "", "", checked, err
 	}
 	var committed []string
 	if head == "HEAD" {
@@ -176,7 +209,7 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 		own := slices.DeleteFunc(ownCommits(root, base, "HEAD"), func(arg string) bool { return arg == "--no-merges" })
 		out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=", "--cc"}, own...)...)
 		if err != nil {
-			return "", "", err
+			return "", "", checked, err
 		}
 		for _, p := range strings.Fields(out) {
 			if !slices.Contains(committed, p) {
@@ -185,7 +218,7 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 		}
 	}
 	if len(uncommitted) == 0 && len(committed) == 0 {
-		return "", "", nil
+		return "", "", checked, nil
 	}
 	replyItems, replyFound := risk.Declared(input.LastMessage)
 	trailerItems, trailerFound := branchDeclarations(root, base, loadStored(root))
@@ -199,15 +232,15 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 	}
 	switch {
 	case len(reasons) > 0:
-		return limit(stamp("%s", strings.Join(reasons, ""))), "", nil
+		return limit(stamp("%s", strings.Join(reasons, ""))), "", checked, nil
 	case replyFound:
-		return "", "", nil
+		return "", "", checked, nil
 	case len(uncommitted) > 0:
-		return "", stamp("the branch has %d uncommitted paths; none raises a high-risk item, and the reply has no Risk line.", len(uncommitted)), nil
+		return "", stamp("the branch has %d uncommitted paths; none raises a high-risk item, and the reply has no Risk line.", len(uncommitted)), checked, nil
 	case !trailerFound:
-		return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply nor a risk declaration on the branch's commits.", len(committed), base), nil
+		return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply nor a risk declaration on the branch's commits.", len(committed), base), checked, nil
 	}
-	return "", "", nil
+	return "", "", checked, nil
 }
 
 // branchDeclarations returns the items the branch's own commits since base (see ownCommits) declare, by their
@@ -250,52 +283,62 @@ func ownCommits(root, from, to string) []string {
 // substackAsk returns the request to ask the user about the finished substack that waits for their answer,
 // once per session and substack, however often other substacks are asked in between: the plan gate refuses the next action until the answer, and asking here
 // brings the question into the turn that finished it, the last substack included, which the gate never refuses.
-func substackAsk(root, dir, session string) (string, error) {
+func substackAsk(root, dir, session string) (ask string, asked onceRecord, err error) {
 	doc, sub, waits, err := waitingSubstack(root, dir)
 	if err != nil || !waits {
-		return "", err
+		return "", onceRecord{}, err
 	}
-	if told, err := substackTold(dir, session, doc, sub); err != nil || told {
-		return "", err
+	asked, told, err := substackRecord(dir, session, doc, sub)
+	if err != nil || told {
+		return "", onceRecord{}, err
 	}
-	return fmt.Sprintf("Substack %s is finished: run its evidence pass, then ask the user in one line whether to deliver it now or later, and stop.", sub), nil
+	return fmt.Sprintf("Substack %s is finished: run its evidence pass, then ask the user in one line whether to deliver it now or later, and stop.", sub), asked, nil
 }
 
 // substackTold records in session that the user is asked about substack sub of doc and reports whether
 // they already were; Stop and the plan gate share the record, so neither asks again what the other asked.
 func substackTold(dir, session, doc string, sub taskdoc.Substack) (bool, error) {
+	record, told, err := substackRecord(dir, session, doc, sub)
+	if err != nil || told {
+		return told, err
+	}
+	return false, record.save(agents.Event{StateDir: dir, SessionID: session})
+}
+
+// substackRecord returns the record that the user is asked about sub, and whether session already holds it.
+func substackRecord(dir, session, doc string, sub taskdoc.Substack) (record onceRecord, asked bool, err error) {
 	if dir == "" {
-		return false, errNoStateDir
+		return onceRecord{}, false, errNoStateDir
 	}
 	told := doc + " " + sub.String()
 	prev, _, err := sessionstate.Get(dir, "substack", session)
 	if err != nil {
-		return false, err
+		return onceRecord{}, false, err
 	}
 	if slices.Contains(strings.Split(prev, "\n"), told) {
-		return true, nil
+		return onceRecord{}, true, nil
 	}
 	if prev != "" {
 		told = prev + "\n" + told
 	}
-	return false, sessionstate.Put(dir, "substack", session, told, time.Now())
+	return onceRecord{"substack", told}, false, nil
 }
 
-// workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
-// session with none stored (no SessionStart seed) records it and stays silent.
-func workChanged(root, base, dir, session string) (bool, error) {
+// workChanged reports whether the work's fingerprint differs from the stored one, with the record that stores
+// it; a session with none stored (no SessionStart seed) gets the record and stays silent.
+func workChanged(root, base, dir, session string) (changed bool, checked onceRecord, err error) {
 	if dir == "" {
-		return false, errNoStateDir
+		return false, onceRecord{}, errNoStateDir
 	}
 	fp, err := risk.Fingerprint(root, base)
 	if err != nil {
-		return false, err
+		return false, onceRecord{}, err
 	}
 	prev, ok, err := sessionstate.Get(dir, "stop", session)
 	if err != nil || prev == fp {
-		return false, err
+		return false, onceRecord{}, err
 	}
-	return ok, sessionstate.Put(dir, "stop", session, fp, time.Now())
+	return ok, onceRecord{"stop", fp}, nil
 }
 
 // taskBase is the base-commit of the task document root's branch resolves to, else the merge-base with the

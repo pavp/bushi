@@ -51,7 +51,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name](event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -229,6 +229,29 @@ test("the result of a call bushi's guards do not follow, or that failed, is not 
 	assert.ok(!existsSync(join(s.agentDir, "tool-result.json")));
 });
 
+const settle = (contextMessages, rest = {}) => ({ outcome: "completed", entries: [], continue: false, context: { contextMessages }, ...rest });
+const says = (...texts) => ({ role: "assistant", content: texts.map((text) => ({ type: "text", text })) });
+
+test("a run bushi sends on goes on once, and the next run is checked again", async () => {
+	const s = await session(record + `[ "$4" = before-settle ] && echo '{"context":"declare it","notice":"look"}'\nexit 0\n`);
+	await s.start();
+	const other = { type: "custom", customType: "other" };
+	const ends = () => s.emit("agent_before_settle", settle([says("first"), { role: "user", content: "go on" }, { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, ...says("Done.", "Risk: none").content] }, { role: "custom", content: "x" }], { entries: [other] }));
+	const goesOn = { entries: [other, { type: "custom_message", customType: "bushi", content: "declare it", display: false }], continue: true };
+	assert.deepEqual(await ends(), goesOn);
+	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "before-settle.json"), "utf8")), { cwd: s.agentDir, sessionId: "s1", outcome: "completed", lastMessage: "Done.\nRisk: none" });
+	assert.equal(await ends(), undefined);
+	assert.deepEqual(s.notices, [["info", "look"]]);
+	await s.start();
+	assert.deepEqual(await ends(), goesOn);
+});
+
+test("a run bushi has nothing to ask of ends, whatever it tells the user", async () => {
+	const s = await session(`[ "$4" = before-settle ] && echo '{"notice":"the plan waits"}'\nexit 0\n`);
+	assert.equal(await s.emit("agent_before_settle", settle([])), undefined);
+	assert.deepEqual([s.notices, s.log()], [[["info", "the plan waits"]], ""]);
+});
+
 for (const [name, script, timeoutMs] of [
 	["missing", null],
 	["slow", "sleep 5\n", 200],
@@ -236,6 +259,7 @@ for (const [name, script, timeoutMs] of [
 	["killed", "kill -9 $$\n"],
 	["unreadable", "echo '{'\n"],
 	["not an object", "echo null\n"],
+	["answering no text", "echo '{\"context\":{\"a\":1}}'\n"],
 ]) {
 	test("a bushi that is " + name + " is logged, told once per session and stops nothing", async () => {
 		const s = await session(script, { timeoutMs });
@@ -243,9 +267,10 @@ for (const [name, script, timeoutMs] of [
 		await s.emit("input", { text: "b", source: "interactive" });
 		assert.equal(await s.emit("tool_call", call("bash", "c1", { command: "ls" })), undefined);
 		assert.equal(await s.emit("tool_result", result(call("bash", "c1", { command: "ls" }), "done")), undefined);
+		assert.equal(await s.emit("agent_before_settle", settle([says("done")])), undefined);
 		assert.equal(s.notices.length, 1);
 		assert.equal(s.notices[0][0], "warning");
-		assert.match(s.log(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ input .+\n\S+ input .+\n\S+ tool-call .+\n\S+ tool-result .+\n$/);
+		assert.match(s.log(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ input .+\n\S+ input .+\n\S+ tool-call .+\n\S+ tool-result .+\n\S+ before-settle .+\n$/);
 		s.emit("session_start", { reason: "new" });
 		assert.equal((await s.start()).result, undefined);
 		assert.equal(s.notices.length, 2);
