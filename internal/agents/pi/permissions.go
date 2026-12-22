@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/check"
@@ -53,7 +56,7 @@ func readPermissions(dir string) (permissionRules, error) {
 		return permissionRules{}, err
 	}
 	if f.Permissions.Deny == nil {
-		return permissionRules{}, errors.New("it has no permissions.deny list")
+		return f.Permissions, errors.New("it has no permissions.deny list")
 	}
 	return f.Permissions, nil
 }
@@ -71,10 +74,10 @@ func (a Adapter) permissionsFinding() check.Finding {
 		problem, remedy := unusable(a.Dir, err)
 		return finding(id, check.Warn, problem, remedy)
 	}
-	if n := len(rules.Allow) + len(rules.Ask); n > 0 {
-		return finding(id, check.Warn, fmt.Sprintf("%s has %d allow or ask rules, which have no effect: on Pi every call that no deny rule refuses runs", permissionsPath(a.Dir), n), "remove them, or write a deny rule for what must not run")
+	if n := len(rules.Allow); n > 0 {
+		return finding(id, check.Warn, fmt.Sprintf("%s has %d allow rules, which have no effect: on Pi every call that no deny or ask rule matches runs", permissionsPath(a.Dir), n), "remove them, or write a deny or ask rule for what must not run by itself")
 	}
-	return finding(id, check.OK, fmt.Sprintf("%d deny rules apply in Pi", len(rules.Deny)), "")
+	return finding(id, check.OK, fmt.Sprintf("%d deny rules and %d ask rules apply in Pi", len(rules.Deny), len(rules.Ask)), "")
 }
 
 // ruleTools names Pi's tools, and pi-web-access's, as Claude Code's rules do; any other keeps its own name.
@@ -84,10 +87,10 @@ var ruleTools = map[string]string{
 }
 
 // CheckPermissions refuses a tool call that a deny rule matches or that would change the rules themselves or
-// Bushi's package; refused reports whether it did. notice tells the user when their rules cannot be read.
+// Bushi's package, and refused reports whether it did; d holds a question for one that an ask rule matches. notice tells the user when their rules cannot be read.
 func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice string) {
 	home, _ := os.UserHomeDir()
-	c := call{e, ruleTools[e.ToolName], permission.Dirs{Cwd: e.Cwd, Home: home, Rules: e.StateDir}}
+	c := call{e, ruleTools[e.ToolName], permission.Dirs{Cwd: e.Cwd, Home: home, Rules: e.StateDir, Agent: e.StateDir}}
 	if c.tool == "" {
 		c.tool = e.ToolName
 	}
@@ -106,6 +109,9 @@ func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice s
 	}
 	if rule, denied := c.denied(rules.Deny); denied {
 		return refuse(e, "permission-rule", fmt.Sprintf("the rule %s of %s denies it. Do not look for another way to do the same: tell the user, who can change the rule", rule, source)), true, notice
+	}
+	if rule, asked := c.denied(rules.Ask); asked {
+		return c.ask(fmt.Sprintf("The rule %s of %s asks before it runs.", rule, permissionsPath(e.StateDir)), notice)
 	}
 	return agents.Decision{}, false, notice
 }
@@ -225,4 +231,93 @@ func (c call) namesFileURL() bool {
 		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(toolPath(c.text("path")))), "file:")
 	}
 	return false
+}
+
+// ask makes the call wait for the user, for the reason why, unless they allowed the same for this session.
+func (c call) ask(why, notice string) (d agents.Decision, refused bool, _ string) {
+	rule := c.sessionRule()
+	if rule != "" && slices.Contains(c.SessionRules, rule) {
+		return agents.Decision{}, false, notice
+	}
+	if c.NoScreen {
+		return refuse(c.Event, "permission-ask", "it needs the user's permission, and there is no screen to ask them on. "+why+" Do not look for another way to do the same: tell the user"), true, notice
+	}
+	return agents.Decision{Question: &agents.Question{
+		Text:    fmt.Sprintf("Allow %s?\n\n%s\n\n%s", visible(c.ToolName), visible(c.shown()), visible(why)),
+		Rule:    rule,
+		Refusal: "bushi: this call was not run: the user refused it. Do not look for another way to do the same: ask them what to do instead",
+	}}, false, notice
+}
+
+// shown is what the user reads of the call: its whole command or path, or all of its input.
+func (c call) shown() string {
+	switch c.tool {
+	case "Bash", "PowerShell":
+		return c.Tool.Command
+	case "Read", "Edit", "Write":
+		path := toolPath(c.text("path"))
+		if real := permission.Resolve(path, c.dirs); real != filepath.Join(c.Cwd, path) && real != filepath.Clean(path) {
+			return path + " (leads to " + real + ")"
+		}
+		return path
+	}
+	var input bytes.Buffer
+	encoder := json.NewEncoder(&input)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(c.RawTool)
+	return strings.TrimSpace(input.String())
+}
+
+var plainAddress = regexp.MustCompile(`^https?://([a-z0-9.-]+)(?:[/?#]|$)`)
+
+// sessionRule is what allowing the call for the whole session allows, empty when the user could not read all of it in
+// one line: a call is compared with it as text, so it covers this command or file, and never more.
+func (c call) sessionRule() (rule string) {
+	switch c.tool {
+	case "Bash":
+		missing, _ := permission.AllowedCommand(nil, c.Tool.Command, c.dirs)
+		for i, part := range missing {
+			missing[i] = "Bash(" + part + ")"
+		}
+		// What no rule could allow changes what later commands do.
+		if _, allowed := permission.AllowedCommand(missing, c.Tool.Command, c.dirs); allowed {
+			rule = c.tool + "(" + c.Tool.Command + ")"
+			if c.ToolName == backgroundTool {
+				rule = c.ToolName + "(" + c.Tool.Command + ")"
+			}
+		}
+	case "Read":
+		rule = "Read(/" + permission.Resolve(toolPath(c.text("path")), c.dirs) + ")"
+	case "Edit", "Write":
+		if path := toolPath(c.text("path")); !permission.Protected(path, c.dirs) {
+			rule = c.tool + "(/" + permission.Resolve(path, c.dirs) + ")"
+		}
+	case "WebFetch":
+		if addresses := c.addresses(); len(addresses) == 2 && addresses[0] == "" || len(addresses) == 1 {
+			if m := plainAddress.FindStringSubmatch(addresses[len(addresses)-1]); m != nil {
+				rule = "WebFetch(domain:" + m[1] + ")"
+			}
+		}
+	case "Grep", "Glob", "LS", "PowerShell":
+	default:
+		rule = c.ToolName
+	}
+	if rule != visible(rule) || strings.Contains(rule, "\n") {
+		return ""
+	}
+	return rule
+}
+
+// visible writes out the characters a terminal obeys or hides, so what the user reads is what would run.
+func visible(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		blank := r == '\u2800' || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+		if r == '\n' || unicode.IsPrint(r) && !blank {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "\\u%04x", r)
+		}
+	}
+	return b.String()
 }
