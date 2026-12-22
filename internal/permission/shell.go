@@ -11,13 +11,7 @@ import (
 // a few scripts the parser refuses, so what it could not read is returned in unread. redirects are the files it
 // opens by redirection.
 func shellCommands(script string) (commands [][]string, redirects []fileUse, unread string) {
-	read := 0
-	defer func() {
-		if recover() != nil {
-			unread = script[read:]
-		}
-	}()
-	visit := func(n syntax.Node) bool {
+	read, ok := walkScript(script, func(n syntax.Node) bool {
 		if r, ok := n.(*syntax.Redirect); ok {
 			switch r.Op {
 			case syntax.RdrIn:
@@ -35,16 +29,28 @@ func shellCommands(script string) (commands [][]string, redirects []fileUse, unr
 			commands = append(commands, words)
 		}
 		return true
+	})
+	if !ok {
+		unread = script[read:]
 	}
+	return commands, redirects, unread
+}
+
+// walkScript visits every statement of a Bash script up to the first one the parser cannot read. read is where the
+// last visited statement ends, and ok is false when something after it could not be read.
+func walkScript(script string, visit func(syntax.Node) bool) (read int, ok bool) {
+	// The parser panics on some scripts.
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
 	err := syntax.NewParser().Stmts(strings.NewReader(script), func(s *syntax.Stmt) bool {
 		syntax.Walk(s, visit)
 		read = min(int(s.End().Offset()), len(script))
 		return true
 	})
-	if err != nil {
-		unread = script[read:]
-	}
-	return commands, redirects, unread
+	return read, err == nil
 }
 
 // ruleWords returns the text of a rule as commandForms writes the command it describes. A rule that is more
