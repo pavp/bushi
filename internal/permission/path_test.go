@@ -3,6 +3,7 @@ package permission
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pavp/bushi/internal/content"
@@ -209,6 +210,103 @@ func TestDomainRulesFollowTheDocumentedWildcards(t *testing.T) {
 			for _, address := range addresses {
 				if _, got := DeniedURL([]string{c.rule}, address); got != want {
 					t.Errorf("%s on %s: denied %v, want %v", c.rule, address, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestAllowRulesForFiles(t *testing.T) {
+	d := project(t)
+	for _, c := range []struct {
+		tool           string
+		rules          []string
+		allowed, asked []string
+	}{
+		{"Edit", []string{"Edit(src/**)"}, []string{"src/a", "src/deep/a", d.Cwd + "/src/a"}, []string{"x/src/a", "srcx/a", "SRC/a", "src/../a", "../src/a"}},
+		{"Edit", []string{"Edit(**/src/**)"}, []string{"src/a", "x/src/a"}, []string{"../src/a"}},
+		{"Edit", []string{"Edit(src/*)"}, []string{"src/a", "src/deep/a"}, []string{"src"}},
+		{"Edit", []string{"Edit(a.txt)"}, []string{"a.txt", "x/a.txt"}, []string{"b.txt", "a.txt.sh"}},
+		{"Write", []string{"Edit(/data/**)"}, []string{d.Rules + "/data/x"}, []string{"data/x"}},
+		{"Write", []string{"Edit(~/notes/**)"}, []string{"~/notes/x", d.Home + "/notes/x"}, []string{"~/x"}},
+		{"Write", []string{"Edit(//opt/x/**)"}, []string{"/opt/x/a"}, []string{"/opt/a"}},
+		{"Edit", []string{"Edit(a[!b]c)"}, []string{"axc"}, []string{"abc", "a/c"}},
+		{"Edit", []string{"Edit(a[b-d_.]c)"}, []string{"abc", "a_c", "a.c"}, []string{"aac", "a/c"}},
+		// Classes read differently here and in git, and patterns git cannot use.
+		{"Edit", []string{"Edit(a[!-_]b)", "Edit(a[!]x]b)", "Edit(a[.-9]b)", "Edit(a[\\d]b)", "Edit(a[\\S]b)", "Edit(v[[:digit:]][0-9].txt)", "Edit([abc)", "Edit(foo\\)", "Edit(foo\\/x)"},
+			nil, []string{"a-b", "aqx]b", "a/b", "a5b", "v5.txt", "v55.txt", "[abc", "foo\\", "foo\\/x"}},
+		{"Edit", []string{"Edit(*)"}, []string{"a", "x/a"}, []string{"../a", "~/a"}},
+		{"Write", []string{"Write(*)"}, []string{"a", "x/a"}, []string{"../a"}},
+		{"Edit", []string{"Edit"}, []string{"a", "/etc/x"}, nil},
+		{"Read", []string{"Read(sub/**)", "Read(**)"}, []string{"sub/plain.txt", "."}, []string{"../x"}},
+		{"Grep", []string{"Read(sub/**)"}, []string{"sub", "sub/plain.txt"}, []string{"."}},
+		{"Glob", []string{"Read"}, []string{"/etc"}, nil},
+		// Rules that approve nothing here.
+		{"Edit", []string{"Read(**)", "Write(src/**)", "Write", "Edit(!src/**)", "Edit()", "E*", "Edit([z-a])"}, nil, []string{"src/a", "[z-a]"}},
+		{"Read", []string{"Edit(**)", "Grep"}, nil, []string{"a"}},
+		// A link counts for the name asked for and for the file it leads to.
+		{"Edit", []string{"Edit(keys/**)", "Edit(sub/**)"}, nil, []string{"keys/id", "keys/../x", "sub/link"}},
+		{"Edit", []string{"Edit(sub/**)", "Edit(plain.txt)"}, []string{"sub/link"}, nil},
+		{"Edit", []string{"Edit(~/alias/**)"}, nil, []string{"~/alias/key"}},
+		{"Edit", []string{"Edit(//" + strings.TrimPrefix(d.Cwd, "/") + "/keys/**)"}, nil, []string{"keys/id"}},
+	} {
+		for want, paths := range map[bool][]string{true: c.allowed, false: c.asked} {
+			for _, path := range paths {
+				if got := AllowedFile(c.rules, c.tool, path, d); got != want {
+					t.Errorf("%s %s under %q: allowed %v, want %v", c.tool, path, c.rules, got, want)
+				}
+			}
+		}
+	}
+	d.Cwd = filepath.Join(filepath.Dir(d.Cwd), "linkedwork")
+	if !AllowedFile([]string{"Edit(src/**)"}, "Edit", "src/a", d) {
+		t.Error("a session opened through a link is asked about its own files")
+	}
+}
+
+func TestAllowRulesForToolsAndAddresses(t *testing.T) {
+	for _, c := range []struct {
+		rule           string
+		allowed, asked []string
+	}{
+		{"WebSearch", []string{"WebSearch"}, []string{"WebFetch", "WebSearchX"}},
+		{"WebSearch(*)", []string{"WebSearch"}, nil},
+		{"WebSearch(x)", nil, []string{"WebSearch"}},
+		{"*", nil, []string{"WebSearch", "mcp__a__b"}},
+		{"Web*", nil, []string{"WebSearch"}},
+		{"mcp__*", nil, []string{"mcp__a__b"}},
+		{"mcp__a*__b", nil, []string{"mcp__a__b"}},
+		{"mcp__a", []string{"mcp__a__b"}, []string{"mcp__ab__c", "mcp__a__v2__b", "mcp__a___b"}},
+		{"mcp__a__*", []string{"mcp__a__b", "mcp__a__v2__b"}, []string{"mcp__ab__c"}},
+		{"mcp__a__get_*", []string{"mcp__a__get_x"}, []string{"mcp__a__set_x"}},
+		{"mcp__a__b", []string{"mcp__a__b"}, []string{"mcp__a__bc"}},
+		{"mcp__a__b(*)", nil, []string{"mcp__a__b"}},
+	} {
+		for want, tools := range map[bool][]string{true: c.allowed, false: c.asked} {
+			for _, tool := range tools {
+				if got := AllowedTool([]string{c.rule}, tool); got != want {
+					t.Errorf("%s under %s: allowed %v, want %v", tool, c.rule, got, want)
+				}
+			}
+		}
+	}
+	for _, c := range []struct {
+		rule           string
+		allowed, asked []string
+	}{
+		{"WebFetch(domain:good.com)", []string{"https://good.com", "http://GOOD.com./x?y#z", "https://good.com:8443/x"}, []string{
+			"https://api.good.com", "https://evil.com", "https://good.com@evil.com", "https://evil.com\\@good.com", "https://evil.com#@good.com", "https://x@good.com",
+			"https:good.com", "good.com", "file:///good.com", "ftp://good.com", "https://good.com%2eevil.com", "https://ev\til.com/", "https://good.com\n.evil.com", "",
+		}},
+		{"WebFetch(domain:*.good.com)", []string{"https://a.b.good.com"}, []string{"https://good.com", "https://evilgood.com"}},
+		{"WebFetch(domain:*)", []string{"https://any.org"}, []string{"file:///etc/passwd", "/etc/passwd"}},
+		{"WebFetch", []string{"https://any.org", "any.org"}, nil},
+		{"WebFetch(good.com)", nil, []string{"https://good.com"}},
+	} {
+		for want, addresses := range map[bool][]string{true: c.allowed, false: c.asked} {
+			for _, address := range addresses {
+				if got := AllowedURL([]string{c.rule}, address); got != want {
+					t.Errorf("%q under %s: allowed %v, want %v", address, c.rule, got, want)
 				}
 			}
 		}
