@@ -24,7 +24,7 @@ func project(t *testing.T) Dirs {
 	}
 	for link, target := range map[string]string{
 		"work/sub/link": "../plain.txt", "work/keys": "../home/.ssh", "work/dangling": "../home/.ssh/new",
-		"home/alias": "real", "linkedwork": "work", "work/loop": "loop",
+		"home/alias": "real", "home/.ssh/out": "../real/none", "linkedwork": "work", "work/loop": "loop",
 	} {
 		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
 			t.Fatal(err)
@@ -69,6 +69,10 @@ func TestPathRulesFollowTheDocumentedPatterns(t *testing.T) {
 		{"Read(id_?[0-9])", []string{"id_a1"}, []string{"id_a", "id_/1"}},
 		{"Read(build/)", []string{"build/a", "x/build/a"}, []string{"buildx"}},
 		{"Read([z-a])", nil, []string{"z"}},
+		{"Read(~/Safe/**)", []string{"~/SAFE/id", d.Home + "/safe/id"}, nil},
+		{"Read(/data/x)", []string{d.Rules + "/Data/x"}, nil},
+		{"Read(**/**)", []string{"a", "a/b"}, nil},
+		{"Read(~/safe/**/**)", []string{"~/safe/a/b"}, []string{"~/x"}},
 		{"Read(!.env)", nil, []string{".env"}},
 	} {
 		checkFiles(t, d, "Read", []string{c.rule}, c.denied, c.allowed)
@@ -80,6 +84,7 @@ func TestLaterNegationsCarveOutOfWorkingDirectoryRules(t *testing.T) {
 	checkFiles(t, d, "Read", []string{"Read(*.env)", "Read(!sample.env)"}, []string{"x.env"}, []string{"sample.env", "a/sample.env"})
 	checkFiles(t, d, "Read", []string{"Read(!sample.env)", "Read(*.env)"}, []string{"sample.env"}, nil)
 	checkFiles(t, d, "Read", []string{"Read(secrets/**)", "Read(!secrets/public/**)"}, []string{"secrets/public/a"}, nil)
+	checkFiles(t, d, "Read", []string{"Read(notes/*)", "Read(!notes/public/**)"}, []string{"notes/public/a"}, nil)
 	checkFiles(t, d, "Read", []string{"Read(~/notes/**)", "Read(!~/notes/public/**)", "Read(!public)"}, []string{"~/notes/public/a"}, nil)
 	checkFiles(t, d, "Edit", []string{"Edit(*.env)", "Read(!sample.env)"}, []string{"sample.env"}, nil)
 }
@@ -106,6 +111,7 @@ func TestPathRulesFollowSymlinks(t *testing.T) {
 	checkFiles(t, d, "Read", []string{"Read(plain.txt)"}, []string{"sub/link"}, nil)
 	checkFiles(t, d, "Read", []string{"Read(keys/id)"}, []string{"keys/id"}, nil)
 	checkFiles(t, d, "Read", []string{"Read(~/alias/**)"}, []string{"~/alias/key", "~/real/key"}, nil)
+	checkFiles(t, d, "Edit", []string{"Edit(~/real/**)"}, []string{"keys/../real/new", "keys/out"}, nil)
 	linked := d
 	linked.Cwd = filepath.Join(filepath.Dir(d.Cwd), "linkedwork")
 	checkFiles(t, linked, "Read", []string{"Read(.env)"}, []string{".env", d.Cwd + "/.env"}, nil)
@@ -135,12 +141,14 @@ func TestPathRulesReachTheFilesOfACommand(t *testing.T) {
 			"cat sub/../plain.txt", "cat " + d.Cwd + "/plain.txt", "cat sub/link", "cd sub && cat ../plain.txt", "cd sub; cat plain.txt",
 			"cd deep && cd vault && cat a", "cd sub && cat < ../plain.txt", "cd sub && echo x > ../locked.txt", "cat deep/vault/a", "ls deep/vault", "grep -r x deep/vault", "find deep/vault -name a",
 			"cat ~/.ssh/id", "cat $HOME/.ssh/id", "cat keys/id",
+			`cat "$PWD/plain.txt"`, "cat ${PWD}/plain.txt", `cat "$(pwd)/plain.txt"`, "cd deep && cat $PWD/vault/a", "export f=plain.txt; cat $f", "echo x >& locked.txt",
+			"grep -epat plain.txt", "grep -rfplain.txt open.txt", "grep -A 3 x plain.txt", "rg --files plain.txt", "jq -e . plain.txt", "awk -F : 1 plain.txt", "jq --arg a b . plain.txt",
 			"echo x > locked.txt", "echo x >> locked.txt", "echo x &> locked.txt", "echo x | tee -a locked.txt", "sed -i.bak s/x/x/ locked.txt",
 			"sed -Ei s/x/x/ locked.txt", "touch locked.txt", "rm -f locked.txt", "mv x locked.txt", "cp open.txt locked.txt", "mkdir locked.txt",
 		},
 		false: {
 			"cat open.txt", "echo plain.txt", "echo x >> plain.txt", "cat locked.txt", "sed -n 1p locked.txt", "cp open.txt plain.txt", "grep plain.txt open.txt",
-			"find . -name plain.txt", "grep -r x .", "sh -c 'cat plain.txt'", "/bin/cat plain.txt", "python3 plain.txt", "echo x 2>&1", "cat <<EOF\nplain.txt\nEOF",
+			"find . -name plain.txt", "grep -r x .", "sh -c 'cat plain.txt'", "/bin/cat plain.txt", "python3 plain.txt", "echo x 2>&1", "grep -A 3 plain.txt open.txt", "jq -e plain.txt open.txt", "grep -e plain.txt open.txt", "jq --arg a plain.txt . open.txt", "awk -F plain.txt 1 open.txt", "cat <<EOF\nplain.txt\nEOF",
 			"cat <<< plain.txt", "echo a; cat", "cd; ls",
 		},
 	} {
@@ -185,7 +193,7 @@ func TestDomainRulesFollowTheDocumentedWildcards(t *testing.T) {
 	}{
 		{"WebFetch", []string{"https://a.com"}, nil},
 		{"WebFetch(domain:*)", []string{"https://a.com", "not a url"}, nil},
-		{"WebFetch(domain:Example.com.)", []string{"https://example.com/x", "http://EXAMPLE.com.:80", "example.com/x", "https://u:p@example.com", `https://example.com\@b.com`}, []string{"https://api.example.com", "https://b.com/example.com", "https://example.com@b.com"}},
+		{"WebFetch(domain:Example.com.)", []string{"https://example.com/x", "http://EXAMPLE.com.:80", "https://example.com/50%-off", "https://example.com#50%", "https:example.com", "https://example%2ecom/", "https://exam\nple.com/a\nb", "example.com/login?next=https://b.com", "example.com:80/x", "https:///example.com", "example.com/x", "https://u:p@example.com", `https://example.com\@b.com`}, []string{"https://api.example.com", "https://b.com/example.com", "https://example.com@b.com", "https://b.com/?u=https://example.com"}},
 		{"WebFetch(domain:*.example.com)", []string{"https://api.example.com", "https://a.b.example.com"}, []string{"https://example.com", "https://badexample.com"}},
 		{"WebFetch(domain:example.*)", []string{"https://example.org"}, []string{"https://example.evil.com"}},
 		{"WebFetch(https://a.com)", nil, []string{"https://a.com"}},

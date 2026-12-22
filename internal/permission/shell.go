@@ -22,6 +22,11 @@ func shellCommands(script string) (commands [][]string, redirects []fileUse, unr
 			switch r.Op {
 			case syntax.RdrIn:
 				redirects = append(redirects, fileUse{path: wordText(script, r.Word), after: len(commands)})
+			case syntax.DplOut:
+				// >& with a name, not a descriptor, writes a file.
+				if name := wordText(script, r.Word); strings.Trim(name, "0123456789-") != "" {
+					redirects = append(redirects, fileUse{path: name, write: true, after: len(commands)})
+				}
 			case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrInOut, syntax.RdrAll, syntax.AppAll:
 				redirects = append(redirects, fileUse{path: wordText(script, r.Word), write: true, after: len(commands)})
 			}

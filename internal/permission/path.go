@@ -5,9 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
-
-	"github.com/pavp/bushi/internal/atomicfile"
 )
 
 // Dirs are the directories path rules start from: the session's, the user's home and the one that holds the
@@ -49,15 +48,7 @@ func DeniedURL(rules []string, address string) (rule string, denied bool) {
 	if rule, denied := DeniedTool(rules, "WebFetch"); denied {
 		return rule, true
 	}
-	// Browsers and Node read a backslash as a slash, so the host ends there.
-	address = strings.ReplaceAll(strings.TrimSpace(address), `\`, "/")
-	if !strings.Contains(address, "://") {
-		address = "https://" + address
-	}
-	host := ""
-	if u, err := url.Parse(address); err == nil {
-		host = domain(u.Hostname())
-	}
+	host := hostOf(address)
 	for _, rule := range rules {
 		name, specifier, _ := splitRule(rule)
 		pattern, ok := strings.CutPrefix(specifier, "domain:")
@@ -66,6 +57,23 @@ func DeniedURL(rules []string, address string) (rule string, denied bool) {
 		}
 	}
 	return "", false
+}
+
+var urlScheme = regexp.MustCompile("(?i)^(https?:|[a-z][a-z0-9+.-]*://)")
+
+// hostOf reads the host as browsers and Node do, also from addresses net/url refuses: they drop tabs and line
+// breaks, take a backslash for a slash and need no slash after https:.
+func hostOf(address string) string {
+	address = strings.NewReplacer("\t", "", "\n", "", "\r", "", `\`, "/").Replace(strings.TrimSpace(address))
+	host := strings.TrimLeft(urlScheme.ReplaceAllString(address, ""), "/")
+	if end := strings.IndexAny(host, "/?#"); end >= 0 {
+		host = host[:end]
+	}
+	host = host[strings.LastIndex(host, "@")+1:]
+	if decoded, err := url.PathUnescape(host); err == nil {
+		host = decoded
+	}
+	return domain(regexp.MustCompile(":[0-9]*$").ReplaceAllString(host, ""))
 }
 
 func domain(name string) string {
@@ -124,13 +132,14 @@ func absolute(path, dir string) string {
 // blockedBy reads rules as git reads a .gitignore: from the top directory down to path, the last rule that
 // matches decides, and nothing reopens what is inside a blocked directory.
 func blockedBy(rules []pathRule, path string) string {
+	path = strings.ToLower(path)
 	for i := 1; i <= len(path); i++ {
 		if i < len(path) && path[i] != '/' {
 			continue
 		}
 		blocked := ""
 		for _, r := range rules {
-			rel, ok := strings.CutPrefix(path[:i]+"/", strings.TrimSuffix(r.base, "/")+"/")
+			rel, ok := strings.CutPrefix(path[:i]+"/", strings.TrimSuffix(strings.ToLower(r.base), "/")+"/")
 			// Only ** covers the base itself.
 			if !ok || rel == "" && r.pattern.String() != everything || !r.pattern.MatchString(strings.TrimSuffix(rel, "/")) {
 				continue
@@ -187,7 +196,7 @@ func pathRules(rule, specifier string, dirs Dirs) []pathRule {
 			r.base, pattern = filepath.Join(r.base, first), rest
 		}
 	}
-	r.pattern = gitignore(pattern)
+	r.pattern = gitignore(pattern, r.negated)
 	real := r
 	real.base = realPath(r.base)
 	if real.base == r.base {
@@ -199,9 +208,9 @@ func pathRules(rule, specifier string, dirs Dirs) []pathRule {
 const everything = "(?is)^.*$"
 
 // gitignore compiles a pattern anchored at its base. Case never matters, as on macOS disks.
-func gitignore(pattern string) *regexp.Regexp {
+func gitignore(pattern string, negated bool) *regexp.Regexp {
 	var out strings.Builder
-	segments := strings.Split(pattern, "/")
+	segments := slices.CompactFunc(strings.Split(pattern, "/"), func(a, b string) bool { return a == "**" && b == "**" })
 	for i, segment := range segments {
 		last := i == len(segments)-1
 		switch {
@@ -209,6 +218,8 @@ func gitignore(pattern string) *regexp.Regexp {
 			out.WriteString("(?:.*/)?")
 		case segment == "**" && i == 0:
 			out.WriteString(".*")
+		case segment == "**" && negated:
+			out.WriteString("/.*")
 		case segment == "**":
 			// The directory itself counts, so listing or searching it is refused too.
 			out.WriteString("(?:/.*)?")
@@ -254,27 +265,31 @@ func expandHome(path, home string) string {
 	return path
 }
 
-// realPath is the file path leads to, through links to files and in directories that do not exist yet.
+const maxLinks = 40
+
+// realPath is the file path leads to, read one name at a time: the target of a link may not exist yet, and ".."
+// after a link leaves the directory the link leads to.
 func realPath(path string) string {
-	if target, err := atomicfile.Target(path); err == nil {
-		path = target
-	}
-	path = filepath.Clean(path)
-	exists := 0
-	for i := 1; i <= len(path); i++ {
-		if i < len(path) && path[i] != '/' {
+	real, links := "/", 0
+	names := strings.Split(path, "/")
+	for len(names) > 0 {
+		name := names[0]
+		names = names[1:]
+		next := filepath.Join(real, name)
+		link, err := os.Readlink(next)
+		if name == "" || name == "." || name == ".." || err != nil {
+			real = next
 			continue
 		}
-		if _, err := os.Stat(path[:i]); err != nil {
-			break
+		if links++; links > maxLinks {
+			return filepath.Clean(path)
 		}
-		exists = i
+		if filepath.IsAbs(link) {
+			real = "/"
+		}
+		names = append(strings.Split(link, "/"), names...)
 	}
-	real, err := filepath.EvalSymlinks(path[:exists])
-	if err != nil {
-		return path
-	}
-	return filepath.Join(real, path[exists:])
+	return real
 }
 
 // fileUse is a file a script reads or writes, after how many of its commands.
@@ -289,22 +304,28 @@ type fileUse struct {
 // the one the last cd moved to, since a cd in a subshell or a failed one leaves the first.
 func deniedFiles(rules []string, commands [][]string, redirects []fileUse, dirs Dirs) (rule string, denied bool) {
 	reads, edits := compileRules(rules, "Read", dirs), compileRules(rules, "Edit", dirs)
-	vars := map[string]string{"HOME": dirs.Home}
+	vars := map[string]string{"HOME": dirs.Home, "PWD": dirs.Cwd}
 	expand := func(text string) string {
-		return expandHome(os.Expand(text, func(name string) string { return vars[name] }), dirs.Home)
+		return expandHome(os.Expand(strings.ReplaceAll(text, "$(pwd)", "$PWD"), func(name string) string { return vars[name] }), dirs.Home)
+	}
+	assign := func(word string) {
+		if name, value, _ := strings.Cut(word, "="); assignment.MatchString(word) {
+			vars[name] = expand(unquote(value))
+		}
 	}
 	cwd := dirs.Cwd
 	checked := map[fileUse]bool{}
 	check := func(use fileUse) (string, bool) {
-		path := expand(use.path)
-		if path == "" {
-			return "", false
-		}
 		compiled := reads
 		if use.write {
 			compiled = edits
 		}
 		for _, dir := range []string{dirs.Cwd, cwd} {
+			vars["PWD"] = dir
+			path := expand(use.path)
+			if path == "" {
+				continue
+			}
 			file := fileUse{path: absolute(path, dir), write: use.write}
 			if checked[file] {
 				continue
@@ -325,12 +346,18 @@ func deniedFiles(rules []string, commands [][]string, redirects []fileUse, dirs 
 			words := commands[i]
 			for rest := words; len(rest) > 0; rest = unwrap(rest) {
 				words = rest
-				if name, value, _ := strings.Cut(words[0], "="); assignment.MatchString(words[0]) {
-					vars[name] = expand(unquote(value))
-				}
+				assign(words[0])
 			}
-			if words[0] == "cd" && len(words) > 1 {
-				cwd = filepath.Clean(absolute(expand(words[len(words)-1]), cwd))
+			switch words[0] {
+			case "cd":
+				if len(words) > 1 {
+					cwd = filepath.Clean(absolute(expand(words[len(words)-1]), cwd))
+					vars["PWD"] = cwd
+				}
+			case "export", "declare", "typeset", "local", "readonly":
+				for _, word := range words[1:] {
+					assign(word)
+				}
 			}
 			uses = append(uses, operands(words[0], words[1:])...)
 		}
@@ -353,31 +380,41 @@ var fileCommands = map[string]string{
 	"tee": "write", "touch": "write", "mkdir": "write", "rm": "write", "rmdir": "write", "mv": "write",
 }
 
-var (
-	scriptOption = regexp.MustCompile(`^(-[A-Za-z]*[ef]|--(file|regexp|expression|from-file)(=.*)?)$`)
-	inPlace      = regexp.MustCompile(`^(-[A-Za-z]*i|--in-place)`)
-)
+// scriptOptions are the one-letter options of the commands whose first operand is a pattern or a program: text and
+// file give it instead, value takes any other value.
+var scriptOptions = map[string]struct{ text, file, value string }{
+	"grep": {"e", "f", "ABCDdm"}, "egrep": {"e", "f", "ABCDdm"}, "fgrep": {"e", "f", "ABCDdm"},
+	"rg":  {"e", "f", "ABCEMTdgjmrt"},
+	"sed": {"e", "f", ""},
+	"awk": {"e", "f", "Fv"},
+	"jq":  {"", "f", "L"},
+}
+
+// longOptions say what the words after an option are, one letter each: s the program itself, f a file that holds
+// it, r another file it reads, v any other value. An empty one leaves no program to give.
+var longOptions = map[string]string{
+	"--regexp": "s", "--expression": "s", "--file": "f", "--from-file": "f", "--files": "",
+	"--after-context": "v", "--before-context": "v", "--context": "v", "--max-count": "v", "--include": "v", "--exclude": "v",
+	"--exclude-dir": "v", "--glob": "v", "--iglob": "v", "--type": "v", "--type-not": "v",
+	"--arg": "vv", "--argjson": "vv", "--slurpfile": "vr", "--rawfile": "vr", "--indent": "v",
+}
 
 func operands(name string, args []string) []fileUse {
 	use := fileCommands[name]
 	if use == "" {
 		return nil
 	}
+	if use == "script" {
+		return scriptOperands(name, args)
+	}
 	var files []fileUse
-	options, script, edits := true, use == "script", false
+	options := true
 	for _, arg := range args {
 		if options && len(arg) > 1 && arg[0] == '-' {
 			if use == "find" && len(files) > 0 {
 				break
 			}
 			options = arg != "--"
-			script = script && !scriptOption.MatchString(arg)
-			edits = edits || name == "sed" && inPlace.MatchString(arg)
-			continue
-		}
-		// The first operand is the pattern or program, unless an option gave it.
-		if script {
-			script = false
 			continue
 		}
 		files = append(files, fileUse{path: arg, write: use == "write"})
@@ -385,9 +422,73 @@ func operands(name string, args []string) []fileUse {
 	if use == "copy" && len(files) > 0 {
 		files[len(files)-1].write = true
 	}
-	if edits {
-		for _, f := range files {
-			files = append(files, fileUse{path: f.path, write: true})
+	return files
+}
+
+func scriptOperands(name string, args []string) []fileUse {
+	var files []fileUse
+	script, edits := true, false
+	next := ""
+	for i, arg := range args {
+		if next != "" {
+			if next[0] == 'f' || next[0] == 'r' {
+				files = append(files, fileUse{path: arg})
+			}
+			next = next[1:]
+			continue
+		}
+		switch {
+		case arg == "--":
+			for _, rest := range args[i+1:] {
+				if !script {
+					files = append(files, fileUse{path: rest, write: edits})
+				}
+				script = false
+			}
+			return files
+		case strings.HasPrefix(arg, "--"):
+			option, value, attached := strings.Cut(arg, "=")
+			kind, known := longOptions[option]
+			if known && (kind == "" || kind == "s" || kind == "f") {
+				script = false
+			}
+			if attached && kind == "f" {
+				files = append(files, fileUse{path: value})
+			} else if !attached {
+				next = kind
+			}
+			edits = edits || name == "sed" && option == "--in-place"
+		case len(arg) > 1 && arg[0] == '-':
+			letters := scriptOptions[name]
+		cluster:
+			for j, letter := range arg[1:] {
+				value := arg[1+j+len(string(letter)):]
+				kind := ""
+				switch {
+				case name == "sed" && letter == 'i':
+					// What follows is the suffix of the backup.
+					edits = true
+					break cluster
+				case strings.ContainsRune(letters.text, letter):
+					kind, script = "s", false
+				case strings.ContainsRune(letters.file, letter):
+					kind, script = "f", false
+				case strings.ContainsRune(letters.value, letter):
+					kind = "v"
+				default:
+					continue
+				}
+				if value == "" {
+					next = kind
+				} else if kind == "f" {
+					files = append(files, fileUse{path: value})
+				}
+				break
+			}
+		case script:
+			script = false
+		default:
+			files = append(files, fileUse{path: arg, write: edits})
 		}
 	}
 	return files
