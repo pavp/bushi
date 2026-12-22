@@ -1,25 +1,26 @@
 // Run by TestTheExtension in extension_test.go: the extension against a fake Pi and a fake bushi.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+
+// fakeBushi runs the script of the session that calls it. It is one file for every test, since macOS takes a third
+// of a second to start an executable for the first time.
+const fakeBushi = join(mkdtempSync(join(tmpdir(), "bushi-fake-")), "bushi");
+writeFileSync(fakeBushi, '#!/bin/sh\n. "$PI_CODING_AGENT_DIR/fake-bushi.sh"\n', { mode: 0o755 });
 
 // session loads the extension from an agent directory whose bushi is the shell script given, null for none.
 async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = {}) {
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "bushi-pi-")));
 	const pkg = join(agentDir, "bushi", "package");
 	mkdirSync(pkg, { recursive: true });
-	const bin = join(agentDir, "fake-bushi");
-	if (script !== null) {
-		writeFileSync(bin, "#!/bin/sh\n" + script);
-		chmodSync(bin, 0o755);
-	}
+	if (script !== null) writeFileSync(join(agentDir, "fake-bushi.sh"), script);
 	copyFileSync(new URL("./index.ts", import.meta.url), join(pkg, "index.ts"));
 	writeFileSync(join(pkg, "instructions.md"), "be careful\n");
-	writeFileSync(join(pkg, "bushi.json"), JSON.stringify({ bin }));
+	writeFileSync(join(pkg, "bushi.json"), JSON.stringify({ bin: script === null ? join(agentDir, "missing") : fakeBushi }));
 	// Pi gives extensions its own module; this one says what each tool was created with.
 	const lib = join(agentDir, "node_modules", "@earendil-works", "pi-coding-agent");
 	mkdirSync(lib, { recursive: true });
