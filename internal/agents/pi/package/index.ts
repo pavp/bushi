@@ -91,12 +91,12 @@ function chosen(): { mode?: string; asks: boolean } {
 	}
 }
 
-// saveMode is here and not in bushi, where the agent could run it. The file may be a link.
-function saveMode(mode: string) {
+// changeRules is here and not in bushi, where the agent could run it. The file may be a link.
+function changeRules(change: (rules: any) => void) {
 	const path = realpathSync(rulesPath);
 	const file = JSON.parse(readFileSync(path, "utf8"));
 	if (!chosen().mode) throw new Error("its rules cannot be read");
-	file.permissions.defaultMode = mode;
+	change(file.permissions);
 	// What the agent may have left there is not written through.
 	rmSync(path + ".tmp", { force: true });
 	writeFileSync(path + ".tmp", JSON.stringify(file, null, 2) + "\n", { mode: 0o600, flag: "wx" });
@@ -435,12 +435,42 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 			switchTo(mode, ctx);
 			let said = `/bushi:mode ${mode} save starts new sessions in it too`;
 			try {
-				if (save) saveMode(mode);
+				if (save) changeRules((rules) => (rules.defaultMode = mode));
 				if (save) said = "New sessions start in it too";
 			} catch (error) {
 				said = `It could not be saved for new sessions in ${rulesPath} (${error}); run bushi doctor --runtime pi`;
 			}
 			ctx.ui.notify(`This session is in ${mode} mode. ${said}`, "info");
+		},
+	});
+
+	pi.registerCommand("bushi:permissions", {
+		description: "Show the permission rules and what each does, or change them: deny, ask or allow with a rule adds it, remove takes it out",
+		handler: async (args, ctx) => {
+			if (ctx.mode !== "tui") return;
+			const [, list = "", rule = ""] = args.trim().match(/^(\S+)\s*(.*)$/s) ?? [];
+			if (list && (!["allow", "ask", "deny", "remove"].includes(list) || !rule))
+				return ctx.ui.notify("Write /bushi:permissions alone, with allow, ask or deny and the rule to add, or with remove and the rule to take out", "warning");
+			const own = permitted(ctx);
+			const { notice, failed } = await relay("permissions", { list, rule, sessionRules: [...own], permissionMode: modes.get(ctx.sessionManager.getSessionId()) }, ctx);
+			if (failed) return ctx.ui.notify("Bushi did not answer, so the rules stay as they were; run bushi doctor --runtime pi", "warning");
+			if (!list || notice) return;
+			try {
+				let said = `Added to ${list}`;
+				if (list !== "remove") {
+					changeRules((rules) => (rules[list] = [...new Set([...(rules[list] ?? []), rule])]));
+				} else {
+					const session = own.delete(rule);
+					const { permissions: rules } = JSON.parse(readFileSync(rulesPath, "utf8"));
+					const lists = ["allow", "ask", "deny"].filter((name) => rules[name]?.includes(rule));
+					if (!session && lists.length === 0) return ctx.ui.notify(`No rule is written ${rule}`, "warning");
+					if (lists.length > 0) changeRules((rules) => lists.forEach((name) => (rules[name] = rules[name].filter((each: string) => each !== rule))));
+					said = `Removed from ${[...lists, ...(session ? ["this session"] : [])].join(" and ")}`;
+				}
+				ctx.ui.notify(`${said}: ${rule}. It holds from the next call on`, "info");
+			} catch (error) {
+				ctx.ui.notify(`The rules could not be changed in ${rulesPath} (${error}); run bushi doctor --runtime pi`, "warning");
+			}
 		},
 	});
 

@@ -117,7 +117,7 @@ func (a Adapter) permissionsFinding() check.Finding {
 		return finding(id, check.Warn, fmt.Sprintf("%s has defaultMode %q, which Pi does not have, so it asks as in default mode", permissionsPath(a.Dir), rules.DefaultMode), "use default, acceptEdits, dontAsk or bypassPermissions")
 	}
 	if i := slices.IndexFunc(rules.Allow, permission.NeverAllowed); i >= 0 {
-		return finding(id, check.Warn, fmt.Sprintf("the allow rule %s of %s never applies: what sets shell variables is always asked about", rules.Allow[i], permissionsPath(a.Dir)), "remove it")
+		return finding(id, check.Warn, fmt.Sprintf("the allow rule %s of %s never applies: %s", rules.Allow[i], permissionsPath(a.Dir), ruleProblem("allow", rules.Allow[i])), "remove it")
 	}
 	if mode != bypassMode {
 		return finding(id, check.OK, fmt.Sprintf("Pi starts in %s mode, with %d deny, %d ask and %d allow rules", mode, len(rules.Deny), len(rules.Ask), len(rules.Allow)), "")

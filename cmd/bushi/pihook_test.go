@@ -825,3 +825,53 @@ func TestPiStartsInTheModeOfThePermissionsFile(t *testing.T) {
 		t.Errorf("a mode Pi does not have: %+v", r)
 	}
 }
+
+func TestPiPermissionsCommandShowsWhatEachRuleDoes(t *testing.T) {
+	_, agentDir, relay := piSession(t)
+	path := putPermissions(t, agentDir, `{"permissions":{"allow":["Bash(npm test *)","Bash(export *)"],"ask":["Write(x)"],"deny":["Read(.env)","bash"]}}`)
+	before, _ := os.ReadFile(path)
+	report := func(mode string) string {
+		return relay("permissions", map[string]any{"permissionMode": mode, "sessionRules": []string{"Bash(git tag *)"}}).Notice
+	}
+	for mode, says := range map[string][]string{
+		"":                  {"in bypassPermissions mode", "no effect in bypassPermissions mode:\n  Bash(npm test *)"},
+		"bypassPermissions": {"no effect in bypassPermissions mode:\n  Bash(npm test *)", "Asked about each time:\n  Write(x)"},
+		"acceptEdits":       {"in acceptEdits mode", "Run without asking:\n  Bash(npm test *)", "Asked about each time:\n  Write(x)"},
+		"dontAsk":           {"Refused in dontAsk mode:\n  Write(x)", "Run without asking:\n  Bash(npm test *)"},
+	} {
+		got := report(mode)
+		for _, want := range append(says, path, "Refused:\n  Read(.env)\n", "Run without asking until this session ends:\n  Bash(git tag *)", "Bash(export *) (has no effect: ", "Write(x) (has no effect: ", "bash (has no effect: ", "/bushi:permissions remove") {
+			if !strings.Contains(got, want) {
+				t.Errorf("mode %q lacks %q:\n%s", mode, want, got)
+			}
+		}
+	}
+	// A rule that would match nothing is not worth adding, and the user must know.
+	for _, tc := range []struct{ list, rule, problem string }{
+		{"deny", "Bash(npm publish *)", ""}, {"deny", "Bash", ""}, {"ask", "Read(~/x/**)", ""}, {"deny", "Edit(/a)", ""}, {"allow", "WebFetch(domain:a.org)", ""}, {"deny", "mcp__srv", ""},
+		{"deny", "mcp__srv__*", ""}, {"deny", "codemode", ""}, {"deny", "bash_background", ""}, {"deny", "Write", ""}, {"deny", "Write(*)", ""}, {"deny", "Bash(export *)", ""}, {"remove", "Bash(npm", ""},
+		{"deny", "Bash(npm", "Tool(what)"}, {"deny", "bash(rm *)", "Bash"}, {"deny", "read", "Read"}, {"ask", "Write(a)", "Edit(...)"}, {"ask", "Grep(a)", "Read(...)"}, {"deny", "WebFetch(https://a.org)", "domain:"},
+		{"deny", "mcp__srv(x)", "parentheses"}, {"deny", "codemode(x)", "parentheses"}, {"allow", "Bash(export *)", "always asked"},
+	} {
+		r := relay("permissions", map[string]any{"list": tc.list, "rule": tc.rule})
+		if (r.Notice == "") != (tc.problem == "") || !strings.Contains(r.Notice, tc.problem) {
+			t.Errorf("%s %s: %q, want %q", tc.list, tc.rule, r.Notice, tc.problem)
+		}
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Errorf("bushi changed the rules: %s", after)
+	}
+	putPermissions(t, agentDir, `{"permissions":{"deny":[]}}`)
+	if got := relay("permissions", map[string]any{}).Notice; !strings.Contains(got, "No rules") {
+		t.Errorf("no rules: %s", got)
+	}
+	// Adding a first deny rule to a file without a list would end the base rules.
+	for _, content := range []string{"{", `{"permissions":{"ask":["Edit"]}}`} {
+		putPermissions(t, agentDir, content)
+		for _, payload := range []map[string]any{{}, {"list": "deny", "rule": "Bash(x)"}, {"list": "remove", "rule": "Edit"}} {
+			if got := relay("permissions", payload).Notice; !strings.Contains(got, "cannot be used") {
+				t.Errorf("%s, %v: %q", content, payload, got)
+			}
+		}
+	}
+}

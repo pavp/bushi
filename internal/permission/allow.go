@@ -449,3 +449,22 @@ func redirectTarget(script string, r *syntax.Redirect) string {
 	}
 	return r.Op.String() + " " + target
 }
+
+// RuleProblem says why no call can match a rule, empty when one can.
+func RuleProblem(rule string) string {
+	name, specifier, ok := splitRule(rule)
+	kind := fileKinds[name]
+	switch {
+	case !ok:
+		return "a rule is written Tool or Tool(what)"
+	case specifier == "" || name == "Bash" || name == kind || specifier == "*" && !strings.HasPrefix(name, "mcp__"):
+		return ""
+	case kind != "":
+		return "a path for " + name + " goes in " + kind + "(...)"
+	case name != "WebFetch":
+		return "only Bash, Read, Edit and WebFetch take something in parentheses"
+	case !strings.HasPrefix(specifier, "domain:"):
+		return "WebFetch takes domain:<host>"
+	}
+	return ""
+}
