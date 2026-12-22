@@ -347,14 +347,20 @@ func allowedRedirect(rules []string, script string, r *syntax.Redirect, dirs Dir
 	return (!reads || AllowedFile(rules, "Read", target, dirs)) && (r.Op == syntax.RdrIn || AllowedFile(rules, "Edit", target, dirs))
 }
 
-// movers are the builtins that change the working directory or run text that may.
-var movers = []string{".", "alias", "builtin", "cd", "chdir", "command", "enable", "eval", "fc", "mapfile", "popd", "pushd", "readarray", "source", "trap"}
+// movers are the builtins that change the working directory, run text or another builtin that may, or turn on
+// aliases: all of Bash's but those known to do none of it.
+var movers = []string{".", "alias", "bind", "builtin", "caller", "cd", "chdir", "command", "compgen", "complete", "compopt", "coproc",
+	"dirs", "disown", "enable", "eval", "exec", "fc", "hash", "help", "history", "jobs", "logout", "mapfile", "popd", "pushd",
+	"readarray", "set", "shopt", "source", "suspend", "trap", "unalias"}
 
 var plainCommand = regexp.MustCompile(`^[\w./+-]+$`)
 
 // movesAway reports whether a script may change its working directory: a command does so only as one of movers, so the
 // name of every command must be plain text and none of them.
 func movesAway(script string) (moves bool) {
+	if strings.Contains(script, "BASH_ALIASES") {
+		return true
+	}
 	walkScript(script, func(n syntax.Node) bool {
 		switch n := n.(type) {
 		case *syntax.FuncDecl:

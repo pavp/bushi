@@ -233,8 +233,8 @@ func TestAllowRulesForFiles(t *testing.T) {
 		{"Edit", []string{"Edit(a[!b]c)"}, []string{"axc"}, []string{"abc", "a/c"}},
 		{"Edit", []string{"Edit(a[b-d_.]c)"}, []string{"abc", "a_c", "a.c"}, []string{"aac", "a/c"}},
 		// Classes read differently here and in git, and patterns git cannot use.
-		{"Edit", []string{"Edit(a[!-_]b)", "Edit(a[!]x]b)", "Edit(a[.-9]b)", "Edit(a[\\d]b)", "Edit(a[\\S]b)", "Edit(v[[:digit:]][0-9].txt)", "Edit([abc)", "Edit(foo\\)"},
-			nil, []string{"a-b", "aqx]b", "a/b", "a5b", "v5.txt", "v55.txt", "[abc", "foo\\"}},
+		{"Edit", []string{"Edit(a[!-_]b)", "Edit(a[!]x]b)", "Edit(a[.-9]b)", "Edit(a[\\d]b)", "Edit(a[\\S]b)", "Edit(v[[:digit:]][0-9].txt)", "Edit([abc)", "Edit(foo\\)", "Edit(foo\\/x)"},
+			nil, []string{"a-b", "aqx]b", "a/b", "a5b", "v5.txt", "v55.txt", "[abc", "foo\\", "foo\\/x"}},
 		{"Edit", []string{"Edit(*)"}, []string{"a", "x/a"}, []string{"../a", "~/a"}},
 		{"Write", []string{"Write(*)"}, []string{"a", "x/a"}, []string{"../a"}},
 		{"Edit", []string{"Edit"}, []string{"a", "/etc/x"}, nil},

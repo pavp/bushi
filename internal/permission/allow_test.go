@@ -176,12 +176,15 @@ func TestARedirectNeedsARuleForItsFile(t *testing.T) {
 		"npm test > out/log; eval 'cd sub'": "> out/log", "npm test > out/log; . ./go.sh": "> out/log", "npm test > out/log; source ./go.sh": "> out/log",
 		"npm test > out/log; trap 'cd sub' DEBUG": "> out/log", "npm test > out/log; {cd,sub}": "> out/log", "npm test > out/log; $'c\\x64' sub": "> out/log",
 		"npm test > out/log; a=c; ${a}d sub": "> out/log", "f() { npm test; }; npm test > out/log": "> out/log", "npm test > out/log; mapfile -C 'cd sub' x": "> out/log",
+		"npm test > out/log; jobs -x cd sub": "> out/log", "npm test > out/log; shopt -s expand_aliases": "> out/log", "npm test > out/log; set -o posix": "> out/log",
+		"npm test > out/log; BASH_ALIASES[z]='cd sub'": "> out/log", "npm test > out/log; exec npm": "> out/log",
+		"echo a; printf b; test -f x; pwd; npm test > out/log": "",
 		// Bash opens a connection.
 		"npm test > /dev/tcp/example.com/80": "> /dev/tcp/example.com/80",
 		"npm test > keys/id":                 "> keys/id",
 	} {
 		missing, allowed := AllowedCommand(rules, command, d, nil)
-		if want != "" && strings.Contains(command, "log; ") || strings.HasPrefix(command, "f()") {
+		if strings.Contains(command, "log; ") || strings.HasPrefix(command, "f()") || strings.HasPrefix(command, "echo a") {
 			missing, allowed = AllowedCommand([]string{"Bash", "Edit(out/**)"}, command, d, nil)
 			missing = slices.DeleteFunc(missing, func(part string) bool { return part != want })
 		}

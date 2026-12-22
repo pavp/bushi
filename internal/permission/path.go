@@ -287,7 +287,7 @@ func gitignore(pattern string, negated, allow bool) *regexp.Regexp {
 		flags = "(?s)"
 	}
 	if allow && slices.ContainsFunc(segmentToken.FindAllString(pattern, -1), func(token string) bool {
-		return token == `\` || token[0] == '[' && !plainClass.MatchString(token)
+		return token == `\` || token == `\/` || token[0] == '[' && !plainClass.MatchString(token)
 	}) {
 		return nil
 	}
