@@ -51,14 +51,17 @@ type wireEvent struct {
 	IsError     bool                       `json:"isError"`
 	Mode        string                     `json:"mode"`
 	RunningJobs int                        `json:"runningJobs"`
-	Jobs        []string                   `json:"jobs"`
-	Reason      string                     `json:"reason"`
-	Text        string                     `json:"text"`
-	Source      string                     `json:"source"`
-	Outcome     string                     `json:"outcome"`
-	LastMessage string                     `json:"lastMessage"`
-	Model       string                     `json:"model"`
-	Compaction  compaction                 `json:"compaction"`
+	// Screen is whether the user can answer a question, and SessionRules what they allowed for this session.
+	Screen       bool       `json:"screen"`
+	SessionRules []string   `json:"sessionRules"`
+	Jobs         []string   `json:"jobs"`
+	Reason       string     `json:"reason"`
+	Text         string     `json:"text"`
+	Source       string     `json:"source"`
+	Outcome      string     `json:"outcome"`
+	LastMessage  string     `json:"lastMessage"`
+	Model        string     `json:"model"`
+	Compaction   compaction `json:"compaction"`
 	// Size is what the user typed after /bushi:autocompact, and Idle whether Pi can reload now.
 	Size  string `json:"size"`
 	Idle  bool   `json:"idle"`
@@ -126,7 +129,7 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 		return agents.Event{}, false, err
 	}
 	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.ToolCallID, ToolName: w.ToolName, RawTool: w.Input,
-		OneAnswer: w.Mode == "print" || w.Mode == "json", RunningJobs: w.RunningJobs, StateDir: stateDir, Host: &host}
+		OneAnswer: w.Mode == "print" || w.Mode == "json", RunningJobs: w.RunningJobs, NoScreen: !w.Screen, SessionRules: w.SessionRules, StateDir: stateDir, Host: &host}
 	switch e.Name {
 	case agents.PreToolUse, agents.PostToolUse:
 		// A failed call has nothing to check afterwards, as on Claude Code.
@@ -198,7 +201,8 @@ func field(input map[string]json.RawMessage, key string) (string, error) {
 
 // reply is what the extension applies: a blocked call with its reason, text for the model, or a notice for the user.
 // With Reload, Pi reloads before Notice is shown, once the user agrees to Confirm if there is one; Later is shown
-// instead when it did not reload.
+// instead when it did not reload. A call with Ask is blocked unless the user agrees to it, and Rule is what they may
+// allow for the session. Asks says that some calls of the session are asked about.
 type reply struct {
 	Block   bool   `json:"block,omitempty"`
 	Reason  string `json:"reason,omitempty"`
@@ -207,12 +211,18 @@ type reply struct {
 	Reload  bool   `json:"reload,omitempty"`
 	Confirm string `json:"confirm,omitempty"`
 	Later   string `json:"later,omitempty"`
+	Ask     string `json:"ask,omitempty"`
+	Rule    string `json:"rule,omitempty"`
+	Asks    bool   `json:"asks,omitempty"`
 }
 
 // EncodeDecision writes d as the extension's reply; the zero decision writes nothing. A finished call cannot
 // be blocked, so what flags it goes to the model as text, and so does what keeps a run from ending.
 func EncodeDecision(d agents.Decision, out io.Writer) error {
-	r := reply{Block: d.Deny, Reason: d.DenyReason, Context: cmp.Or(d.Context, strings.TrimSuffix(d.Text, "\n")), Notice: d.UserMessage}
+	r := reply{Block: d.Deny, Reason: d.DenyReason, Context: cmp.Or(d.Context, strings.TrimSuffix(d.Text, "\n")), Notice: d.UserMessage, Asks: d.Asks}
+	if q := d.Question; q != nil && !d.Deny {
+		r.Block, r.Reason, r.Ask, r.Rule = true, q.Refusal, q.Text, q.Rule
+	}
 	if d.Block {
 		r.Context = strings.TrimSuffix(d.BlockReason+"\n"+d.Context, "\n")
 	}

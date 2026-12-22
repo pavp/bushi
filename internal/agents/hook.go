@@ -49,6 +49,10 @@ type Event struct {
 	// Usage is the session's context usage as the runtime reports it; nil when it has to be read from the
 	// transcript.
 	Usage *Usage
+	// NoScreen reports that the runtime cannot show the user a question, and SessionRules what the user allowed for
+	// this session; both are empty for Claude Code, which asks by itself.
+	NoScreen     bool
+	SessionRules []string
 	// StateDir is the directory that holds Bushi's state for the install the event came from, empty when
 	// it cannot be located.
 	StateDir string
@@ -113,6 +117,14 @@ type Decision struct {
 	Context     string
 	// UpdatedInput replaces the whole tool input, so it carries every field of the call.
 	UpdatedInput map[string]json.RawMessage
+	// Question makes a tool call wait for the user, on a runtime that does not ask by itself; Asks tells it that some
+	// calls of the session do.
+	Question *Question
+	Asks     bool
 	// Text is a plain-text answer for events that take no structured reply.
 	Text string
 }
+
+// Question is what the user reads before a tool call runs. Rule is what an answer for the whole session allows, empty
+// when only this call can be; Refusal is what the model reads after a no.
+type Question struct{ Text, Rule, Refusal string }

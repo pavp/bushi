@@ -180,7 +180,8 @@ func TestDoctorReportsPermissionRulesThatDoNotApply(t *testing.T) {
 		{"deny rules only", `{"permissions":{"deny":["WebSearch","Bash(x)"]}}`, check.OK, "2 deny rules"},
 		{"missing", "", check.Warn, "base rules"},
 		{"unreadable", "{", check.Warn, "base rules"},
-		{"allow and ask", `{"permissions":{"allow":["Bash(ls)"],"ask":["Read","Edit"],"deny":[]}}`, check.Warn, "3 allow or ask rules"},
+		{"deny and ask", `{"permissions":{"ask":["Read","Edit"],"deny":["Bash(x)"]}}`, check.OK, "1 deny rules and 2 ask rules apply"},
+		{"allow", `{"permissions":{"allow":["Bash(ls)"],"ask":["Read","Edit"],"deny":[]}}`, check.Warn, "1 allow rules, which have no effect"},
 	} {
 		a := healthy(t)
 		if tc.content != "" {

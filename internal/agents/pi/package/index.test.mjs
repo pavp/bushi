@@ -141,9 +141,99 @@ test("a call bushi refuses is blocked with its reason, and any other call runs",
 	const s = await session(record + 'grep -q force "$PI_CODING_AGENT_DIR/tool-call.json" && echo \'{"block":true,"reason":"no force push","context":"see the plan"}\'\nexit 0\n');
 	assert.deepEqual(await s.emit("tool_call", call("bash", "c1", { command: "git push --force" })), { block: true, reason: "no force push\nsee the plan" });
 	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")), {
-		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false, mode: "tui", runningJobs: 0,
+		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false, mode: "tui", runningJobs: 0, screen: true, sessionRules: [],
 	});
 	assert.equal(await s.emit("tool_call", call("edit", "c2", { path: "a.go" })), undefined);
+});
+
+// asking is a session whose bushi asks about every call; choose answers each question with one of its options.
+async function asking(reply, choose, options) {
+	const s = await session(record + `[ "$4" = tool-call ] && echo '${JSON.stringify(reply)}'\nexit 0\n`, options);
+	s.questions = [];
+	s.ctx.ui.select = async (title, choices, opts) => {
+		s.questions.push([title, choices, opts]);
+		return choose(choices, s.questions.length);
+	};
+	s.call = (id, toolName = "bash") => s.emit("tool_call", { toolName, toolCallId: id, input: { command: "x" } });
+	s.relayed = () => JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8"));
+	return s;
+}
+const question = { block: true, reason: "refused", ask: "Run it?", rule: "Bash(x)" };
+
+test("a call bushi asks about runs once, for the session or not, as the user answers", async () => {
+	const answers = [(c) => c[0], (c) => c[2], () => undefined, (c) => c[1], (c) => c[2]];
+	const s = await asking(question, (choices, n) => answers[n - 1](choices));
+	assert.equal(await s.call("1"), undefined);
+	assert.deepEqual(s.relayed().sessionRules, []);
+	assert.equal(s.relayed().screen, true);
+	assert.deepEqual(s.questions[0].slice(0, 2), ["Run it?", ["Yes", "Yes, and do not ask again in this session: Bash(x)", "No"]]);
+	assert.equal(s.questions[0][2].blockedKind, "permission");
+	assert.deepEqual(await s.call("2"), { block: true, reason: "refused" });
+	assert.deepEqual(await s.call("3"), { block: true, reason: "refused" });
+	assert.equal(await s.call("4"), undefined);
+	// Answered for the session, it is not asked again, after a reload either; the next session starts without rules.
+	assert.equal(await s.call("5"), undefined);
+	await s.emit("session_shutdown", { reason: "reload" });
+	await s.load();
+	assert.equal(await s.call("6"), undefined);
+	assert.deepEqual(s.relayed().sessionRules, ["Bash(x)"]);
+	assert.equal(s.questions.length, 4);
+	await s.emit("session_shutdown", { reason: "quit" });
+	assert.deepEqual(await s.call("7"), { block: true, reason: "refused" });
+	assert.equal(s.questions.length, 5);
+});
+
+test("a question without a rule offers no answer for the session, and a dialog that fails refuses", async () => {
+	const s = await asking({ ...question, rule: undefined }, (choices, n) => {
+		if (n === 2) throw new Error("closed");
+		return choices[0];
+	});
+	assert.equal(await s.call("1"), undefined);
+	assert.deepEqual(s.questions[0][1], ["Yes", "No"]);
+	assert.deepEqual(await s.call("2"), { block: true, reason: "refused" });
+	assert.equal(await s.call("3"), undefined);
+});
+
+test("calls that overlap ask one at a time, and one the user stopped meanwhile is refused unasked", async () => {
+	const open = [];
+	const s = await asking(question, () => new Promise((resolve) => open.push(resolve)));
+	const until = async (n) => {
+		for (let i = 0; open.length < n; i++) {
+			assert.ok(i < 1000, "no question opened");
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+	};
+	const first = s.call("1");
+	await until(1);
+	const second = s.call("2");
+	const stop = new AbortController();
+	s.ctx.signal = stop.signal;
+	const third = s.call("3");
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	assert.equal(open.length, 1);
+	stop.abort();
+	open[0]("No");
+	assert.deepEqual(await first, { block: true, reason: "refused" });
+	await until(2);
+	open[1]("Yes");
+	assert.equal(await second, undefined);
+	assert.deepEqual(await third, { block: true, reason: "refused" });
+	assert.equal(open.length, 2);
+});
+
+test("a call bushi could not check is asked where the session asks, refused without a screen, and runs elsewhere", async () => {
+	for (const [asks, hasUI, answer, runs] of [[true, true, 0, true], [true, true, 1, false], [true, false, 0, false], [false, true, 1, true]]) {
+		const s = await asking({}, (choices) => choices[answer], { hasUI });
+		writeFileSync(join(s.agentDir, "fake-bushi.sh"), `[ "$4" = session-start ] && echo '{"asks":${asks}}' && exit 0\nexit 3\n`);
+		await s.emit("session_shutdown", { reason: "quit" });
+		s.emit("session_start", { reason: "startup" });
+		await s.start();
+		const result = await s.emit("tool_call", { toolName: "bash", toolCallId: "1", input: { command: "rm \u202e x" } });
+		assert.equal(result === undefined, runs, JSON.stringify([asks, hasUI, answer, result]));
+		assert.equal(s.questions.length, asks && hasUI ? 1 : 0);
+		if (asks && hasUI) assert.match(s.questions[0][0], /could not check[^]*bash[^]*rm \\u202e x/);
+		if (!runs) assert.match(result.reason, /could not check/);
+	}
 });
 
 test("what bushi says of a call is added to its result, structured content kept", async () => {

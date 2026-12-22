@@ -21,6 +21,11 @@ func within(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")
 }
 
+// Resolve is the file path leads to from the session's directory.
+func Resolve(path string, dirs Dirs) string {
+	return realPath(absolute(expandHome(path, dirs.Home), dirs.Cwd))
+}
+
 // InWorkingDir reports whether path is in the session's directory, both as written and where its links lead.
 func InWorkingDir(path string, dirs Dirs) bool {
 	real := realPath(dirs.Cwd)

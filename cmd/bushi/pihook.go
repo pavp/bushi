@@ -26,22 +26,25 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 	}
 	var d agents.Decision
 	var notice string
+	var question *agents.Question
 	if e.Name == agents.PreToolUse {
 		var refused bool
 		d, refused, notice = pi.CheckPermissions(e)
+		question = d.Question
 		if !refused {
 			d, refused = pi.CheckBackground(e)
 		}
 		guarded := e.Tool.Command != "" || e.Tool.FilePath != ""
 		if refused || !guarded {
-			d.UserMessage = notice
+			d.UserMessage, d.Question = notice, question
 			return pi.EncodeDecision(d, out)
 		}
 	}
 	if d, err = piHandler(e)(e); err != nil {
 		return err
 	}
-	d.UserMessage = strings.Trim(d.UserMessage+"\n"+notice, "\n")
+	d.UserMessage, d.Question = strings.Trim(d.UserMessage+"\n"+notice, "\n"), question
+	d.Asks = e.Name == agents.SessionStart && pi.Asks(dir)
 	return pi.EncodeDecision(d, out)
 }
 
