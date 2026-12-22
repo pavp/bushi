@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -26,22 +27,29 @@ func TestAProgramOutsideTestsFlushesToTheDisk(t *testing.T) {
 	}
 }
 
-func TestWriteFlushesToTheDisk(t *testing.T) {
-	skipSync = false
-	defer func() { skipSync = true }()
+func TestWriteFlushesTheFileBeforeItsRenameAndTheDirectoryAfterIt(t *testing.T) {
+	old := flush
+	defer func() { flush = old }()
 	path := filepath.Join(t.TempDir(), "new.json")
+	var got []string
+	flush = func(f *os.File) error {
+		what := "file"
+		if f.Name() == filepath.Dir(path) {
+			what = "directory"
+		}
+		if _, err := os.Stat(path); err == nil {
+			what += " after the rename"
+		}
+		got = append(got, what)
+		return f.Sync()
+	}
 	if _, err := Write(path, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if want := []string{"file", "directory after the rename"}; !slices.Equal(got, want) {
+		t.Errorf("flushed %q, want %q", got, want)
+	}
 	assertFile(t, path, "{}\n", 0o600)
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if err := Sync(f); err == nil {
-		t.Error("a closed file was flushed")
-	}
 }
 
 func TestWriteKeepsExistingMode(t *testing.T) {
