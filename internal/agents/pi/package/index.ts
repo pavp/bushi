@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as piTools from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createJobs } from "./jobs.ts";
 
 type Reply = { block?: boolean; reason?: string; context?: string; notice?: string };
 
@@ -58,8 +59,9 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 // since a reload replaces the instance that was holding the answer for the first run.
 const undelivered: Map<string, string> = ((globalThis as any)[Symbol.for("bushi.undelivered")] ??= new Map());
 
+const backgroundTool = "bash_background";
 // checked are the tools bushi's guards follow: they run in order, and their results are relayed.
-const checked = new Set(["bash", "powershell", "edit", "write"]);
+const checked = new Set(["bash", "powershell", "edit", "write", backgroundTool]);
 
 export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	let warned = false;
@@ -108,12 +110,43 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	// sentOn is whether bushi already kept this run from ending.
 	let sentOn = false;
 
+	const jobs = createJobs();
+	// passed holds the background calls bushi let pass, or is still checking, that have not started: a script's
+	// calls are checked at the same time, and each must count the others.
+	const passed = new Set<string>();
+
+	const shellSettings = () => {
+		const { shellPath, shellCommandPrefix } = pi.getSettings();
+		return { shellPath: shellPath?.replace(/^~(?=$|\/)/, homedir()), commandPrefix: shellCommandPrefix };
+	};
+
+	function registerBackgroundTool() {
+		if (pi.getAllTools().some(({ name }) => name === backgroundTool)) return;
+		inOrder.add(backgroundTool);
+		const active = pi.getActiveTools();
+		pi.registerTool({
+			name: backgroundTool,
+			label: "Background command",
+			description: "Run a shell command in the background: the call returns at once with the command's id and the path of the log its output goes to. For servers, watchers and long builds or tests; use bash for a command whose result you need before you go on. It counts as running until every process it left with & has ended, and it is stopped when the session ends.",
+			promptSnippet: "Run a shell command in the background",
+			parameters: { type: "object", properties: { command: { type: "string", description: "Shell command to run" } }, required: ["command"] } as any,
+			executionMode: "sequential",
+			async execute(callId: string, { command }: any, _signal: unknown, _onUpdate: unknown, ctx: ExtensionContext) {
+				const { id, log } = jobs.start(command, ctx.cwd, shellSettings());
+				passed.delete(callId);
+				return { content: [{ type: "text" as const, text: `Started in the background as ${id}. Its output goes to ${log}` }], details: undefined };
+			},
+		});
+		keepActive(active, backgroundTool);
+	}
+
+	// With --tools, a registration activates every tool the option allows, even one an extension turned off.
+	const keepActive = (active: string[], added?: string) => pi.setActiveTools([...active, ...pi.getActiveTools().filter((name) => name === added)]);
+
 	// Pi checks every call of a message before it runs any of them, so a commit would be judged before the
 	// git add sent with it. A sequential tool makes Pi check and run the message's calls one by one. A
 	// tool another extension provides is left as it is, and the user is told.
 	function runInOrder(ctx: ExtensionContext) {
-		const { shellPath: setPath, shellCommandPrefix: commandPrefix } = pi.getSettings();
-		const shellPath = setPath?.replace(/^~(?=$|\/)/, homedir());
 		const others: string[] = [];
 		for (const { name, sourceInfo } of pi.getAllTools()) {
 			if (!checked.has(name)) continue;
@@ -121,15 +154,14 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 			else if (!inOrder.has(name)) others.push(name);
 		}
 		const tools: any[] = [
-			piTools.createBashToolDefinition(ctx.cwd, { shellPath, commandPrefix }),
+			piTools.createBashToolDefinition(ctx.cwd, shellSettings()),
 			piTools.createPowerShellToolDefinition(ctx.cwd),
 			piTools.createEditToolDefinition(ctx.cwd),
 			piTools.createWriteToolDefinition(ctx.cwd),
 		];
 		const active = pi.getActiveTools();
 		for (const tool of tools) if (inOrder.has(tool.name)) pi.registerTool({ ...tool, executionMode: "sequential" });
-		// With --tools, a registration activates every tool the option allows, even one an extension turned off.
-		pi.setActiveTools(active);
+		keepActive(active);
 		if (others.length === 0) return;
 		const [provided, them] = others.length === 1 ? [`${others[0]} tool`, "it"] : [`${others.join(", ")} tools`, "them"];
 		ctx.ui.notify(`Another extension provides Pi's ${provided}: Bushi checks each call to ${them}, but calls sent together are checked before any of them runs`, "warning");
@@ -145,7 +177,14 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		ordered = false;
 		// Not awaited, so Pi opens at once; the first run waits for it.
 		start = relay("session-start", { reason }, ctx);
+		try {
+			registerBackgroundTool();
+		} catch (error) {
+			failed("background-tool", error, ctx, "Bushi could not add its tool for background commands");
+		}
 	});
+
+	pi.on("session_shutdown", () => jobs.stopAll());
 
 	pi.on("input", async (event, ctx) => {
 		const { context } = await relay("input", { text: event.text, source: event.source }, ctx);
@@ -153,7 +192,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
-		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode }, ctx);
+		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size }, ctx);
 
 	pi.on("tool_execution_start", (event) => {
 		if (!event.parentToolCallId) return;
@@ -164,6 +203,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	pi.on("tool_execution_end", (event) => {
+		passed.delete(event.toolCallId);
 		if (event.parentToolCallId) nested.get(event.parentToolCallId)?.get(event.toolCallId)?.end();
 	});
 
@@ -181,7 +221,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	pi.on("tool_call", async (event, ctx) => {
 		// A provider may use an id again, and what came too late for the earlier call is not about this one.
 		owed.delete(event.toolCallId);
-		const { block, reason, context } = await relayCall("tool-call", event, ctx);
+		const answer = relayCall("tool-call", event, ctx);
+		if (event.toolName === backgroundTool) passed.add(event.toolCallId);
+		const { block, reason, context } = await answer;
+		if (block) passed.delete(event.toolCallId);
 		if (block) return { block: true, reason: [reason, context].filter(Boolean).join("\n") };
 		if (context) owe(event.toolCallId, [context]);
 	});

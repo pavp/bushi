@@ -1,7 +1,7 @@
 // Run by TestTheExtension in extension_test.go: the extension against a fake Pi and a fake bushi.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,12 +13,12 @@ const fakeBushi = join(mkdtempSync(join(tmpdir(), "bushi-fake-")), "bushi");
 writeFileSync(fakeBushi, '#!/bin/sh\n. "$PI_CODING_AGENT_DIR/fake-bushi.sh"\n', { mode: 0o755 });
 
 // session loads the extension from an agent directory whose bushi is the shell script given, null for none.
-async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = {}) {
+async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], prefix = "set -e" } = {}) {
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "bushi-pi-")));
 	const pkg = join(agentDir, "bushi", "package");
 	mkdirSync(pkg, { recursive: true });
 	if (script !== null) writeFileSync(join(agentDir, "fake-bushi.sh"), script);
-	copyFileSync(new URL("./index.ts", import.meta.url), join(pkg, "index.ts"));
+	for (const name of ["index.ts", "jobs.ts"]) copyFileSync(new URL("./" + name, import.meta.url), join(pkg, name));
 	writeFileSync(join(pkg, "instructions.md"), "be careful\n");
 	writeFileSync(join(pkg, "bushi.json"), JSON.stringify({ bin: script === null ? join(agentDir, "missing") : fakeBushi }));
 	// Pi gives extensions its own module; this one says what each tool was created with.
@@ -26,17 +26,37 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 	mkdirSync(lib, { recursive: true });
 	writeFileSync(join(lib, "package.json"), '{"type":"module","exports":"./index.js"}');
 	writeFileSync(join(lib, "index.js"), ["Bash", "PowerShell", "Edit", "Write"]
-		.map((name) => `export const create${name}ToolDefinition = (cwd, options) => ({ name: "${name.toLowerCase()}", cwd, options });\n`).join(""));
+		.map((name) => `export const create${name}ToolDefinition = (cwd, options) => ({ name: "${name.toLowerCase()}", cwd, options });\n`).join("") + `
+		import { spawn } from "node:child_process";
+		const shells = new Set();
+		const killGroup = (pid) => {
+			try {
+				process.kill(-pid, "SIGKILL");
+			} catch {}
+		};
+		// As Pi, which ends the shells before its extensions hear of the end.
+		for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => shells.forEach(killGroup));
+		export const createLocalBashOperations = ({ shellPath }) => ({ exec: (command, cwd, { onData, signal }) => new Promise((resolve, reject) => {
+			const child = spawn("/bin/sh", ["-c", command], { cwd, detached: true, env: { ...process.env, SHELL_PATH: shellPath } });
+			shells.add(child.pid);
+			child.on("exit", () => shells.delete(child.pid));
+			child.stdout.on("data", onData);
+			child.stderr.on("data", onData);
+			signal.addEventListener("abort", () => killGroup(child.pid));
+			// Pi goes by the shell's end, whoever still holds its output.
+			child.on("exit", (exitCode) => setTimeout(() => (signal.aborted ? reject(new Error("aborted")) : resolve({ exitCode })), 100));
+		}) });`);
 	const handlers = {};
 	const notices = [];
 	const registered = [];
+	const background = [];
 	const sent = [];
 	const pi = {
 		on: (name, handler) => (handlers[name] = handler),
-		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: "set -e", compaction: { reserveTokens: 9 } }),
+		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: prefix, compaction: { reserveTokens: 9 } }),
 		getAllTools: () => tools.map(([name, source]) => ({ name, sourceInfo: { source } })),
 		// With --tools, Pi activates every tool it allows again on each registration.
-		registerTool: (tool) => registered.push(tool) && (active = tools.map(([name]) => name)),
+		registerTool: (tool) => (tool.name === "bash_background" ? background : registered).push(tool) && (active = [...tools.map(([name]) => name), ...background.map((tool) => tool.name)]),
 		sendMessage: (message, options) => sent.push([message, options]),
 		getActiveTools: () => active,
 		setActiveTools: (names) => (active = names),
@@ -54,7 +74,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [] } = 
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { background, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -116,7 +136,7 @@ test("a call bushi refuses is blocked with its reason, and any other call runs",
 	const s = await session(record + 'grep -q force "$PI_CODING_AGENT_DIR/tool-call.json" && echo \'{"block":true,"reason":"no force push","context":"see the plan"}\'\nexit 0\n');
 	assert.deepEqual(await s.emit("tool_call", call("bash", "c1", { command: "git push --force" })), { block: true, reason: "no force push\nsee the plan" });
 	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")), {
-		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false, mode: "tui",
+		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false, mode: "tui", runningJobs: 0,
 	});
 	assert.equal(await s.emit("tool_call", call("edit", "c2", { path: "a.go" })), undefined);
 });
@@ -152,7 +172,7 @@ test("Pi's own checked tools run one at a time, each call checked after the one 
 	const shell = { shellPath: join(homedir(), "bin/zsh"), commandPrefix: "set -e" };
 	const one = (name, options) => ({ name, cwd: s.agentDir, options, executionMode: "sequential" });
 	assert.deepEqual(s.registered.sort((a, b) => (a.name < b.name ? -1 : 1)), [one("bash", shell), one("edit", undefined), one("powershell", undefined)]);
-	assert.deepEqual([s.log(), s.active()], ["", ["read"]]);
+	assert.deepEqual([s.log(), s.active()], ["", ["read", "bash_background"]]);
 	assert.deepEqual(s.notices, [["warning", "Another extension provides Pi's write tool: Bushi checks each call to it, but calls sent together are checked before any of them runs"]]);
 });
 
@@ -180,8 +200,10 @@ test("a tool another extension provides as the session starts is left as it is",
 });
 
 test("a Pi whose tools cannot be put in order opens, and the user is told what is missing", async () => {
-	const s = await session("exit 0\n", { tools: null });
+	const tools = [];
+	const s = await session("exit 0\n", { tools });
 	s.emit("session_start", { reason: "startup" });
+	tools.map = null;
 	await s.start();
 	assert.match(s.log(), /^\S+ tool-order .+\n$/);
 	assert.deepEqual(s.notices, [["warning", "Bushi could not put Pi's tools in order: it checks each call, but calls sent together are checked before any of them runs; run bushi doctor --runtime pi"]]);
@@ -350,4 +372,158 @@ test("a failing Pi context stops nothing either", async () => {
 	const { default: extension } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "index.ts")).href);
 	extension({ on: (name, handler) => (handlers[name] = handler) });
 	assert.equal(await handlers.input({ text: "a", source: "interactive" }, broken), undefined);
+});
+
+// until waits for what a background command does on its own.
+async function until(what, check) {
+	for (const began = Date.now(); !check(); await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(Date.now() - began < 5000, "no " + what);
+}
+
+const alive = (pid) => {
+	try {
+		return process.kill(pid, 0);
+	} catch {
+		return false;
+	}
+};
+
+// inBackground runs a command as Pi does once its call was checked, and returns its log's path.
+async function inBackground(s, id, command) {
+	const event = call("bash_background", id, { command });
+	assert.equal(await s.emit("tool_call", event), undefined);
+	const { content } = await s.background[0].execute(id, { command }, undefined, undefined, s.ctx);
+	s.emit("tool_execution_end", event);
+	return content[0].text.match(/\/\S+\.log/)[0];
+}
+
+const runningJobs = (s) => JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")).runningJobs;
+
+test("a background command answers at once and writes to a private log until the session ends, which stops all it started", async () => {
+	const s = await session(record);
+	s.emit("session_start", { reason: "startup" });
+	assert.deepEqual(s.background.map((tool) => tool.executionMode), ["sequential"]);
+	const first = await inBackground(s, "c1", 'echo "$SHELL_PATH $-"; echo oops >&2; sleep 60 & echo "pid $!"; wait');
+	const second = await inBackground(s, "c2", "sleep 60");
+	assert.notEqual(first, second);
+	await until("output", () => /pid \d+\n/.test(readFileSync(first, "utf8")));
+	const [shell, ...rest] = readFileSync(first, "utf8").split("\n");
+	assert.match(shell, new RegExp("^" + join(homedir(), "bin/zsh") + " .*e"));
+	assert.ok(rest.includes("oops"));
+	assert.deepEqual([statSync(join(first, "..")).mode & 0o777, statSync(first).mode & 0o777], [0o700, 0o600]);
+	const pid = Number(readFileSync(first, "utf8").match(/pid (\d+)/)[1]);
+	assert.ok(alive(pid));
+	await s.emit("session_shutdown", { reason: "quit" });
+	await until("end of the process the command started", () => !alive(pid));
+	assert.ok(!existsSync(join(first, "..")));
+	await s.emit("session_shutdown", { reason: "quit" });
+});
+
+test("the end of a session also stops what a background command put in a process group of its own", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", 'set -m; sh -c \'echo "pid $$"; sleep 60; echo late\' & wait');
+	await until("output", () => /pid \d+\n/.test(readFileSync(log, "utf8")));
+	const pid = Number(readFileSync(log, "utf8").match(/pid (\d+)/)[1]);
+	await s.emit("session_shutdown", { reason: "quit" });
+	await until("end of the process group", () => !alive(pid) && !alive(-pid));
+});
+
+for (const signal of ["SIGTERM", "SIGHUP"]) {
+	test("a " + signal + " also stops what a background command put in a process group of its own", async () => {
+		const s = await session("exit 0\n");
+		s.emit("session_start", { reason: "startup" });
+		const before = process.listenerCount(signal);
+		const log = await inBackground(s, "c1", 'set -m; sh -c \'echo "pid $$"; sleep 60; echo late\' & wait');
+		await until("output", () => /pid \d+\n/.test(readFileSync(log, "utf8")));
+		const pid = Number(readFileSync(log, "utf8").match(/pid (\d+)/)[1]);
+		process.emit(signal);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		await s.emit("session_shutdown", { reason: "quit" });
+		await until("end of the process group", () => !alive(pid) && !alive(-pid));
+		assert.equal(process.listenerCount(signal), before);
+	});
+}
+
+test("what a background command leaves running counts and stops with the session, whatever the user's prefix traps", async () => {
+	const s = await session(record, { prefix: "trap 'echo bye' EXIT" });
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", 'sleep 60 & echo "pid $!"');
+	await until("output", () => /pid \d+\n/.test(readFileSync(log, "utf8")));
+	const pid = Number(readFileSync(log, "utf8").match(/pid (\d+)/)[1]);
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	await s.emit("tool_call", call("bash", "c2", { command: "ls" }));
+	assert.equal(runningJobs(s), 1);
+	await s.emit("session_shutdown", { reason: "quit" });
+	await until("end of the process the command left", () => !alive(pid));
+});
+
+test("a background command starts after something else removed the logs", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	rmSync(join(await inBackground(s, "c1", "sleep 60"), ".."), { recursive: true });
+	const log = await inBackground(s, "c2", "echo ready");
+	await until("output", () => readFileSync(log, "utf8") === "ready\n");
+	await s.emit("session_shutdown", { reason: "quit" });
+	assert.ok(!existsSync(join(log, "..")));
+});
+
+test("bushi hears how many background commands run, those it let pass and have not started included", async () => {
+	const s = await session(record + 'grep -q refused "$PI_CODING_AGENT_DIR/tool-call.json" && echo \'{"block":true,"reason":"no"}\'\nexit 0\n');
+	s.emit("session_start", { reason: "startup" });
+	const passed = call("bash_background", "c1", { command: "a" });
+	await s.emit("tool_call", passed);
+	assert.equal(runningJobs(s), 0);
+	await s.emit("tool_call", call("bash_background", "c2", { command: "refused" }));
+	assert.equal(runningJobs(s), 1);
+	await s.emit("tool_call", call("bash", "c3", { command: "ls" }));
+	assert.equal(runningJobs(s), 1);
+	s.emit("tool_execution_end", passed);
+	await inBackground(s, "c4", "sleep 60");
+	const log = await inBackground(s, "c5", "echo done");
+	assert.equal(runningJobs(s), 1);
+	await until("output", () => readFileSync(log, "utf8") === "done\n");
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	await s.emit("tool_call", call("bash", "c6", { command: "ls" }));
+	assert.equal(runningJobs(s), 1);
+	await s.emit("session_shutdown", { reason: "new" });
+	await s.emit("tool_call", call("bash", "c7", { command: "ls" }));
+	assert.equal(runningJobs(s), 0);
+});
+
+test("a background tool another extension provides is left as it is, and Bushi's own raises no warning", async () => {
+	const other = await session("exit 0\n", { tools: [["bash_background", "npm:other"]] });
+	other.emit("session_start", { reason: "startup" });
+	await other.start();
+	assert.deepEqual([other.background.length, other.notices.length], [0, 1]);
+	const tools = [];
+	const own = await session("exit 0\n", { tools });
+	own.emit("session_start", { reason: "startup" });
+	tools.push(["bash_background", "local"]);
+	await own.start();
+	own.emit("session_start", { reason: "new" });
+	assert.deepEqual([own.background.length, own.notices], [1, []]);
+});
+
+test("a Pi that takes no background tool opens, and the user is told", async () => {
+	const s = await session("exit 0\n", { tools: null });
+	s.emit("session_start", { reason: "startup" });
+	assert.match(s.log(), /^\S+ background-tool .+\n$/);
+	assert.deepEqual(s.notices, [["warning", "Bushi could not add its tool for background commands; run bushi doctor --runtime pi"]]);
+});
+
+test("a pid file that is missing, empty or broken names no process to stop", async () => {
+	const s = await session("exit 0\n");
+	const { processes } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "jobs.ts")).href);
+	const files = ["", "0\n", "1\n", "-1\n", "x\n"].map((text, i) => {
+		const file = join(s.agentDir, i + ".pid");
+		writeFileSync(file, text);
+		return file;
+	});
+	// A pid used again by a program this process did not start names none either.
+	writeFileSync(join(s.agentDir, "reused.pid"), process.pid + "\n");
+	assert.deepEqual(processes([...files, join(s.agentDir, "missing.pid"), join(s.agentDir, "reused.pid")]), []);
+	const child = spawn("sleep", ["60"]);
+	writeFileSync(files[0], child.pid + "\n");
+	assert.deepEqual(processes(files), [child.pid]);
+	child.kill();
 });

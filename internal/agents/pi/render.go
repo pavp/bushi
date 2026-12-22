@@ -13,6 +13,9 @@ import (
 //go:embed package/index.ts
 var extension string
 
+//go:embed package/jobs.ts
+var extensionJobs string
+
 // relaySettings is the package file that tells the extension which bushi answers its events.
 const relaySettings = "bushi.json"
 
@@ -37,6 +40,7 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 		file("package.json", filepath.Join(pkg, "package.json"), string(manifestJSON)+"\n"),
 		file("instructions", filepath.Join(pkg, "instructions.md"), state.OutputStyle),
 		file("extension.settings", filepath.Join(pkg, relaySettings), string(relayJSON)+"\n"),
+		file("extension.jobs", filepath.Join(pkg, "jobs.ts"), extensionJobs),
 		file("extension", filepath.Join(pkg, "index.ts"), extension),
 	}
 	for _, s := range state.Skills {

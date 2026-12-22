@@ -48,6 +48,9 @@ func TestRenderWritesThePackageItsSkillsAndThenTheSettingsEntry(t *testing.T) {
 	if len(manifestJSON.Pi.Extensions) != 1 || manifestJSON.Pi.Extensions[0] != "./index.ts" || files[filepath.Join(pkg, "index.ts")] == "" {
 		t.Errorf("package.json extensions = %v with index.ts %q, want ./index.ts on disk", manifestJSON.Pi.Extensions, files[filepath.Join(pkg, "index.ts")])
 	}
+	if files[filepath.Join(pkg, "jobs.ts")] == "" {
+		t.Error("jobs.ts, which index.ts imports, is not in the package")
+	}
 	if got := files[filepath.Join(pkg, "bushi.json")]; got != "{\"bin\":\"/opt/bin/bushi\"}\n" {
 		t.Errorf("bushi.json = %q, want the bushi that installed the package", got)
 	}
@@ -92,7 +95,8 @@ func TestThePackageCarriesTheInstructionsInPisWordsWithoutTheMemorySection(t *te
 	// The permission rules are the user's and in Claude Code's syntax; the model is not given them.
 	delete(texts, permissionsPath(dir))
 	for name, text := range texts {
-		text = strings.ReplaceAll(text, "createBashToolDefinition", "") // Pi's own name, in the extension's code.
+		// Pi's own names, in the extension's code.
+		text = strings.NewReplacer("createBashToolDefinition", "", "createLocalBashOperations", "").Replace(text)
 		for _, claude := range []string{"Claude Code", "Agent tool", "Skill tool", "Bash", "AskUserQuestion", "Edit, Write"} {
 			if strings.Contains(text, claude) {
 				t.Errorf("%s names Claude Code's %q", name, claude)
