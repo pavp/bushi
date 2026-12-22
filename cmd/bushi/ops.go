@@ -106,25 +106,23 @@ func shellGetenv(k string) string {
 	return os.Getenv(k)
 }
 
-// Select sets the variable that names the directory of configDir's recorded runtime in this process, so
-// install's subprocesses (engram setup, claude plugin) target the same directory; the default directory
-// unsets it, since Claude Code keys its login by the variable's spelling. An unrecorded directory or a
-// runtime this bushi does not know is Claude Code's.
-func (cliOps) Select(configDir string) error {
-	runtimeID := claude.RuntimeID
-	_, recorded := recordedInstalls()
-	if k := slices.IndexFunc(recorded, func(i globalrecord.Install) bool { return globalrecord.SameDir(i.ConfigDir, configDir) }); k >= 0 && dirEnv(recorded[k].Runtime) != "" {
-		runtimeID = recorded[k].Runtime
+// Select sets the variable that names c's directory for its runtime in this process, so install's subprocesses
+// (engram setup, claude plugin) target the same directory; the default directory unsets it, since Claude Code
+// keys its login by the variable's spelling. A runtime this bushi does not know is read as Claude Code.
+func (cliOps) Select(c ops.Candidate) error {
+	runtimeID := c.Runtime
+	if dirEnv(runtimeID) == "" {
+		runtimeID = claude.RuntimeID
 	}
 	home, _ := os.UserHomeDir()
 	def, err := newAdapter(runtimeID, func(string) string { return "" }, home, false)
 	if err != nil {
 		return err
 	}
-	if globalrecord.SameDir(configDir, def.ConfigDir()) {
+	if globalrecord.SameDir(c.Dir, def.ConfigDir()) {
 		return os.Unsetenv(dirEnv(runtimeID))
 	}
-	return os.Setenv(dirEnv(runtimeID), configDir)
+	return os.Setenv(dirEnv(runtimeID), c.Dir)
 }
 
 // restoreShellConfigDir puts back the shell's CLAUDE_CONFIG_DIR after the menu chose another directory.

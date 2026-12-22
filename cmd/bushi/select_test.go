@@ -35,14 +35,14 @@ func selectHome(t *testing.T, shell string) (def, other string) {
 
 func TestSelectSetsTheConfigDirAndUnsetsItForTheDefault(t *testing.T) {
 	def, other := selectHome(t, "")
-	if err := operations.Select(other); err != nil || os.Getenv("CLAUDE_CONFIG_DIR") != other {
+	if err := operations.Select(ops.Candidate{Dir: other}); err != nil || os.Getenv("CLAUDE_CONFIG_DIR") != other {
 		t.Fatalf("Select(%s): err %v, CLAUDE_CONFIG_DIR=%q", other, err, os.Getenv("CLAUDE_CONFIG_DIR"))
 	}
 	s, err := operations.Status()
 	if err != nil || s.ConfigDir != other || s.ShellDir != def || s.ShellNamesDir {
 		t.Errorf("after Select: %+v, %v; want the target %s and the shell's %s, not named", s, err, other, def)
 	}
-	if err := operations.Select(def); err != nil {
+	if err := operations.Select(ops.Candidate{Dir: def}); err != nil {
 		t.Fatal(err)
 	}
 	if v, set := os.LookupEnv("CLAUDE_CONFIG_DIR"); set {
@@ -62,7 +62,7 @@ func TestStatusSaysWhenTheShellNamesTheConfigDir(t *testing.T) {
 
 func TestTheShellsConfigDirIsBackBeforeTheHandoffRuns(t *testing.T) {
 	_, other := selectHome(t, "")
-	if err := operations.Select(other); err != nil {
+	if err := operations.Select(ops.Candidate{Dir: other}); err != nil {
 		t.Fatal(err)
 	}
 	seen, set := "", true
@@ -74,5 +74,26 @@ func TestTheShellsConfigDirIsBackBeforeTheHandoffRuns(t *testing.T) {
 	afterTUI(m, &stderr)
 	if set {
 		t.Errorf("the new binary would start with CLAUDE_CONFIG_DIR=%q; want the shell's unset variable", seen)
+	}
+}
+
+func TestSelectReadsTheDirectoryAsTheCandidatesRuntimeDoes(t *testing.T) {
+	_, other := selectHome(t, "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	record := globalrecord.Record{Installs: []globalrecord.Install{{ConfigDir: other, Runtime: "claude-code"}}}
+	if err := globalrecord.Save(os.Getenv(globalrecord.HomeEnv), &record); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ runtime, claude, pi string }{
+		{"pi", "", other}, {"claude-code", other, ""}, {"", other, ""}, {"retired", other, ""},
+	} {
+		os.Unsetenv("CLAUDE_CONFIG_DIR")
+		os.Unsetenv("PI_CODING_AGENT_DIR")
+		if err := operations.Select(ops.Candidate{Dir: other, Runtime: tc.runtime}); err != nil {
+			t.Fatal(err)
+		}
+		if c, p := os.Getenv("CLAUDE_CONFIG_DIR"), os.Getenv("PI_CODING_AGENT_DIR"); c != tc.claude || p != tc.pi {
+			t.Errorf("runtime %q: CLAUDE_CONFIG_DIR=%q, PI_CODING_AGENT_DIR=%q; want %q and %q", tc.runtime, c, p, tc.claude, tc.pi)
+		}
 	}
 }
