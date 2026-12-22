@@ -19,7 +19,7 @@ type piReply struct {
 	Reason, Context, Notice string
 	Reload                  bool
 	Confirm, Later          string
-	Ask, Rule               string
+	Ask, Rule, Mode         string
 }
 
 // piSession is a repository on a feature branch and a way to relay events from a Pi session in it.
@@ -759,5 +759,69 @@ func TestPiModesDecideWhatIsAsked(t *testing.T) {
 		if r := relay("tool-call", screen(call, r.Rule)); r.Block {
 			t.Errorf("%v is asked twice: %+v", call, r)
 		}
+	}
+}
+
+// The extension's tests go through the same file, since it decides alone when bushi does not answer.
+func TestPiStartsInTheModeOfThePermissionsFile(t *testing.T) {
+	_, agentDir, relay := piSession(t)
+	path := filepath.Join(agentDir, "bushi", "permissions.json")
+	data, err := os.ReadFile("../../internal/agents/pi/package/permissions.test.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, Mode string
+		Content    *string
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	call := func(command, mode string, screen bool) piReply {
+		c := bashCall(command)
+		c["permissionMode"], c["screen"] = mode, screen
+		return relay("tool-call", c)
+	}
+	for _, tc := range cases {
+		os.Remove(path)
+		if tc.Content != nil {
+			putPermissions(t, agentDir, *tc.Content)
+		}
+		broken := tc.Mode == ""
+		if r := relay("session-start", map[string]any{"reason": "startup"}); r.Mode != tc.Mode || strings.Contains(r.Notice, path) != broken {
+			t.Errorf("%s: a session starts with %+v, want mode %q", tc.Name, r, tc.Mode)
+		}
+		if r := call("make", "", true); (r.Ask != "") != (broken || tc.Mode == "default") || r.Block != (tc.Mode != "bypassPermissions") {
+			t.Errorf("%s: a call that is not free: %+v", tc.Name, r)
+		}
+		if r := call("git status", "", false); r.Block {
+			t.Errorf("%s: a call every mode runs: %+v", tc.Name, r)
+		}
+		// The mode a session already has holds whatever happens to the file.
+		if r := call("make", "bypassPermissions", false); r.Block {
+			t.Errorf("%s: a session in bypassPermissions: %+v", tc.Name, r)
+		}
+		if r := call("make", "dontAsk", true); !r.Block || r.Ask != "" {
+			t.Errorf("%s: a session in dontAsk: %+v", tc.Name, r)
+		}
+		if !broken {
+			continue
+		}
+		if r := call("make", "", false); !r.Block || r.Ask != "" || !strings.Contains(r.Notice, "default mode") {
+			t.Errorf("%s, without a screen: %+v", tc.Name, r)
+		}
+		if r := call("cat id.pem", "bypassPermissions", true); !r.Block || r.Ask != "" {
+			t.Errorf("%s: the base rules do not hold: %+v", tc.Name, r)
+		}
+	}
+	os.Remove(path)
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if r := call("make", "", true); r.Ask == "" {
+		t.Errorf("a file that cannot be opened: %+v", r)
+	}
+	if r := call("make", "plan", true); r.Ask == "" {
+		t.Errorf("a mode Pi does not have: %+v", r)
 	}
 }

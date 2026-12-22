@@ -1,6 +1,6 @@
 // Bushi's Pi extension: it only relays Bushi's content and decisions; policy lives in the bushi binary.
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import * as piTools from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createJobs } from "./jobs.ts";
 
-type Reply = { block?: boolean; reason?: string; context?: string; notice?: string; reload?: boolean; confirm?: string; later?: string; ask?: string; rule?: string; failed?: boolean };
+type Reply = { block?: boolean; reason?: string; context?: string; notice?: string; reload?: boolean; confirm?: string; later?: string; ask?: string; rule?: string; mode?: string; failed?: boolean };
 
 // Read once per load, so an upgrade during a session never changes its system prompt and drops the cache.
 const instructions = readFileSync(new URL("./instructions.md", import.meta.url), "utf8").trim();
@@ -44,8 +44,8 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 			try {
 				const reply = out.trim() === "" ? {} : JSON.parse(out);
 				if (reply === null || typeof reply !== "object") throw new Error("not an object");
-				const { reason, context, notice, confirm, later, ask, rule } = reply;
-				if ([reason, context, notice, confirm, later, ask, rule].some((text) => text !== undefined && typeof text !== "string")) throw new Error("not a reply");
+				const { reason, context, notice, confirm, later, ask, rule, mode } = reply;
+				if ([reason, context, notice, confirm, later, ask, rule, mode].some((text) => text !== undefined && typeof text !== "string")) throw new Error("not a reply");
 				resolve(reply);
 			} catch (error) {
 				reject(new Error(`unreadable answer: ${error}`));
@@ -65,6 +65,42 @@ const speakers: Map<string, (text: string) => void> = ((globalThis as any)[Symbo
 
 // permissions holds, by session id, what the user allowed for that session.
 const permissions: Map<string, Set<string>> = ((globalThis as any)[Symbol.for("bushi.permissions")] ??= new Map());
+
+// modes holds, by session id, the permission mode of each session. It has none while the user's file cannot be read.
+const modes: Map<string, string> = ((globalThis as any)[Symbol.for("bushi.modes")] ??= new Map());
+const modeNames: Record<string, string> = {
+	default: "ask before edits, the web and commands that change something",
+	acceptEdits: "as default, but edit files of the working directory without asking",
+	dontAsk: "refuse what default asks about",
+	bypassPermissions: "run every call no deny or ask rule matches",
+};
+const rulesPath = join(agentDir, "bushi", "permissions.json");
+
+// chosen is what the user's file says while bushi does not answer: its mode, none when it cannot be read, and whether
+// it has ask rules. permissions.test.json keeps it equal to what bushi reads.
+function chosen(): { mode?: string; asks: boolean } {
+	try {
+		const { permissions: rules } = JSON.parse(readFileSync(rulesPath, "utf8"));
+		const lists = [rules.allow, rules.ask, rules.deny].map((list) => list ?? []);
+		const mode = rules.defaultMode || "bypassPermissions";
+		if (typeof rules !== "object" || Array.isArray(rules) || !lists.every((list) => Array.isArray(list)) || [mode, ...lists.flat()].some((text) => typeof text !== "string")) return { asks: false };
+		return { mode: Object.hasOwn(modeNames, mode) ? mode : "default", asks: lists[1].length > 0 };
+	} catch (error: any) {
+		return { mode: error.code === "ENOENT" ? "bypassPermissions" : undefined, asks: false };
+	}
+}
+
+// saveMode is here and not in bushi, where the agent could run it. The file may be a link.
+function saveMode(mode: string) {
+	const path = realpathSync(rulesPath);
+	const file = JSON.parse(readFileSync(path, "utf8"));
+	if (!chosen().mode) throw new Error("its rules cannot be read");
+	file.permissions.defaultMode = mode;
+	// What the agent may have left there is not written through.
+	rmSync(path + ".tmp", { force: true });
+	writeFileSync(path + ".tmp", JSON.stringify(file, null, 2) + "\n", { mode: statSync(path).mode, flag: "wx" });
+	renameSync(path + ".tmp", path);
+}
 
 const backgroundTool = "bash_background";
 // checked are the tools bushi's guards follow: they run in order, and their results are relayed.
@@ -114,15 +150,28 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const id = ctx.sessionManager.getSessionId();
 		return permissions.get(id) ?? permissions.set(id, new Set()).get(id)!;
 	};
-	// unanswered is what the user's file says of a call bushi did not answer about: ask, refuse, or let it run.
-	const unanswered = () => {
+	const modeOf = (ctx: ExtensionContext) => modes.get(ctx.sessionManager.getSessionId()) ?? chosen().mode ?? "default";
+	// unanswered is what happens to a call bushi did not answer about: ask, refuse, or let it run.
+	const unanswered = (ctx: ExtensionContext) => {
+		const mode = modeOf(ctx);
+		if (mode === "dontAsk") return "refuse";
+		return mode !== "bypassPermissions" || chosen().asks ? "ask" : "run";
+	};
+	const showMode = (ctx: ExtensionContext) => {
+		const mode = modeOf(ctx);
+		ctx.ui.setStatus("bushi-mode", mode === "bypassPermissions" ? undefined : `permission mode: ${mode} (F8)`);
+	};
+	// startIn gives the session its mode, unless it has one: a reload keeps it, and so does what the user just chose.
+	const startIn = (mode: string | undefined, ctx: ExtensionContext) => {
 		try {
-			const { ask, defaultMode } = JSON.parse(readFileSync(join(agentDir, "bushi", "permissions.json"), "utf8")).permissions;
-			if (defaultMode === "dontAsk") return "refuse";
-			return ask?.length > 0 || (defaultMode || "bypassPermissions") !== "bypassPermissions" ? "ask" : "run";
-		} catch {
-			return "run";
-		}
+			const id = ctx.sessionManager.getSessionId();
+			if (mode && !modes.has(id)) modes.set(id, mode);
+			showMode(ctx);
+		} catch {} // The session has closed.
+	};
+	const switchTo = (mode: string, ctx: ExtensionContext) => {
+		modes.set(ctx.sessionManager.getSessionId(), mode);
+		showMode(ctx);
 	};
 
 	// asking ends when the user has answered every question so far: a script's calls overlap.
@@ -257,7 +306,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		ordered = false;
 		speakers.set(id, (text) => ctx.ui.notify(text, "info"));
 		// Not awaited, so Pi opens at once; the first run waits for it.
-		start = relay("session-start", { reason }, ctx);
+		start = relay("session-start", { reason }, ctx).then((reply) => {
+			startIn(reply.mode, ctx);
+			return reply;
+		});
 		try {
 			registerBackgroundTools();
 		} catch (error) {
@@ -266,7 +318,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	pi.on("session_shutdown", (event, ctx) => {
-		if (event.reason !== "reload") permissions.delete(ctx.sessionManager.getSessionId());
+		if (event.reason !== "reload") for (const kept of [permissions, modes]) kept.delete(ctx.sessionManager.getSessionId());
 		clearTimeout(taken);
 		return jobs.stopAll();
 	});
@@ -298,7 +350,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
-		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx)] }, ctx);
+		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx)], permissionMode: modes.get(ctx.sessionManager.getSessionId()) }, ctx);
 
 	pi.on("tool_execution_start", (event) => {
 		if (!event.parentToolCallId) return;
@@ -333,10 +385,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		const { block: refused, reason: why, context, ask, rule, failed: unchecked } = await answer;
 		let [block, reason] = [refused, why];
 		if (ask) block = !(await agreed(ask, rule, signal, ctx));
-		else if (unchecked && unanswered() !== "run") {
+		else if (unchecked && unanswered(ctx) !== "run") {
 			reason = "bushi: this call was not run: bushi could not check it, and the user did not allow it. Tell them, and that bushi doctor --runtime pi says why";
 			const input = JSON.stringify(event.input).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, "0")}`);
-			block = !ctx.hasUI || unanswered() === "refuse" || !(await agreed(`Bushi could not check this call. Allow ${event.toolName}?\n\n${input}`, undefined, signal, ctx));
+			block = !ctx.hasUI || unanswered(ctx) === "refuse" || !(await agreed(`Bushi could not check this call. Allow ${event.toolName}?\n\n${input}`, undefined, signal, ctx));
 		}
 		if (block) passed.delete(event.toolCallId);
 		if (block) return { block: true, reason: [reason, context].filter(Boolean).join("\n") };
@@ -362,6 +414,40 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	pi.registerCommand("bushi:context", {
 		description: "Show how full the context is, the current task and what runs in the background",
 		handler: async (_args, ctx) => void (await relay("context", () => ({ ...contextUsage(ctx), jobs: jobs.listed() }), ctx)),
+	});
+
+	// Only in the terminal interface: the agent can start another Pi with a command as its prompt.
+	pi.registerCommand("bushi:mode", {
+		description: "Show or set what Pi runs without asking in this session: default, acceptEdits, dontAsk or bypassPermissions; add save to start new sessions in it",
+		handler: async (args, ctx) => {
+			if (ctx.mode !== "tui") return;
+			let [mode, save, ...rest] = args.trim().split(/\s+/);
+			if (!mode) {
+				const options = Object.entries(modeNames).map(([name, does]) => `${name}: ${does}`);
+				const picked = await ctx.ui.select(`Permission mode of this session, now ${modeOf(ctx)}`, options);
+				if (!picked) return;
+				mode = picked.split(":")[0];
+			}
+			if (!Object.hasOwn(modeNames, mode) || (save && save !== "save") || rest.length > 0)
+				return ctx.ui.notify("Write /bushi:mode with default, acceptEdits, dontAsk or bypassPermissions, and save after it to start new sessions in that mode", "warning");
+			switchTo(mode, ctx);
+			let said = `/bushi:mode ${mode} save starts new sessions in it too`;
+			try {
+				if (save) saveMode(mode);
+				if (save) said = "New sessions start in it too";
+			} catch (error) {
+				said = `It could not be saved for new sessions in ${rulesPath} (${error}); run bushi doctor --runtime pi`;
+			}
+			ctx.ui.notify(`This session is in ${mode} mode. ${said}`, "info");
+		},
+	});
+
+	pi.registerShortcut("f8", {
+		description: "Change the permission mode of this session",
+		handler: (ctx) => {
+			const names = Object.keys(modeNames);
+			if (ctx.mode === "tui") switchTo(names[(names.indexOf(modeOf(ctx)) + 1) % names.length], ctx);
+		},
 	});
 
 	pi.registerCommand("bushi:autocompact", {
@@ -448,6 +534,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		}
 		const reply = await start;
 		start = undefined;
+		// Bushi did not say it: it failed, or the file could not be read then.
+		startIn(chosen().mode, ctx);
 		undelivered.delete(ctx.sessionManager.getSessionId());
 		const texts = [reply?.context ?? "", ...unsaid.splice(0)].filter(Boolean);
 		// Pi puts it before the message that starts the run.

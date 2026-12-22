@@ -53,6 +53,8 @@ type Event struct {
 	// this session; both are empty for Claude Code, which asks by itself.
 	NoScreen     bool
 	SessionRules []string
+	// PermissionMode is the mode the session is in, empty when it has none yet.
+	PermissionMode string
 	// StateDir is the directory that holds Bushi's state for the install the event came from, empty when
 	// it cannot be located.
 	StateDir string
@@ -119,6 +121,8 @@ type Decision struct {
 	UpdatedInput map[string]json.RawMessage
 	// Question makes a tool call wait for the user, on a runtime that does not ask by itself.
 	Question *Question
+	// PermissionMode is the mode a session that starts is in, on a runtime whose modes Bushi keeps.
+	PermissionMode string
 	// Text is a plain-text answer for events that take no structured reply.
 	Text string
 }

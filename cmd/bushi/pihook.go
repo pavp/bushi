@@ -43,6 +43,9 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 	if d, err = piHandler(e)(e); err != nil {
 		return err
 	}
+	if e.Name == agents.SessionStart {
+		d.PermissionMode, notice = pi.StartMode(dir)
+	}
 	d.UserMessage, d.Question = strings.Trim(d.UserMessage+"\n"+notice, "\n"), question
 	return pi.EncodeDecision(d, out)
 }

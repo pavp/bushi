@@ -1,7 +1,7 @@
 // Run by TestTheExtension in extension_test.go: the extension against a fake Pi and a fake bushi.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,6 +15,8 @@ writeFileSync(fakeBushi, '#!/bin/sh\n. "$PI_CODING_AGENT_DIR/fake-bushi.sh"\n', 
 // session loads the extension from an agent directory whose bushi is the shell script given, null for none.
 async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], prefix = "set -e" } = {}) {
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "bushi-pi-")));
+	// Every test uses the same session id.
+	globalThis[Symbol.for("bushi.modes")]?.clear();
 	const pkg = join(agentDir, "bushi", "package");
 	mkdirSync(pkg, { recursive: true });
 	if (script !== null) writeFileSync(join(agentDir, "fake-bushi.sh"), script);
@@ -55,7 +57,10 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 	const follow = async (name, params) => (await followers.findLast((tool) => tool.name === name).execute("f", params, undefined, undefined, ctx)).content[0].text;
 	const sent = [];
 	const commands = {};
+	const keys = {};
+	const statuses = {};
 	const pi = {
+		registerShortcut: (key, options) => (keys[key] = options),
 		registerCommand: (name, options) => (commands[name] = options),
 		on: (name, handler) => (handlers[name] = handler),
 		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: prefix, compaction: { reserveTokens: 9 } }),
@@ -74,12 +79,12 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 		extension(pi, timeoutMs);
 	};
 	await load();
-	const ctx = { cwd: agentDir, mode: "tui", isIdle: () => true, hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => ({ tokens: 7, contextWindow: 90, percent: 8 }), ui: { notify: (text, level) => notices.push([level, text]) }, sessionManager: { getSessionId: () => "s1" } };
+	const ctx = { cwd: agentDir, mode: "tui", isIdle: () => true, hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => ({ tokens: 7, contextWindow: 90, percent: 8 }), ui: { notify: (text, level) => notices.push([level, text]), setStatus: (key, text) => (statuses[key] = text) }, sessionManager: { getSessionId: () => "s1" } };
 	const start = () => {
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { command: (name, args = "") => commands[name]?.handler(args, ctx), background, follow, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { press: (key) => keys[key]?.handler(ctx), statuses, command: (name, args = "") => commands[name]?.handler(args, ctx), background, follow, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -116,7 +121,7 @@ test("a process out of file descriptors goes on", async () => {
 		import { openSync } from "node:fs";
 		const { default: extension } = await import(${JSON.stringify(pathToFileURL(join(s.agentDir, "bushi", "package", "index.ts")).href)});
 		const handlers = {};
-		extension({ on: (name, handler) => (handlers[name] = handler), registerCommand: () => {} }, 200);
+		extension({ on: (name, handler) => (handlers[name] = handler), registerCommand: () => {}, registerShortcut: () => {} }, 200);
 		const ctx = { cwd: "/", ui: { notify: (text, level) => process.stdout.write(level) }, sessionManager: { getSessionId: () => "s1" } };
 		process.stdout.write("full:");
 		try { for (;;) openSync("/dev/null"); } catch (error) { if (error.code !== "EMFILE") throw error; }
@@ -547,7 +552,7 @@ test("a failing Pi context stops nothing either", async () => {
 	const broken = { get cwd() { throw new Error("stale"); } };
 	const handlers = {};
 	const { default: extension } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "index.ts")).href);
-	extension({ registerCommand: () => {}, on: (name, handler) => (handlers[name] = handler) });
+	extension({ registerCommand: () => {}, registerShortcut: () => {}, on: (name, handler) => (handlers[name] = handler) });
 	assert.equal(await handlers.input({ text: "a", source: "interactive" }, broken), undefined);
 });
 
@@ -871,4 +876,127 @@ test("a command that ends while Pi compacts before it answers a message waits fo
 	assert.deepEqual(s.sent, []);
 	await s.emit("before_agent_start", starting());
 	assert.deepEqual(s.sent[0][1], { triggerTurn: false });
+});
+
+const footer = (mode) => (mode === "bypassPermissions" ? undefined : `permission mode: ${mode} (F8)`);
+const relayedMode = async (s) => {
+	await s.call("m");
+	return s.relayed().permissionMode;
+};
+// startingWith is a session whose bushi answers its start with reply, and no call.
+async function startingWith(reply, choose = (choices) => choices[0]) {
+	const s = await asking({}, choose);
+	writeFileSync(join(s.agentDir, "fake-bushi.sh"), record + `[ "$4" = session-start ] && printf '%s' '${JSON.stringify(reply)}'\nexit 0\n`);
+	s.rules = join(s.agentDir, "bushi", "permissions.json");
+	s.emit("session_start", { reason: "startup" });
+	await s.start();
+	return s;
+}
+
+test("while bushi does not answer, the file decides the mode as bushi reads it", async () => {
+	for (const { name, content, mode } of JSON.parse(readFileSync(new URL("./permissions.test.json", import.meta.url), "utf8"))) {
+		const s = await asking({}, (choices) => choices[0]);
+		writeFileSync(join(s.agentDir, "fake-bushi.sh"), "exit 3\n");
+		if (content !== null) writeFileSync(join(s.agentDir, "bushi", "permissions.json"), content);
+		s.emit("session_start", { reason: "startup" });
+		await s.start();
+		assert.equal(s.statuses["bushi-mode"], footer(mode || "default"), name);
+		assert.equal((await s.call("1")) === undefined, mode !== "dontAsk", name);
+		assert.equal(s.questions.length, ["", "default"].includes(mode) ? 1 : 0, name);
+		await s.emit("session_shutdown", {});
+	}
+});
+
+test("a session keeps the mode it started in, and one that had none takes it once the file can be read", async () => {
+	const s = await startingWith({ mode: "dontAsk" });
+	writeFileSync(s.rules, "{");
+	await s.start();
+	assert.equal(await relayedMode(s), "dontAsk");
+	await s.emit("session_shutdown", {});
+	const broken = await startingWith({});
+	writeFileSync(broken.rules, "{");
+	await broken.emit("session_shutdown", {});
+	broken.emit("session_start", { reason: "new" });
+	await broken.start();
+	assert.equal(await relayedMode(broken), undefined);
+	assert.equal(broken.statuses["bushi-mode"], footer("default"));
+	writeFileSync(broken.rules, '{"permissions":{"defaultMode":"acceptEdits","deny":[]}}');
+	await broken.start();
+	assert.equal(await relayedMode(broken), "acceptEdits");
+	assert.equal(broken.statuses["bushi-mode"], footer("acceptEdits"));
+	await broken.emit("session_shutdown", {});
+});
+
+test("/bushi:mode and F8 change the mode of the session, a reload keeps it, and the footer shows it", async () => {
+	const s = await startingWith({ mode: "default" }, (choices) => choices[3]);
+	const now = async (mode) => {
+		assert.equal(s.statuses["bushi-mode"], footer(mode));
+		assert.equal(await relayedMode(s), mode);
+	};
+	await now("default");
+	await s.command("bushi:mode", " acceptEdits ");
+	await now("acceptEdits");
+	await s.emit("session_shutdown", { reason: "reload" });
+	await s.load();
+	s.emit("session_start", { reason: "reload" });
+	await s.start();
+	await now("acceptEdits");
+	for (const mode of ["dontAsk", "bypassPermissions", "default"]) {
+		await s.press("f8");
+		await now(mode);
+	}
+	for (const args of ["plan", "dontAsk now", "dontAsk save now"]) {
+		await s.command("bushi:mode", args);
+		assert.match(s.notices.at(-1)[1], /default, acceptEdits, dontAsk or bypassPermissions/);
+	}
+	await now("default");
+	await s.command("bushi:mode");
+	assert.match(s.questions[0][0], /default/);
+	await now("bypassPermissions");
+	for (const mode of ["rpc", "print", "json"]) {
+		s.ctx.mode = mode;
+		await s.command("bushi:mode", "dontAsk save");
+		await s.press("f8");
+	}
+	s.ctx.mode = "tui";
+	await now("bypassPermissions");
+	assert.equal(existsSync(s.rules), false);
+	s.ctx.ui.select = async () => undefined;
+	await s.command("bushi:mode");
+	await now("bypassPermissions");
+	await s.emit("session_shutdown", {});
+	s.emit("session_start", { reason: "new" });
+	await s.start();
+	await now("default");
+	await s.emit("session_shutdown", {});
+});
+
+test("/bushi:mode saves the mode new sessions start in only when asked, and changes nothing else of the file", async () => {
+	const s = await startingWith({ mode: "default" });
+	const kept = join(s.agentDir, "kept.json");
+	const rules = { permissions: { deny: ["Bash(x)"], ask: ["Edit"], defaultMode: "default" }, other: 1 };
+	writeFileSync(kept, JSON.stringify(rules));
+	chmodSync(kept, 0o600);
+	symlinkSync(kept, s.rules);
+	const planted = join(s.agentDir, "planted.json");
+	writeFileSync(planted, "mine");
+	symlinkSync(planted, kept + ".tmp");
+	await s.command("bushi:mode", "acceptEdits");
+	assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), rules);
+	await s.command("bushi:mode", "dontAsk save");
+	assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), { ...rules, permissions: { ...rules.permissions, defaultMode: "dontAsk" } });
+	assert.equal(statSync(kept).mode & 0o777, 0o600);
+	assert.ok(lstatSync(s.rules).isSymbolicLink());
+	assert.ok(!lstatSync(kept).isSymbolicLink());
+	assert.equal(readFileSync(planted, "utf8"), "mine");
+	assert.equal(await relayedMode(s), "dontAsk");
+	for (const content of ["{", '{"permissions":[]}', null]) {
+		if (content === null) renameSync(kept, kept + ".old");
+		else writeFileSync(kept, content);
+		await s.command("bushi:mode", "acceptEdits save");
+		assert.match(s.notices.at(-1)[1], /could not be saved/);
+		if (content !== null) assert.equal(readFileSync(kept, "utf8"), content);
+		assert.equal(await relayedMode(s), "acceptEdits");
+	}
+	await s.emit("session_shutdown", {});
 });

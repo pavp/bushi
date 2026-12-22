@@ -179,7 +179,8 @@ func TestDoctorReportsPermissionRulesThatDoNotApply(t *testing.T) {
 	}{
 		{"deny rules only", `{"permissions":{"deny":["WebSearch","Bash(x)"]}}`, check.OK, "2 deny rules"},
 		{"missing", "", check.Warn, "base rules"},
-		{"unreadable", "{", check.Warn, "base rules"},
+		{"unreadable", "{", check.Warn, "asks as in default mode"},
+		{"no deny list", `{"permissions":{"defaultMode":"dontAsk"}}`, check.Warn, "no permissions.deny list"},
 		{"deny and ask", `{"permissions":{"ask":["Read","Edit"],"deny":["Bash(x)"]}}`, check.OK, "1 deny rules and 2 ask rules apply"},
 		{"default mode", `{"permissions":{"defaultMode":"default","allow":["Bash(ls)"],"deny":[]}}`, check.OK, "in default mode, with 0 deny, 0 ask and 1 allow rules"},
 		{"unknown mode", `{"permissions":{"defaultMode":"plan","deny":[]}}`, check.Warn, `"plan"`},

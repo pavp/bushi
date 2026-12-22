@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -50,12 +51,19 @@ func (r permissionRules) mode() (mode string, known bool) {
 }
 
 type permissionsFile struct {
-	Permissions permissionRules `json:"permissions"`
+	Permissions *permissionRules `json:"permissions"`
+}
+
+var errNoDeny = errors.New("it has no permissions.deny list")
+
+// broken reports whether err leaves unknown which mode the user chose.
+func broken(err error) bool {
+	return err != nil && !errors.Is(err, errNoDeny) && !errors.Is(err, fs.ErrNotExist)
 }
 
 // permissionsSeed is added once: the rules are the user's from then on.
 func (a Adapter) permissionsSeed(deny content.Deny) (plan.Desired, error) {
-	data, err := json.MarshalIndent(permissionsFile{permissionRules{Deny: deny.Rules()}}, "", "  ")
+	data, err := json.MarshalIndent(permissionsFile{&permissionRules{Deny: deny.Rules()}}, "", "  ")
 	if err != nil {
 		return plan.Desired{}, err
 	}
@@ -65,25 +73,35 @@ func (a Adapter) permissionsSeed(deny content.Deny) (plan.Desired, error) {
 }
 
 // readPermissions returns the rules of the file in dir. One without a deny list is an error, since its rules
-// would be ignored in silence.
+// would be ignored in silence. The mode of one that cannot be read asks.
 func readPermissions(dir string) (permissionRules, error) {
 	data, err := os.ReadFile(permissionsPath(dir))
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return permissionRules{}, err
 	}
 	var f permissionsFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		return permissionRules{}, err
+	if err == nil {
+		err = json.Unmarshal(data, &f)
+	}
+	if err == nil && f.Permissions == nil {
+		err = errors.New("it has no permissions")
+	}
+	if err != nil {
+		return permissionRules{DefaultMode: askMode}, err
 	}
 	if f.Permissions.Deny == nil {
-		return f.Permissions, errors.New("it has no permissions.deny list")
+		return *f.Permissions, errNoDeny
 	}
-	return f.Permissions, nil
+	return *f.Permissions, nil
 }
 
 // unusable says what applies while the file in dir cannot be read, and what fixes it.
 func unusable(dir string, err error) (problem, remedy string) {
-	return fmt.Sprintf("the permission rules in %s cannot be used (%v), so Bushi's base rules apply instead", permissionsPath(dir), err),
+	asks := ""
+	if broken(err) {
+		asks = ", and a session that has no mode yet asks as in default mode"
+	}
+	return fmt.Sprintf("the permission rules in %s cannot be used (%v), so Bushi's base rules apply instead%s", permissionsPath(dir), err, asks),
 		`fix that file, or write {"permissions":{"deny":[]}} in it to have no rules`
 }
 
@@ -141,6 +159,9 @@ func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice s
 	if rule, denied := c.denied(rules.Deny); denied {
 		return refuse(e, "permission-rule", fmt.Sprintf("the rule %s of %s denies it. Do not look for another way to do the same: tell the user, who can change the rule", rule, source)), true, notice
 	}
+	if e.PermissionMode != "" {
+		rules.DefaultMode = e.PermissionMode
+	}
 	mode, _ := rules.mode()
 	if rule, asked := c.denied(rules.Ask); asked {
 		return c.ask(mode, c.exactRule(), fmt.Sprintf("The rule %s of %s asks before it runs.", rule, permissionsPath(e.StateDir)), notice)
@@ -151,6 +172,17 @@ func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice s
 		return agents.Decision{}, false, notice
 	}
 	return c.ask(mode, c.wideRules(allow), fmt.Sprintf("Pi is in %s mode, which does not run it by itself.", mode), notice)
+}
+
+// StartMode is the mode a session starts in, empty with a notice for the user when their file cannot be read.
+func StartMode(dir string) (mode, notice string) {
+	rules, err := readPermissions(dir)
+	if broken(err) {
+		problem, remedy := unusable(dir, err)
+		return "", "bushi: " + problem + ": " + remedy
+	}
+	mode, _ = rules.mode()
+	return mode, ""
 }
 
 // ownRules protect what decides what Pi may run.
