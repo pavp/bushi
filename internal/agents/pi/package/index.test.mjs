@@ -597,3 +597,17 @@ test("a tool for background commands another extension provides keeps Bushi from
 	assert.match(s.log(), /background-tool .*kill_shell/);
 	assert.equal(s.notices.length, 1);
 });
+
+test("a log stops at its size limit, and the agent still reads the last lines and is told what the log lacks", async () => {
+	const s = await session("exit 0\n");
+	s.emit("session_start", { reason: "startup" });
+	const log = await inBackground(s, "c1", "yes | head -c 21000000; echo; echo last; exit 4");
+	await until("notice", () => s.sent.length > 0);
+	assert.equal(statSync(log).size, 20 * 1024 * 1024);
+	for (const text of [s.sent[0][0].content, await s.follow("bash_output", { id: jobId(log) })]) {
+		assert.ok(text.includes("ended with exit code 4") && text.includes("only the first 20 MB") && text.endsWith("\nlast"), text);
+	}
+	const small = await inBackground(s, "c2", "echo little");
+	await until("second notice", () => s.sent.length > 1);
+	assert.ok(!s.sent[1][0].content.includes("only the first"), small);
+});
