@@ -15,6 +15,8 @@ const (
 	PreCompact       = "pre-compact"
 	SubagentStart    = "subagent-start"
 	SubagentStop     = "subagent-stop"
+	// ContextReport is the user's request to see the session's context; no runtime sends it by itself.
+	ContextReport = "context-report"
 )
 
 // Event is one hook event: the session it belongs to and, for a tool event, the tool call.
@@ -42,6 +44,8 @@ type Event struct {
 	// it runs; Claude Code decides on both itself, so its codec leaves them empty.
 	OneAnswer   bool
 	RunningJobs int
+	// Jobs describes each background command that runs, for the context report.
+	Jobs []string
 	// Usage is the session's context usage as the runtime reports it; nil when it has to be read from the
 	// transcript.
 	Usage *Usage
@@ -56,6 +60,10 @@ type Event struct {
 type Usage struct {
 	Used   int
 	Window int
+	// Unmeasured reports that Used is not known yet, and Compacts that Window is the size at which the runtime
+	// compacts the session, not the model's whole window. Only the context report reads them.
+	Unmeasured bool
+	Compacts   bool
 	// Source says where Window comes from, for the zone log.
 	Source string
 }

@@ -22,6 +22,7 @@ var hookNames = map[string]string{
 	"before-settle": agents.Stop,
 	"turn-end":      agents.PostToolBatch,
 	"compacted":     agents.PreCompact,
+	"context":       agents.ContextReport,
 }
 
 // sources maps the reasons a Pi session starts for to the neutral ones; a reload keeps the conversation, so
@@ -50,6 +51,7 @@ type wireEvent struct {
 	IsError     bool                       `json:"isError"`
 	Mode        string                     `json:"mode"`
 	RunningJobs int                        `json:"runningJobs"`
+	Jobs        []string                   `json:"jobs"`
 	Reason      string                     `json:"reason"`
 	Text        string                     `json:"text"`
 	Source      string                     `json:"source"`
@@ -79,12 +81,15 @@ type compactionReserve struct {
 const defaultReserve = 16384
 
 // usage is what the zones measure: the tokens in use against the size at which Pi compacts the model's session,
-// or the whole context window when it never does. It is nil while Pi does not know the tokens.
+// or the whole context window when it never does. It is nil while Pi does not know the model's window.
 func (w wireEvent) usage() *agents.Usage {
-	if w.Usage.Tokens == nil || w.Usage.ContextWindow <= 0 {
+	if w.Usage.ContextWindow <= 0 {
 		return nil
 	}
-	whole := &agents.Usage{Used: *w.Usage.Tokens, Window: w.Usage.ContextWindow, Source: "pi context window"}
+	whole := &agents.Usage{Window: w.Usage.ContextWindow, Source: "pi context window", Unmeasured: w.Usage.Tokens == nil}
+	if w.Usage.Tokens != nil {
+		whole.Used = *w.Usage.Tokens
+	}
 	if w.Compaction.Enabled != nil && !*w.Compaction.Enabled {
 		return whole
 	}
@@ -97,7 +102,7 @@ func (w wireEvent) usage() *agents.Usage {
 	if reserve >= whole.Window {
 		return whole
 	}
-	return &agents.Usage{Used: whole.Used, Window: whole.Window - reserve, Source: "pi context window less compaction.reserveTokens"}
+	return &agents.Usage{Used: whole.Used, Window: whole.Window - reserve, Source: "pi context window less compaction.reserveTokens", Unmeasured: whole.Unmeasured, Compacts: true}
 }
 
 // DecodeEvent reads what Bushi's extension relayed of the Pi event name; stateDir is the agent directory.
@@ -138,7 +143,10 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 		return e, w.Outcome == "completed", nil
 	case agents.PostToolBatch:
 		e.Usage = w.usage()
-		return e, e.Usage != nil, nil
+		return e, e.Usage != nil && !e.Usage.Unmeasured, nil
+	case agents.ContextReport:
+		e.Usage, e.Jobs = w.usage(), w.Jobs
+		return e, true, nil
 	case agents.PreCompact:
 		// Pi takes no added instructions for the summary, so what it must keep is said after it.
 		e.Source = "compact"

@@ -54,7 +54,9 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 	// follow calls bash_output or kill_shell and returns what the model reads.
 	const follow = async (name, params) => (await followers.findLast((tool) => tool.name === name).execute("f", params, undefined, undefined, ctx)).content[0].text;
 	const sent = [];
+	const commands = {};
 	const pi = {
+		registerCommand: (name, options) => (commands[name] = options),
 		on: (name, handler) => (handlers[name] = handler),
 		getSettings: () => ({ shellPath: "~/bin/zsh", shellCommandPrefix: prefix, compaction: { reserveTokens: 9 } }),
 		getAllTools: () => tools.map(([name, source]) => ({ name, sourceInfo: { source } })),
@@ -77,7 +79,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { background, follow, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { command: (name, args = "") => commands[name]?.handler(args, ctx), background, follow, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -114,7 +116,7 @@ test("a process out of file descriptors goes on", async () => {
 		import { openSync } from "node:fs";
 		const { default: extension } = await import(${JSON.stringify(pathToFileURL(join(s.agentDir, "bushi", "package", "index.ts")).href)});
 		const handlers = {};
-		extension({ on: (name, handler) => (handlers[name] = handler) }, 200);
+		extension({ on: (name, handler) => (handlers[name] = handler), registerCommand: () => {} }, 200);
 		const ctx = { cwd: "/", ui: { notify: (text, level) => process.stdout.write(level) }, sessionManager: { getSessionId: () => "s1" } };
 		process.stdout.write("full:");
 		try { for (;;) openSync("/dev/null"); } catch (error) { if (error.code !== "EMFILE") throw error; }
@@ -335,6 +337,22 @@ test("after a compaction the task reaches the model before its next answer, when
 	assert.deepEqual(s.sent, []);
 });
 
+test("/bushi:context shows the user what bushi reports, with the commands that still run", async () => {
+	const s = await session(record + `[ "$4" = context ] && echo '{"notice":"the report"}'\nexit 0\n`);
+	s.emit("session_start", { reason: "startup" });
+	const id = jobId(await inBackground(s, "c1", "sleep 30\necho two"));
+	const over = jobId(await inBackground(s, "c2", "true"));
+	await until("end", async () => /exit code 0/.test(await s.follow("bash_output", { id: over })));
+	const sent = s.sent.length;
+	await s.command("bushi:context");
+	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "context.json"), "utf8")), {
+		cwd: s.agentDir, sessionId: "s1", usage: { tokens: 7, contextWindow: 90, percent: 8 }, compaction: { reserveTokens: 9 }, model: "p/a/b", jobs: [id + ": sleep 30 ..."],
+	});
+	assert.deepEqual(s.notices, [["info", "the report"]]);
+	assert.equal(s.sent.length, sent);
+	await s.emit("session_shutdown", {});
+});
+
 test("a Pi that cannot tell its usage stops nothing", async () => {
 	const s = await session("exit 0\n");
 	s.ctx.getContextUsage = () => { throw new Error("stale"); };
@@ -373,7 +391,7 @@ test("a failing Pi context stops nothing either", async () => {
 	const broken = { get cwd() { throw new Error("stale"); } };
 	const handlers = {};
 	const { default: extension } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "index.ts")).href);
-	extension({ on: (name, handler) => (handlers[name] = handler) });
+	extension({ registerCommand: () => {}, on: (name, handler) => (handlers[name] = handler) });
 	assert.equal(await handlers.input({ text: "a", source: "interactive" }, broken), undefined);
 });
 

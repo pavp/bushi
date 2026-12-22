@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -277,6 +278,53 @@ func TestPisOwnUsageGivesTheContextZones(t *testing.T) {
 	}
 	if r := relay("input", prompt); r != (piReply{}) {
 		t.Errorf("told twice: %+v", r)
+	}
+}
+
+func TestTheContextReportInPi(t *testing.T) {
+	repo, agentDir, relay := piSession(t)
+	report := func(tokens any, extra map[string]any) []string {
+		payload := map[string]any{"usage": map[string]any{"tokens": tokens, "contextWindow": 200000}, "model": "p/m"}
+		for k, v := range extra {
+			payload[k] = v
+		}
+		r := relay("context", payload)
+		if r.Block || r.Context != "" {
+			t.Errorf("the report is for the user alone: %+v", r)
+		}
+		return strings.Split(r.Notice, "\n")
+	}
+	none := "Task document: none for this branch"
+	for _, tc := range []struct {
+		name   string
+		tokens any
+		extra  map[string]any
+		want   []string
+	}{
+		{"in use", 101000, nil, []string{"Context: 101K of 183K tokens (55%), zone high", "Pi compacts this session at 183K tokens", none}},
+		{"compaction off", 20000, map[string]any{"compaction": map[string]any{"enabled": false}}, []string{"Context: 20K of 200K tokens (10%), zone normal", "Automatic compaction is off", none}},
+		{"just compacted", nil, nil, []string{"Context: not known until the next answer", "Pi compacts this session at 183K tokens", none}},
+		{"no window", nil, map[string]any{"usage": nil}, []string{"Context: Pi does not know this model's context window", none}},
+		{"jobs", 20000, map[string]any{"jobs": []string{"job_1: npm run dev", "job_2: make"}}, []string{"Context: 20K of 183K tokens (10%), zone normal", "Pi compacts this session at 183K tokens", none, "Running in the background:", "  job_1: npm run dev", "  job_2: make"}},
+	} {
+		if got := report(tc.tokens, tc.extra); !slices.Equal(got, tc.want) {
+			t.Errorf("%s:\n%q\nwant\n%q", tc.name, got, tc.want)
+		}
+	}
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "---\ntask: x\nbranch: feat/x\nslices:\n  - 1 first T1\n---\n\n## Tasks\n\n- [ ] T1 S1 Do it: now. Route: inline.\n\n## Log\n\n- L1 2026-12-22 user: \"go\"\n- L2 2026-12-22 checkpoint: stop here\n"
+	if err := os.WriteFile(doc, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Task document: " + doc, "Current task: T1 Do it, in slice 1 first", "Open checkpoint: L2 stop here"}
+	if got := report(20000, nil); !slices.Equal(got[2:], want) {
+		t.Errorf("with a task document:\n%q\nwant\n%q", got[2:], want)
+	}
+	if _, err := os.Stat(filepath.Join(agentDir, "bushi", "zones")); !os.IsNotExist(err) {
+		t.Errorf("the report recorded a zone: %v", err)
 	}
 }
 
