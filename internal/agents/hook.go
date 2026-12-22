@@ -26,9 +26,12 @@ type Event struct {
 	AgentType      string
 	TranscriptPath string
 	ToolUseID      string
-	Source         string
-	Prompt         string
-	Tool           ToolInput
+	// ToolName is the tool as the runtime names it; Claude Code checks its own permission rules, so its codec
+	// leaves it empty.
+	ToolName string
+	Source   string
+	Prompt   string
+	Tool     ToolInput
 	// RawTool is the whole tool input as the runtime sent it, for a decision that replaces it.
 	RawTool map[string]json.RawMessage
 	// StopActive reports that the session is already continuing because a stop hook blocked.

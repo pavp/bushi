@@ -89,6 +89,8 @@ func TestThePackageCarriesTheInstructionsInPisWordsWithoutTheMemorySection(t *te
 	if strings.Contains(instructions, "### Memory") {
 		t.Error("instructions.md carries Bushi's Memory section; Engram's own Pi setup teaches its protocol")
 	}
+	// The permission rules are the user's and in Claude Code's syntax; the model is not given them.
+	delete(texts, permissionsPath(dir))
 	for name, text := range texts {
 		text = strings.ReplaceAll(text, "createBashToolDefinition", "") // Pi's own name, in the extension's code.
 		for _, claude := range []string{"Claude Code", "Agent tool", "Skill tool", "Bash", "AskUserQuestion", "Edit, Write"} {

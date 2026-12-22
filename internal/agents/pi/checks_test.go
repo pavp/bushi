@@ -170,3 +170,24 @@ func TestDoctorFailsWhenTheExtensionCannotRunBushi(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorReportsPermissionRulesThatDoNotApply(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		level         check.Level
+		says          string
+	}{
+		{"deny rules only", `{"permissions":{"deny":["WebSearch","Bash(x)"]}}`, check.OK, "2 deny rules"},
+		{"missing", "", check.Warn, "base rules"},
+		{"unreadable", "{", check.Warn, "base rules"},
+		{"allow and ask", `{"permissions":{"allow":["Bash(ls)"],"ask":["Read","Edit"],"deny":[]}}`, check.Warn, "3 allow or ask rules"},
+	} {
+		a := healthy(t)
+		if tc.content != "" {
+			put(t, filepath.Join(a.Dir, "bushi", "permissions.json"), tc.content)
+		}
+		if f := findingOf(t, a, "pi-permissions"); f.Level != tc.level || !strings.Contains(f.Text(), tc.says) {
+			t.Errorf("%s: %s %s", tc.name, f.Level, f.Text())
+		}
+	}
+}

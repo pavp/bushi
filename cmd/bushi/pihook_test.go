@@ -34,6 +34,7 @@ func piSession(t *testing.T) (repo, agentDir string, relay func(event string, pa
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
+	putPermissions(t, agentDir, `{"permissions":{"deny":[]}}`)
 	return repo, agentDir, func(event string, payload map[string]any) piReply {
 		t.Helper()
 		payload["cwd"], payload["sessionId"] = repo, "s1"
@@ -169,5 +170,120 @@ func TestAPiHookThatFailsAnswersNothingAndLogsInTheAgentDirectory(t *testing.T) 
 	}
 	if _, err := os.Stat(os.Getenv("CLAUDE_CONFIG_DIR")); !os.IsNotExist(err) {
 		t.Errorf("the failure was logged in Claude Code's directory: %v", err)
+	}
+}
+
+func putPermissions(t *testing.T, agentDir, content string) string {
+	t.Helper()
+	path := filepath.Join(agentDir, "bushi", "permissions.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func toolCall(tool string, input map[string]any) map[string]any {
+	return map[string]any{"toolName": tool, "toolCallId": "c3", "input": input}
+}
+
+func TestPiToolCallsMeetTheUsersPermissionRules(t *testing.T) {
+	repo, agentDir, relay := piSession(t)
+	path := putPermissions(t, agentDir, `{"permissions":{"deny":["Bash(npm publish *)","Read(plain.txt)","Read(vault/**)","Edit(locked.txt)","Read(/own/**)",
+		"WebFetch(domain:example.com)","WebSearch","mcp__my-server","mcp__other__get_*","codemode"]}}`)
+	refused := map[string]map[string]any{
+		"Bash(npm publish *)":          bashCall("cd x && npm publish --tag next"),
+		"Read(plain.txt)":              toolCall("read", map[string]any{"path": "@plain.txt"}),
+		"Read(vault/**)":               toolCall("ls", map[string]any{"path": "vault"}),
+		"Edit(locked.txt)":             toolCall("write", map[string]any{"path": "locked.txt", "content": "x"}),
+		"Read(/own/**)":                toolCall("read", map[string]any{"path": agentDir + "/own/a"}),
+		"WebFetch(domain:example.com)": toolCall("fetch_content", map[string]any{"urls": []string{"https://ok.org", "https://example.com/a"}}),
+		"WebSearch":                    toolCall("web_search", map[string]any{"query": "x"}),
+		"mcp__my-server":               toolCall("mcp__my_server__go", map[string]any{}),
+		"mcp__other__get_*":            toolCall("mcp__other__get_x", map[string]any{}),
+		"codemode":                     toolCall("codemode", map[string]any{"code": "1"}),
+	}
+	for rule, payload := range refused {
+		if r := relay("tool-call", payload); !r.Block || !strings.Contains(r.Reason, rule) || !strings.Contains(r.Reason, path) {
+			t.Errorf("%s: %+v", rule, r)
+		}
+	}
+	for _, payload := range []map[string]any{
+		bashCall("cat plain.txt"), bashCall("echo x > locked.txt"), toolCall("edit", map[string]any{"path": "plain.txt"}),
+		toolCall("grep", map[string]any{"pattern": "x", "path": "vault"}), toolCall("grep", map[string]any{"pattern": "x", "glob": "**/plain.txt"}),
+		toolCall("find", map[string]any{"pattern": "*", "path": "a/vault"}), toolCall("find", map[string]any{"pattern": "plain.txt"}),
+		toolCall("fetch_content", map[string]any{"url": "https://EXAMPLE.com"}), toolCall("fetch_content", map[string]any{"url": "file://" + repo + "/plain.txt"}),
+		toolCall("fetch_content", map[string]any{"url": "./plain.txt"}), toolCall("source_check", map[string]any{"claim": "x"}),
+		toolCall("read", map[string]any{"path": "file://" + repo + "/plain.txt"}),
+	} {
+		if r := relay("tool-call", payload); !r.Block {
+			t.Errorf("%v passed: %+v", payload, r)
+		}
+	}
+	for _, payload := range []map[string]any{
+		bashCall("npm test"), toolCall("read", map[string]any{"path": "a.go"}), toolCall("read", map[string]any{"path": "locked.txt"}), toolCall("ls", map[string]any{}),
+		toolCall("grep", map[string]any{"pattern": "plain.txt"}), toolCall("find", map[string]any{"pattern": "*.go"}), toolCall("fetch_content", map[string]any{"url": "https://ok.org"}),
+		toolCall("get_search_content", map[string]any{"responseId": "1"}), toolCall("mcp__other__set_x", map[string]any{}), toolCall("subagent", map[string]any{}),
+		toolCall("read", map[string]any{"path": path}),
+	} {
+		if r := relay("tool-call", payload); r != (piReply{}) {
+			t.Errorf("%v: %+v", payload, r)
+		}
+	}
+	if got, err := os.ReadFile(hooklog.DenialsPath(agentDir)); err != nil || !strings.Contains(string(got), "permission-rule") {
+		t.Errorf("denials in the agent directory: %q, %v", got, err)
+	}
+}
+
+func TestPiKeepsTheBaseRulesWithoutAReadablePermissionsFile(t *testing.T) {
+	_, agentDir, relay := piSession(t)
+	path := filepath.Join(agentDir, "bushi", "permissions.json")
+	for name, content := range map[string]string{"missing": "", "broken": "{", "another shape": `{"deny":["Bash(ls)"]}`, "a rule that is not text": `{"permissions":{"deny":[1]}}`} {
+		putPermissions(t, agentDir, content)
+		if content == "" {
+			os.Remove(path)
+		}
+		if r := relay("tool-call", toolCall("read", map[string]any{"path": "id.pem"})); !r.Block || !strings.Contains(r.Reason, "Read(**/*.pem)") || !strings.Contains(r.Notice, path) {
+			t.Errorf("%s: %+v", name, r)
+		}
+		if r := relay("tool-call", toolCall("read", map[string]any{"path": "a.go"})); r.Block || !strings.Contains(r.Notice, "base rules") {
+			t.Errorf("%s, a call no rule refuses: %+v", name, r)
+		}
+	}
+	putPermissions(t, agentDir, `{"permissions":{"deny":[]}}`)
+	if r := relay("tool-call", toolCall("read", map[string]any{"path": "id.pem"})); r != (piReply{}) {
+		t.Errorf("an empty list: %+v", r)
+	}
+}
+
+func TestTheAgentCannotChangeItsPermissionsOrBushisPackage(t *testing.T) {
+	repo, agentDir, relay := piSession(t)
+	path := putPermissions(t, agentDir, `{"permissions":{"deny":[]}}`)
+	if err := os.MkdirAll(filepath.Join(agentDir, "bushi", "package"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"rules": path, "pkg": filepath.Join(agentDir, "bushi", "package"), "agent": agentDir} {
+		if err := os.Symlink(target, filepath.Join(repo, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, target := range []string{path, "rules", "pkg/index.ts", "agent/bushi/permissions.json", filepath.Join(agentDir, "BUSHI", "Permissions.json")} {
+		for _, payload := range []map[string]any{
+			fileCall("edit", target), fileCall("write", target), bashCall("echo '{}' > " + target), bashCall("f=" + target + "; cp x \"$f\""),
+			bashCall("sed -i s/a/b/ " + target), bashCall("rm " + target), bashCall("mv x " + target),
+		} {
+			if r := relay("tool-call", payload); !r.Block {
+				t.Errorf("%v passed", payload["input"])
+			}
+		}
+	}
+	for _, target := range []string{filepath.Join(agentDir, "settings.json"), filepath.Join(agentDir, "bushi", "config.json")} {
+		for _, payload := range []map[string]any{fileCall("edit", target), bashCall("echo '{}' > " + target)} {
+			if r := relay("tool-call", payload); r.Block {
+				t.Errorf("%v: %s", payload["input"], r.Reason)
+			}
+		}
 	}
 }

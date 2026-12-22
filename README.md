@@ -24,6 +24,20 @@ bushi install
 
 For the Pi coding agent (1.10.0 or later), `bushi install --runtime pi` adds Bushi to Pi's agent directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) as a local package; `doctor` and `uninstall` take the same `--runtime pi`. It also installs the `pi-web-access` package, limited to keyless search with Exa and Parallel. Bushi never installs Pi itself.
 
+In Pi, Bushi checks tool calls before they run, those made from codemode scripts included: the commit, push and discard checks, the plan gate, the protection of Bushi's own state, and your permission rules. Pi asks for nothing before it runs a tool, so what no rule or check refuses runs. The rules live in `bushi/permissions.json` in Pi's agent directory, which install writes once with the deny rules Claude Code gets; Claude Code's own settings are neither read nor changed:
+
+```json
+{ "permissions": { "deny": ["Bash(npm publish *)", "Read(.env)", "WebFetch(domain:example.com)", "mcp__github"] } }
+```
+
+- Rules use [Claude Code's syntax](https://code.claude.com/docs/en/permissions) and tool names: `Bash`, `Read` (Pi's read, grep, find and ls), `Edit` (edit and write), `WebFetch`, `WebSearch`, and `mcp__<server>` or `mcp__<server>__<tool>`. Any other tool goes by its Pi name. A path that starts with one slash is relative to the agent directory. Only `deny` rules have an effect.
+- A rule for `rm` also covers `/bin/rm` and `xargs rm`. A `Read` or `Edit` rule also covers the common commands that name the file, such as `cat`, `sed`, `cp` or a redirection.
+- Rules stop slips, not a determined program. They do not see inside `sh -c`, scripts or other programs, options before a subcommand (`git -C dir push`), files named by a glob (`cat *.txt`), a full path to the command that reads a file (`/bin/cat file`), `git diff --no-index`, or what a search of a parent directory finds.
+- The agent cannot edit that file or Bushi's package with its edit and write tools or with common shell commands. If the file is missing or cannot be read, the rules install writes apply, and Pi tells you.
+- If bushi is missing, fails or takes more than 5 seconds, the call runs unchecked, Pi tells you once per session, and `bushi doctor --runtime pi` shows why.
+
+Rules work on macOS, Linux and WSL. Bushi's agents, its stop checks, its context warnings and other permission modes are not in Pi yet.
+
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 
 To show command output in a pull request as an image, `bushi capture term --out out.png -- <command>` draws it as a terminal card (`--file <saved>` with `--command` or `--title` draws output saved earlier instead), and `bushi capture diff` draws a before and an after with the changed lines marked; both print a JSON line with the files and their alt text. With `--command`, a saved file that already starts with a `$ ` command line is refused, since `--command` draws that line. Each card keeps its alt text in the PNG, and `bushi capture check pr-block.md` reports every image of an evidence block whose alt text is not the one printed. `bushi capture html pr-block.md --out evidence.html` writes the same block as one inert HTML page, images embedded, for a pull request's Artifacts tab; it refuses a block outside the evidence format or a page over 8 MiB.

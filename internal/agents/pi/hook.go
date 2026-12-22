@@ -51,7 +51,7 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 	if err := json.NewDecoder(in).Decode(&w); err != nil {
 		return agents.Event{}, false, err
 	}
-	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.ToolCallID, RawTool: w.Input, StateDir: stateDir, Host: &host}
+	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.ToolCallID, ToolName: w.ToolName, RawTool: w.Input, StateDir: stateDir, Host: &host}
 	switch e.Name {
 	case agents.PreToolUse, agents.PostToolUse:
 		// A failed call has nothing to check afterwards, as on Claude Code.
@@ -65,7 +65,8 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 			e.Tool.FilePath, err = field(w.Input, "path")
 			e.Tool.FilePath = toolPath(e.Tool.FilePath)
 		}
-		return e, e.Tool.Command != "" || e.Tool.FilePath != "", err
+		// A permission rule may name any tool; the guards follow only commands and edits.
+		return e, e.Name == agents.PreToolUse || e.Tool.Command != "" || e.Tool.FilePath != "", err
 	case agents.SessionStart:
 		e.Source = sources[w.Reason]
 		return e, e.Source != "", nil
@@ -87,18 +88,13 @@ func toolPath(path string) string {
 	return path
 }
 
-// RefuseFileURL refuses an edit whose path is a file URL, and ok reports whether it did: Pi resolves those by
-// Node's URL rules, which name one file in too many ways for the guards to follow. It matches more than Pi's
-// own test, any case and leading spaces.
-func RefuseFileURL(e agents.Event) (d agents.Decision, ok bool) {
-	if e.Name != agents.PreToolUse || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.Tool.FilePath)), "file:") {
-		return agents.Decision{}, false
-	}
-	denial := hooklog.Denial{Time: time.Now().UTC(), Session: e.SessionID, Event: "tool-call", Rule: "file-url-path"}
+// refuse is the decision that refuses the call of e for reason, with its line in the denial ledger.
+func refuse(e agents.Event, rule, reason string) agents.Decision {
+	denial := hooklog.Denial{Time: time.Now().UTC(), Session: e.SessionID, Event: "tool-call", Rule: rule}
 	if err := hooklog.AppendDenials(e.StateDir, []hooklog.Denial{denial}); err != nil {
 		_ = hooklog.Append(e.StateDir, denial.Time, denial.Event, "denial ledger: "+err.Error())
 	}
-	return agents.Decision{Deny: true, DenyReason: "bushi: this edit was not run: its path is a file URL; run it again with a plain path"}, true
+	return agents.Decision{Deny: true, DenyReason: "bushi: this call was not run: " + reason}
 }
 
 func field(input map[string]json.RawMessage, key string) (string, error) {

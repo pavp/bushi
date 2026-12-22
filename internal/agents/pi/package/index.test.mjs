@@ -209,12 +209,24 @@ test("a call that never ends holds its parent's result no longer than the timeou
 	assert.equal(await s.emit("tool_result", result(call("codemode", "p", {}), "script")), undefined);
 });
 
-test("a call bushi does not check, or that failed, is not relayed", async () => {
+test("every call is relayed, since a rule may name any tool, and a notice about them comes once per session", async () => {
+	const s = await session(record + `[ "$4" = tool-call ] && echo '{"block":true,"reason":"no","notice":"look"}'\nexit 0\n`);
+	for (const tool of ["read", "mcp__a__b"]) {
+		assert.deepEqual(await s.emit("tool_call", call(tool, "c1", { path: "a.go" })), { block: true, reason: "no" });
+		assert.equal(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")).toolName, tool);
+	}
+	assert.deepEqual(s.notices, [["info", "look"]]);
+	s.emit("session_start", { reason: "new" });
+	await s.start();
+	await s.emit("tool_call", call("read", "c2", { path: "a.go" }));
+	assert.equal(s.notices.length, 2);
+});
+
+test("the result of a call bushi's guards do not follow, or that failed, is not relayed", async () => {
 	const s = await session(record);
-	await s.emit("tool_call", call("read", "c1", { path: "a.go" }));
 	assert.equal(await s.emit("tool_result", result(call("read", "c1", { path: "a.go" }), "text")), undefined);
 	assert.equal(await s.emit("tool_result", result(call("bash", "c2", { command: "false" }), "", { isError: true })), undefined);
-	assert.ok(!existsSync(join(s.agentDir, "tool-call.json")) && !existsSync(join(s.agentDir, "tool-result.json")));
+	assert.ok(!existsSync(join(s.agentDir, "tool-result.json")));
 });
 
 for (const [name, script, timeoutMs] of [

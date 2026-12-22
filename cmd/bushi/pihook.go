@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"strings"
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/agents/claude"
@@ -20,13 +21,21 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 	if err != nil || !ok {
 		return err
 	}
-	if d, refused := pi.RefuseFileURL(e); refused {
-		return pi.EncodeDecision(d, out)
+	var d agents.Decision
+	var notice string
+	if e.Name == agents.PreToolUse {
+		var refused bool
+		d, refused, notice = pi.CheckPermissions(e)
+		guarded := e.Tool.Command != "" || e.Tool.FilePath != ""
+		if refused || !guarded {
+			d.UserMessage = notice
+			return pi.EncodeDecision(d, out)
+		}
 	}
-	d, err := piHandler(e)(e)
-	if err != nil {
+	if d, err = piHandler(e)(e); err != nil {
 		return err
 	}
+	d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+notice, "\n")
 	return pi.EncodeDecision(d, out)
 }
 

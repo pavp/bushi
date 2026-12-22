@@ -56,11 +56,13 @@ function run(event: string, payload: object, timeoutMs: number): Promise<Reply> 
 // since a reload replaces the instance that was holding the answer for the first run.
 const undelivered: Map<string, string> = ((globalThis as any)[Symbol.for("bushi.undelivered")] ??= new Map());
 
-// checked are the tools whose calls bushi reads.
+// checked are the tools bushi's guards follow: they run in order, and their results are relayed.
 const checked = new Set(["bash", "powershell", "edit", "write"]);
 
 export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	let warned = false;
+	// told are the notices about tool calls the user has seen in this session.
+	const told = new Set<string>();
 	let ordered = false;
 	let start: Promise<Reply> | undefined;
 	// owed holds, by call id, what bushi said for the model that waits for that call's result.
@@ -75,7 +77,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		try {
 			const reply = await run(event, { cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(), ...fields }, timeoutMs);
 			try {
-				if (reply.notice) ctx.ui.notify(reply.notice, "info");
+				if (reply.notice && !(event === "tool-call" && told.has(reply.notice))) ctx.ui.notify(reply.notice, "info");
+				if (reply.notice) told.add(reply.notice);
 			} catch {} // A reload while bushi answered leaves this context stale.
 			return reply;
 		} catch (error) {
@@ -126,6 +129,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 
 	pi.on("session_start", (event, ctx) => {
 		warned = false;
+		told.clear();
 		const id = ctx.sessionManager.getSessionId();
 		const reason = event.reason === "reload" ? (undelivered.get(id) ?? "reload") : event.reason;
 		if (reason !== "reload") undelivered.set(id, reason);
@@ -138,10 +142,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		await relay("input", { text: event.text, source: event.source }, ctx);
 	});
 
-	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> | Reply =>
-		checked.has(event.toolName) && !event.isError
-			? relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false }, ctx)
-			: {};
+	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
+		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false }, ctx);
 
 	pi.on("tool_execution_start", (event) => {
 		if (!event.parentToolCallId) return;
@@ -175,7 +177,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	pi.on("tool_result", async (event, ctx) => {
-		const { context } = await relayCall("tool-result", event, ctx);
+		const { context } = checked.has(event.toolName) && !event.isError ? await relayCall("tool-result", event, ctx) : {};
 		if (context) owe(event.toolCallId, [context]);
 		await nestedEnded(event.toolCallId);
 		const texts = owed.get(event.toolCallId) ?? [];
