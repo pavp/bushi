@@ -81,6 +81,22 @@ func TestAWrongTypedStopFieldLeavesTheGuardsOn(t *testing.T) {
 	}
 }
 
+// The subagent events carry the verifier's verdict, which a wrong type in a field they do not use must not drop.
+func TestSubagentEventsReadOnlyTheirFields(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", stateDir)
+	stateDir, _ = filepath.EvalSymlinks(stateDir)
+	for _, name := range []string{agents.SubagentStart, agents.SubagentStop} {
+		want := agents.Event{Name: name, Cwd: "/w", SessionID: "s1", AgentID: "a1", AgentType: "bushi-verifier", LastMessage: "Verdict: pass", StateDir: stateDir}
+		for _, field := range []string{`"source":1`, `"prompt":1`, `"transcript_path":1`, `"tool_use_id":1`, `"tool_input":"x"`, `"tool_input":{"command":1}`} {
+			payload := `{"cwd":"/w","session_id":"s1","agent_id":"a1","agent_type":"bushi-verifier","last_assistant_message":"Verdict: pass",` + field + `}`
+			if e, err := DecodeEvent(name, strings.NewReader(payload)); err != nil || !reflect.DeepEqual(e, want) {
+				t.Errorf("%s with %s: event %+v, err %v; want %+v", name, field, e, err, want)
+			}
+		}
+	}
+}
+
 // The codec must write the same bytes the handlers write today with hookOutput literals.
 func TestEncodeDecisionMatchesHandlerOutput(t *testing.T) {
 	updated := map[string]json.RawMessage{"subagent_type": json.RawMessage(`"bushi-writer"`), "model": json.RawMessage(`"opus"`)}

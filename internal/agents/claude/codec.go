@@ -37,6 +37,24 @@ type wireEvent struct {
 
 // DecodeEvent reads one Claude Code hook payload as the neutral event named name.
 func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
+	// The payload names no config directory; the hook runs with the environment of the Claude Code that
+	// started it, so this process's config root is that install's.
+	stateDir, _ := configDir()
+	if name == agents.SubagentStart || name == agents.SubagentStop {
+		// Only the fields these events use: a wrong type in another must not drop a verifier's verdict.
+		var s struct {
+			Cwd                  string `json:"cwd"`
+			SessionID            string `json:"session_id"`
+			AgentID              string `json:"agent_id"`
+			AgentType            string `json:"agent_type"`
+			LastAssistantMessage string `json:"last_assistant_message"`
+		}
+		if err := json.NewDecoder(in).Decode(&s); err != nil {
+			return agents.Event{}, err
+		}
+		return agents.Event{Name: name, Cwd: s.Cwd, SessionID: s.SessionID, AgentID: s.AgentID, AgentType: s.AgentType,
+			LastMessage: s.LastAssistantMessage, StateDir: stateDir}, nil
+	}
 	var w wireEvent
 	if err := json.NewDecoder(in).Decode(&w); err != nil {
 		return agents.Event{}, err
@@ -64,26 +82,20 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 		},
 		RawTool: w.ToolInput,
 	}
-	// Decoded only for the events that use them: a wrong type here must not fail a guard, which would let the call run.
-	fields := map[*json.RawMessage]any{}
-	switch name {
-	case agents.Stop:
-		fields[&w.StopHookActive], fields[&w.BackgroundTasks] = &e.StopActive, &e.BackgroundTasks
-		fallthrough
-	case agents.SubagentStart, agents.SubagentStop:
-		fields[&w.LastAssistantMessage] = &e.LastMessage
-	}
-	for raw, field := range fields {
-		if len(*raw) == 0 {
-			continue
-		}
-		if err := json.Unmarshal(*raw, field); err != nil {
-			return agents.Event{}, err
+	// Decoded only for Stop: a wrong type here must not fail a guard, which would let the call run.
+	if name == agents.Stop {
+		for raw, field := range map[*json.RawMessage]any{
+			&w.StopHookActive: &e.StopActive, &w.LastAssistantMessage: &e.LastMessage, &w.BackgroundTasks: &e.BackgroundTasks,
+		} {
+			if len(*raw) == 0 {
+				continue
+			}
+			if err := json.Unmarshal(*raw, field); err != nil {
+				return agents.Event{}, err
+			}
 		}
 	}
-	// The payload names no config directory; the hook runs with the environment of the Claude Code that
-	// started it, so this process's config root is that install's.
-	e.StateDir, _ = configDir()
+	e.StateDir = stateDir
 	return e, nil
 }
 
