@@ -360,3 +360,133 @@ func TestPostCheckRiskSeesAFileMovedOutOfARiskyDirectory(t *testing.T) {
 		}
 	}
 }
+
+// secretValue matches a secret pattern; it is split so that this file does not hold it.
+const secretValue, secretCommit = "AKIA" + "IOSFODNN7ABCDEFG", `git add creds.txt && git commit -qm "feat: creds"`
+
+// runBash runs cmd in dir as a Bash call of a session at cwd: the pre hook must let it run; it returns what the
+// post hook says.
+func runBash(t *testing.T, cwd, dir, cmd string) string {
+	t.Helper()
+	in := map[string]any{"cwd": cwd, "session_id": "s1", "tool_use_id": "toolu_" + strconv.Itoa(len(cmd)), "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+	if out := hookText(t, PreToolUseBash, in); refusedCall(out) {
+		t.Fatalf("%s was refused: %s", cmd, out)
+	}
+	sh := exec.Command("sh", "-c", cmd)
+	sh.Dir = dir
+	if out, err := sh.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v %s", cmd, err, out)
+	}
+	return hookText(t, PostToolUseBash, in)
+}
+
+// secretRepo is a repository on feat/x with a remote and an unstaged file holding a secret.
+func secretRepo(t *testing.T) (repo, config string) {
+	t.Helper()
+	repo = pushDeleteRepo(t)
+	withDefaultLevels(t)
+	config = withBushiConfig(t)
+	writeFile(t, repo, "creds.txt", "key = "+secretValue+"\n")
+	return repo, config
+}
+
+func TestASecretInACommitThatStagesIsNamedOnceItLands(t *testing.T) {
+	for name, cmd := range map[string]string{
+		"one commit":             secretCommit,
+		"a later commit":         secretCommit + ` && echo b > b.txt && git add b.txt && git commit -qm "feat: b"`,
+		"a switch afterwards":    secretCommit + " && git switch -q main",
+		"a switch and a commit":  "git switch -q feat/other && " + secretCommit,
+		"a message from a file":  "echo 'feat: creds' > .git/msg && git add creds.txt && git commit -qF .git/msg",
+		"from another directory": "git -C . add creds.txt && git -C . commit -qm 'feat: creds'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, dir := secretRepo(t)
+			cwd := repo
+			if name == "from another directory" {
+				cwd = t.TempDir()
+				gitIn(t, cwd, "init", "-q")
+				cmd = strings.ReplaceAll(cmd, "-C .", "-C "+repo)
+			}
+			got := runBash(t, cwd, repo, cmd)
+			for _, want := range []string{"AWS access key at creds.txt:1", "git reset --soft"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("report lacks %q: %s", want, got)
+				}
+			}
+			for _, no := range []string{secretValue, "landed without the commit checks", "risk declaration"} {
+				if strings.Contains(got, no) {
+					t.Errorf("report holds %q: %s", no, got)
+				}
+			}
+			if again := runBash(t, cwd, repo, "git status"); strings.Contains(again, "creds.txt") {
+				t.Errorf("named twice: %s", again)
+			}
+			if out, got := pushRules(t, repo, dir, "git push origin feat/x feat/other"); got != "refused commit-secrets" {
+				t.Errorf("the push: logged %q\n%s", got, out)
+			}
+		})
+	}
+}
+
+func TestAPushThatCarriesALandedSecretIsRefused(t *testing.T) {
+	repo, dir := secretRepo(t)
+	gitIn(t, repo, "branch", "clean")
+	// A command that fails after its commit runs no post hook, so the push reads the commit itself.
+	pushRules(t, repo, dir, secretCommit+" && false")
+	gitIn(t, repo, "add", "creds.txt")
+	gitIn(t, repo, "commit", "-qm", "feat: creds")
+	gitIn(t, repo, "tag", "v1")
+	check := func(cwd string, refused bool, cmds ...string) {
+		t.Helper()
+		for _, cmd := range cmds {
+			out, got := pushRules(t, cwd, dir, cmd)
+			if strings.Contains(got, "refused commit-secrets") != refused || strings.Contains(out, secretValue) || refused && !strings.Contains(out, "creds.txt:1") {
+				t.Errorf("%s: logged %q; want refused %v\n%s", cmd, got, refused, out)
+			}
+		}
+	}
+	check(repo, true, "git push", "git push -u origin feat/x", "git push origin HEAD:feat/y", "git push origin v1", "git push --tags",
+		"git push origin feat/x:main", "git push --all", "git switch -c feat/new && git push -u origin feat/new",
+		"git switch clean && git merge feat/x && git push origin clean", "if true; then git push; fi")
+	check(repo, false, "git push origin clean", "git push origin --delete feat/x", "git status")
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", wt, "clean")
+	check(wt, true, "git push origin feat/x")
+	check(wt, false, "git push")
+	commitFile(t, wt, "c.txt", "c\n", "feat: c")
+	gitIn(t, repo, "tag", "-d", "v1")
+	gitIn(t, repo, "rebase", "-q", "clean")
+	check(repo, true, "git push")
+	runBash(t, repo, repo, "git reset --soft HEAD^")
+	writeFile(t, repo, "creds.txt", "key = $KEY\n")
+	runBash(t, repo, repo, secretCommit)
+	check(repo, false, "git push", "git push origin feat/x")
+}
+
+func TestASecretIsRefusedBeforeTheCommitWhereItCanBeRead(t *testing.T) {
+	repo, dir := secretRepo(t)
+	if out, got := pushRules(t, repo, dir, secretCommit+" && git push"); got != "refused commit-secrets" || !strings.Contains(out, "own command") {
+		t.Errorf("a push beside a commit nobody read: logged %q\n%s", got, out)
+	}
+	gitIn(t, repo, "add", "creds.txt")
+	for _, cmd := range []string{markedCommit, "git add b.txt && " + markedCommit} {
+		if out, got := pushRules(t, repo, dir, cmd); got != "refused commit-secrets" || !strings.Contains(out, "creds.txt:1") {
+			t.Errorf("%s: logged %q\n%s", cmd, got, out)
+		}
+	}
+}
+
+func TestLandedSecretsFollowTheirLevelBesideTheOtherFindings(t *testing.T) {
+	for level, want := range map[string]string{"notice": "notice commit-secrets", "off": ""} {
+		repo, dir := secretRepo(t)
+		setLevel(t, dir, level, ruleCommitSecrets)
+		writeFile(t, repo, "a.txt", "<<<<<<< ours\n")
+		got := runBash(t, repo, repo, "git add a.txt && "+secretCommit)
+		if strings.Contains(got, "creds.txt:1") != (level == "notice") || !strings.Contains(got, "conflict markers at a.txt:1") {
+			t.Errorf("%s: report = %q", level, got)
+		}
+		if out, got := pushRules(t, repo, dir, "git push"); got != want {
+			t.Errorf("%s: logged %q; want %q\n%s", level, got, want, out)
+		}
+	}
+}

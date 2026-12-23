@@ -29,7 +29,7 @@ func TestVocabularyNamesEveryRuntimeToolAndTheProduct(t *testing.T) {
 		}
 		all.WriteString(text)
 	}
-	for _, want := range []string{"not PRODUCT's file memory", "through the AGENT tool", "go to `GENERAL`", "the ASK tool", "call the SKILL tool", "no SKILL tool", "Use SHELL only", "Use SHELL for reading", "(FILEEDIT, shell redirection", "same SHELL command", "its own SHELL command", "a fresh GENERAL subagent"} {
+	for _, want := range []string{"not PRODUCT's file memory", "through the AGENT tool", "go to `GENERAL`", "the ASK tool", "call the SKILL tool", "no SKILL tool", "Use SHELL only", "Use SHELL for reading", "(FILEEDIT, shell redirection", "in one SHELL command", "a fresh GENERAL subagent"} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("no rendered text contains %q", want)
 		}
