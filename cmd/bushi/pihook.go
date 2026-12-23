@@ -37,6 +37,9 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 		if !refused {
 			d, refused = pi.CheckBackground(e)
 		}
+		if !refused {
+			d, refused = pi.CheckLaunch(e)
+		}
 		guarded := e.Tool.Command != "" || e.Tool.FilePath != "" || e.Tool.SubagentType != ""
 		if refused || !guarded {
 			d.UserMessage, d.Question = notice, question

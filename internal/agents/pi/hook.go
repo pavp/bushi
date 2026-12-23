@@ -167,12 +167,15 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 		case "edit", "write":
 			e.Tool.FilePath, err = field(w.Input, "path")
 		case agentTool:
-			var taskErr error
-			e.Tool.SubagentType, err = field(w.Input, "agent")
-			e.Tool.Prompt, taskErr = field(w.Input, "task")
-			e.Tool.AgentID, err = w.LaunchID, cmp.Or(err, taskErr)
+			// Another extension's tool of that name tells no id, and is a tool like any other. CheckLaunch refuses what
+			// is not text here, since an error would let the call run.
+			if w.LaunchID != "" {
+				e.Tool.AgentID = w.LaunchID
+				e.Tool.SubagentType, _ = field(w.Input, "agent")
+				e.Tool.Prompt, _ = field(w.Input, "task")
+			}
 		}
-		// A permission rule may name any tool; the guards follow only commands and edits.
+		// A permission rule may name any tool; the guards follow only commands, edits and launches.
 		return e, e.Name == agents.PreToolUse || e.Tool.Command != "" || e.Tool.FilePath != "", err
 	case agents.SessionStart:
 		e.Source = sources[w.Reason]

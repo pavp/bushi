@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pavp/bushi/internal/hooklog"
 )
@@ -68,16 +69,46 @@ func TestALaunchInPiIsNotAskedAboutAndARuleCanDenyIt(t *testing.T) {
 			t.Errorf("in %s mode: %+v", mode, r)
 		}
 	}
-	// Another extension's tool of that name is not Bushi's, which tells the id of the agent it launches.
-	putPermissions(t, agentDir, `{"permissions":{"defaultMode":"default","deny":[]}}`)
-	for _, call := range []map[string]any{launch("bushi-explorer", "", "Map the parser."), toolCall("Agent", map[string]any{})} {
-		if r := relay("tool-call", call); !r.Block || !strings.Contains(r.Reason, "needs the user's permission") {
-			t.Errorf("another extension's %v: %+v", call["toolName"], r)
+	for _, rule := range []string{"Agent", "subagent", "sub*", "*"} {
+		putPermissions(t, agentDir, `{"permissions":{"deny":["`+rule+`"]}}`)
+		if r := relay("tool-call", launch("bushi-explorer", "a1", "Map the parser.")); !r.Block || !strings.Contains(r.Reason, "the rule "+rule+" of") {
+			t.Errorf("with the deny rule %s: %+v", rule, r)
 		}
 	}
-	putPermissions(t, agentDir, `{"permissions":{"deny":["Agent"]}}`)
-	if r := relay("tool-call", launch("bushi-explorer", "a1", "Map the parser.")); !r.Block || !strings.Contains(r.Reason, "the rule Agent of") {
-		t.Errorf("with a deny rule: %+v", r)
+	putPermissions(t, agentDir, `{"permissions":{"ask":["subagent"],"deny":[]}}`)
+	call := launch("bushi-explorer", "a1", "Map the parser.")
+	call["screen"] = true
+	if r := relay("tool-call", call); r.Ask == "" {
+		t.Errorf("with an ask rule: %+v", r)
+	}
+}
+
+func TestALaunchInPiThatNamesNoAgentOrTaskIsRefused(t *testing.T) {
+	_, _, relay := piSession(t)
+	for _, input := range []map[string]any{{}, {"agent": "bushi-explorer"}, {"task": "Map the parser."}, {"agent": "bushi-explorer", "task": []string{"a"}}, {"agent": map[string]any{}, "task": "x"}} {
+		call := toolCall("subagent", input)
+		call["launchId"] = "a1"
+		if r := relay("tool-call", call); !r.Block || !strings.Contains(r.Reason, "agent and task") {
+			t.Errorf("%v: %+v", input, r)
+		}
+	}
+}
+
+// Another extension's subagent tool sends no launchId, and its input may have any shape.
+func TestAnotherExtensionsSubagentToolIsAnUnknownToolInPi(t *testing.T) {
+	_, agentDir, relay := piSession(t)
+	calls := []map[string]any{toolCall("Agent", map[string]any{}), toolCall("subagent", map[string]any{}), launch("bushi-explorer", "", "Map the parser."),
+		toolCall("subagent", map[string]any{"agent": "x", "task": []string{"a"}}), toolCall("subagent", map[string]any{"agent": map[string]any{}, "launchId": "a1"})}
+	for _, tc := range []struct{ permissions, reason string }{
+		{`{"defaultMode":"default","deny":[]}`, "needs the user's permission"}, {`{"defaultMode":"dontAsk","deny":[]}`, "dontAsk"},
+		{`{"deny":["*"]}`, "the rule * of"}, {`{"deny":["subagent","Agent"]}`, "the rule "}, {`{"defaultMode":"dontAsk","allow":["subagent","Agent"],"deny":[]}`, ""},
+	} {
+		putPermissions(t, agentDir, `{"permissions":`+tc.permissions+`}`)
+		for _, call := range calls {
+			if r := relay("tool-call", call); r.Block != (tc.reason != "") || !strings.Contains(r.Reason, tc.reason) {
+				t.Errorf("%s, %s %v: %+v", tc.permissions, call["toolName"], call["input"], r)
+			}
+		}
 	}
 }
 
@@ -115,6 +146,18 @@ func TestAVerifierThatKeepsBlockingInPiWaitsForTheUser(t *testing.T) {
 	}
 	if !strings.Contains(r.Reason, "times in a row") {
 		t.Errorf("the last launch: %+v", r)
+	}
+	// What the user types counts only from the second after the verdict's.
+	time.Sleep(1100 * time.Millisecond)
+	for _, agent := range []string{"bushi-writer", ""} {
+		event := map[string]any{"text": "go on", "source": "interactive", "agentType": agent}
+		if agent != "" {
+			event["agentId"] = "a2"
+		}
+		relay("input", event)
+		if r := relay("tool-call", launch("bushi-verifier", "a3", "Check HEAD.")); r.Block != (agent != "") {
+			t.Errorf("after %q was told to go on: %+v", agent, r)
+		}
 	}
 }
 
