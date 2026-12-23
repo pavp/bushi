@@ -27,7 +27,7 @@ import (
 // since most delegated turns end with one.
 func OnStop(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	if input.StopActive || input.AgentType != "" {
+	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
@@ -35,6 +35,11 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, nil
 	}
 	warning := settleWarning(root)
+	// A Risk line that comes in a later reply, or in the one Stop asked for, still declares the commits.
+	declareReply(root, input)
+	if input.StopActive {
+		return agents.Decision{}, nil
+	}
 	block, notice, err := riskLine(root, input)
 	if err != nil {
 		return agents.Decision{}, err
@@ -171,7 +176,7 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 		return "", "", err
 	}
 	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
-	uncommitted = slices.DeleteFunc(uncommitted, func(p string) bool { return !slices.Contains(edits, filepath.Join(root, p)) })
+	uncommitted = slices.DeleteFunc(uncommitted, func(p string) bool { return !slices.Contains(edits, filepath.Join(root, unquoted(p))) })
 	replyItems, replyFound := risk.Declared(input.LastMessage)
 	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
 	var committed []string
@@ -188,15 +193,6 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 				if slices.Contains(own, key) && !slices.Contains(committed, p) {
 					committed = append(committed, p)
 				}
-			}
-		}
-		if replyFound {
-			// What the paths raise is known for each commit; only the other items need the reply.
-			said := slices.DeleteFunc(slices.Clone(replyItems), func(item int) bool {
-				return slices.ContainsFunc(risk.Classify(append(slices.Clone(uncommitted), committed...)), func(f risk.Finding) bool { return f.Item == item })
-			})
-			if err := declareReply(root, args, own, said); err != nil {
-				return "", "", err
 			}
 		}
 	}

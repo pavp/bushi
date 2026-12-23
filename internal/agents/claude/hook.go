@@ -274,8 +274,9 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 	if !strings.Contains(input.Tool.Command, "git") {
 		return agents.Decision{}, nil
 	}
+	addSessionCommits(input)
 	var msgs []string
-	if warn := closeCommand(input); warn != "" {
+	if warn := closeCommand(input.Tool.Command, input.Cwd, input.ToolUseID); warn != "" {
 		msgs = append(msgs, warn)
 	}
 	s, landed := postCheck(input.Cwd)

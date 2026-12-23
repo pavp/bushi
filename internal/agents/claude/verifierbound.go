@@ -918,8 +918,9 @@ func inBranchLog(root, branch, head string) bool {
 }
 
 // verifierReason asks for a bushi-verifier once the high-risk commits of session since the last passing verdict
-// reach the bound, or at once when one names item 1 or 2, once per session and boundary. With background tasks pending it waits for a verifier started on
-// HEAD, without spending the boundary's block, so a blocked verdict still asks at the next Stop.
+// reach the bound, or at once when one names item 1 or 2, once per session and branch until its next pass. With
+// background tasks pending it waits for a verifier started on HEAD, without spending that reminder, so a blocked
+// verdict still asks at the next Stop.
 func verifierReason(root, dir, session string, background bool) string {
 	file, ok := verifierFile(root)
 	if !ok {
@@ -927,8 +928,7 @@ func verifierReason(root, dir, session string, background bool) string {
 	}
 	defer lockState(file)()
 	st := loadVerifier(file)
-	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	boundary, commits, _ := unverified(root, st, "HEAD")
+	_, commits, _ := unverified(root, st, "HEAD")
 	own := sessionLines(dir, sessionCommits, session)
 	commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return !slices.Contains(own, c.key) })
 	early := slices.ContainsFunc(commits, riskCommit.due)
@@ -939,7 +939,20 @@ func verifierReason(root, dir, session string, background bool) string {
 		slices.ContainsFunc(st.Started, func(s startedVerifier) bool { return slices.Contains(s.heads(), head) }) {
 		return ""
 	}
-	if !addSessionLines(dir, sessionReminded, session, "verifier "+branch+" "+boundary) {
+	// One reminder covers the stretch up to the branch's next pass, whatever a rebase does to its commits.
+	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	stretch := "verifier " + branch
+	for _, v := range st.Verdicts {
+		if v.Pass && v.Branch == branch {
+			stretch = "verifier " + branch + " " + v.Head
+		}
+	}
+	var keys []string
+	reminded := sessionLines(dir, sessionReminded, session)
+	for _, c := range commits {
+		keys = append(keys, stretch+" "+c.key)
+	}
+	if slices.ContainsFunc(keys, func(k string) bool { return slices.Contains(reminded, k) }) || !addSessionLines(dir, sessionReminded, session, keys...) {
 		return ""
 	}
 	timingLine := "Before launching, " + verifierTiming + "\n"

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -118,9 +117,8 @@ func onceWarned(msgs []string) string {
 // declarations of every worktree it may have committed in: the one it ran in, those its commits name, and the
 // one enclosing each of their repositories, where the pre hook keeps the entry of a commit in a repository the
 // command creates, since that directory did not exist yet. It returns the warning for a close or settle that
-// failed, names the secrets those commits hold and keeps the commits as the session's.
-func closeCommand(input agents.Event) string {
-	command, cwd, id := input.Tool.Command, input.Cwd, input.ToolUseID
+// failed, and names the secrets those commits hold.
+func closeCommand(command, cwd, id string) string {
 	var warnings []string
 	warn := func(err error) {
 		if err == nil {
@@ -146,7 +144,6 @@ func closeCommand(input agents.Event) string {
 			continue
 		}
 		seen[gitDir] = true
-		addSessionCommits(input.StateDir, input.SessionID, id, dir, gitDir)
 		if id != "" {
 			warn(closeRisk(dir, gitDir, id))
 		}

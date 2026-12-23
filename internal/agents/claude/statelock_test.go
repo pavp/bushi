@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -33,8 +34,8 @@ func TestStateWriterProcess(t *testing.T) {
 		if _, err := planWaits(cwd, stateDir, "s1", "edit", "pre-tool-use-edit"); err != nil {
 			t.Fatal(err)
 		}
-	case "stop":
-		verifierReason(cwd, os.Getenv("CLAUDE_CONFIG_DIR"), "s1", false)
+	case "session":
+		addSessionLines(os.Getenv("BUSHI_TEST_WRITER_DIR"), sessionEdits, "s1", strconv.Itoa(os.Getpid()))
 	default:
 		t.Skip("child process only")
 	}
@@ -210,7 +211,7 @@ func TestEveryWriterInTwoWorktreesAtOnceKeepsEveryEntry(t *testing.T) {
 			envs = append(envs,
 				[]string{"BUSHI_TEST_WRITER=plan", "BUSHI_TEST_WRITER_CWD=" + d, "BUSHI_TEST_WRITER_DOC=" + planDoc(t, d, fmt.Sprintf("p%d-%d", i, j))},
 				[]string{"BUSHI_TEST_WRITER=gate", "BUSHI_TEST_WRITER_CWD=" + d},
-				[]string{"BUSHI_TEST_WRITER=stop", "BUSHI_TEST_WRITER_CWD=" + d})
+				[]string{"BUSHI_TEST_WRITER=session", "BUSHI_TEST_WRITER_CWD=" + d, "BUSHI_TEST_WRITER_DIR=" + os.Getenv("CLAUDE_CONFIG_DIR")})
 			id := fmt.Sprintf("v-%d-%d", i, j)
 			recordVerifierStart(d, id)
 			envs = append(envs, []string{"BUSHI_TEST_WRITER=verdict", "BUSHI_TEST_WRITER_CWD=" + d, "BUSHI_TEST_WRITER_ID=" + id, "BUSHI_TEST_WRITER_REPORT=Verified: " + heads[d] + "\nVerdict: pass\n"})
@@ -233,6 +234,10 @@ func TestEveryWriterInTwoWorktreesAtOnceKeepsEveryEntry(t *testing.T) {
 	}
 	if len(st) != 17 || len(st[realPath(main)].SubstackPrompts) != 8 {
 		t.Fatalf("plan gate state holds %d plans and %d prompts, want 17 and 8", len(st), len(st[realPath(main)].SubstackPrompts))
+	}
+	dir, _ := configDir()
+	if got := len(sessionLines(dir, sessionEdits, "s1")); got != 16 {
+		t.Fatalf("the session keeps %d edits, want 16", got)
 	}
 	verifier, _ := verifierFile(repo)
 	if vs := loadVerifier(verifier); len(vs.Verdicts) != 18 || len(vs.Started) != 8 {

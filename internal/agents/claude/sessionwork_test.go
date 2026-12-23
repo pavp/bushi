@@ -1,10 +1,14 @@
 package claude
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/risk"
 )
 
 // sessionRepo is a repository on feat/x where the sessions s1 and s2 started.
@@ -112,5 +116,113 @@ func TestTheReplysRiskLineDeclaresTheSessionsCommits(t *testing.T) {
 	first, _ := landedDeclaration(repo, "HEAD^")
 	if items, _ := loadStored(repo).of(first.SHA, first.Email, first.Time); !slices.Equal(items, []int{3}) {
 		t.Errorf("a later reply changed the first commit's items: %v", items)
+	}
+}
+
+func TestStopRemindsOfEveryWayASessionCommits(t *testing.T) {
+	for name, work := range map[string]func(t *testing.T, repo string){
+		"a conflict closed with merge --continue": func(t *testing.T, repo string) {
+			gitIn(t, repo, "switch", "-q", "-c", "other")
+			commitFile(t, repo, "internal/auth/a.go", "package x\n", "feat(auth): a")
+			gitIn(t, repo, "switch", "-q", "feat/x")
+			commitFile(t, repo, "internal/auth/a.go", "package y\n", "feat(auth): b")
+			_, _ = gitOutput(repo, "merge", "-q", "other")
+			writeFile(t, repo, "internal/auth/a.go", "package z\n")
+			runBash(t, repo, repo, "git add -A && GIT_EDITOR=true git merge --continue")
+		},
+		"a revert": func(t *testing.T, repo string) {
+			gitIn(t, repo, "switch", "-q", "main")
+			commitFile(t, repo, "internal/auth/a.go", "package x\n", "feat(auth): a")
+			gitIn(t, repo, "switch", "-q", "-C", "feat/x")
+			runBash(t, repo, repo, "git revert --no-edit HEAD")
+		},
+		"a name outside ASCII": func(t *testing.T, repo string) { editedFile(t, repo, "internal/auth/sesión.go") },
+		"an unreadable store": func(t *testing.T, repo string) {
+			writeFile(t, repo, "internal/auth/a.go", "package x\n")
+			runBash(t, repo, repo, commitAuth)
+			writeFile(t, repo, ".git/bushi/risk.json", "{bad")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := sessionRepo(t)
+			work(t, repo)
+			if got := endTurn(t, repo, "s1", "Done.\n\nRisk: none"); got.Decision != "block" {
+				t.Errorf("%+v", got)
+			}
+		})
+	}
+}
+
+func TestACommitBelongsToTheSessionWhoseCommandMadeIt(t *testing.T) {
+	repo := sessionRepo(t)
+	writeFile(t, repo, "internal/auth/a.go", "package x\n")
+	call := func(session string) map[string]any {
+		return map[string]any{"cwd": repo, "session_id": session, "tool_use_id": "toolu_" + session, "tool_name": "Bash", "tool_input": map[string]any{"command": "make && git commit -qm 'feat: a'"}}
+	}
+	hookText(t, PreToolUseBash, call("s1"))
+	hookText(t, PreToolUseBash, call("s2"))
+	gitIn(t, repo, "add", "-A")
+	gitIn(t, repo, "commit", "-qm", "feat(auth): a")
+	hookText(t, PostToolUseBash, call("s2"))
+	hookText(t, PostToolUseBash, call("s1"))
+	if got := endTurn(t, repo, "s1", "Done."); got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("the session whose command was only running: %+v", got)
+	}
+	if got := endTurn(t, repo, "s2", "Done."); got.Decision != "block" {
+		t.Errorf("the session that committed: %+v", got)
+	}
+}
+
+func TestARebaseDoesNotRemindAgain(t *testing.T) {
+	repo := sessionRepo(t)
+	writeFile(t, repo, "internal/auth/a.go", "package x\n")
+	runBash(t, repo, repo, commitAuth)
+	if got := endTurn(t, repo, "s1", "Done.\n\nRisk: security [R2] (auth)"); got.Decision != "block" {
+		t.Fatalf("first turn: %+v", got)
+	}
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, repo, "m.go", "package x\n", "feat: m")
+	gitIn(t, repo, "switch", "-q", "feat/x")
+	gitIn(t, repo, "rebase", "-q", "main")
+	if got := endTurn(t, repo, "s1", "Done.\n\nRisk: security [R2] (auth)"); got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("after the rebase: %+v", got)
+	}
+}
+
+func TestALateRiskLineStillDeclaresTheCommits(t *testing.T) {
+	for name, active := range map[string]bool{"the reply Stop asked for": true, "a later turn": false} {
+		t.Run(name, func(t *testing.T) {
+			repo := sessionRepo(t)
+			writeFile(t, repo, "a.go", "package x\n")
+			runBash(t, repo, repo, "git add -A && git commit -qm 'feat: a'")
+			endTurn(t, repo, "s1", "Done.")
+			runStopAlone(t, map[string]any{"session_id": "s1", "cwd": repo, "stop_hook_active": active, "last_assistant_message": "Risk: data [R1] (rows)"})
+			if items, ok := loadStored(repo).headDeclared(repo); !ok || !slices.Equal(items, []int{1}) {
+				t.Errorf("declared %v, %v; want [1]", items, ok)
+			}
+		})
+	}
+}
+
+func TestOnlyTheNewestCommitTakesAnItemNoPathRaises(t *testing.T) {
+	repo := sessionRepo(t)
+	for i := range 3 {
+		name := fmt.Sprintf("f%d.go", i)
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runBash(t, repo, repo, "git add -A && git commit -qm 'feat: "+strings.Repeat("a", i+1)+"'")
+	}
+	endTurn(t, repo, "s1", "Risk: contract [R3] (flag)")
+	stored := loadStored(repo)
+	for i, want := range [][]int{{3}, nil, nil} {
+		sha, err := gitOutput(repo, "rev-parse", fmt.Sprintf("HEAD~%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(stored.decls, func(o risk.Declaration) bool { return o.SHA == sha })
+		if at < 0 || !slices.Equal(stored.decls[at].Items, want) {
+			t.Errorf("HEAD~%d is not declared %v: %+v", i, want, stored.decls)
+		}
 	}
 }
