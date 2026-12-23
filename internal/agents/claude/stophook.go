@@ -186,23 +186,29 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 	if err != nil || !changed {
 		return "", "", err
 	}
-	block, notice, err = undeclaredRisk(root, base, input)
-	if block == "" {
-		return block, notice, err
+	block, notice, told, err := undeclaredRisk(root, base, input)
+	if block != "" {
+		other, cure := askOrigin(root)
+		if other {
+			block, notice, told, err = undeclaredRisk(root, taskBase(root), input)
+		} else {
+			block += cure
+		}
 	}
-	other, cure := askOrigin(root)
-	if other {
-		return undeclaredRisk(root, taskBase(root), input)
+	// Only the answer given counts as told: one judged under an outdated default branch was never shown.
+	if len(told) > 0 && !addSessionLines(input.StateDir, sessionReminded, input.SessionID, told...) {
+		return "", "", err
 	}
-	return block + cure, notice, err
+	return block, notice, err
 }
 
-// undeclaredRisk is riskLine's answer for the work since base, whether or not it changed.
-func undeclaredRisk(root, base string, input agents.Event) (block, notice string, err error) {
+// undeclaredRisk is riskLine's answer for the work since base, whether or not it changed, with the lines that record
+// it as told.
+func undeclaredRisk(root, base string, input agents.Event) (block, notice string, told []string, err error) {
 	head := headOrEmpty(root)
 	uncommitted, err := risk.ChangedPaths(root, head)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
 	uncommitted = slices.DeleteFunc(uncommitted, func(p string) bool { return !slices.Contains(edits, filepath.Join(root, unquoted(p))) })
@@ -214,7 +220,7 @@ func undeclaredRisk(root, base string, input agents.Event) (block, notice string
 		args := slices.DeleteFunc(ownCommits(root, base, "HEAD"), func(arg string) bool { return arg == "--no-merges" })
 		out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=%x00%ae %at", "--cc"}, args...)...)
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		for _, commit := range strings.Split(out, "\x00")[1:] {
 			key, files, _ := strings.Cut(commit, "\n")
@@ -226,15 +232,19 @@ func undeclaredRisk(root, base string, input agents.Event) (block, notice string
 		}
 	}
 	if len(uncommitted) == 0 && len(committed) == 0 {
-		return "", "", nil
+		return "", "", nil, nil
 	}
 	trailerItems, trailerFound := branchDeclarations(root, base, loadStored(root))
+	reminded := sessionLines(input.StateDir, sessionReminded, input.SessionID)
 	remind := func(items ...int) bool {
-		var lines []string
+		fresh := false
 		for _, item := range items {
-			lines = append(lines, fmt.Sprint("risk ", item))
+			if line := fmt.Sprint("risk ", item); !slices.Contains(reminded, line) {
+				told, fresh = append(told, line), true
+			}
 		}
-		return addSessionLines(input.StateDir, sessionReminded, input.SessionID, lines...)
+		reminded = append(reminded, told...)
+		return fresh
 	}
 	var reasons []string
 	if raised := risk.Classify(uncommitted); len(risk.Missing(raised, replyItems)) > 0 && remind(risk.Missing(raised, replyItems)...) {
@@ -246,15 +256,15 @@ func undeclaredRisk(root, base string, input agents.Event) (block, notice string
 	}
 	switch {
 	case len(reasons) > 0:
-		return limit(stamp("%s", strings.Join(reasons, ""))), "", nil
+		return limit(stamp("%s", strings.Join(reasons, ""))), "", told, nil
 	case replyFound || len(risk.Classify(append(uncommitted, committed...))) > 0:
-		return "", "", nil
+		return "", "", nil, nil
 	case len(uncommitted) > 0 && remind(0):
-		return "", stamp("the branch has %d uncommitted paths; none raises a high-risk item, and the reply has no Risk line.", len(uncommitted)), nil
+		return "", stamp("the branch has %d uncommitted paths; none raises a high-risk item, and the reply has no Risk line.", len(uncommitted)), told, nil
 	case len(uncommitted) == 0 && !trailerFound && remind(0):
-		return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply nor a risk declaration on the branch's commits.", len(committed), base), nil
+		return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply nor a risk declaration on the branch's commits.", len(committed), base), told, nil
 	}
-	return "", "", nil
+	return "", "", nil, nil
 }
 
 // branchDeclarations returns the items the branch's own commits since base (see ownCommits) declare, by their
