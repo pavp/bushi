@@ -458,6 +458,7 @@ func TestRealHookWritesNoStateUnderPi(t *testing.T) {
 func TestHookFailsOpen(t *testing.T) {
 	configDir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	t.Setenv("PI_CODING_AGENT", "")
 	saved := hooks["post-tool-use"]
 	t.Cleanup(func() { hooks["post-tool-use"] = saved })
 	hooks["post-tool-use"] = func(io.Reader, io.Writer) error { panic("boom") }
