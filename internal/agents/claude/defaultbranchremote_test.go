@@ -207,3 +207,15 @@ func TestWaitingForOriginDoesNotSpendTheTimeToReadSecrets(t *testing.T) {
 		t.Errorf("a plain push while origin is slow: %s; want a notice", out)
 	}
 }
+
+func TestAPushTheHookHasNoTimeToCheckIsRefusedUnread(t *testing.T) {
+	withBushiConfig(t)
+	withDefaultLevels(t)
+	repo := staleHeadRepo(t)
+	calls := originAnswers(t, "main", nil)
+	defer func(b time.Duration) { hookBudget = b }(hookBudget)
+	hookBudget = recheckTime / 2
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); !refusedCall(out) || !strings.Contains(out, "run each git push as its own command") || *calls != 0 {
+		t.Errorf("%d questions, %s", *calls, out)
+	}
+}

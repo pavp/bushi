@@ -600,12 +600,13 @@ type memo struct {
 	unfetched string
 }
 
-// readingLeft is what is left of budget for reading, the wait for origin not counted, within what the call may take.
+// readingLeft is what is left of budget for reading, the wait for origin not counted, leaving the call
+// time for its other checks.
 func (m *memo) readingLeft(budget time.Duration) time.Duration {
 	m.mu.Lock()
 	spent := time.Since(m.started) - m.asking
 	m.mu.Unlock()
-	return min(budget-spent, m.left())
+	return min(budget-spent, m.left()-recheckTime)
 }
 
 func (m *memo) setUnfetched(branch string) {

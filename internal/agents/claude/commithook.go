@@ -1018,6 +1018,11 @@ func publishProblems(command, cwd, stateDir string, landing []int) (out []proble
 			}
 			switch sub {
 			case "push":
+				// A hook that outlives its timeout lets the whole command run unchecked.
+				if gitMemo.left() < recheckTime {
+					add(problem{rulePushScope, "the command holds more pushes than the hook can check in time: run each git push as its own command"})
+					continue
+				}
 				settle(d)
 				// Read as HEAD only in a push that is plain that way, since the base check of any other must see it
 				// unread, and without git options such as -C, since the shell runs it in its own directory.
