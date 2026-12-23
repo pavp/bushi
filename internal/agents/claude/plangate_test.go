@@ -142,11 +142,12 @@ func approve(t *testing.T, repo, doc, delivery, reply string) {
 	writeGateDoc(t, repo, doc, withLog(delivery, approval(2, reply)))
 }
 
-func TestSourceEditsWaitForAnApprovalLineQuotingTheUser(t *testing.T) {
+func TestSourceEditsWaitForTheUsersReply(t *testing.T) {
 	repo, doc := gateRepo(t, "")
 	src := filepath.Join(repo, "a.go")
-	for _, tool := range []string{"Edit", "Write", "NotebookEdit"} {
-		if got := editRefusal(t, repo, tool, src); !strings.Contains(got, "waits for the user's approval") || !strings.Contains(got, "Stacked or Chain") || !strings.Contains(got, "approval: ") {
+	tools := []string{"Edit", "Write", "NotebookEdit"}
+	for _, tool := range tools {
+		if got := editRefusal(t, repo, tool, src); !strings.Contains(got, "waits for the user's approval") || !strings.Contains(got, "Stacked or Chain") || !strings.Contains(got, "delivery: stacked or delivery: chain") {
 			t.Errorf("%s before any answer: %q", tool, got)
 		}
 	}
@@ -154,33 +155,36 @@ func TestSourceEditsWaitForAnApprovalLineQuotingTheUser(t *testing.T) {
 		t.Errorf("editing the task document: %q", got)
 	}
 	userSays(t, repo, "si, stacked")
-	if got := editRefusal(t, repo, "Edit", src); got == "" {
-		t.Error("a prompt alone approved the plan")
-	}
-	writeGateDoc(t, repo, doc, withLog("", approval(2, "si, stacked")))
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "delivery: stacked or delivery: chain") {
-		t.Errorf("approved without a delivery line: %q", got)
-	}
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Errorf("approved with delivery: stacked: %q", got)
+	for _, tool := range tools {
+		if got := editRefusal(t, repo, tool, src); got != "" {
+			t.Errorf("%s after the reply: %q", tool, got)
+		}
 	}
 }
 
 func TestAnApprovalLineQuotingWordsTheUserNeverSentWaits(t *testing.T) {
 	repo, doc := gateRepo(t, "")
-	userSays(t, repo, "muestrame el plan primero")
 	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
 	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("an invented quote: %q", got)
 	}
 }
 
-func TestAnApprovalMayQuoteAWordBoundedPartOfTheReply(t *testing.T) {
+// answersSubstack reports whether an answer entry with quote answers a finished substack after the user sent prompt.
+func answersSubstack(t *testing.T, prompt, quote string) bool {
+	t.Helper()
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	userSays(t, repo, prompt)
+	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, substackAnswer(4, "1-1", quote))...))
+	return refused(t, repo) == ""
+}
+
+func TestASubstackAnswerMayQuoteAWordBoundedPartOfTheReply(t *testing.T) {
 	const reply = "me parece bien el plan,\n  vamos con stacked por favor"
 	for _, c := range []struct {
-		quote    string
-		approved bool
+		quote   string
+		answers bool
 	}{
 		{"me parece bien el plan, vamos con stacked por favor", true},
 		{"me parece bien el plan, vamos con stacked", true},
@@ -190,54 +194,10 @@ func TestAnApprovalMayQuoteAWordBoundedPartOfTheReply(t *testing.T) {
 		{"me parece bien el plan, vamos con chain", false},
 	} {
 		t.Run(c.quote, func(t *testing.T) {
-			repo, doc := gateRepo(t, "")
-			userSays(t, repo, reply)
-			writeGateDoc(t, repo, doc, withLog("stacked", approval(2, c.quote)))
-			got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go"))
-			if c.approved != (got == "") {
-				t.Errorf("quote %q: refusal %q", c.quote, got)
+			if got := answersSubstack(t, reply, c.quote); got != c.answers {
+				t.Errorf("quote %q answers: %v", c.quote, got)
 			}
 		})
-	}
-}
-
-func TestAnApprovedPlanThatGainsATaskWaitsForANewApprovalLine(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "chain", "dale, chain")
-	src := filepath.Join(repo, "a.go")
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Fatalf("approved: %q", got)
-	}
-	grown := strings.Replace(withLog("chain", approval(2, "dale, chain")), "- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T3 S1 three: c. Route: inline.\n", 1)
-	grown = strings.Replace(grown, "  - 2 two T2\n", "  - 2 two T2,T3\n", 1)
-	writeGateDoc(t, repo, doc, grown)
-	if got := editRefusal(t, repo, "Write", src); !strings.Contains(got, "changed since the user approved it") || strings.Contains(got, "Stacked or Chain") {
-		t.Errorf("after the plan gained a task: %q", got)
-	}
-	userSays(t, repo, "dale, chain")
-	writeGateDoc(t, repo, doc, grown)
-	if got := editRefusal(t, repo, "Write", src); got == "" {
-		t.Error("the approval line written before the change approved it")
-	}
-	userSays(t, repo, "si")
-	writeGateDoc(t, repo, doc, grown+approval(3, "si")+"\n")
-	if got := editRefusal(t, repo, "Write", src); got != "" {
-		t.Errorf("after a new approval line: %q", got)
-	}
-}
-
-func TestChangingDeliveryAfterTheApprovalWaitsForTheUser(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	src := filepath.Join(repo, "a.go")
-	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked")))
-	if got := editRefusal(t, repo, "Edit", src); got == "" {
-		t.Fatal("delivery changed without the user")
-	}
-	userSays(t, repo, "mejor chain")
-	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "mejor chain")))
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Errorf("after the user's new pick: %q", got)
 	}
 }
 
@@ -313,32 +273,28 @@ func TestOnlyTheMainThreadsTypedPromptsCanBeQuoted(t *testing.T) {
 
 func TestOnlyTheLastTwentyPromptsCanBeQuoted(t *testing.T) {
 	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
 	for i := 1; i <= 21; i++ {
 		userSays(t, repo, fmt.Sprintf("reply number %d to the plan", i))
 	}
 	src := filepath.Join(repo, "a.go")
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "reply number 1 to the plan")))
+	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, substackAnswer(4, "1-1", "reply number 1 to the plan"))...))
 	if got := editRefusal(t, repo, "Edit", src); got == "" {
 		t.Error("the oldest of 21 prompts was still quotable")
 	}
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "reply number 1 to the plan"), approval(3, "reply number 2 to the plan")))
+	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, substackAnswer(4, "1-1", "reply number 1 to the plan"), substackAnswer(5, "1-1", "reply number 2 to the plan"))...))
 	if got := editRefusal(t, repo, "Edit", src); got != "" {
 		t.Errorf("the second of 21 prompts: %q", got)
 	}
 }
 
 func TestALongPromptIsQuotableByItsStart(t *testing.T) {
-	repo, doc := gateRepo(t, "")
 	long := "si, stacked, " + strings.Repeat("y una explicacion larga ", 150)
-	userSays(t, repo, long)
-	src := filepath.Join(repo, "a.go")
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, strings.TrimSpace(long))))
-	if got := editRefusal(t, repo, "Edit", src); got == "" {
-		t.Error("a quote past the stored 2,000 characters approved the plan")
+	if answersSubstack(t, long, strings.TrimSpace(long)) {
+		t.Error("a quote past the stored 2,000 characters answered the substack")
 	}
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, strings.TrimSpace(long)), approval(3, "si, stacked, y una explicacion larga")))
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Errorf("a quote of the start: %q", got)
+	if !answersSubstack(t, long, "si, stacked, y una explicacion larga") {
+		t.Error("a quote of the start did not answer the substack")
 	}
 }
 
@@ -424,35 +380,20 @@ func refused(t *testing.T, repo string) string {
 	return editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go"))
 }
 
-func TestADeliveryTypoRevertedAfterApprovalPassesAgain(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	writeGateDoc(t, repo, doc, withLog("Stacked", approval(2, "si, stacked")))
-	if got := refused(t, repo); !strings.Contains(got, "delivery") {
-		t.Errorf("typo refusal does not name delivery: %q", got)
-	}
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
-	if got := refused(t, repo); got != "" {
-		t.Errorf("approved delivery restored, still refused: %q", got)
-	}
-}
-
 func TestAPromptOfUnder2000CharactersIsKeptWhole(t *testing.T) {
-	repo, doc := gateRepo(t, "")
 	reply := "si, stacked, el plan esta bien"
-	userSays(t, repo, strings.Repeat("é", 1500)+" "+reply)
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, reply)))
-	if got := refused(t, repo); got != "" {
-		t.Errorf("tail of a 1531-character prompt dropped: %q", got)
+	if !answersSubstack(t, strings.Repeat("é", 1500)+" "+reply, reply) {
+		t.Error("tail of a 1531-character prompt dropped")
 	}
 }
 
-func TestAnApprovalEntryWithRefsCounts(t *testing.T) {
+func TestASubstackAnswerEntryWithRefsCounts(t *testing.T) {
 	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
 	userSays(t, repo, "si, stacked")
-	writeGateDoc(t, repo, doc, withLog("stacked", "- L2 2026-12-02 approval [T1]: \"si, stacked\""))
+	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, "- L4 2026-12-02 approval [T1]: substack 1-1: \"si, stacked\"")...))
 	if got := refused(t, repo); got != "" {
-		t.Errorf("approval entry with refs: %q", got)
+		t.Errorf("answer entry with refs: %q", got)
 	}
 }
 
@@ -476,54 +417,21 @@ func TestATaggedPromptCannotBeQuoted(t *testing.T) {
 	}
 }
 
-func TestAnOldReplyDoesNotReopenAChangedPlan(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	userSays(t, repo, "que cambio exactamente?")
-	writeGateDoc(t, repo, doc, addTask3(withLog("stacked", approval(2, "si, stacked"))))
-	if refused(t, repo) == "" {
-		t.Error("old approval entry still open after plan change")
-	}
-	writeGateDoc(t, repo, doc, addTask3(withLog("stacked", approval(2, "si, stacked"), approval(3, "si, stacked"))))
-	if refused(t, repo) == "" {
-		t.Error("new entry quoting the pre-change reply reopened")
-	}
-}
-
 func TestAShortOrMidWordPartCannotBeQuoted(t *testing.T) {
 	for _, c := range []struct{ prompt, quote string }{
 		{"no, si, stacked", "si, stacked"},
 		{"noestoy de acuerdo con el plan", "estoy de acuerdo con el plan"},
 		{"estoy de acuerdo con el planeta", "estoy de acuerdo con el plan"},
 	} {
-		repo, doc := gateRepo(t, "")
-		userSays(t, repo, c.prompt)
-		writeGateDoc(t, repo, doc, withLog("stacked", approval(2, c.quote)))
-		if refused(t, repo) == "" {
-			t.Errorf("%q quoted from %q opened the gate", c.quote, c.prompt)
+		if answersSubstack(t, c.prompt, c.quote) {
+			t.Errorf("%q quoted from %q answered the substack", c.quote, c.prompt)
 		}
 	}
 }
 
 func TestTextPast2000CharactersCannotBeQuoted(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	userSays(t, repo, strings.Repeat("a ", 1000)+"si, stacked, el plan esta bien")
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked, el plan esta bien")))
-	if refused(t, repo) == "" {
+	if answersSubstack(t, strings.Repeat("a ", 1000)+"si, stacked, el plan esta bien", "si, stacked, el plan esta bien") {
 		t.Error("text past 2000 characters quotable")
-	}
-}
-
-func TestAPlanChangedByBashWithAnEntryQuotingAnEarlierPromptWaits(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	userSays(t, repo, "sigue con la siguiente slice por favor")
-	b := addTask3(withLog("stacked", approval(2, "si, stacked"), approval(3, "sigue con la siguiente slice por favor")))
-	if err := os.WriteFile(doc, []byte(strings.Replace(b, "BASE", shortRef(t, repo, "main"), 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if refused(t, repo) == "" {
-		t.Error("a Bash plan change with an earlier prompt's quote opened the gate")
 	}
 }
 
@@ -541,138 +449,6 @@ func TestAWaitingPlanStaysRefusedWhenItsStateCannotBeSaved(t *testing.T) {
 	defer os.Chmod(dir, 0o755)
 	if refused(t, repo) == "" {
 		t.Error("a waiting plan passed when its state could not be saved")
-	}
-}
-
-func TestADeliveryOtherThanTheApprovedOneIsNamedAndARevertPasses(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	src := filepath.Join(repo, "a.go")
-	for _, typo := range []string{"Stacked", "stackd", "", "chain"} {
-		writeGateDoc(t, repo, doc, withLog(typo, approval(2, "si, stacked")))
-		got := editRefusal(t, repo, "Edit", src)
-		if !strings.Contains(got, "delivery") || typo == "" && !strings.Contains(got, "has no delivery line") {
-			t.Errorf("typo %q: refusal does not name delivery: %q", typo, got)
-		}
-		writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked")))
-		if got := editRefusal(t, repo, "Edit", src); got != "" {
-			t.Errorf("after reverting %q: %q", typo, got)
-		}
-	}
-}
-
-// A document written by Bash (no PostToolUse): the edit gate settles it.
-func TestADeliveryRevertWrittenByBashPasses(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	src := filepath.Join(repo, "a.go")
-	bash := func(s string) {
-		if err := os.WriteFile(doc, []byte(strings.Replace(s, "BASE", shortRef(t, repo, "main"), 1)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	bash(withLog("chain", approval(2, "si, stacked")))
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "delivery") {
-		t.Errorf("bash chain: %q", got)
-	}
-	bash(withLog("stacked", approval(2, "si, stacked")))
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Errorf("bash revert: %q", got)
-	}
-}
-
-func TestANewDeliveryNeedsANewerEntryQuotingALaterPrompt(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	userSays(t, repo, "pensandolo bien, cambia a chain")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	src := filepath.Join(repo, "a.go")
-	// entry quoting a prompt sent before the approval
-	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "pensandolo bien, cambia a chain")))
-	if got := editRefusal(t, repo, "Edit", src); got == "" {
-		t.Error("pre-approval prompt approved chain")
-	}
-	// re-quoting the approval reply itself
-	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "si, stacked")))
-	if got := editRefusal(t, repo, "Edit", src); got == "" {
-		t.Error("re-quoting the approval reply approved chain")
-	}
-	// a later prompt, but the entry is not newer than the approval (L2 rewritten)
-	userSays(t, repo, "ahora si, pasa a chain")
-	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "ahora si, pasa a chain")))
-	if got := editRefusal(t, repo, "Edit", src); got == "" {
-		t.Error("an entry not newer than the approval approved chain")
-	}
-	// a later prompt and a newer entry
-	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked"), approval(3, "ahora si, pasa a chain")))
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Errorf("newer entry quoting a later prompt: %q", got)
-	}
-	// stacked is no longer the approved value
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked"), approval(3, "ahora si, pasa a chain")))
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "delivery: chain") {
-		t.Errorf("back to stacked after chain was approved: %q", got)
-	}
-}
-
-func TestAPlanWithoutAThreadKeyGatesFromApprovalToAChangedPlan(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	src := filepath.Join(repo, "a.go")
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "waits for the user's approval") {
-		t.Fatalf("before the approval: %q", got)
-	}
-	approve(t, repo, doc, "chain", "si, apruebo con chain")
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Fatalf("after the approval: %q", got)
-	}
-	changed := strings.Replace(withLog("chain", approval(2, "si, apruebo con chain")), "  - 2 two T2\n", "  - 2 two T1,T2\n", 1)
-	writeGateDoc(t, repo, doc, changed)
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "changed since the user approved it") {
-		t.Errorf("after slice 2 changed its tasks: %q", got)
-	}
-}
-
-func TestAPlanBackToTheApprovedOneAfterATransientChangeIsApprovedAgain(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	approved := withLog("stacked", approval(2, "si, stacked"))
-	writeGateDoc(t, repo, doc, strings.Replace(approved, "- [ ] T1 S1 one: a.", "- [x] T1 S1 one (abc1234): a.", 1))
-	if got := refused(t, repo); !strings.Contains(got, "has a task line bushi cannot read") || !strings.Contains(got, "(abc1234)") {
-		t.Errorf("while T1 does not parse: %q", got)
-	}
-	writeGateDoc(t, repo, doc, strings.Replace(approved, "- [ ] T1 S1 one: a. Route: inline.", "- [x] T1 S1 one: a. Route: inline. Commit abc1234.", 1))
-	if got := refused(t, repo); got != "" {
-		t.Errorf("back to the approved plan, still refused: %q", got)
-	}
-	file, _ := planGateFile(repo)
-	journal, err := os.ReadFile(filepath.Join(filepath.Dir(file), "plan-gate.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(journal), "approved false -> true, restored: back to the plan the user approved last") {
-		t.Errorf("journal does not mark the restore:\n%s", journal)
-	}
-}
-
-func TestAValidPlanThatDiffersFromTheApprovedOneStillAsksTheUser(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	writeGateDoc(t, repo, doc, addTask3(withLog("stacked", approval(2, "si, stacked"))))
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") || strings.Contains(got, "cannot read") {
-		t.Errorf("a valid changed plan: %q", got)
-	}
-}
-
-func TestAPlanRevertedByBashIsApprovedAgain(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	approved := withLog("stacked", approval(2, "si, stacked"))
-	bashWrite(t, repo, doc, strings.Replace(approved, "- [ ] T1 S1 one: a.", "- [x] T1 S1 one (abc1234): a.", 1), "sed -i '' s/x/y/ .bushi/tasks/x.md")
-	if a := docState(t, repo, doc); a.Approved {
-		t.Fatalf("still approved while T1 does not parse: %+v", a)
-	}
-	bashWrite(t, repo, doc, approved, "sed -i '' s/y/x/ .bushi/tasks/x.md")
-	if got := refused(t, repo); got != "" {
-		t.Errorf("back to the approved plan by Bash, still refused: %q", got)
 	}
 }
 
@@ -706,59 +482,6 @@ func TestADoneTaskLineWithTheCommitAfterItsNameNamesTheCommitForm(t *testing.T) 
 	}
 }
 
-func TestAPlanBackToAnEarlierPlanThanTheLastApprovedOneWaits(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	first := withLog("stacked", approval(2, "si, stacked"))
-	grown := strings.Replace(addTask3(first), "  - 2 two T2\n", "  - 2 two T2,T3\n", 1)
-	writeGateDoc(t, repo, doc, grown)
-	userSays(t, repo, "va, con T3")
-	writeGateDoc(t, repo, doc, grown+approval(3, "va, con T3")+"\n")
-	if got := refused(t, repo); got != "" {
-		t.Fatalf("after approving the grown plan: %q", got)
-	}
-	writeGateDoc(t, repo, doc, first+approval(3, "va, con T3")+"\n")
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
-		t.Errorf("back to a plan approved before the last approval: %q", got)
-	}
-	writeGateDoc(t, repo, doc, grown+approval(3, "va, con T3")+"\n")
-	if got := refused(t, repo); got != "" {
-		t.Errorf("back to the plan approved last: %q", got)
-	}
-}
-
-func TestAPublishOnlyChangeRevertedIsApprovedAgain(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	approved := withLog("stacked", approval(2, "si, stacked"))
-	writeGateDoc(t, repo, doc, withPublish(approved, "slice"))
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
-		t.Fatalf("publish: slice: %q", got)
-	}
-	writeGateDoc(t, repo, doc, approved)
-	if got := refused(t, repo); got != "" {
-		t.Errorf("publish reverted, still refused: %q", got)
-	}
-}
-
-func TestADocumentRevertedWithoutAWriteEventIsApprovedAgainAtTheGate(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	approved := strings.Replace(withLog("stacked", approval(2, "si, stacked")), "BASE", shortRef(t, repo, "main"), 1)
-	if err := os.WriteFile(doc, []byte(strings.Replace(approved, "- [ ] T1 S1 one: a.", "- [x] T1 S1 one (abc1234): a.", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := refused(t, repo); got == "" {
-		t.Fatal("an unreadable task line passed")
-	}
-	if err := os.WriteFile(doc, []byte(approved), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := refused(t, repo); got != "" {
-		t.Errorf("back to the approved plan, still refused: %q", got)
-	}
-}
-
 func TestASkippedPlanChangedAndRevertedIsNotApproved(t *testing.T) {
 	repo, doc := gateRepo(t, "stacked")
 	userSays(t, repo, skipWords)
@@ -767,39 +490,6 @@ func TestASkippedPlanChangedAndRevertedIsNotApproved(t *testing.T) {
 	writeGateDoc(t, repo, doc, src)
 	if a := docState(t, repo, doc); a.Approved || a.Accepted != "" {
 		t.Errorf("skip turned into an approval: %+v", a)
-	}
-}
-
-func TestARevertedPlanWithAnotherDeliveryIsStillRefused(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	writeGateDoc(t, repo, doc, addTask3(withLog("stacked", approval(2, "si, stacked"))))
-	writeGateDoc(t, repo, doc, withLog("chain", approval(2, "si, stacked")))
-	if got := refused(t, repo); !strings.Contains(got, "says delivery: chain") {
-		t.Errorf("reverted with delivery chain: %q", got)
-	}
-	writeGateDoc(t, repo, doc, withLog("", approval(2, "si, stacked")))
-	if got := refused(t, repo); !strings.Contains(got, "has no delivery line") {
-		t.Errorf("reverted without delivery: %q", got)
-	}
-}
-
-func TestAWaitingStateWithoutAcceptedStaysRefusedAfterARevert(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	approved := withLog("stacked", approval(2, "si, stacked"))
-	writeGateDoc(t, repo, doc, addTask3(approved))
-	file, _ := planGateFile(repo)
-	st := gateState(t, repo)
-	a := st[realPath(doc)]
-	a.Accepted = ""
-	st[realPath(doc)] = a
-	if err := savePlanGate(file, "test", st); err != nil {
-		t.Fatal(err)
-	}
-	writeGateDoc(t, repo, doc, approved)
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
-		t.Errorf("a waiting state without accepted was restored: %q", got)
 	}
 }
 
@@ -814,20 +504,6 @@ func TestAOneSlicePlanDoesNotWaitAndGrowingToTwoSlicesDoes(t *testing.T) {
 	writeGateDoc(t, repo, doc, strings.Replace(gateDoc, "DELIVERY", "", 1))
 	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("after growing to two slices: %q", got)
-	}
-}
-
-func TestAnApprovedPlanTrimmedToOneSliceStillWaits(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	src := filepath.Join(repo, "a.go")
-	if got := editRefusal(t, repo, "Edit", src); got != "" {
-		t.Fatalf("approved: %q", got)
-	}
-	trimmed := strings.Replace(withLog("stacked", approval(2, "si, stacked")), "  - 1 one T1\n  - 2 two T2\n", "  - 1 one T1,T2\n", 1)
-	writeGateDoc(t, repo, doc, trimmed)
-	if got := editRefusal(t, repo, "Edit", src); !strings.Contains(got, "changed since the user approved it") {
-		t.Errorf("after trimming to one slice: %q", got)
 	}
 }
 

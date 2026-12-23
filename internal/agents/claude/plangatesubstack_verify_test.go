@@ -166,39 +166,12 @@ func TestThePlanGateOptOutLetsAWaitingSubstackThrough(t *testing.T) {
 	checkGatedActions(t, repo, false)
 }
 
-func TestThePlansOwnRefusalsComeBeforeTheSubstacks(t *testing.T) {
-	t.Run("unapproved plan with a finished substack", func(t *testing.T) {
-		repo, doc := threeSliceRepo(t)
-		writeGateDoc(t, repo, doc, threeSlices("", "", "1,2", "x  "))
-		if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") || strings.Contains(got, "substack 1-1") {
-			t.Errorf("edit: %q", got)
-		}
-	})
-	t.Run("delivery changed after approval", func(t *testing.T) {
-		repo, doc, lines := finishFirstOfThree(t)
-		writeGateDoc(t, repo, doc, threeSlices("chain", "", "1,2", "x  ", lines...))
-		if got := refused(t, repo); !strings.Contains(got, "says delivery: chain") || strings.Contains(got, "substack 1-1") {
-			t.Errorf("edit with delivery: chain: %q", got)
-		}
-		writeGateDoc(t, repo, doc, threeSlices("", "", "1,2", "x  ", lines...))
-		if got := refused(t, repo); !strings.Contains(got, "has no delivery line") || strings.Contains(got, "substack 1-1") {
-			t.Errorf("edit without delivery: %q", got)
-		}
-	})
-	t.Run("plan changed while the substack waits", func(t *testing.T) {
-		repo, doc, lines := finishFirstOfThree(t)
-		grown := strings.Replace(threeSlices("stacked", "", "1,2", "x  ", lines...), "  - 3 three T3\n", "  - 3 three T3\n  - 4 four T4\n", 1)
-		grown = strings.Replace(grown, "## Log", "- [ ] T4 S1 four: d. Route: inline.\n\n## Log", 1)
-		writeGateDoc(t, repo, doc, grown)
-		if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") || strings.Contains(got, "substack 1-1") {
-			t.Errorf("edit after the plan changed: %q", got)
-		}
-		userSays(t, repo, "si al plan nuevo")
-		writeGateDoc(t, repo, doc, grown+approval(4, "si al plan nuevo")+"\n")
-		if got := refused(t, repo); !strings.Contains(got, substackEntry) {
-			t.Errorf("edit after the new plan's approval: %q", got)
-		}
-	})
+func TestThePlansOwnRefusalComesBeforeTheSubstacks(t *testing.T) {
+	repo, doc := threeSliceRepo(t)
+	writeGateDoc(t, repo, doc, threeSlices("", "", "1,2", "x  "))
+	if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") || strings.Contains(got, "substack 1-1") {
+		t.Errorf("edit: %q", got)
+	}
 }
 
 func TestTheNextSubstackWaitsForItsOwnAnswer(t *testing.T) {

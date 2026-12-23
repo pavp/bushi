@@ -62,7 +62,7 @@ func AfterEdit(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
-	if err := recordPlan(input.Cwd, path, "post-tool-use"); err != nil {
+	if err := recordPlan(input.Cwd, path, input.SessionID, "post-tool-use"); err != nil {
 		logGate("post-tool-use", err)
 	}
 	results, err := risk.CheckDir(dir, docLimits(input.StateDir))
@@ -268,7 +268,7 @@ func announce(input agents.Event, reserve int) (string, error) {
 // a commit landed.
 func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	settleShellWrite(input.Cwd)
+	settleShellWrite(input.Cwd, input.SessionID)
 	if !strings.Contains(input.Tool.Command, "git") {
 		return agents.Decision{}, nil
 	}

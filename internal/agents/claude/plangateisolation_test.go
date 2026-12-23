@@ -2,8 +2,6 @@ package claude
 
 import (
 	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -34,28 +32,6 @@ func TestAPromptWithoutACwdNeverTouchesThePlanState(t *testing.T) {
 func TestPackageTestsRunOutsideAnyRepository(t *testing.T) {
 	if root, err := gitOutput("", "rev-parse", "--show-toplevel"); err == nil {
 		t.Errorf("the tests run inside the repository %s, so a hook without a cwd reaches its state", root)
-	}
-}
-
-func TestARevokedApprovalIsLogged(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	old := docState(t, repo, doc).Fingerprint
-	writeGateDoc(t, repo, doc, growPlan(withLog("stacked", approval(2, "si, stacked"))))
-	cur := docState(t, repo, doc)
-	if cur.Approved {
-		t.Fatal("the grown plan stayed approved")
-	}
-	dir, _ := configDir()
-	log, _ := os.ReadFile(filepath.Join(dir, "bushi", "hook.log"))
-	for _, want := range []string{"approval reset", realPath(doc), old, cur.Fingerprint, "bushi " + Version} {
-		if !strings.Contains(string(log), want) {
-			t.Errorf("hook.log lacks %q: %q", want, log)
-		}
-	}
-	writeGateDoc(t, repo, doc, growPlan(withLog("stacked", approval(2, "si, stacked")))+"- L3 2026-12-02 note: x\n")
-	if n := strings.Count(string(mustRead(t, filepath.Join(dir, "bushi", "hook.log"))), "approval reset"); n != 1 {
-		t.Errorf("%d reset lines after a write that revoked nothing, want 1", n)
 	}
 }
 

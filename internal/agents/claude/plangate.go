@@ -27,24 +27,23 @@ import (
 // planApproval is what the gate knows about one task document's slice plan.
 type planApproval struct {
 	Fingerprint string `json:"fingerprint"`
-	Approved    bool   `json:"approved"`
-	// Delivery is the value approved last, kept across later plan changes.
+	// Approved is set once the user released the plan, and stays set when the plan changes.
+	Approved bool `json:"approved"`
+	// Delivery is the document's value while released; an older bushi compares it with the document.
 	Delivery string `json:"delivery,omitempty"`
-	// Mark is the last Log entry number when the plan started waiting; only a later approval entry counts.
-	Mark int `json:"mark,omitempty"`
-	// Seen is the last Log entry number the gate read, so a change starts waiting from the entries before it.
+	// Session is the session that last wrote the plan; a state saved before it existed has none.
+	Session string `json:"session,omitempty"`
+	// Seen is the last Log entry number the gate read, so a substack starts waiting from the entries before it.
 	Seen int `json:"seen,omitempty"`
-	// Prompts are the user's own prompts since the plan last changed, the only words an approval may quote.
-	Prompts []string `json:"prompts,omitempty"`
 	// Branches are the branches bound to this plan besides the ones its document owns by name.
 	Branches []string `json:"branches,omitempty"`
 	// Released are branches the user released from this plan; they are never bound again.
 	Released []string `json:"released,omitempty"`
-	// Skip is the fingerprint the user let through without approval by typing skipWords.
+	// Skip is the current fingerprint of a plan the user let through by typing skipWords, carried across changes.
 	Skip string `json:"skip,omitempty"`
 	// Core is the fingerprint of the tasks and slices alone; a state saved before it existed has none.
 	Core string `json:"core,omitempty"`
-	// Accepted is the fingerprint the user approved last; the plan is approved again when it returns to it.
+	// Accepted is the current fingerprint of a released plan; an older bushi approves the plan again by it.
 	Accepted string `json:"accepted,omitempty"`
 	// Generation is the gateGeneration of the bushi that saved the entry last.
 	Generation int `json:"generation,omitempty"`
@@ -60,7 +59,7 @@ const (
 	keptPrompts    = 20
 	keptPromptSize = 2000
 	minQuotedPart  = 15
-	// skipWords, typed by the user alone, let the current plan through without approval until it changes.
+	// skipWords, typed by the user alone, let the current plan through without approval.
 	skipWords = "bushi skip plan"
 )
 
@@ -132,7 +131,6 @@ func savePlanGate(file, event string, st map[string]planApproval) error {
 		st[doc] = a
 	}
 	if err == nil {
-		logRevoked(old, st)
 		journalGate(file, event, old, st)
 	}
 	data, err := json.Marshal(st)
@@ -144,16 +142,6 @@ func savePlanGate(file, event string, st map[string]planApproval) error {
 	}
 	_, err = atomicfile.Write(file, data, 0o644)
 	return err
-}
-
-// logRevoked writes one hook log line for each plan the saved state had approved and st no longer does, so a
-// refusal the user did not expect can be traced to the write that revoked the approval.
-func logRevoked(old, st map[string]planApproval) {
-	for doc, was := range old {
-		if now, ok := st[doc]; was.Approved && ok && !now.Approved {
-			logGate("approval", fmt.Errorf("approval reset for %s: fingerprint %s -> %s (bushi %s)", doc, was.Fingerprint, now.Fingerprint, Version))
-		}
-	}
 }
 
 // journalGate appends one line per document whose gate entry changed to plan-gate.log beside the state. The
@@ -193,12 +181,6 @@ func gateChanges(was, now planApproval) []string {
 	if was.Approved != now.Approved {
 		c = append(c, fmt.Sprintf("approved %t -> %t", was.Approved, now.Approved))
 	}
-	if !was.Approved && now.Approved && was.Accepted == now.Fingerprint {
-		c = append(c, "restored: back to the plan the user approved last")
-	}
-	if was.Mark != now.Mark {
-		c = append(c, fmt.Sprintf("mark %d -> %d", was.Mark, now.Mark))
-	}
 	if was.Fingerprint != now.Fingerprint {
 		c = append(c, fmt.Sprintf("fingerprint %s -> %s", shortPrint(was.Fingerprint), shortPrint(now.Fingerprint)))
 	}
@@ -222,10 +204,10 @@ func gateChanges(was, now planApproval) []string {
 // stands (skipped, or approved with the same delivery and no substack waiting); anything this bushi would have
 // to record first, a plan the state does not hold included, waits for an upgrade.
 func newerStateRefusal(a planApproval, known bool, src []byte, name string, g int, again string) string {
-	if _, keep := settle(a, known, src); !keep {
+	fp := planFingerprint(src)
+	if fp == "" {
 		return ""
 	}
-	fp := planFingerprint(src)
 	if known && a.Fingerprint == fp && (a.Skip == fp || a.Approved && taskdoc.FrontmatterValue(src, "delivery") == a.Delivery) {
 		if _, waits := substackWaits(a); !waits || finished(src) {
 			return ""
@@ -264,27 +246,22 @@ func journalLine(file, event, msg string) {
 // it; empty when the document has no slices.
 // A plan without cuts that publishes at the end hashes as its core.
 func planFingerprint(src []byte) string {
-	return fingerprint(src, true, false)
+	return fingerprint(src, true)
 }
 
 // coreFingerprint is planFingerprint without the publishing lines, the whole fingerprint before they existed.
 func coreFingerprint(src []byte) string {
-	return fingerprint(src, false, false)
+	return fingerprint(src, false)
 }
 
-// fingerprint hashes the plan; named adds the slice names, as fingerprints did before a rename kept approval.
-func fingerprint(src []byte, publishing, named bool) string {
+func fingerprint(src []byte, publishing bool) string {
 	rows := taskdoc.SliceRows(src)
 	if len(rows) == 0 {
 		return ""
 	}
 	h := sha256.New()
 	for i, ids := range taskdoc.SliceTasks(src) {
-		if named {
-			fmt.Fprintf(h, "slice %d %s %s\n", rows[i].Number, rows[i].Name, strings.Join(ids, ","))
-		} else {
-			fmt.Fprintf(h, "slice %d %s\n", rows[i].Number, strings.Join(ids, ","))
-		}
+		fmt.Fprintf(h, "slice %d %s\n", rows[i].Number, strings.Join(ids, ","))
 	}
 	for _, t := range taskdoc.Tasks(src) {
 		fmt.Fprintf(h, "task %s\n", t.ID)
@@ -302,8 +279,8 @@ func fingerprint(src []byte, publishing, named bool) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// recordPlan settles the plan's state after a write of its task document.
-func recordPlan(cwd, doc, event string) error {
+// recordPlan settles the plan's state after session wrote its task document.
+func recordPlan(cwd, doc, session, event string) error {
 	doc = realPath(doc)
 	src, err := os.ReadFile(doc)
 	if err != nil {
@@ -319,6 +296,10 @@ func recordPlan(cwd, doc, event string) error {
 	a, keep := settle(prev, known, src)
 	if keep {
 		a = bindBranch(cwd, doc, st, a)
+		// A shell command settles the document without having written it, so only a new plan counts as its write.
+		if event != "post-tool-use-bash" || !known || prev.Fingerprint != a.Fingerprint {
+			a.Session = session
+		}
 	}
 	switch {
 	case !keep && !known:
@@ -336,7 +317,7 @@ func recordPlan(cwd, doc, event string) error {
 // settleShellWrite records the current branch's task document after a Bash call, which may have written it
 // (a heredoc, sed -i, a script) without the Write or Edit event that records it otherwise; documents of other
 // branches are left alone, since a write cannot be told apart from an untouched file.
-func settleShellWrite(cwd string) {
+func settleShellWrite(cwd, session string) {
 	file, ok := planGateFile(cwd)
 	if cwd == "" || !ok {
 		return
@@ -347,15 +328,15 @@ func settleShellWrite(cwd string) {
 		return
 	}
 	if doc, _, _ := resolvePlan(cwd, st); doc != "" {
-		if err := recordPlan(cwd, doc, "post-tool-use-bash"); err != nil {
+		if err := recordPlan(cwd, doc, session, "post-tool-use-bash"); err != nil {
 			logGate("post-tool-use-bash", err)
 		}
 	}
 }
 
 // planState is the gate state of doc's plan. A document the state does not know, such as a linked
-// worktree's copy, starts from the state of another document of the same task (seeded), so its plan is
-// approved where the copy's plan matches and changed since approval where it does not.
+// worktree's copy, starts from the state of another document of the same task (seeded), so a plan the user
+// released is released in every copy.
 func planState(st map[string]planApproval, doc string, src []byte) (a planApproval, known, seeded bool) {
 	if a, ok := st[doc]; ok {
 		return a, true, false
@@ -387,72 +368,43 @@ func sameTask(st map[string]planApproval, task string) string {
 	return ""
 }
 
-// settle brings a plan's state up to the document: a changed plan waits again; a waiting plan is approved,
-// and an approved plan takes a new delivery value, by an approval entry newer than the wait or the last
-// approval that quotes one of the user's prompts, with delivery set. keep is false when the document has no
-// slices.
+// settle brings a plan's state up to the document: a released plan stays released however it changes, and any
+// other waits as the document reads now. keep is false when the document has no slices and its plan was never
+// released.
 func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	fp := planFingerprint(src)
-	if fp == "" {
-		return planApproval{}, false
-	}
-	last := lastLogEntry(src)
-	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	seen := a.Seen
-	core := coreFingerprint(src)
-	if known && a.Core != core {
-		a = adoptFingerprint(a, src, core, fp)
+	if fp == "" {
+		a.substackWait = settleSubstack(a.substackWait, seen, src)
+		return a, wasReleased(a) || a.Skip != ""
 	}
+	a.Seen = lastLogEntry(src)
+	if !known {
+		seen = a.Seen
+	}
+	a.Fingerprint, a.Core = fp, coreFingerprint(src)
 	switch {
-	case !known:
-		a = planApproval{Fingerprint: fp, Core: core, Mark: last}
-		seen = last
-	case a.Fingerprint != fp && !a.Approved && a.Core == core:
-		// Only how the plan publishes changed while it waits: the reply the user gives next approves it as written.
-		a.Fingerprint = fp
-	case a.Fingerprint != fp:
-		accepted := a.Accepted
-		if a.Approved {
-			accepted = a.Fingerprint
-		}
-		a = planApproval{Fingerprint: fp, Core: core, Delivery: a.Delivery, Mark: a.Seen, Accepted: accepted, Branches: a.Branches, Released: a.Released, substackWait: a.substackWait}
+	case wasReleased(a):
+		a = release(a, src)
+	case a.Skip != "":
+		a.Skip = fp
 	}
-	// A plan written back to the one the user approved last, such as after a task line that briefly failed to
-	// parse or a reverted publish change, needs no new approval.
-	if !a.Approved && a.Accepted == fp && a.Delivery != "" {
-		a.Approved, a.Prompts, a.Mark = true, nil, last
-	}
-	a.Seen = last
 	a.substackWait = settleSubstack(a.substackWait, seen, src)
-	if (!a.Approved || delivery != a.Delivery) && (delivery == "stacked" || delivery == "chain") && quotesAPrompt(src, a) {
-		a.Approved, a.Delivery, a.Prompts, a.Mark, a.Accepted = true, delivery, nil, last, a.Fingerprint
-	}
 	return a, true
 }
 
-// adoptFingerprint carries a state saved by an earlier fingerprint (before it covered publishing, or while it
-// hashed slice names) over to the current one when the document still matches the plan it recorded, so an
-// upgrade alone never reads as a changed plan.
-func adoptFingerprint(a planApproval, src []byte, core, fp string) planApproval {
-	old := a.Fingerprint
-	switch {
-	case a.Core == "" && (old == core || old == fingerprint(src, false, true)):
-	case a.Core != "" && a.Core == fingerprint(src, false, true) && old == fingerprint(src, true, true):
-	default:
-		return a
-	}
-	if a.Skip == old {
-		a.Skip = fp
-	}
-	if a.Accepted == old {
-		a.Accepted = fp
-	}
-	a.Fingerprint, a.Core = fp, core
+// release marks the plan of a settled state as let through for good.
+func release(a planApproval, src []byte) planApproval {
+	a.Approved, a.Accepted, a.Delivery = true, a.Fingerprint, taskdoc.FrontmatterValue(src, "delivery")
 	return a
 }
 
-// finished reports a plan whose tasks are all done: its work is over, so unless it changed since the user
-// approved it, it holds nothing back.
+// wasReleased reports a plan the user approved once, also one an older bushi revoked when the plan changed.
+func wasReleased(a planApproval) bool {
+	return a.Approved || a.Delivery != "" || a.Accepted != ""
+}
+
+// finished reports a plan whose tasks are all done: its work is over, so it holds nothing back.
 func finished(src []byte) bool {
 	tasks := taskdoc.Tasks(src)
 	for _, t := range tasks {
@@ -465,15 +417,12 @@ func finished(src []byte) bool {
 
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
-		x.Mark == y.Mark && x.Seen == y.Seen && slices.Equal(x.Prompts, y.Prompts) &&
+		x.Session == y.Session && x.Seen == y.Seen &&
 		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core && x.Accepted == y.Accepted &&
 		equalWait(x.substackWait, y.substackWait)
 }
 
-var (
-	logEntryNumber = regexp.MustCompile(`(?m)^- L([1-9]\d*) `)
-	approvalEntry  = regexp.MustCompile(`(?m)^- L([1-9]\d*) \d{4}-\d{2}-\d{2} approval(?: \[[^\]]*\])?: "(.*)$`)
-)
+var logEntryNumber = regexp.MustCompile(`(?m)^- L([1-9]\d*) `)
 
 func lastLogEntry(src []byte) int {
 	last := 0
@@ -488,20 +437,9 @@ func atoiOr0(s string) int {
 	return n
 }
 
-// quotesAPrompt reports whether an approval entry after the wait's mark quotes a stored prompt: the whole
-// prompt, or a word-bounded part of at least minQuotedPart characters, whitespace collapsed on both sides.
-// The quote ends at any closing double quote on the line, so text the agent adds after it is allowed.
-func quotesAPrompt(src []byte, a planApproval) bool {
-	for _, m := range approvalEntry.FindAllSubmatch(src, -1) {
-		if atoiOr0(string(m[1])) > a.Mark && quotesIn(string(m[2]), a.Prompts) {
-			return true
-		}
-	}
-	return false
-}
-
-// quotesIn reports whether rest, the text after an entry's opening double quote, quotes one of prompts up
-// to one of its closing double quotes.
+// quotesIn reports whether rest, the text after an entry's opening double quote, quotes one of prompts: the
+// whole prompt, or a word-bounded part of at least minQuotedPart characters, whitespace collapsed on both
+// sides. The quote ends at any closing double quote on the line, so text the agent adds after it is allowed.
 func quotesIn(rest string, prompts []string) bool {
 	for i := strings.Index(rest, `"`); i >= 0; {
 		if quoted(collapse(rest[:i]), prompts) {
@@ -557,11 +495,11 @@ func wordRuneAt(s string, i int) bool {
 	return n > 0 && isWordRune(r)
 }
 
-// answerPlan keeps the user's prompt for the plan of cwd's branch, the words an approval entry may quote,
-// and apart from those for the substack that waits for its answer,
-// releases the branch from its plan when the user types releaseWords alone, and lets the plan through
-// when the user types skipWords alone. A turn Claude Code starts itself opens with a tag and is never kept.
-func answerPlan(cwd, prompt string) error {
+// answerPlan releases, whatever the user's prompt says, every waiting plan that session wrote and the plan of
+// cwd's branch, and keeps the prompt for the substack that waits for its answer; it releases the branch from its
+// plan when the user types releaseWords alone, and lets the plan through when the user types skipWords alone.
+// A turn Claude Code starts itself opens with a tag and is never an answer.
+func answerPlan(cwd, session, prompt string) error {
 	if strings.HasPrefix(strings.TrimSpace(prompt), "<") || strings.TrimSpace(prompt) == "" {
 		return nil
 	}
@@ -571,44 +509,61 @@ func answerPlan(cwd, prompt string) error {
 	}
 	defer lockState(file)()
 	st := loadForWrite(file, "user-prompt-submit")
-	switch words := collapse(prompt); {
-	case strings.EqualFold(words, releaseWords):
-		if releaseBranch(cwd, st) {
-			return savePlanGate(file, "user-prompt-submit", st)
+	words := collapse(prompt)
+	skip, unbind := strings.EqualFold(words, skipWords), strings.EqualFold(words, releaseWords)
+	// The skip comes first, so its plan is recorded as skipped rather than approved.
+	changed := skip && skipPlan(cwd, st) || unbind && releaseBranch(cwd, st)
+	for doc, a := range st {
+		if session != "" && a.Session == session && releasePlan(st, doc) {
+			changed = true
 		}
-		return nil
-	case strings.EqualFold(words, skipWords):
-		if skipPlan(cwd, st) {
+	}
+	if skip || unbind {
+		if changed {
 			return savePlanGate(file, "user-prompt-submit", st)
 		}
 		return nil
 	}
 	doc, _, inherited := resolvePlan(cwd, st)
-	a, known := st[doc]
-	if !known {
-		if inherited {
+	src, err := os.ReadFile(doc)
+	a, known, _ := planState(st, doc, src)
+	if err != nil || !known {
+		if inherited || changed {
 			return savePlanGate(file, "user-prompt-submit", st)
 		}
 		return nil
 	}
 	// A task document written by other means than an Edit or Write is settled first, so that a substack it
 	// finished keeps this reply.
-	if src, err := os.ReadFile(doc); err == nil {
-		var keep bool
-		if a, keep = settle(a, true, src); !keep {
-			delete(st, doc)
-			return savePlanGate(file, "user-prompt-submit", st)
-		}
+	a, keep := settle(a, true, src)
+	if !keep {
+		delete(st, doc)
+		return savePlanGate(file, "user-prompt-submit", st)
 	}
 	if r := []rune(prompt); len(r) > keptPromptSize {
 		prompt = string(r[:keptPromptSize])
 	}
-	a.Prompts = keepPrompt(a.Prompts, prompt)
 	if _, waits := substackWaits(a); waits {
 		a.SubstackPrompts = keepPrompt(a.SubstackPrompts, prompt)
 	}
 	st[doc] = a
+	releasePlan(st, doc)
 	return savePlanGate(file, "user-prompt-submit", st)
+}
+
+// releasePlan lets the plan of doc, a key of st, through for good when it waits for the user, and reports
+// whether it did.
+func releasePlan(st map[string]planApproval, doc string) bool {
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		return false
+	}
+	a, keep := settle(st[doc], true, src)
+	if !keep || !planWaiting(a, src) {
+		return false
+	}
+	st[doc] = release(a, src)
+	return true
 }
 
 // keepPrompt appends prompt to kept, dropping the oldest beyond keptPrompts.
@@ -664,16 +619,15 @@ func planRefusal(cwd, dir, session, path string) (string, error) {
 	return planWaits(cwd, dir, session, "edit", "pre-tool-use-edit")
 }
 
-// oneSliceUnapproved reports a never-approved plan of one slice row: it has no Stacked or Chain to pick, so it
-// never waits, while a plan approved with more slices and trimmed to one still does.
-func oneSliceUnapproved(a planApproval, src []byte) bool {
-	return len(taskdoc.SliceRows(src)) < 2 && !a.Approved && a.Delivery == ""
+// planWaiting reports whether a settled plan waits for the user's reply. A plan of one slice row has no Stacked
+// or Chain to pick, so it never waits.
+func planWaiting(a planApproval, src []byte) bool {
+	return !a.Approved && a.Skip == "" && len(taskdoc.SliceRows(src)) > 1 && !finished(src)
 }
 
 // planWaits names the next step, ending with "then <again> again", while the current branch's plan waits
-// for the user, the delivery value differs from the strategy the user picked, or a finished substack waits
-// for the user's answer, deliver now or later; empty lets the action run, as does the plan gate opt-out. A
-// plan the user let through with skipWords passes the plan's own refusals only.
+// for the user or a finished substack waits for the user's answer, deliver now or later; empty lets the action
+// run, as does the plan gate opt-out. A released plan passes the plan's own refusal only.
 func planWaits(cwd, dir, session, again, event string) (string, error) {
 	if optedOut(dir, config.OptOutPlanGate) {
 		return "", nil
@@ -721,34 +675,17 @@ func planWaits(cwd, dir, session, again, event string) (string, error) {
 			logGate(event, err)
 		}
 	}
-	delivery := taskdoc.FrontmatterValue(src, "delivery")
 	unbind := ""
 	if bound {
 		unbind = fmt.Sprintf(" If this branch is not part of that plan, the user can type %q to release it.", releaseWords)
 	}
 	release := unbind + fmt.Sprintf(" To go ahead without approving this plan, the user can type %q.", skipWords)
-	const entry = `add the Log entry - L<n> <date> approval: "<their reply, word for word>"`
 	switch {
-	case !keep:
+	case !keep, finished(src), len(taskdoc.SliceRows(src)) < 2 && !a.Approved:
+		// The last substack of a finished plan has nothing left to refuse.
 		return "", nil
-	case oneSliceUnapproved(a, src):
-		return "", nil
-	case finished(src) && (a.Approved || a.Delivery == "" || a.Skip == a.Fingerprint):
-		// A plan that changed since its approval still waits, done or not: its new tasks may be marked done.
-		// Its last substack has nothing left to refuse.
-		return "", nil
-	case a.Skip == a.Fingerprint || a.Approved && delivery == a.Delivery:
-	case a.Approved && delivery == "":
-		return fmt.Sprintf("the user approved delivery: %s, but %s has no delivery line: add delivery: %s to its frontmatter, then %s again.%s", a.Delivery, name, a.Delivery, again, release), nil
-	case a.Approved:
-		return fmt.Sprintf("the user approved delivery: %s, but %s says delivery: %s: write delivery: %s back, or ask the user to change it and %s, then %s again.%s", a.Delivery, name, delivery, a.Delivery, entry, again, release), nil
-	case a.Delivery != "" && a.Accepted != "" && len(taskdoc.UnreadTasks(src)) > 0:
-		// An unreadable task line drops its task from the plan; fixed, the plan may match the approved one again.
-		return fmt.Sprintf("%s has a task line bushi cannot read, so its plan no longer matches the one the user approved: %q. Fix it first (bushi task check %s names the form); once the plan matches the approved one again, the gate lets it through by itself, without asking the user. If the plan still differs after that, show the user what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, taskdoc.UnreadTasks(src)[0], name, entry, again, release), nil
-	case a.Delivery != "":
-		return fmt.Sprintf("the plan in %s changed since the user approved it: show them what changed and ask them to approve it; after their answer, %s, then %s again.%s", name, entry, again, release), nil
-	default:
-		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts; after their answer, write delivery: stacked or delivery: chain in its frontmatter and %s, then %s again.%s", name, entry, again, release), nil
+	case planWaiting(a, src):
+		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts, and any reply they type releases it; after it, write delivery: stacked or delivery: chain in its frontmatter, then %s again.%s", name, again, release), nil
 	}
 	if sub, waits := substackWaits(a); waits {
 		if told, err := substackTold(dir, session, doc, sub); err != nil {

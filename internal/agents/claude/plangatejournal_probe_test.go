@@ -33,7 +33,7 @@ func TestJournalNamesABashWriteOfTheDocument(t *testing.T) {
 	if err := os.WriteFile(doc, []byte(strings.Replace(string(src), "  - 1 one T1\n  - 2 two T2\n", "  - 1 one T1,T2\n", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	settleShellWrite(repo)
+	settleShellWrite(repo, "s1")
 	l := journal(t, repo)
 	if last := l[len(l)-1]; journalEvent(last) != "post-tool-use-bash" || !strings.Contains(last, "fingerprint ") {
 		t.Errorf("a Bash write of the document: %q", l)
@@ -68,13 +68,13 @@ func TestJournalFailureNeverFailsTheSave(t *testing.T) {
 }
 
 func TestJournalRotatesLikeTheHookLog(t *testing.T) {
-	repo, doc := gateRepo(t, "")
+	repo, _ := gateRepo(t, "")
 	file, _ := planGateFile(repo)
 	j := filepath.Join(filepath.Dir(file), "plan-gate.log")
 	if err := os.WriteFile(j, []byte(strings.Repeat("x", 64<<10)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	approve(t, repo, doc, "stacked", "si, stacked")
+	userSays(t, repo, "si, stacked")
 	if fi, err := os.Stat(j + ".1"); err != nil || fi.Size() != 64<<10 {
 		t.Errorf("no rotated copy: %v", err)
 	}

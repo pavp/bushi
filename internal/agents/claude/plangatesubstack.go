@@ -19,7 +19,7 @@ type substackWait struct {
 	// SubstackAnswered is set once an answer entry quoting a prompt kept for it names Substack.
 	SubstackAnswered bool `json:"substackanswered,omitempty"`
 	// SubstackPrompts are the user's prompts since Substack started waiting, the only words its answer may
-	// quote; kept apart from the plan's prompts so that a plan approval never quotes them.
+	// quote.
 	SubstackPrompts []string `json:"substackprompts,omitempty"`
 	// SubstacksAnswered are the ranges the user has answered, kept across plan changes so a substack that
 	// stops and starts being ready again, as when a task is added to it, is not asked twice.

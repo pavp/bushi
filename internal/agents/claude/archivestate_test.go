@@ -20,7 +20,7 @@ func gateWith(t *testing.T, repo string, docs ...string) string {
 	}
 	st := map[string]planApproval{}
 	for _, d := range docs {
-		st[d] = planApproval{Fingerprint: "fp-" + filepath.Base(d), Approved: true, Delivery: "stacked", Prompts: []string{"yes"}}
+		st[d] = planApproval{Fingerprint: "fp-" + filepath.Base(d), Approved: true, Delivery: "stacked", Session: "s1"}
 	}
 	if err := savePlanGate(file, "test", st); err != nil {
 		t.Fatal(err)

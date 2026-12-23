@@ -2,7 +2,6 @@ package claude
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,42 +54,6 @@ func TestGateEntryNotNewerThanMarkIgnored(t *testing.T) {
 	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, ln)...))
 	if _, waits := substackWaits(docState(t, repo, doc)); !waits {
 		t.Errorf("entry L2 (mark %d) answered the substack", a.SubstackMark)
-	}
-}
-
-func TestGateSubstackAnswerAfterChangeDoesNotApproveChangedPlan(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	lines := finishSubstack(t, repo, doc)
-	grown := growPlan(substackGateDoc(true, lines...))
-	writeGateDoc(t, repo, doc, grown)
-	userSays(t, repo, "si va, ahora")
-	for _, e := range []string{substackAnswer(4, "1-1", "si va, ahora"), "- L4 2026-12-02 approval [T5]: substack 1-1: \"si va, ahora\""} {
-		writeGateDoc(t, repo, doc, grown+e+"\n")
-		if a := docState(t, repo, doc); a.Approved {
-			t.Errorf("%s approved the changed plan", e)
-		}
-		if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "changed since the user approved it") {
-			t.Errorf("%s: refusal %q", e, got)
-		}
-	}
-}
-
-func TestGateChangedPlanRefsEntryQuotingPreChangePromptRefused(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	lines := finishSubstack(t, repo, doc)
-	userSays(t, repo, "apruebo el plan con la tarea nueva")
-	grown := growPlan(substackGateDoc(true, lines...))
-	writeGateDoc(t, repo, doc, grown)
-	writeGateDoc(t, repo, doc, grown+"- L4 2026-12-02 approval [T3]: \"apruebo el plan con la tarea nueva\"\n")
-	if a := docState(t, repo, doc); a.Approved {
-		t.Error("changed plan approved by a prompt sent before the change")
-	}
-	// a prompt after the change approves it, and clears plan prompts
-	userSays(t, repo, "ok aprobado de nuevo")
-	writeGateDoc(t, repo, doc, grown+"- L4 2026-12-02 approval [T3]: \"apruebo el plan con la tarea nueva\"\n"+approval(5, "ok aprobado de nuevo")+"\n")
-	a := docState(t, repo, doc)
-	if !a.Approved || a.Prompts != nil {
-		t.Errorf("after post-change approval: approved %v prompts %q", a.Approved, a.Prompts)
 	}
 }
 

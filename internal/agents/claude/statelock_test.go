@@ -17,7 +17,7 @@ func TestStateWriterProcess(t *testing.T) {
 	cwd := os.Getenv("BUSHI_TEST_WRITER_CWD")
 	switch os.Getenv("BUSHI_TEST_WRITER") {
 	case "plan":
-		if err := recordPlan(cwd, os.Getenv("BUSHI_TEST_WRITER_DOC"), "test"); err != nil {
+		if err := recordPlan(cwd, os.Getenv("BUSHI_TEST_WRITER_DOC"), "s1", "test"); err != nil {
 			t.Fatal(err)
 		}
 	case "verifier":
@@ -25,7 +25,7 @@ func TestStateWriterProcess(t *testing.T) {
 	case "verdict":
 		recordVerdict(cwd, os.Getenv("BUSHI_TEST_WRITER_ID"), os.Getenv("BUSHI_TEST_WRITER_REPORT"))
 	case "prompt":
-		if err := answerPlan(cwd, os.Getenv("BUSHI_TEST_WRITER_PROMPT")); err != nil {
+		if err := answerPlan(cwd, "s1", os.Getenv("BUSHI_TEST_WRITER_PROMPT")); err != nil {
 			t.Fatal(err)
 		}
 	case "gate":
@@ -40,15 +40,14 @@ func TestStateWriterProcess(t *testing.T) {
 	}
 }
 
-// planDoc writes the gate test plan as task name under dir and returns its path.
+// planDoc writes the gate test plan, its first substack finished, as task name under dir and returns its path.
 func planDoc(t *testing.T, dir, name string) string {
 	t.Helper()
 	doc := filepath.Join(dir, ".bushi", "tasks", name+".md")
 	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	src := strings.Replace(strings.Replace(gateDoc, "DELIVERY", "Stacked", 1), "task: x", "task: "+name, 1)
-	if err := os.WriteFile(doc, []byte(src), 0o644); err != nil {
+	if err := os.WriteFile(doc, []byte(strings.Replace(substackGateDoc(true), "task: x", "task: "+name, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return doc
@@ -141,14 +140,8 @@ func TestConcurrentVerdictsAreAllKept(t *testing.T) {
 func TestConcurrentPromptsAreAllKept(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
-	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
-	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(doc, []byte(strings.Replace(gateDoc, "DELIVERY", "Stacked", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := recordPlan(repo, doc, "test"); err != nil {
+	doc := planDoc(t, repo, "x")
+	if err := recordPlan(repo, doc, "s1", "test"); err != nil {
 		t.Fatal(err)
 	}
 	const n = 15
@@ -162,7 +155,7 @@ func TestConcurrentPromptsAreAllKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(st[realPath(doc)].Prompts); got != n {
+	if got := len(st[realPath(doc)].SubstackPrompts); got != n {
 		t.Fatalf("plan gate state keeps %d prompts after %d concurrent prompts, want %d", got, n, n)
 	}
 }
@@ -178,10 +171,10 @@ func TestALockThatCannotBeTakenStillWrites(t *testing.T) {
 		}
 	}
 	doc := planDoc(t, repo, "x")
-	if err := recordPlan(repo, doc, "test"); err != nil {
+	if err := recordPlan(repo, doc, "s1", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := answerPlan(repo, "hello there"); err != nil {
+	if err := answerPlan(repo, "s1", "hello there"); err != nil {
 		t.Fatal(err)
 	}
 	stateDir, _ := configDir()
@@ -190,7 +183,7 @@ func TestALockThatCannotBeTakenStillWrites(t *testing.T) {
 	}
 	recordVerifierStart(repo, "running")
 	head := passOn(t, repo, "a")
-	if st, err := loadPlanGate(gate); err != nil || len(st) != 1 || len(st[realPath(doc)].Prompts) != 1 {
+	if st, err := loadPlanGate(gate); err != nil || len(st) != 1 || len(st[realPath(doc)].SubstackPrompts) != 1 {
 		t.Fatalf("plan gate state %v (%v), want one plan keeping one prompt", st, err)
 	}
 	if !slices.Contains(verdictHeads(t, repo), head) {
@@ -207,7 +200,7 @@ func TestEveryWriterInTwoWorktreesAtOnceKeepsEveryEntry(t *testing.T) {
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/b", wt)
 	main := planDoc(t, repo, "main")
-	if err := recordPlan(repo, main, "test"); err != nil {
+	if err := recordPlan(repo, main, "s1", "test"); err != nil {
 		t.Fatal(err)
 	}
 	heads := map[string]string{repo: passOn(t, repo, "a"), wt: passOn(t, wt, "b")}
@@ -238,8 +231,8 @@ func TestEveryWriterInTwoWorktreesAtOnceKeepsEveryEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(st) != 17 || len(st[realPath(main)].Prompts) != 8 {
-		t.Fatalf("plan gate state holds %d plans and %d prompts, want 17 and 8", len(st), len(st[realPath(main)].Prompts))
+	if len(st) != 17 || len(st[realPath(main)].SubstackPrompts) != 8 {
+		t.Fatalf("plan gate state holds %d plans and %d prompts, want 17 and 8", len(st), len(st[realPath(main)].SubstackPrompts))
 	}
 	verifier, _ := verifierFile(repo)
 	if vs := loadVerifier(verifier); len(vs.Verdicts) != 18 || len(vs.Started) != 8 {

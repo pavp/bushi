@@ -31,14 +31,10 @@ func bashWrite(t *testing.T, repo, doc, src, command string) hookOutput {
 
 func TestABashWriteOfTheTaskDocumentIsSettledRightAway(t *testing.T) {
 	repo, doc := gateRepo(t, "")
-	userSays(t, repo, "si, stacked")
-	bashWrite(t, repo, doc, withLog("stacked", approval(2, "si, stacked")), "cat >> .bushi/tasks/x.md <<'EOF'")
-	if a := docState(t, repo, doc); !a.Approved || a.Seen != 2 {
-		t.Errorf("approval written by a shell command not settled: %+v", a)
-	}
-	bashWrite(t, repo, doc, growPlan(withLog("stacked", approval(2, "si, stacked"))), "python3 edit.py")
-	if a := docState(t, repo, doc); a.Approved {
-		t.Errorf("a plan grown by a shell command kept its approval: %+v", a)
+	src := growPlan(withLog("", "- L2 2026-12-02 note: T3 added"))
+	bashWrite(t, repo, doc, src, "cat >> .bushi/tasks/x.md <<'EOF'")
+	if a := docState(t, repo, doc); a.Fingerprint != planFingerprint([]byte(src)) || a.Seen != 2 {
+		t.Errorf("a plan grown by a shell command not settled: %+v", a)
 	}
 }
 
