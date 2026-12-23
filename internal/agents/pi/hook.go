@@ -58,6 +58,8 @@ type wireEvent struct {
 	// AgentID and AgentType name the agent an event comes from, whose SessionID is that of the session it works for.
 	AgentID   string `json:"agentId"`
 	AgentType string `json:"agentType"`
+	// AgentTasks is what that agent was told, its launch first.
+	AgentTasks []string `json:"agentTasks"`
 	// LaunchID is the id of the agent that a call of the subagent tool launches.
 	LaunchID    string                     `json:"launchId"`
 	PiVersion   string                     `json:"piVersion"`
@@ -145,7 +147,7 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 	if err := json.NewDecoder(in).Decode(&w); err != nil {
 		return agents.Event{}, false, err
 	}
-	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, AgentID: w.AgentID, AgentType: w.AgentType, ToolUseID: w.ToolCallID, ToolName: w.ToolName, RawTool: w.Input,
+	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, AgentID: w.AgentID, AgentType: w.AgentType, AgentTasks: w.AgentTasks, ToolUseID: w.ToolCallID, ToolName: w.ToolName, RawTool: w.Input,
 		OneAnswer: w.Mode == "print" || w.Mode == "json", RunningJobs: w.RunningJobs, NoScreen: !w.Screen, SessionRules: w.SessionRules, PermissionMode: w.PermissionMode, StateDir: stateDir, Host: &host}
 	switch e.Name {
 	case agents.PreToolUse, agents.PostToolUse:

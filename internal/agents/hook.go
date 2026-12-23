@@ -21,11 +21,13 @@ const (
 
 // Event is one hook event: the session it belongs to and, for a tool event, the tool call.
 type Event struct {
-	Name           string
-	Cwd            string
-	SessionID      string
-	AgentID        string
-	AgentType      string
+	Name      string
+	Cwd       string
+	SessionID string
+	AgentID   string
+	AgentType string
+	// AgentTasks is what the agent was told, its launch first; empty for Claude Code, whose transcript has it.
+	AgentTasks     []string
 	TranscriptPath string
 	ToolUseID      string
 	// ToolName is the tool as the runtime names it; Claude Code checks its own permission rules, so its codec

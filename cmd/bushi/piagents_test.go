@@ -213,3 +213,35 @@ func TestWhatAnAgentDoesInPiIsNotTheSessions(t *testing.T) {
 		t.Errorf("denials do not name the agent: %q, %v", got, err)
 	}
 }
+
+func TestAWriterInPiChangesOnlyItsSurfaces(t *testing.T) {
+	repo, _, relay := piSession(t)
+	outside, _ := filepath.EvalSymlinks(t.TempDir())
+	launch := "Fix the parser.\n\n## Edit surfaces\n\n- parser.go\n- docs/"
+	for _, tc := range []struct {
+		agent, path string
+		tasks       []string
+		refused     bool
+	}{
+		{"bushi-writer", "parser.go", []string{launch}, false},
+		{"bushi-writer", filepath.Join(repo, "docs", "a.md"), []string{launch}, false},
+		{"bushi-writer", filepath.Join(outside, "x"), []string{launch}, false},
+		{"bushi-writer", "main.go", []string{launch}, true},
+		{"bushi-writer", "docs/../main.go", []string{launch}, true},
+		{"bushi-writer", "main.go", []string{launch, "Go on."}, true},
+		{"bushi-writer", "main.go", []string{launch, "## Edit surfaces\n\n- main.go", "Go on."}, false},
+		{"bushi-writer", "parser.go", []string{launch, "## Edit surfaces\n\n- main.go"}, true},
+		{"bushi-writer", "parser.go", []string{"Run the suite.\n\n## Edit surfaces\n\nnone"}, true},
+		{"", "main.go", nil, false},
+	} {
+		for _, tool := range []string{"edit", "write"} {
+			call := fileCall(tool, tc.path)
+			if tc.agent != "" {
+				call["agentType"], call["agentId"], call["agentTasks"] = tc.agent, "a1", tc.tasks
+			}
+			if r := relay("tool-call", call); r.Block != tc.refused || tc.refused && !strings.Contains(r.Reason, "outside this writer's ## Edit surfaces") {
+				t.Errorf("%s of %s by %q told %q: %+v", tool, tc.path, tc.agent, tc.tasks, r)
+			}
+		}
+	}
+}

@@ -123,12 +123,25 @@ export function agentSpec(type: string, id: string, sessionId: string) {
 	return { id, tools, skills, prompt, extension: (pi: ExtensionAPI) => bushi(pi, undefined, { id, type, sessionId }) };
 }
 
+// screens holds, by session id, how the agents of a session reach its user: its context, its questions, which wait for
+// one another, and what the user was told.
+type Screen = {
+	ctx: ExtensionContext;
+	agreed: (text: string, rule: string | undefined, signal: AbortSignal | undefined, ctx: ExtensionContext) => Promise<boolean>;
+	said: { warned: boolean; told: Set<string> };
+};
+const screens = new Map<string, Screen>();
+
 // bushi serves a session of the user's or, with agent, one of an agent: only its calls are checked, as the session's.
 export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identity) {
 	const sessionOf = (ctx: ExtensionContext) => agent?.sessionId ?? ctx.sessionManager.getSessionId();
-	let warned = false;
-	// told are the notices about tool calls the user has seen in this session.
-	const told = new Set<string>();
+	const screen = () => (agent ? screens.get(agent.sessionId) : undefined);
+	// userOf is the context that has the user's screen, none for an agent whose session has closed.
+	const userOf = (ctx: ExtensionContext) => (agent ? screen()?.ctx : ctx);
+	// told are the notices about tool calls the user has seen in this session, and warned whether they know of a failure.
+	const said = screen()?.said ?? { warned: false, told: new Set<string>() };
+	// tasks is what the agent was told, its launch first.
+	const tasks: string[] = [];
 	let ordered = false;
 	let start: Promise<Reply> | undefined;
 	// owed holds, by call id, what bushi said for the model that waits for that call's result.
@@ -144,8 +157,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identi
 			const own = typeof fields === "function" ? fields() : fields;
 			const reply = await run(event, { cwd: ctx.cwd, sessionId: sessionOf(ctx), ...(agent && { agentId: agent.id, agentType: agent.type }), ...own }, timeoutMs);
 			try {
-				if (reply.notice && !reply.reload && !(event === "tool-call" && told.has(reply.notice))) ctx.ui.notify(reply.notice, "info");
-				if (reply.notice) told.add(reply.notice);
+				if (reply.notice && !reply.reload && !(event === "tool-call" && said.told.has(reply.notice))) userOf(ctx)?.ui.notify(reply.notice, "info");
+				if (reply.notice) said.told.add(reply.notice);
 			} catch {} // A reload while bushi answered leaves this context stale.
 			return reply;
 		} catch (error) {
@@ -160,8 +173,8 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identi
 			appendFileSync(join(agentDir, "bushi", "hook.log"), `${time} ${event} ${String(error).replace(/\s+/g, " ")}\n`);
 		} catch {}
 		try {
-			if (!warned) ctx.ui.notify(`${notice}; run bushi doctor --runtime pi`, "warning");
-			warned = true;
+			if (!said.warned) userOf(ctx)?.ui.notify(`${notice}; run bushi doctor --runtime pi`, "warning");
+			said.warned = true;
 		} catch {}
 	}
 
@@ -197,6 +210,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identi
 	let asking: Promise<unknown> = Promise.resolve();
 	// agreed is whether the user lets a call run. Pi's Escape, a stopped run and a dialog that fails all refuse it.
 	function agreed(text: string, rule: string | undefined, signal: AbortSignal | undefined, ctx: ExtensionContext): Promise<boolean> {
+		if (agent) {
+			const user = screen();
+			return user ? user.agreed(`${agent.type} (${agent.id}) asks:\n\n${text}`, rule, signal, user.ctx) : Promise.resolve(false);
+		}
 		const answered = asking.then(async () => {
 			const rules = permitted(ctx);
 			if (signal?.aborted) return false;
@@ -317,10 +334,11 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identi
 
 	pi.on("session_start", (event, ctx) => {
 		if (agent) return runInOrder(ctx);
-		warned = false;
-		told.clear();
+		said.warned = false;
+		said.told.clear();
 		unsaid = [];
 		const id = ctx.sessionManager.getSessionId();
+		screens.set(id, { ctx, agreed, said });
 		const reason = event.reason === "reload" ? (undelivered.get(id) ?? "reload") : event.reason;
 		if (reason !== "reload") undelivered.set(id, reason);
 		ordered = false;
@@ -339,13 +357,15 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identi
 
 	pi.on("session_shutdown", (event, ctx) => {
 		if (agent) return;
+		screens.delete(ctx.sessionManager.getSessionId());
 		if (event.reason !== "reload") for (const kept of [permissions, modes]) kept.delete(ctx.sessionManager.getSessionId());
 		clearTimeout(taken);
 		return jobs.stopAll();
 	});
 
 	pi.on("input", async (event, ctx) => {
-		if (agent) return;
+		// Only its launcher tells an agent anything.
+		if (agent) return void tasks.push(event.text);
 		taking = true;
 		clearTimeout(taken);
 		const { context } = await relay("input", { text: event.text, source: event.source }, ctx);
@@ -372,7 +392,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identi
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
-		relay(name, { piVersion: piTools.VERSION, toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx)], permissionMode: modes.get(sessionOf(ctx)) }, ctx);
+		relay(name, { piVersion: piTools.VERSION, toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: userOf(ctx)?.hasUI ?? false, sessionRules: [...permitted(ctx)], permissionMode: modes.get(sessionOf(ctx)), ...(agent && { agentTasks: tasks }) }, ctx);
 
 	pi.on("tool_execution_start", (event) => {
 		if (!event.parentToolCallId) return;
@@ -410,7 +430,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identi
 		else if (unchecked && unanswered(ctx) !== "run") {
 			reason = "bushi: this call was not run: bushi could not check it, and the user did not allow it. Tell them, and that bushi doctor --runtime pi says why";
 			const input = JSON.stringify(event.input).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, "0")}`);
-			block = !ctx.hasUI || unanswered(ctx) === "refuse" || !(await agreed(`Bushi could not check this call. Allow ${event.toolName}?\n\n${input}`, undefined, signal, ctx));
+			block = !userOf(ctx)?.hasUI || unanswered(ctx) === "refuse" || !(await agreed(`Bushi could not check this call. Allow ${event.toolName}?\n\n${input}`, undefined, signal, ctx));
 		}
 		if (block) passed.delete(event.toolCallId);
 		if (block) return { block: true, reason: [reason, context].filter(Boolean).join("\n") };

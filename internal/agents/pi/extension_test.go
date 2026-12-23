@@ -22,9 +22,11 @@ func runNodeTests(t *testing.T, file string) {
 		}
 		t.Skipf("node 22.18 or later is needed: %q, %v", out, err)
 	}
-	// Reading the file makes it an input of Go's test cache, which does not see what node reads.
-	if _, err := os.ReadFile(file); err != nil {
-		t.Fatal(err)
+	// Reading the files makes them inputs of Go's test cache, which does not see what node reads.
+	for _, name := range []string{file, "package/index.ts", "package/jobs.ts", "package/agents.ts"} {
+		if _, err := os.ReadFile(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cmd := exec.Command("node", "--test", "--test-reporter=tap", file)
 	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
