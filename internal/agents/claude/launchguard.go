@@ -100,7 +100,7 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.Tool.Prompt)...)...)
 	if len(problems) == 0 {
 		if agent == "bushi-verifier" {
-			recordVerifierLaunch(input.Cwd, input.SessionID, input.Tool.Prompt)
+			recordVerifierLaunch(input.Cwd, input.SessionID, input.Tool.AgentID, input.Tool.Prompt)
 		}
 		return agents.Decision{}, nil
 	}

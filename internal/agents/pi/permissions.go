@@ -138,7 +138,7 @@ func (a Adapter) permissionsFinding() check.Finding {
 
 // ruleTools names Pi's tools, and pi-web-access's, as Claude Code's rules do; any other keeps its own name.
 var ruleTools = map[string]string{
-	"bash": "Bash", backgroundTool: "Bash", "powershell": "PowerShell", "read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write",
+	"bash": "Bash", backgroundTool: "Bash", "powershell": "PowerShell", "read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write", agentTool: "Agent",
 	"web_search": "WebSearch", "source_check": "WebSearch", "fetch_content": "WebFetch",
 }
 
@@ -409,6 +409,11 @@ func (c call) free(rules []string) bool {
 	case "bash_output", "kill_shell", "get_search_content", "codemode":
 		// They follow what an earlier call was let do, or make calls that are checked one by one.
 		return true
+	case "Agent":
+		// So do those of an agent of Bushi's; another extension's checks nothing.
+		if c.Tool.AgentID != "" {
+			return true
+		}
 	}
 	return slices.ContainsFunc(rules, func(rule string) bool {
 		if strings.HasPrefix(rule, "mcp__") {

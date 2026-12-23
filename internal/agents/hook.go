@@ -101,6 +101,8 @@ type ToolInput struct {
 	RunInBackground bool
 	SubagentType    string
 	Prompt          string
+	// AgentID is the id the launched agent will have, on a runtime that gives it before the launch.
+	AgentID string
 }
 
 // Handler answers one event, whichever runtime sent it.

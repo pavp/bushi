@@ -122,10 +122,12 @@ type foreignStart struct {
 // pendingVerifier is another repository a bushi-verifier launch prompt named, snapshotted at the launch: SubagentStart
 // never sees the prompt, and its cwd is the session's.
 type pendingVerifier struct {
-	Session string    `json:"session"`
-	Root    string    `json:"root"`
-	Heads   []string  `json:"heads"`
-	At      time.Time `json:"at"`
+	Session string `json:"session"`
+	// Agent is the id of the verifier launched, empty when the runtime does not tell it before the start.
+	Agent string    `json:"agent,omitempty"`
+	Root  string    `json:"root"`
+	Heads []string  `json:"heads"`
+	At    time.Time `json:"at"`
 }
 
 // heads returns the start HEADs a verdict may credit; a start recorded before Heads existed has only Head.
@@ -149,8 +151,8 @@ func recordVerifierStart(cwd, id string) {
 }
 
 // recordVerifierLaunch snapshots the worktree HEADs of each other repository the launch prompt names, for the
-// session's next verifier start to claim.
-func recordVerifierLaunch(cwd, session, prompt string) {
+// session's next verifier start to claim, or for that of verifier id when the launch tells it.
+func recordVerifierLaunch(cwd, session, id, prompt string) {
 	file, ok := verifierFile(cwd)
 	if !ok || session == "" {
 		return
@@ -159,7 +161,7 @@ func recordVerifierLaunch(cwd, session, prompt string) {
 	var pending []pendingVerifier
 	for _, root := range promptRepos(cwd, prompt) {
 		if head, err := gitOutput(root, "rev-parse", "HEAD"); err == nil {
-			pending = append(pending, pendingVerifier{session, root, worktreeHeads(root, head), now})
+			pending = append(pending, pendingVerifier{session, id, root, worktreeHeads(root, head), now})
 		}
 	}
 	if len(pending) == 0 {
@@ -171,7 +173,8 @@ func recordVerifierLaunch(cwd, session, prompt string) {
 	saveVerifier(file, st)
 }
 
-// claimLaunch moves the session's fresh pending repositories into the start of verifier id.
+// claimLaunch moves the session's fresh pending repositories into the start of verifier id, but for those of a launch
+// that told another id.
 func claimLaunch(cwd, id, session string) {
 	file, ok := verifierFile(cwd)
 	if !ok || id == "" || session == "" {
@@ -184,7 +187,7 @@ func claimLaunch(cwd, id, session string) {
 	}
 	i := slices.IndexFunc(st.Started, func(s startedVerifier) bool { return s.ID == id })
 	st.Pending = slices.DeleteFunc(freshPending(st.Pending, time.Now()), func(p pendingVerifier) bool {
-		if i < 0 || p.Session != session {
+		if i < 0 || p.Session != session || p.Agent != "" && p.Agent != id {
 			return false
 		}
 		st.Started[i].Foreign = append(st.Started[i].Foreign, foreignStart{p.Root, p.Heads})

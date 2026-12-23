@@ -37,7 +37,7 @@ func piHook(name string, in io.Reader, out io.Writer) error {
 		if !refused {
 			d, refused = pi.CheckBackground(e)
 		}
-		guarded := e.Tool.Command != "" || e.Tool.FilePath != ""
+		guarded := e.Tool.Command != "" || e.Tool.FilePath != "" || e.Tool.SubagentType != ""
 		if refused || !guarded {
 			d.UserMessage, d.Question = notice, question
 			return pi.EncodeDecision(d, out)
@@ -58,6 +58,8 @@ func piHandler(e agents.Event) agents.Handler {
 	switch {
 	case e.Name == agents.PreToolUse && shell:
 		return claude.GuardBash
+	case e.Name == agents.PreToolUse && e.Tool.SubagentType != "":
+		return claude.GuardAgent
 	case e.Name == agents.PreToolUse:
 		return claude.GuardEdit
 	case e.Name == agents.PostToolUse && shell:
@@ -68,6 +70,10 @@ func piHandler(e agents.Event) agents.Handler {
 		return claude.OnSessionStart
 	case e.Name == agents.Stop:
 		return claude.OnStop
+	case e.Name == agents.SubagentStart:
+		return claude.OnSubagentStart
+	case e.Name == agents.SubagentStop:
+		return claude.OnSubagentStop
 	case e.Name == agents.PostToolBatch:
 		return claude.AfterBatch
 	case e.Name == agents.PreCompact:
