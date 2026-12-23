@@ -98,11 +98,12 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 		}
 	}
 	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.Tool.Prompt)...)...)
+	problems, notices := byLevel(dir, problems)
 	if len(problems) == 0 {
 		if agent == "bushi-verifier" {
 			recordVerifierLaunch(input.Cwd, input.SessionID, input.Tool.Prompt)
 		}
-		return agents.Decision{}, nil
+		return agents.Decision{Context: notify(input, "pre-tool-use-agent", notices)}, nil
 	}
 	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, joinProblems(problems, "\n- "))
 	if dir != "" {

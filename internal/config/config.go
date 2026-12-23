@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 7
+const SchemaVersion = 8
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -35,6 +35,18 @@ const OptOutEngram = "engram"
 const OptOutPlanGate = "plan-gate"
 
 var knownOptOuts = []string{OptOutContext7, OptOutEngram, OptOutPlanGate}
+
+// ControlLevels are what a hook control does when its rule matches: refuse the call, let it run with a notice, or nothing.
+var ControlLevels = []string{"block", "notice", "off"}
+
+// ControlRules are the rule ids a level can be set for, as the hooks log them.
+var ControlRules = []string{
+	"bushi-state", "commit-conflict-markers", "commit-default-branch", "commit-default-branch-risk", "commit-identity",
+	"commit-risk-trailer", "commit-secrets", "commit-slice-budget", "commit-staged-first", "commit-subject",
+	"commit-test-weakened", "commit-tests-unstaged", "git-clean-bushi", "git-discard-uncommitted", "launch-contradiction",
+	"launch-prompt", "launch-stale-document", "launch-surfaces", "plan-gate", "publish-unverified", "push-scope",
+	"stop-risk-line", "stop-substack", "stop-verifier-bound", "task-document-invalid", "verifier-recheck-limit", "writer-surfaces",
+}
 
 // PermissionModes are the values Claude Code takes for permissions.defaultMode; its manual alias for
 // default is left out because Claude Code before 2.1.200 does not know it.
@@ -83,6 +95,8 @@ type Config struct {
 	Agents     map[string]AgentOverride `json:"agents,omitempty"`
 	// PermissionMode is the mode --permission-mode chose; later installs write it instead of the default.
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// Controls sets the level of a hook control by its rule id; one left out keeps its default.
+	Controls map[string]string `json:"controls,omitempty"`
 }
 
 // modelID keeps a free-text ID from breaking out of its frontmatter line.
@@ -152,6 +166,14 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
+	for name, level := range c.Controls {
+		if !slices.Contains(ControlRules, name) {
+			return fmt.Errorf("unknown control %q (known: %s)", name, strings.Join(ControlRules, ", "))
+		}
+		if !slices.Contains(ControlLevels, level) {
+			return fmt.Errorf("controls.%s: level %q is not one of %s", name, level, strings.Join(ControlLevels, ", "))
+		}
+	}
 	if c.PermissionMode != "" && !slices.Contains(PermissionModes, c.PermissionMode) {
 		return fmt.Errorf("permissionMode %q is not one of %s", c.PermissionMode, strings.Join(PermissionModes, ", "))
 	}
@@ -175,6 +197,7 @@ func (c *Config) newestKey() (string, int) {
 		{"permissionMode", c.PermissionMode != "", 5},
 		{"thresholds.explorerMaxTurns", c.Thresholds.ExplorerMaxTurns != nil, 6},
 		{"agents.general-purpose", c.Agents["general-purpose"] != (AgentOverride{}), 7},
+		{"controls", len(c.Controls) > 0, 8},
 	} {
 		if k.set && k.schema > need {
 			key, need = k.name, k.schema
@@ -309,7 +332,7 @@ func (c *Config) isDefault() bool {
 			return false
 		}
 	}
-	return len(c.OptOuts) == 0 && len(c.Agents) == 0 && c.PermissionMode == ""
+	return len(c.OptOuts) == 0 && len(c.Agents) == 0 && c.PermissionMode == "" && len(c.Controls) == 0
 }
 
 // Save writes the config, but never creates the file just to hold defaults.

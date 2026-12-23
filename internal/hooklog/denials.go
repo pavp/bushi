@@ -6,13 +6,16 @@ import (
 	"time"
 )
 
-// Denial is one rule a hook refused a call by. It never holds the refusal's text, which can name secrets.
+// Denial is one rule a hook refused a call by, or only gave a notice for. It never holds the reason's text,
+// which can name secrets.
 type Denial struct {
 	Time      time.Time `json:"time"`
 	Session   string    `json:"session"`
 	Event     string    `json:"event"`
 	Rule      string    `json:"rule"`
 	AgentType string    `json:"agent_type"`
+	// Notice reports that the rule's level let the call go on.
+	Notice bool `json:"notice,omitempty"`
 }
 
 func DenialsPath(configDir string) string { return filepath.Join(configDir, "bushi", "denials.log") }

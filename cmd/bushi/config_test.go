@@ -25,8 +25,8 @@ func TestConfigSetAndResetGeneralPurpose(t *testing.T) {
 		t.Errorf("config set output lacks the result:\n%s", stdout.String())
 	}
 	cfg, _ := os.ReadFile(filepath.Join(dir, "bushi", "config.json"))
-	if !bytes.Contains(cfg, []byte(`"general-purpose": {`)) || !bytes.Contains(cfg, []byte(`"schema": 7`)) {
-		t.Errorf("config lacks the general-purpose override at schema 7:\n%s", cfg)
+	if !bytes.Contains(cfg, []byte(`"general-purpose": {`)) || !bytes.Contains(cfg, []byte(`"schema": 8`)) {
+		t.Errorf("config lacks the general-purpose override at schema 8:\n%s", cfg)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "agents", "general-purpose.md")); err == nil {
 		t.Error("config set wrote an agent file for the built-in general-purpose")
