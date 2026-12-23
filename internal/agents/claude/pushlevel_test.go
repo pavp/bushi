@@ -145,6 +145,42 @@ func TestAPushIsRelaxedOnlyWhenItPlainlyGoesToAnotherBranch(t *testing.T) {
 	refused("git push")
 }
 
+func TestCleanupAndTagsNeverTouchTheDefaultBranch(t *testing.T) {
+	repo := pushDeleteRepo(t)
+	withDefaultLevels(t)
+	dir := withBushiConfig(t)
+	check := func(cmd, want string) {
+		t.Helper()
+		if out, got := pushRules(t, repo, dir, cmd); refusedCall(out) != (want == "refused") || !strings.Contains(got, want) {
+			t.Errorf("%s: logged %q; want %q\n%s", cmd, got, want, out)
+		}
+	}
+	check("git switch main && git push --force origin \"$(git branch --show-current)\"", "refused")
+	check("git switch main && git merge feat/x && git push origin \"$(git branch --show-current)\"", "refused")
+	gitIn(t, repo, "switch", "-q", "main")
+	for _, del := range []string{"--delete", "-d"} {
+		check("git push origin "+del+" \"$(git branch --show-current)\"", "refused")
+		check("git pull && git push origin "+del+" \"$(git branch --show-current)\"", "refused")
+	}
+	check("git push --tags --force", "refused")
+	for _, cmd := range []string{"git push --tags", "git push origin --tags", "git tag v9 && git push --tags"} {
+		check(cmd, "notice publish-unverified")
+	}
+	for _, cmd := range []string{
+		"git branch -D feat/other && git push origin --delete feat/other",
+		"git push origin --delete feat/other && git branch -D feat/other && git remote prune origin",
+		"git switch main && git pull && git branch -D feat/other && git push origin --delete feat/other",
+		"git worktree remove ../w && git push origin --delete feat/other",
+	} {
+		check(cmd, "notice push-delete-branch")
+	}
+	for _, cmd := range []string{"git branch -m feat/other main && git push", "git remote set-url origin x && git push", "git stash branch main && git push"} {
+		if plainPush(cmd, shellCommands(cmd, repo), repo, []string{"origin", "feat/other"}) {
+			t.Errorf("%s: the push counts as plain", cmd)
+		}
+	}
+}
+
 func TestAPushWithNothingUnverifiedStaysSilentAfterASwitchToMain(t *testing.T) {
 	repo := pushDeleteRepo(t)
 	withDefaultLevels(t)

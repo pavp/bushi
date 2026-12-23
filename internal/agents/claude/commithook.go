@@ -876,12 +876,18 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 			case "push":
 				settle(d)
 				add(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env)...)
-				for i, a := range args {
+				// Read as HEAD only in a push that is plain that way: the base check of any other must see it unread.
+				named := slices.Clone(args)
+				for i, a := range named {
 					if a == "$(git branch --show-current)" {
-						args[i] = "HEAD"
+						named[i] = "HEAD"
 					}
 				}
-				add(levelPush(pushProblems(d, args), plainPush(command, commands, d, args))...)
+				plain := plainPush(command, commands, d, named)
+				if plain {
+					args = named
+				}
+				add(levelPush(pushProblems(d, args), plain)...)
 			case "clean":
 				add(problem{ruleGitClean, cleanProblem(d, args)})
 			case "reset", "checkout", "switch", "restore":
@@ -927,10 +933,12 @@ func levelPush(problems []problem, plain bool) []problem {
 var (
 	plainRef = regexp.MustCompile(`^[\w./@+-]+$`)
 	// plainPushFlags are the git push options that never change which branches it pushes to, and --tags.
-	plainPushFlags = regexp.MustCompile(`^(-[ufqvnd]|--(set-upstream|force|force-with-lease(=.*)?|force-if-includes|tags|follow-tags|no-verify|quiet|verbose|progress|porcelain|dry-run|atomic|delete))$`)
+	plainPushFlags = regexp.MustCompile(`^(-[ufqvn]+|-d|--(set-upstream|force|force-with-lease(=.*)?|force-if-includes|tags|follow-tags|no-verify|quiet|verbose|progress|porcelain|dry-run|atomic|delete))$`)
 	namesGit       = regexp.MustCompile(`\bgit\b`)
 	// keepsBranch are the git subcommands that leave the current branch and the git config as they are.
-	keepsBranch = []string{"add", "cherry-pick", "commit", "diff", "fetch", "log", "ls-files", "merge", "mv", "pull", "push", "reset", "restore", "rev-parse", "rm", "show", "status", "tag"}
+	// safeBranchFlags are the git branch options that change no upstream and no branch's name.
+	safeBranchFlags = regexp.MustCompile(`^(-[dDravf]+|-vv|--(delete|list|all|remotes|verbose|show-current|merged|no-merged)(=.*)?)$`)
+	keepsBranch     = []string{"add", "cherry-pick", "commit", "diff", "fetch", "log", "ls-files", "merge", "mv", "pull", "push", "reset", "restore", "rev-parse", "rm", "show", "status", "tag", "worktree"}
 )
 
 // plainPush reports whether a git push can be read, from its own words, the rest of its command and git's config,
@@ -952,14 +960,21 @@ func plainPush(command string, commands []shellCommand, dir string, args []strin
 		return plainRef.MatchString(ref) && !strings.EqualFold(name, def)
 	}
 	var positional []string
+	tags, force, del := false, false, false
 	for _, a := range args {
 		if !strings.HasPrefix(a, "-") {
 			positional = append(positional, a)
-		} else if !plainPushFlags.MatchString(a) {
+			continue
+		}
+		if !plainPushFlags.MatchString(a) {
 			return false
 		}
+		tags = tags || a == "--tags"
+		force = force || strings.HasPrefix(a, "--force") || !strings.HasPrefix(a, "--") && strings.Contains(a, "f")
+		del = del || a == "-d" || a == "--delete"
 	}
-	fromHead := len(positional) < 2
+	// git push --tags without a refspec pushes tags alone.
+	fromHead := len(positional) < 2 && (!tags || force)
 	for i, a := range positional {
 		if i == 0 {
 			if strings.ContainsAny(a, "$*?[{") {
@@ -972,6 +987,9 @@ func plainPush(command string, commands []shellCommand, dir string, args []strin
 			dst = src
 		}
 		if dst == "HEAD" || dst == "@" {
+			if del || src == "" {
+				return false
+			}
 			fromHead = true
 		} else if !other(dst) || src != "" && !plainRef.MatchString(src) {
 			return false
@@ -995,7 +1013,11 @@ func movesPush(words []string, fromHead bool) bool {
 		names := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return strings.HasPrefix(a, "-") && a != "-" })
 		switch sub {
 		case "branch":
-			return !slices.Equal(args, []string{"--show-current"}) && len(names) != len(args)
+			return slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") && !safeBranchFlags.MatchString(a) })
+		case "remote":
+			return len(names) > 0 && !slices.Contains([]string{"prune", "show", "get-url"}, names[0])
+		case "stash":
+			return len(names) > 0 && names[0] == "branch"
 		case "rebase":
 			return fromHead && len(names) > 1
 		case "switch", "checkout":
@@ -1034,7 +1056,11 @@ func pushProblems(dir string, args []string) []problem {
 		case a == "--mirror" || a == "--prune":
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s can delete or overwrite any remote branch, the default branch included: push named branches instead, or leave it to the user", a)})
 		case a == "--all" || a == "--branches" || a == "--tags":
-			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s pushes every local branch or tag, which the hook cannot check in time: push named branches instead", a)})
+			what := "branch"
+			if a == "--tags" {
+				what = "tag"
+			}
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s pushes every local %s, which the hook cannot check in time: push named branches instead", a, what)})
 		case a == "--repo" || a == "--push-option" || a == "--receive-pack" || a == "--exec":
 			i++
 		case strings.HasPrefix(a, "--"):
