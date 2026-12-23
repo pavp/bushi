@@ -94,7 +94,12 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 	}
 	for _, c := range calls {
 		p, s := commitProblems(c, input.StateDir, input.SessionID, markers, marked)
-		problems, secrets = append(problems, p...), append(secrets, s...)
+		for _, q := range mainThread(input, p) {
+			if q.text != "" && !slices.Contains(problems, q) {
+				problems = append(problems, q)
+			}
+		}
+		secrets = append(secrets, s...)
 	}
 	var landing []int
 	if len(calls) > 0 {
@@ -136,6 +141,13 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		if len(blocked) == 0 {
 			secrets, notices = nil, append(notices, noted...)
 		}
+	}
+	if len(secrets) == 0 {
+		var dirs []string
+		for _, c := range calls {
+			dirs = append(dirs, c.dir)
+		}
+		notePlanChange("pre-tool-use-bash", problems, notices, dirs...)
 	}
 	// Only a command the hook lets through leaves a pending entry: a denied one never runs, so nothing would close it.
 	if len(problems) == 0 && len(secrets) == 0 {
@@ -281,8 +293,8 @@ func commitProblems(c commitCall, dir, session string, markers []int, marked boo
 			problems = append(problems, problem{ruleCommitDefaultBranchRisk, p})
 		}
 	}
-	if p := planProblem(root, dir, c, blind, session); p != "" {
-		problems = append(problems, problem{rulePlanGate, p})
+	if p := planProblem(root, dir, c, blind, session); p.text != "" {
+		problems = append(problems, p)
 	}
 	return problems, secrets
 }
@@ -330,22 +342,22 @@ func emailProblem(own string, overrides []emailOverride) string {
 
 // planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
 // user; a commit of task documents alone under .bushi/ passes.
-func planProblem(root, dir string, c commitCall, blind bool, session string) string {
+func planProblem(root, dir string, c commitCall, blind bool, session string) problem {
 	// Without an absolute directory the root is resolved from the process's own, not the session's.
 	if !filepath.IsAbs(c.dir) {
-		return ""
+		return problem{}
 	}
 	if !blind {
 		files := committedPaths(root, c)
 		if len(files) > 0 && !slices.ContainsFunc(files, func(f string) bool { return !strings.HasPrefix(f, ".bushi/") }) {
-			return ""
+			return problem{}
 		}
 	}
-	reason, err := planWaits(root, dir, session, "commit", "pre-tool-use-bash")
+	p, err := planCheck(root, dir, session, "commit", "pre-tool-use-bash")
 	if err != nil {
 		logGate("pre-tool-use-bash", err)
 	}
-	return reason
+	return p
 }
 
 // defaultSliceBudget is the slice budget a task document without one is measured against: the Bushi

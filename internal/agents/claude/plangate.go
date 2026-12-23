@@ -47,6 +47,9 @@ type planApproval struct {
 	Core string `json:"core,omitempty"`
 	// Accepted is the current fingerprint of a released plan; an older bushi approves the plan again by it.
 	Accepted string `json:"accepted,omitempty"`
+	// Agreed is the outline of the plan the user released or was last told about; a state saved before it existed has
+	// none, and starts from the plan as it reads then.
+	Agreed []string `json:"agreed,omitempty"`
 	// Generation is the gateGeneration of the bushi that saved the entry last.
 	Generation int `json:"generation,omitempty"`
 	substackWait
@@ -402,6 +405,13 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 // release marks the plan of a settled state as let through for good.
 func release(a planApproval, src []byte) planApproval {
 	a.Approved, a.Accepted, a.Delivery = true, a.Fingerprint, taskdoc.FrontmatterValue(src, "delivery")
+	if a.Agreed == nil {
+		a.Agreed = planOutline(src)
+	}
+	// The delivery is written after the reply that picks it, so its first value is no change.
+	if a.Delivery != "" && !slices.ContainsFunc(a.Agreed, isDelivery) {
+		a.Agreed = append(slices.Clone(a.Agreed), deliveryLine+a.Delivery)
+	}
 	return a
 }
 
@@ -424,7 +434,7 @@ func finished(src []byte) bool {
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
 		x.Session == y.Session && x.Branch == y.Branch && x.Seen == y.Seen &&
-		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core && x.Accepted == y.Accepted &&
+		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core && x.Accepted == y.Accepted && slices.Equal(x.Agreed, y.Agreed) &&
 		equalWait(x.substackWait, y.substackWait)
 }
 
@@ -601,12 +611,12 @@ func skipPlan(cwd string, st map[string]planApproval) bool {
 	return true
 }
 
-// planRefusal is planWaits for an edit of path; the task documents under .bushi/, the evidence folder under
+// planRefusal is planCheck for an edit of path; the task documents under .bushi/, the evidence folder under
 // the git common directory and paths outside the repository stay editable.
-func planRefusal(cwd, dir, session, path string) (string, error) {
+func planRefusal(cwd, dir, session, path string) (problem, error) {
 	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil || path == "" {
-		return "", nil
+		return problem{}, nil
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(cwd, path)
@@ -614,15 +624,15 @@ func planRefusal(cwd, dir, session, path string) (string, error) {
 	root = realPath(root)
 	rel, err := filepath.Rel(root, resolveMissing(path))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".bushi" || strings.HasPrefix(rel, ".bushi"+string(filepath.Separator)) {
-		return "", nil
+		return problem{}, nil
 	}
 	if common, err := commonDir(cwd); err == nil {
 		ev, err := filepath.Rel(filepath.Join(realPath(common), "bushi", "evidence"), resolveMissing(path))
 		if err == nil && ev != ".." && !strings.HasPrefix(ev, ".."+string(filepath.Separator)) {
-			return "", nil
+			return problem{}, nil
 		}
 	}
-	return planWaits(cwd, dir, session, "edit", "pre-tool-use-edit")
+	return planCheck(cwd, dir, session, "edit", "pre-tool-use-edit")
 }
 
 // planWaiting reports whether a settled plan waits for the user's reply. A plan of one slice row has no Stacked
@@ -719,12 +729,12 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 		func() problem { return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)} },
 		func() problem { return problem{ruleWriterSurfaces, surfaceRefusal(input, path)} },
 		func() problem {
-			reason, err := planRefusal(input.Cwd, input.StateDir, input.SessionID, path)
+			p, err := planRefusal(input.Cwd, input.StateDir, input.SessionID, path)
 			if err != nil {
 				logGate("pre-tool-use-edit", err)
 				return problem{}
 			}
-			return problem{rulePlanGate, reason}
+			return mainThread(input, []problem{p})[0]
 		},
 	} {
 		p := check()
@@ -732,6 +742,8 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 			continue
 		}
 		problems, noted := byLevel(input.StateDir, []problem{p})
+		// The plan is the last check, so a notice of it means the edit runs.
+		notePlanChange("pre-tool-use-edit", problems, noted, input.Cwd)
 		if len(problems) > 0 {
 			return deny(input, "pre-tool-use-edit", rulesOf(problems), refusal(stamp("%s", p.text)))
 		}

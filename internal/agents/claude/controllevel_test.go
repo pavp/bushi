@@ -16,11 +16,15 @@ import (
 
 var shippedNotices, shippedOff = noticeByDefault, offByDefault
 
+// testsOff stays off outside withDefaultLevels: at block it would refuse the first edit of every test that changes a
+// released plan.
+var testsOff = []rule{rulePlanChanged}
+
 // withDefaultLevels gives the test the levels an install without `controls` has.
 func withDefaultLevels(t *testing.T) {
 	t.Helper()
 	noticeByDefault, offByDefault = shippedNotices, shippedOff
-	t.Cleanup(func() { noticeByDefault, offByDefault = nil, nil })
+	t.Cleanup(func() { noticeByDefault, offByDefault = nil, testsOff })
 }
 
 // setLevel sets every rule in rules to level in the config file of dir.
