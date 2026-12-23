@@ -533,7 +533,48 @@ type gitResult struct {
 }
 
 func init() {
-	taskdoc.DefaultBranchGit = gitOutput
+	taskdoc.DefaultBranchGit = func(dir string, args ...string) (string, error) {
+		if args[0] == "symbolic-ref" {
+			if b := gitMemo.originHead(dir); b != "" {
+				return "origin/" + b, nil
+			}
+		}
+		return gitOutput(dir, args...)
+	}
+}
+
+// hookBudget is what one hook call may take, under the 5 seconds its registration gives it; tests raise it.
+var hookBudget = 4500 * time.Millisecond
+
+// askTimeout bounds the question to origin, and recheckTime is left to judge again after it.
+const askTimeout, recheckTime = 2 * time.Second, time.Second
+
+// askOrigin asks origin, once per hook call, which branch is its default now. It reports whether that is another
+// branch known here, which DefaultBranch then answers for the rest of the call; otherwise cure is the line that
+// tells what to run, empty when origin agrees.
+func askOrigin(root string) (changed bool, cure string) {
+	if _, err := gitOutput(root, "remote", "get-url", "origin"); err != nil || !gitMemo.ask() {
+		return false, ""
+	}
+	def := taskdoc.DefaultBranch(root)
+	name, err := "", context.DeadlineExceeded
+	if left := gitMemo.left() - recheckTime; left > 0 {
+		name, err = taskdoc.RemoteDefaultBranch(root, min(askTimeout, left))
+	}
+	switch {
+	case err == nil && name == def, err != nil && def == "":
+		return false, ""
+	case err != nil:
+		return false, fmt.Sprintf("\nOrigin did not say whether %s is still its default branch; if it is not, run git remote set-head origin -a", def)
+	case taskdoc.BranchRef(root, name) == "":
+		return false, fmt.Sprintf("\nOrigin's default branch is now %s, which is not known here: run git fetch origin && git remote set-head origin -a", name)
+	}
+	repo, err := commonDir(root)
+	if err != nil {
+		return false, ""
+	}
+	gitMemo.setOriginHead(repo, name)
+	return true, ""
 }
 
 // gitMemo keeps the answers to repeated git queries for the hook call in progress, whose checks each
@@ -542,10 +583,49 @@ func init() {
 var gitMemo memo
 
 type memo struct {
-	mu  sync.Mutex
-	out map[string]*memoEntry
-	// began is when the hook call started.
-	began time.Time
+	mu      sync.Mutex
+	out     map[string]*memoEntry
+	started time.Time
+	// asked is set once origin was asked for its default branch, and head is its answer for the repository repo.
+	asked      bool
+	repo, head string
+}
+
+// ask reports whether this hook call may still ask origin, and spends its question.
+func (m *memo) ask() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ok := m.out != nil && !m.asked
+	m.asked = true
+	return ok
+}
+
+func (m *memo) left() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.out == nil {
+		return hookBudget
+	}
+	return hookBudget - time.Since(m.started)
+}
+
+func (m *memo) setOriginHead(repo, head string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.repo, m.head = repo, head
+}
+
+func (m *memo) originHead(dir string) string {
+	m.mu.Lock()
+	repo, head := m.repo, m.head
+	m.mu.Unlock()
+	if head == "" {
+		return ""
+	}
+	if common, err := commonDir(dir); err != nil || common != repo {
+		return ""
+	}
+	return head
 }
 
 type memoEntry struct {
@@ -571,11 +651,11 @@ func (m *memo) entry(key string) *memoEntry {
 // memoGit turns the memo on for one hook call; the function it returns turns it off.
 func memoGit() func() {
 	gitMemo.mu.Lock()
-	gitMemo.out, gitMemo.began = map[string]*memoEntry{}, time.Now()
+	gitMemo.out, gitMemo.started, gitMemo.asked, gitMemo.head = map[string]*memoEntry{}, time.Now(), false, ""
 	gitMemo.mu.Unlock()
 	return func() {
 		gitMemo.mu.Lock()
-		gitMemo.out = nil
+		gitMemo.out, gitMemo.head = nil, ""
 		gitMemo.mu.Unlock()
 	}
 }

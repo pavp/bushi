@@ -124,7 +124,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 			}
 		}
 	}
-	published, warnings := publishProblems(input.Tool.Command, input.Cwd, landing)
+	published, warnings := publishProblems(input.Tool.Command, input.Cwd, input.StateDir, landing)
 	note := hostOf(input).NoVerifier
 	if _, err := gitOutput(input.Cwd, "rev-parse", "--git-dir"); note == "" && err != nil {
 		note = "This session runs in no repository, so the bushi-verifier's launch prompt must name the repository's absolute path, or its verdict is not recorded"
@@ -296,14 +296,13 @@ func commitProblems(c commitCall, dir, session string, markers []int, marked boo
 	if p := identityProblem(root, c); p != "" {
 		problems = append(problems, problem{ruleCommitIdentity, p})
 	}
-	if p := defaultBranchProblem(root); p != "" {
-		problems = append(problems, problem{ruleCommitDefaultBranch, p})
-	}
-	if !blind {
-		if p := defaultBranchRiskProblem(root, c, markers); p != "" {
-			problems = append(problems, problem{ruleCommitDefaultBranchRisk, p})
+	problems = append(problems, rejudge(root, dir, false, func() []problem {
+		ps := []problem{{ruleCommitDefaultBranch, defaultBranchProblem(root)}}
+		if !blind {
+			ps = append(ps, problem{ruleCommitDefaultBranchRisk, defaultBranchRiskProblem(root, c, markers)})
 		}
-	}
+		return ps
+	})...)
 	if p := planProblem(root, dir, c, blind, session); p.text != "" {
 		problems = append(problems, p)
 	}
@@ -640,6 +639,28 @@ func hunkStart(header string) int {
 	return n
 }
 
+// rejudge returns what judge finds in root, judged again under the default branch origin names now when that is
+// another one. It asks origin when the first answer would refuse the call or say that work is unverified, and always when
+// the call rewrites or deletes a branch, which an outdated name would let through.
+func rejudge(root, stateDir string, rewrites bool, judge func() []problem) []problem {
+	found := func() []problem {
+		return slices.DeleteFunc(judge(), func(p problem) bool { return p.text == "" })
+	}
+	ps := found()
+	refused, notices := byLevel(stateDir, ps)
+	if !rewrites && len(refused) == 0 && !slices.ContainsFunc(notices, func(p problem) bool { return p.rule == rulePublishUnverified }) {
+		return ps
+	}
+	changed, cure := askOrigin(root)
+	if changed {
+		return found()
+	}
+	if len(ps) > 0 {
+		ps[len(ps)-1].text += cure
+	}
+	return ps
+}
+
 // unknownDefaultBranch says, once per session and repository, that the default branch of a repository the command
 // commits in or publishes from is unknown.
 func unknownDefaultBranch(input agents.Event, calls []commitCall) []problem {
@@ -957,7 +978,7 @@ func shellScript(args []string) (string, bool) {
 // command, and of each git reset, checkout, switch or restore that would discard uncommitted changes, and the warnings for the risk declarations it could not settle before the publish check read the
 // commits' risk. landing holds the risk items of the commits the same command makes, which no push check can
 // read yet.
-func publishProblems(command, cwd string, landing []int) (out []problem, warnings []string) {
+func publishProblems(command, cwd, stateDir string, landing []int) (out []problem, warnings []string) {
 	settle := func(dir string) {
 		if w := settleWarning(dir); w != "" && !slices.Contains(warnings, w) {
 			warnings = append(warnings, w)
@@ -997,7 +1018,6 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 			switch sub {
 			case "push":
 				settle(d)
-				add(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env)...)
 				// Read as HEAD only in a push that is plain that way, since the base check of any other must see it
 				// unread, and without git options such as -C, since the shell runs it in its own directory.
 				named := slices.Clone(args)
@@ -1006,20 +1026,22 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 						named[i] = "HEAD"
 					}
 				}
-				plain := plainPush(command, commands, d, named)
-				if plain {
-					args = named
-				}
-				problems := pushProblems(d, args, len(gits) == 1)
-				if b := branches.in(d); b != nil {
-					for _, rev := range b.landed(args) {
-						problems = append(problems, problem{rulePublishUnverified, unverifiedProblem(d, rev)})
+				add(rejudge(d, stateDir, rewritesBranch(args), func() []problem {
+					plain, pushed := plainPush(command, commands, d, named), args
+					if plain {
+						pushed = named
 					}
-				}
-				if len(landing) > 0 {
-					problems = append(problems, problem{rulePublishUnverified, "a git push in the same command as a high-risk commit would publish it unverified, since the push check reads only commits that already landed: run the commit alone, then the push as its own command"})
-				}
-				add(levelPush(problems, plain)...)
+					problems := pushProblems(d, pushed, len(gits) == 1)
+					if b := branches.in(d); b != nil {
+						for _, rev := range b.landed(pushed) {
+							problems = append(problems, problem{rulePublishUnverified, unverifiedProblem(d, rev)})
+						}
+					}
+					if len(landing) > 0 {
+						problems = append(problems, problem{rulePublishUnverified, "a git push in the same command as a high-risk commit would publish it unverified, since the push check reads only commits that already landed: run the commit alone, then the push as its own command"})
+					}
+					return append(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env), levelPush(problems, plain)...)
+				})...)
 			case "clean":
 				add(problem{ruleGitClean, cleanProblem(d, args)})
 			case "reset", "checkout", "switch", "restore":
@@ -1035,15 +1057,31 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 						break
 					}
 					settle(sc.dir)
-					add(problem{rulePublishUnverified, unverifiedProblem(sc.dir, "HEAD")})
+					add(rejudge(sc.dir, stateDir, false, func() []problem {
+						return []problem{{rulePublishUnverified, unverifiedProblem(sc.dir, "HEAD")}}
+					})...)
 				case "merge":
 					settle(sc.dir)
-					add(problem{ruleMergeUnverified, mergeProblem(sc.dir, rest[2:])})
+					ref, unread := mergedRef(sc.dir, rest[2:])
+					add(problem{ruleMergeUnverified, unread})
+					if ref != "" {
+						add(rejudge(sc.dir, stateDir, false, func() []problem {
+							return []problem{{ruleMergeUnverified, unverifiedProblem(sc.dir, ref)}}
+						})...)
+					}
 				}
 			}
 		}
 	}
 	return out, warnings
+}
+
+// rewritesBranch reports whether a git push forces or deletes something.
+func rewritesBranch(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return strings.HasPrefix(a, "+") || strings.HasPrefix(a, ":") || strings.HasPrefix(a, "--force") || a == "--delete" ||
+			!strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.ContainsAny(a, "fd")
+	})
 }
 
 // levelPush gives the problems of a push the rule their level hangs on. A plain push goes to another branch, so
@@ -1355,7 +1393,7 @@ func pushedProblems(dir, root string, sources []string) []problem {
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(pushBudget):
+	case <-time.After(min(pushBudget, gitMemo.left())):
 		return append(problems, problem{rulePushScope, "the push check did not finish in time, so its commits were not all checked: push fewer branches per command"})
 	}
 	for i, s := range scans {
@@ -1407,14 +1445,14 @@ func createHelp(args []string) bool {
 	return false
 }
 
-// mergeProblem checks gh pr merge on the branch it merges: the current one without an argument, else the
-// named local branch, else the head commit gh reports for a number or URL; a lookup that fails is denied.
-func mergeProblem(dir string, args []string) string {
+// mergedRef names what gh pr merge merges: the current branch without an argument, else the named local branch,
+// else the head commit gh reports for a number or URL; a lookup that fails gives the problem that denies it.
+func mergedRef(dir string, args []string) (ref, unread string) {
 	target, repoFlag := "", ""
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "-h" || a == "--help":
-			return ""
+			return "", ""
 		case ghMergeValueFlags[a]:
 			if (a == "-R" || a == "--repo") && i+1 < len(args) {
 				repoFlag = args[i+1]
@@ -1427,23 +1465,23 @@ func mergeProblem(dir string, args []string) string {
 	}
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	ref := "HEAD"
+	ref = "HEAD"
 	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); target != "" && target != branch {
 		ref = "refs/heads/" + target
 		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err != nil {
 			oid, err := prHead(root, target, repoFlag)
 			if err != nil || oid == "" {
-				return fmt.Sprintf("gh pr merge %s names a pull request this check could not look up: check out the pull request's branch, then run gh pr merge with no number", target)
+				return "", fmt.Sprintf("gh pr merge %s names a pull request this check could not look up: check out the pull request's branch, then run gh pr merge with no number", target)
 			}
 			if _, err := gitOutput(root, "cat-file", "-e", oid+"^{commit}"); err != nil {
-				return fmt.Sprintf("gh pr merge %s: the pull request's head %s is not in this repository: run %s as its own command, since this check reads the whole command before any of it runs, then gh pr merge again; or check out the pull request's branch, then run gh pr merge with no number", target, oid, fetchCommand(root, target))
+				return "", fmt.Sprintf("gh pr merge %s: the pull request's head %s is not in this repository: run %s as its own command, since this check reads the whole command before any of it runs, then gh pr merge again; or check out the pull request's branch, then run gh pr merge with no number", target, oid, fetchCommand(root, target))
 			}
 			ref = oid
 		}
 	}
-	return unverifiedProblem(dir, ref)
+	return ref, ""
 }
 
 // fetchCommand names the fetch that brings a pull request's head, by number or URL, or its branch, along

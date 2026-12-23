@@ -972,34 +972,39 @@ func verifierReason(root, dir, session string, background bool) string {
 	}
 	defer lockState(file)()
 	st := loadVerifier(file)
-	_, commits, _ := unverified(root, st, "HEAD")
-	own := sessionLines(dir, sessionCommits, session)
-	commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return !slices.Contains(own, c.key) })
-	early := slices.ContainsFunc(commits, riskCommit.due)
-	if len(commits) < verifierBound && !early {
-		return ""
-	}
-	if head, err := gitOutput(root, "rev-parse", "HEAD"); background && err == nil &&
-		slices.ContainsFunc(st.Started, func(s startedVerifier) bool { return slices.Contains(s.heads(), head) }) {
-		return ""
-	}
-	// One reminder covers the stretch up to the branch's next pass, whatever a rebase does to its commits.
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	// One reminder covers the stretch up to the branch's next pass, whatever a rebase does to its commits.
 	stretch := "verifier " + branch
 	for _, v := range st.Verdicts {
 		if v.Pass && v.Branch == branch {
 			stretch = "verifier " + branch + " " + v.Head
 		}
 	}
+	own, reminded := sessionLines(dir, sessionCommits, session), sessionLines(dir, sessionReminded, session)
+	var commits []riskCommit
 	var keys []string
-	reminded := sessionLines(dir, sessionReminded, session)
-	for _, c := range commits {
-		keys = append(keys, stretch+" "+c.key)
+	due := func() bool {
+		_, commits, _ = unverified(root, st, "HEAD")
+		commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return !slices.Contains(own, c.key) })
+		keys = nil
+		for _, c := range commits {
+			keys = append(keys, stretch+" "+c.key)
+		}
+		return (len(commits) >= verifierBound || slices.ContainsFunc(commits, riskCommit.due)) &&
+			!slices.ContainsFunc(keys, func(k string) bool { return slices.Contains(reminded, k) })
 	}
-	if slices.ContainsFunc(keys, func(k string) bool { return slices.Contains(reminded, k) }) || !addSessionLines(dir, sessionReminded, session, keys...) {
+	if !due() {
 		return ""
 	}
-	timingLine := "Before launching, " + verifierTiming + "\n"
+	if head, err := gitOutput(root, "rev-parse", "HEAD"); background && err == nil &&
+		slices.ContainsFunc(st.Started, func(s startedVerifier) bool { return slices.Contains(s.heads(), head) }) {
+		return ""
+	}
+	changed, cure := askOrigin(root)
+	if changed && !due() || !addSessionLines(dir, sessionReminded, session, keys...) {
+		return ""
+	}
+	timingLine := "Before launching, " + verifierTiming + cure + "\n"
 	if len(commits) < verifierBound {
 		plural := map[bool]string{true: "s", false: ""}[len(commits) > 1]
 		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
