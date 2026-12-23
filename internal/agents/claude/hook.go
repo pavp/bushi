@@ -333,6 +333,9 @@ func sizeReport(cwd string) (string, error) {
 // sizeLine words one measurement: the first overrun of a slice start and budget carries the split hint,
 // every other landed commit the lines left.
 func sizeLine(path string, r size.Report) string {
+	if r.Outside {
+		return fmt.Sprintf("The current slice of task document %s is not measured: its start %s is not in this branch's history. If this branch belongs to that task, write the slice's new start sha in slices.", path, r.Start)
+	}
 	var b strings.Builder
 	if r.New {
 		fmt.Fprintf(&b, "The current slice of task document %s measures %d changed lines (%d of them tests) since %s", path, r.Lines, r.Tests, r.Start)
