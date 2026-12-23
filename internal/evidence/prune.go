@@ -241,6 +241,8 @@ func decide(b *branchRefs, pr *pullRequest, closed bool, def, defRef string, age
 	}
 	short := strings.TrimPrefix(strings.TrimPrefix(defRef, "refs/heads/"), "refs/remotes/")
 	switch {
+	case def == "":
+		return false, "merge state unknown: the default branch is unknown, name it with git remote set-head origin -a or git config init.defaultBranch <branch>"
 	case defRef == "":
 		return false, fmt.Sprintf("merge state unknown: neither %s nor origin/%s exists", def, def)
 	case b.noOwn:

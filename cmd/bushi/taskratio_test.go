@@ -160,6 +160,19 @@ func TestTaskStatusReadsTheRatioFromTheDocumentBase(t *testing.T) {
 	}
 }
 
+func TestTaskNewSaysTheDefaultBranchIsUnknown(t *testing.T) {
+	dir := ratioRepo(t, 10)
+	for _, args := range [][]string{{"branch", "-m", "main", "develop"}, {"config", "init.defaultBranch", "none"}, {"remote", "add", "origin", t.TempDir()}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"task", "new", "x"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "git remote set-head origin -a") || strings.Contains(stdout.String(), "ratio") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want the command that names the default branch", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestTaskNewIgnoresAnOptionLikeDefaultBranch(t *testing.T) {
 	dir := ratioRepo(t, 10, 12, 14, 16, 18)
 	for _, args := range [][]string{

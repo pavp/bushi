@@ -27,6 +27,24 @@ func TestBaseIsTheEmptyTreeOnlyWhileHEADIsUnborn(t *testing.T) {
 	}
 }
 
+func TestBaseIsMeasuredFromADefaultBranchOnlyOriginHolds(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "feat/x")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "a")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "b")
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD^").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Base(dir); got != strings.TrimSpace(string(out)) {
+		t.Errorf("Base = %q, want origin/main's commit", got)
+	}
+}
+
 func TestBaseReadsTheBranchDocumentUnlessDocumentsAreGiven(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")

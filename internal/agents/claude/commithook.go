@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -19,6 +20,7 @@ import (
 	"github.com/pavp/bushi/internal/commitmsg"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/sessionstate"
 	"github.com/pavp/bushi/internal/size"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
@@ -155,6 +157,11 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 			unbound, noted := byLevel(input.StateDir, []problem{{ruleCommitRiskTrailer, fmt.Sprintf("the commit's risk declaration could not be recorded (%v), so it would not be bound to the commit: repair or remove the file it names, then run the commit again", err)}})
 			problems, notices = append(problems, unbound...), append(notices, noted...)
 		}
+	}
+	if len(problems) == 0 && len(secrets) == 0 {
+		// Not knowing the default branch refuses nothing, whatever the level of the rules it silences.
+		refused, noted := byLevel(input.StateDir, unknownDefaultBranch(input, calls))
+		notices = slices.Concat(notices, refused, noted)
 	}
 	var decision, reason string
 	defer func() {
@@ -624,6 +631,43 @@ func hunkStart(header string) int {
 	_, after, _ := strings.Cut(header, " +")
 	n, _ := strconv.Atoi(strings.FieldsFunc(after, func(r rune) bool { return r == ',' || r == ' ' })[0])
 	return n
+}
+
+// unknownDefaultBranch says, once per session and repository, that the default branch of a repository the command
+// commits in or publishes from is unknown.
+func unknownDefaultBranch(input agents.Event, calls []commitCall) []problem {
+	var out []problem
+	tell := func(r rule, dir string) {
+		root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
+		if err != nil || taskdoc.DefaultBranch(root) != "" {
+			return
+		}
+		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+			return
+		}
+		told, _, _ := sessionstate.Get(input.StateDir, "default-branch", input.SessionID)
+		if slices.Contains(strings.Split(told, "\n"), root) {
+			return
+		}
+		// A state that cannot be written only tells it again.
+		_ = sessionstate.Put(input.StateDir, "default-branch", input.SessionID, told+root+"\n", time.Now())
+		out = append(out, problem{r, fmt.Sprintf("the default branch of %s is unknown, so Bushi cannot tell what lands on it nor which commits still need a bushi-verifier: run %s", root, taskdoc.DefaultBranchCure(root))})
+	}
+	for _, c := range calls {
+		tell(ruleCommitDefaultBranch, c.dir)
+	}
+	for _, sc := range shellCommands(input.Tool.Command, input.Cwd) {
+		w := withoutKeywords(sc.words)
+		if len(w) == 0 {
+			continue
+		}
+		if sub, _, d := gitSubcommand(w[1:], sc.dir); w[0] == "git" && sub == "push" {
+			tell(rulePublishUnverified, d)
+		} else if rest := ghSubcommand(w[1:]); w[0] == "gh" && len(rest) > 1 && rest[0] == "pr" && (rest[1] == "create" || rest[1] == "merge") {
+			tell(rulePublishUnverified, sc.dir)
+		}
+	}
+	return out
 }
 
 func defaultBranchProblem(root string) string {
@@ -1212,7 +1256,7 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 			}
 		}
 		if !merged {
-			problems = append(problems, problem{rulePushDeleteBranch, fmt.Sprintf("the push deletes branch %s%s, which is not merged into %s: merge it first, or leave the deletion to the user", name, last, def)})
+			problems = append(problems, problem{rulePushDeleteBranch, fmt.Sprintf("the push deletes branch %s%s, which is not merged into %s: merge it first, or leave the deletion to the user", name, last, cmp.Or(def, "the default branch, which is unknown"))})
 		}
 	}
 	if pushes {
@@ -1406,7 +1450,7 @@ func fetchCommand(root, target string) string {
 	if _, err := strconv.Atoi(n); err == nil {
 		ref = "pull/" + n + "/head"
 	}
-	return "git fetch origin " + taskdoc.DefaultBranch(root) + " " + ref
+	return strings.Join(strings.Fields("git fetch origin "+taskdoc.DefaultBranch(root)+" "+ref), " ")
 }
 
 // cleanProblem denies a git clean that removes ignored files while .bushi/ exists: git ignores the task

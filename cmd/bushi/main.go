@@ -85,7 +85,8 @@ Commands:
   doctor [--json] [--offline] [--all]
                                 Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
-                                --offline skips the Context7 reachability check; also lists the
+                                --offline skips the Context7 reachability check and the question
+                                to origin for its default branch; also lists the
                                 open pending risk declarations of each worktree of the current
                                 directory's repository, warning once HEAD moved since one; --all
                                 checks every install the global record lists, without that list
@@ -868,10 +869,13 @@ func runTaskNew(args []string, stdout, stderr io.Writer) int {
 	path, err := taskdoc.New(opts)
 	if path != "" {
 		fmt.Fprintf(stdout, "wrote %s\n", path)
-		base := taskdoc.DefaultBranch(opts.Repo)
-		// A base that cannot be read has no measured ratio.
-		ratio, _ := size.TestRatio(opts.Repo, base)
-		fmt.Fprintln(stdout, ratio.Line(base))
+		if base := taskdoc.DefaultBranch(opts.Repo); base == "" {
+			fmt.Fprintf(stdout, "The default branch is unknown, so base is empty and base-commit is HEAD: write the branch this one starts from and its merge-base; %s names the default branch from now on.\n", taskdoc.DefaultBranchCure(opts.Repo))
+		} else {
+			// A base that cannot be read has no measured ratio.
+			ratio, _ := size.TestRatio(opts.Repo, base)
+			fmt.Fprintln(stdout, ratio.Line(base))
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi task new: %v\n", err)
