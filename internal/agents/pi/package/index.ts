@@ -355,7 +355,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
-		relay(name, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx)], permissionMode: modes.get(ctx.sessionManager.getSessionId()) }, ctx);
+		relay(name, { piVersion: piTools.VERSION, toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx)], permissionMode: modes.get(ctx.sessionManager.getSessionId()) }, ctx);
 
 	pi.on("tool_execution_start", (event) => {
 		if (!event.parentToolCallId) return;

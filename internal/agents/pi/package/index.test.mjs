@@ -27,7 +27,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 	const lib = join(agentDir, "node_modules", "@earendil-works", "pi-coding-agent");
 	mkdirSync(lib, { recursive: true });
 	writeFileSync(join(lib, "package.json"), '{"type":"module","exports":"./index.js"}');
-	writeFileSync(join(lib, "index.js"), ["Bash", "PowerShell", "Edit", "Write"]
+	writeFileSync(join(lib, "index.js"), 'export const VERSION = "1.11.0";\n' + ["Bash", "PowerShell", "Edit", "Write"]
 		.map((name) => `export const create${name}ToolDefinition = (cwd, options) => ({ name: "${name.toLowerCase()}", cwd, options });\n`).join("") + `
 		import { spawn } from "node:child_process";
 		const shells = new Set();
@@ -146,7 +146,7 @@ test("a call bushi refuses is blocked with its reason, and any other call runs",
 	const s = await session(record + 'grep -q force "$PI_CODING_AGENT_DIR/tool-call.json" && echo \'{"block":true,"reason":"no force push","context":"see the plan"}\'\nexit 0\n');
 	assert.deepEqual(await s.emit("tool_call", call("bash", "c1", { command: "git push --force" })), { block: true, reason: "no force push\nsee the plan" });
 	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")), {
-		cwd: s.agentDir, sessionId: "s1", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false, mode: "tui", runningJobs: 0, screen: true, sessionRules: [],
+		cwd: s.agentDir, sessionId: "s1", piVersion: "1.11.0", toolName: "bash", toolCallId: "c1", input: { command: "git push --force" }, isError: false, mode: "tui", runningJobs: 0, screen: true, sessionRules: [],
 	});
 	assert.equal(await s.emit("tool_call", call("edit", "c2", { path: "a.go" })), undefined);
 });

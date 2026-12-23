@@ -519,6 +519,28 @@ func TestPiToolCallsMeetTheUsersPermissionRules(t *testing.T) {
 	}
 }
 
+func TestPermissionRulesFollowTheFilePi111Uses(t *testing.T) {
+	repo, agentDir, relay := piSession(t)
+	putPermissions(t, agentDir, `{"permissions":{"deny":["Edit(locked.txt)","Edit(@own.txt)","Read(a secret.txt)"]}}`)
+	if err := os.WriteFile(filepath.Join(repo, "a secret.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version, tool, path string
+		block               bool
+	}{
+		{"1.11.0", "write", "@own.txt", true}, {"1.11.0", "write", "@locked.txt", false}, {"1.11.0", "write", "locked.txt", true},
+		{"1.11.0", "read", "a\u3000secret.txt", true},
+		{"1.10.0", "write", "@own.txt", false}, {"1.10.0", "write", "@locked.txt", true},
+	} {
+		call := fileCall(tc.tool, tc.path)
+		call["piVersion"] = tc.version
+		if r := relay("tool-call", call); r.Block != tc.block {
+			t.Errorf("%s of %q on Pi %s: %+v, want block %v", tc.tool, tc.path, tc.version, r, tc.block)
+		}
+	}
+}
+
 func TestABareRuleNameCoversOnePiTool(t *testing.T) {
 	_, agentDir, relay := piSession(t)
 	tools := map[string]string{"read": "Read", "grep": "Grep", "find": "Glob", "ls": "LS", "edit": "Edit", "write": "Write", "bash": "Bash", "bash_background": "Bash", "bash_output": "bash_output", "kill_shell": "kill_shell",

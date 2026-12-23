@@ -3,6 +3,8 @@ package pi
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -102,6 +104,50 @@ func TestAFilePathIsReadAsPisToolsReadIt(t *testing.T) {
 		got, ok, err := DecodeEvent("tool-call", bytes.NewReader(payload), "/agent")
 		if err != nil || !ok || got.Tool.FilePath != want {
 			t.Errorf("%q is read as %q (%v, %v), want %q", path, got.Tool.FilePath, ok, err, want)
+		}
+	}
+}
+
+// Pi 1.11.0 stopped dropping a leading @ and turning Unicode spaces into plain ones.
+func TestAFilePathIsReadAsPi111Does(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	dir := t.TempDir()
+	for _, name := range []string{"@both.md", "both.md", "wide\u3000both.md", "wide both.md", "plain only.md", "at 9.41\u202fAM.png", "d\u2019accord.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("gone", filepath.Join(dir, "link\u00a0gone.md")); err != nil {
+		t.Fatal(err)
+	}
+	const all, existing = "write edit read grep find ls", "edit read grep find ls"
+	for _, tc := range []struct{ tools, version, path, want string }{
+		{all, "1.11.0", "@both.md", "@both.md"},
+		{all, "1.11.0", "@missing.md", "@missing.md"},
+		{all, "1.11.0", "~/a.go", "/home/u/a.go"},
+		{all, "1.11.0", "@~/a.go", "@~/a.go"},
+		{all, "1.11.0", "wide\u3000both.md", "wide\u3000both.md"},
+		{"write", "1.11.0", "plain\u3000only.md", "plain\u3000only.md"},
+		{existing, "1.11.0", "plain\u3000only.md", "plain only.md"},
+		{existing, "1.11.0", filepath.Join(dir, "plain\u3000only.md"), filepath.Join(dir, "plain only.md")},
+		{existing, "1.11.0", "none\u3000here.md", "none\u3000here.md"},
+		{existing, "1.11.0", "at 9.41 AM.png", "at 9.41\u202fAM.png"},
+		{existing, "1.11.0", "d'accord.md", "d\u2019accord.md"},
+		{existing, "1.11.0", "link\u00a0gone.md", "link\u00a0gone.md"},
+		{all, "1.12.3", "@both.md", "@both.md"},
+		{all, "1.10.0", "@both.md", "both.md"},
+		{all, "1.10.0", "wide\u3000both.md", "wide both.md"},
+	} {
+		for _, tool := range strings.Fields(tc.tools) {
+			payload, _ := json.Marshal(map[string]any{"cwd": dir, "piVersion": tc.version, "toolName": tool, "input": map[string]any{"path": tc.path}})
+			got, ok, err := DecodeEvent("tool-call", bytes.NewReader(payload), "/agent")
+			path, _ := field(got.RawTool, "path")
+			if err != nil || !ok || path != tc.want {
+				t.Errorf("%s of %q on Pi %s is read as %q (%v, %v), want %q", tool, tc.path, tc.version, path, ok, err, tc.want)
+			}
+			if (tool == "write" || tool == "edit") && got.Tool.FilePath != tc.want {
+				t.Errorf("the guards check %q for the %s of %q on Pi %s, want %q", got.Tool.FilePath, tool, tc.path, tc.version, tc.want)
+			}
 		}
 	}
 }
