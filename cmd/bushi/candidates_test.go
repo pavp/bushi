@@ -55,7 +55,7 @@ func TestTheSelectorOffersOnlyClaudeCodeInstalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Add(filepath.Join(home, ".pi", "agent"), "pi")
+	r.Add(filepath.Join(home, ".other"), "other-runtime")
 	if err := globalrecord.Save(recordDir, r); err != nil {
 		t.Fatal(err)
 	}
