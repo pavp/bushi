@@ -620,7 +620,9 @@ func lastN[T any](s []T, n int) []T {
 
 type riskCommit struct {
 	short, subject string
-	items          []int
+	// key is the author and time that tell whose session made the commit (see sessionCommits).
+	key   string
+	items []int
 	// unread is the store that could not be read, set when the commit names neither item 1 nor 2 by what could be
 	// read: the store may declare one for it, whatever its trailer says.
 	unread *storedRisk
@@ -745,7 +747,7 @@ func unverifiedFor(root string, st verifierState, ref string, publishing bool) (
 		for _, item := range slices.Concat(declared, storedItems) {
 			items[item] = true
 		}
-		c := riskCommit{short, subject, slices.Sorted(maps.Keys(items)), nil}
+		c := riskCommit{short, subject, commitKey(author, when), slices.Sorted(maps.Keys(items)), nil}
 		if stored.err != nil && !c.due() {
 			c.unread = &stored
 		}
@@ -915,10 +917,10 @@ func inBranchLog(root, branch, head string) bool {
 	return err == nil && slices.Contains(strings.Fields(reached), full)
 }
 
-// verifierReason asks for a bushi-verifier once the high-risk commits since the last passing verdict
-// reach the bound, or at once when one names item 1 or 2, once per boundary. With background tasks pending it waits for a verifier started on
+// verifierReason asks for a bushi-verifier once the high-risk commits of session since the last passing verdict
+// reach the bound, or at once when one names item 1 or 2, once per session and boundary. With background tasks pending it waits for a verifier started on
 // HEAD, without spending the boundary's block, so a blocked verdict still asks at the next Stop.
-func verifierReason(root string, background bool) string {
+func verifierReason(root, dir, session string, background bool) string {
 	file, ok := verifierFile(root)
 	if !ok {
 		return ""
@@ -927,19 +929,19 @@ func verifierReason(root string, background bool) string {
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	boundary, commits, _ := unverified(root, st, "HEAD")
+	own := sessionLines(dir, sessionCommits, session)
+	commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return !slices.Contains(own, c.key) })
 	early := slices.ContainsFunc(commits, riskCommit.due)
-	if len(commits) < verifierBound && !early || st.Blocked[branch] == boundary {
+	if len(commits) < verifierBound && !early {
 		return ""
 	}
 	if head, err := gitOutput(root, "rev-parse", "HEAD"); background && err == nil &&
 		slices.ContainsFunc(st.Started, func(s startedVerifier) bool { return slices.Contains(s.heads(), head) }) {
 		return ""
 	}
-	if st.Blocked == nil {
-		st.Blocked = map[string]string{}
+	if !addSessionLines(dir, sessionReminded, session, "verifier "+branch+" "+boundary) {
+		return ""
 	}
-	st.Blocked[branch] = boundary
-	saveVerifier(file, st)
 	timingLine := "Before launching, " + verifierTiming + "\n"
 	if len(commits) < verifierBound {
 		plural := map[bool]string{true: "s", false: ""}[len(commits) > 1]

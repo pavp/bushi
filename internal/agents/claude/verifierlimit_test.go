@@ -15,10 +15,15 @@ func blockedReport(blocker string) string {
 	return blocker + "\nS2: met\n\nVerdict: blocked"
 }
 
-// verifierNotice runs Stop with a reply that declares nothing raised and returns its user-only message.
+// verifierNotice runs Stop with the Risk line check off and returns its user-only message.
 func verifierNotice(t *testing.T, repo string) hookOutput {
 	t.Helper()
-	return runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: security [R2] (auth), delivery [R5] (go.mod)"})
+	dir, err := configDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setLevel(t, dir, "off", ruleStopRisk)
+	return runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: none"})
 }
 
 func userPrompt(t *testing.T, repo string) {

@@ -34,7 +34,7 @@ func TestStateWriterProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 	case "stop":
-		verifierReason(cwd, false)
+		verifierReason(cwd, os.Getenv("CLAUDE_CONFIG_DIR"), "s1", false)
 	default:
 		t.Skip("child process only")
 	}

@@ -9,9 +9,37 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/risk"
 )
 
+// ownWork marks every commit and uncommitted file of cwd's repository as work of session.
+func ownWork(t *testing.T, cwd, session string) {
+	t.Helper()
+	dir, err := configDir()
+	root, gitErr := gitOutput(cwd, "rev-parse", "--show-toplevel")
+	if err != nil || gitErr != nil {
+		return
+	}
+	commits, _ := gitOutput(root, "log", "--all", "--format=%ae %at")
+	addSessionLines(dir, sessionCommits, session, strings.Split(commits, "\n")...)
+	files, _ := risk.ChangedPaths(root, headOrEmpty(root))
+	for _, f := range files {
+		addSessionLines(dir, sessionEdits, session, filepath.Join(root, f))
+	}
+}
+
+// runStop runs Stop in a session that did all the work of the repository.
 func runStop(t *testing.T, input map[string]any) hookOutput {
+	t.Helper()
+	cwd, _ := input["cwd"].(string)
+	session, _ := input["session_id"].(string)
+	ownWork(t, cwd, session)
+	return runStopAlone(t, input)
+}
+
+// runStopAlone runs Stop with only the work the session's own hooks kept.
+func runStopAlone(t *testing.T, input map[string]any) hookOutput {
 	t.Helper()
 	raw, _ := json.Marshal(input)
 	var out bytes.Buffer
@@ -66,7 +94,10 @@ func TestStopChecksTheRiskLineOncePerChange(t *testing.T) {
 	if got.Decision != "block" || !strings.HasPrefix(got.Reason, "bushi dev: ") || !strings.Contains(got.Reason, "delivery [R5]") || !strings.Contains(got.Reason, "user's language") || !strings.Contains(got.Reason, "go.mod") {
 		t.Errorf("a raised item missing from the Risk line: %+v", got)
 	}
-	write("go.mod", "module x\n\ngo 1.25\n")
+	if err := os.MkdirAll(filepath.Join(repo, "internal", "auth"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("internal/auth/a.go", "package auth\n")
 	if got := stop("Risk: item 5 (dependency manifest go.mod)", nil); got.Decision != "block" || !strings.Contains(got.Reason, "[R5]") {
 		t.Errorf("the old item form declares nothing in a reply: %+v", got)
 	}
