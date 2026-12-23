@@ -816,6 +816,9 @@ func exportsWithDeclare(words []string) bool {
 
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
 
+// envDirectory is env's -C with its directory in the same word, alone or after options that take no value.
+var envDirectory = regexp.MustCompile(`^-[0iv]*C(.+)$`)
+
 // unwrapCommand drops leading variable assignments and env and command wrappers, returning the command
 // they run, the directory env -C runs it in and the assignments it dropped; command -v and -V only look a
 // name up, so they run nothing.
@@ -832,8 +835,8 @@ func unwrapCommand(words []string, dir string) ([]string, string, []string) {
 				opt := words[0]
 				if !strings.HasPrefix(opt, "--") && len(opt) > 2 {
 					// -C/dir, alone or after other letters, names the directory in the same word.
-					if letters, at, ok := strings.Cut(opt, "C"); ok && at != "" && !strings.Contains(letters, "u") {
-						opt = "--chdir=" + at
+					if m := envDirectory.FindStringSubmatch(opt); m != nil {
+						opt = "--chdir=" + m[1]
 					} else {
 						opt = "-" + opt[len(opt)-1:]
 					}
@@ -914,8 +917,7 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 		}
 		return !namesGit.MatchString(strings.Join(sc.words, " "))
 	})
-	// brought are the revisions earlier commands of the call put on the branch a push then sends.
-	var brought []string
+	branches := callBranches{}
 	for _, sc := range commands {
 		w := withoutKeywords(sc.words)
 		if len(w) == 0 {
@@ -925,7 +927,9 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 		case "git":
 			sub, args, d := gitSubcommand(w[1:], sc.dir)
 			if slices.Contains([]string{"merge", "rebase", "reset", "switch", "checkout"}, sub) {
-				brought = append(brought, args...)
+				if b := branches.in(d); b != nil {
+					b.run(sub, args)
+				}
 			}
 			switch sub {
 			case "push":
@@ -944,12 +948,9 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 					args = named
 				}
 				problems := pushProblems(d, args, len(gits) == 1)
-				for _, rev := range brought {
-					if _, err := gitOutput(d, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}"); plain || err != nil {
-						continue
-					}
-					if p := (problem{rulePublishUnverified, unverifiedProblem(d, rev)}); !slices.Contains(problems, p) {
-						problems = append(problems, p)
+				if b := branches.in(d); b != nil {
+					for _, rev := range b.landed(args) {
+						problems = append(problems, problem{rulePublishUnverified, unverifiedProblem(d, rev)})
 					}
 				}
 				if len(landing) > 0 {
