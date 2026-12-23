@@ -99,10 +99,13 @@ type templateData struct {
 	HighRisk   []RiskItem
 	RiskLabels []string
 	DocsLookup bool
-	Memory     bool
+	// Memory is the Engram capability; MemorySection is the instructions' Memory section, which needs it.
+	Memory        bool
+	MemorySection bool
 	// SubstackSlices is the slice count that makes a plan answer substacks.
 	SubstackSlices int
 	ImageWidths    imageWidths
+	Vocab          Vocabulary
 }
 
 // imageWidths are the display widths of a published evidence image by its place, kept apart from
@@ -112,8 +115,8 @@ type imageWidths struct{ Pair, Triple, Single int }
 var ImageWidths = imageWidths{Pair: 400, Triple: 260, Single: 760}
 
 // newTemplateData holds the fields every renderer fills, so none can omit one a template reads.
-func newTemplateData(th Thresholds) templateData {
-	return templateData{Thresholds: th, Sections: Sections, SubstackSlices: SubstackSlices, ImageWidths: ImageWidths}
+func newTemplateData(th Thresholds, v Vocabulary) templateData {
+	return templateData{Thresholds: th, Sections: Sections, SubstackSlices: SubstackSlices, ImageWidths: ImageWidths, Vocab: v.resolved()}
 }
 
 func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error) {
@@ -122,8 +125,9 @@ func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error
 		return "", err
 	}
 	var b bytes.Buffer
-	data := newTemplateData(th)
+	data := newTemplateData(th, f.Vocabulary)
 	data.HighRisk, data.RiskLabels, data.DocsLookup, data.Memory = HighRiskItems, RiskLabels, !f.NoDocsLookup, !f.NoMemory
+	data.MemorySection = data.Memory && !f.NoMemorySection
 	if err := t.ExecuteTemplate(&b, name, data); err != nil {
 		return "", err
 	}

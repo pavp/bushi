@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/check"
@@ -34,19 +35,21 @@ func (cliOps) Status() (ops.Status, error) {
 	}
 	s.Binary = self
 	s.ConfigDir = adapter.ConfigDir()
-	var recorded []string
+	var recorded []globalrecord.Install
 	s.RecordPath, recorded = recordedInstalls()
-	for _, d := range recorded {
-		if !globalrecord.SameDir(d, s.ConfigDir) {
-			s.Recorded = append(s.Recorded, d)
+	// The menu manages Claude Code installs only until it can show another runtime's.
+	recorded = slices.DeleteFunc(recorded, func(i globalrecord.Install) bool { return i.Runtime != claude.RuntimeID })
+	for _, i := range recorded {
+		if !globalrecord.SameDir(i.ConfigDir, s.ConfigDir) {
+			s.Recorded = append(s.Recorded, i.ConfigDir)
 		}
 	}
 	home, _ := os.UserHomeDir()
-	shell, err := claude.ResolveRoot(shellGetenv, home)
+	shell, err := newAdapter(adapter.RuntimeID(), shellGetenv, home, false)
 	if err != nil {
 		return s, err
 	}
-	s.ShellDir, s.ShellNamesDir = shell.Dir, shellConfigDir != ""
+	s.ShellDir, s.ShellNamesDir = shell.ConfigDir(), shellConfigDir != ""
 	m, err := manifest.Load(s.ConfigDir)
 	if err != nil {
 		return s, err
@@ -55,7 +58,7 @@ func (cliOps) Status() (ops.Status, error) {
 	s.Installed = len(m.Artifacts) > 0
 	s.Current = digestErr == nil && digest == m.Digest
 	s.Foreign = install.ForeignHooks(s.ConfigDir, self)
-	s.Candidates = candidates(recorded, s.ShellDir, func(dir string) (c ops.Candidate) {
+	s.Candidates = candidates(recorded, s.ShellDir, adapter.RuntimeID(), func(dir string) (c ops.Candidate) {
 		m, err := manifest.Load(dir)
 		if err != nil {
 			return c
@@ -67,20 +70,20 @@ func (cliOps) Status() (ops.Status, error) {
 	return s, nil
 }
 
-// candidates lists every recorded install, then the shell's target unless the record holds it; state
-// fills each one's install state.
-func candidates(recorded []string, shellDir string, state func(dir string) ops.Candidate) []ops.Candidate {
+// candidates lists every recorded install, then the shell's target, of runtime shellRuntime, unless the
+// record holds it; state fills each one's install state.
+func candidates(recorded []globalrecord.Install, shellDir, shellRuntime string, state func(dir string) ops.Candidate) []ops.Candidate {
 	var list []ops.Candidate
 	shellListed := false
-	for _, d := range recorded {
-		c := state(d)
-		c.Dir, c.Recorded, c.Shell = d, true, globalrecord.SameDir(d, shellDir)
+	for _, i := range recorded {
+		c := state(i.ConfigDir)
+		c.Dir, c.Runtime, c.Recorded, c.Shell = i.ConfigDir, i.Runtime, true, globalrecord.SameDir(i.ConfigDir, shellDir)
 		shellListed = shellListed || c.Shell
 		list = append(list, c)
 	}
 	if !shellListed {
 		c := state(shellDir)
-		c.Dir, c.Shell = shellDir, true
+		c.Dir, c.Runtime, c.Shell = shellDir, shellRuntime, true
 		list = append(list, c)
 	}
 	return list
@@ -93,19 +96,25 @@ func shellGetenv(k string) string {
 	return os.Getenv(k)
 }
 
-// Select sets CLAUDE_CONFIG_DIR in this process, so install's subprocesses (engram setup, claude plugin)
-// target the same directory; the default directory unsets it, since Claude Code keys its login by the
-// variable's spelling.
+// Select sets the variable that names the directory of configDir's recorded runtime in this process, so
+// install's subprocesses (engram setup, claude plugin) target the same directory; the default directory
+// unsets it, since Claude Code keys its login by the variable's spelling. An unrecorded directory or a
+// runtime this bushi does not know is Claude Code's.
 func (cliOps) Select(configDir string) error {
+	runtimeID := claude.RuntimeID
+	_, recorded := recordedInstalls()
+	if k := slices.IndexFunc(recorded, func(i globalrecord.Install) bool { return globalrecord.SameDir(i.ConfigDir, configDir) }); k >= 0 && dirEnv(recorded[k].Runtime) != "" {
+		runtimeID = recorded[k].Runtime
+	}
 	home, _ := os.UserHomeDir()
-	def, err := claude.ResolveRoot(func(string) string { return "" }, home)
+	def, err := newAdapter(runtimeID, func(string) string { return "" }, home, false)
 	if err != nil {
 		return err
 	}
-	if globalrecord.SameDir(configDir, def.Dir) {
-		return os.Unsetenv("CLAUDE_CONFIG_DIR")
+	if globalrecord.SameDir(configDir, def.ConfigDir()) {
+		return os.Unsetenv(dirEnv(runtimeID))
 	}
-	return os.Setenv("CLAUDE_CONFIG_DIR", configDir)
+	return os.Setenv(dirEnv(runtimeID), configDir)
 }
 
 // restoreShellConfigDir puts back the shell's CLAUDE_CONFIG_DIR after the menu chose another directory.
@@ -119,7 +128,7 @@ func restoreShellConfigDir() {
 
 // recordedInstalls is the global record's file and the installs it lists. It reads without the lock and
 // lists none when the record is unreadable, so home still shows the target's own state.
-func recordedInstalls() (path string, dirs []string) {
+func recordedInstalls() (path string, installs []globalrecord.Install) {
 	home, _ := os.UserHomeDir()
 	dir, err := globalrecord.Dir(os.Getenv, home)
 	if err != nil {
@@ -129,10 +138,7 @@ func recordedInstalls() (path string, dirs []string) {
 	if err != nil {
 		return globalrecord.Path(dir), nil
 	}
-	for _, i := range record.Installs {
-		dirs = append(dirs, i.ConfigDir)
-	}
-	return globalrecord.Path(dir), dirs
+	return globalrecord.Path(dir), record.Installs
 }
 
 func (cliOps) Install(opts install.Options) error   { return wired(install.Install, opts) }
@@ -152,14 +158,15 @@ func wired(op func(install.Options) error, opts install.Options) error {
 }
 
 func (cliOps) Doctor(offline bool) (doctor.Report, error) {
-	adapter, self, err := resolve()
+	base, self, err := resolve()
 	if err != nil {
 		return doctor.Report{}, err
 	}
-	if !offline {
-		adapter.Probe = claude.HTTPProbe
-	}
 	home, _ := os.UserHomeDir()
+	adapter, err := newAdapter(base.RuntimeID(), os.Getenv, home, !offline)
+	if err != nil {
+		return doctor.Report{}, err
+	}
 	recordDir, _ := globalrecord.Dir(os.Getenv, home)
 	cwd, _ := os.Getwd()
 	return doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade(), Dir: cwd})
@@ -230,12 +237,9 @@ func (cliOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	if err != nil {
 		return ops.DoctorAll{}, err
 	}
-	if !offline {
-		base.Probe = claude.HTTPProbe
-	}
 	all := ops.DoctorAll{RecordPath: globalrecord.Path(recordDir)}
 	for _, i := range record.Installs {
-		a, err := adapterFor(base, i.ConfigDir, home)
+		a, err := adapterFor(base, i, home, !offline)
 		if err != nil {
 			return ops.DoctorAll{}, err
 		}

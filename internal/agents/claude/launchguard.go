@@ -3,7 +3,6 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -53,7 +53,7 @@ var definitionRules = map[string][2]definitionRule{
 	},
 }
 
-// PreToolUseAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
+// GuardAgent denies a bushi-writer or bushi-verifier launch whose prompt contradicts the agent's
 // definition; for bushi-writer also one whose prompt does not name the branch's task document, a task ID
 // or its edit surfaces, one whose last edit-surfaces section lists no path without saying none, or holds
 // an entry covering every file ("." or "*") or an absolute path, and, from zone high on, one whose task document is older than the last source
@@ -62,95 +62,81 @@ var definitionRules = map[string][2]definitionRule{
 // launch it lets run snapshots the other repositories its prompt names (see recordVerifierLaunch). A built-in
 // agent's launch gets its configured model and effort (see fillOverride). Other agents pass.
 // Each deny is also written to the zone log.
-func PreToolUseAgent(in io.Reader, out io.Writer) error {
-	defer memoGit()()
-	raw, err := io.ReadAll(in)
-	if err != nil {
-		return err
-	}
-	var input hookInput
-	if err := json.Unmarshal(raw, &input); err != nil {
-		return err
-	}
-	agent := input.ToolInput.SubagentType
+func GuardAgent(input agents.Event) (agents.Decision, error) {
+	defer begin(input)()
+	agent := input.Tool.SubagentType
 	if slices.Contains(config.BuiltinAgents, agent) {
-		return fillOverride(raw, agent, out)
+		return fillOverride(input, agent), nil
 	}
 	if _, linted := definitionRules[agent]; !linted {
-		return nil
+		return agents.Decision{}, nil
 	}
-	dir, dirErr := configDir()
+	dir := input.StateDir
 	var zone zones.Zone
-	if dirErr == nil {
+	if dir != "" {
 		zone, _ = zones.Current(dir, input.SessionID)
 	}
 	var problems []problem
 	if agent == "bushi-writer" {
 		doc := gateDocument(input.Cwd)
-		problems = problemsOf(ruleLaunchPrompt, promptProblems(input.ToolInput.Prompt, doc)...)
-		if body, ok := surfacesSection(input.ToolInput.Prompt); ok {
+		problems = problemsOf(ruleLaunchPrompt, promptProblems(input.Tool.Prompt, doc)...)
+		if body, ok := surfacesSection(input.Tool.Prompt); ok {
 			problems = append(problems, problemsOf(ruleLaunchSurfaces, surfacesProblems(body)...)...)
 		}
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
 			problems = append(problems, problem{ruleLaunchStaleDocument, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc)})
 		}
-		if reason, err := planWaits(input.Cwd, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
+		if reason, err := planWaits(input.Cwd, dir, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
 			logGate("pre-tool-use-agent", err)
 		} else if reason != "" {
 			problems = append(problems, problem{rulePlanGate, reason})
 		}
 	}
-	if agent == "bushi-verifier" && dirErr == nil {
+	if agent == "bushi-verifier" && dir != "" {
 		if p := recheckProblem(input.Cwd, input.SessionID, dir); p != "" {
 			problems = append(problems, problem{ruleVerifierRecheckLimit, p})
 		}
 	}
-	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.ToolInput.Prompt)...)...)
+	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.Tool.Prompt)...)...)
 	if len(problems) == 0 {
 		if agent == "bushi-verifier" {
-			recordVerifierLaunch(input.Cwd, input.SessionID, input.ToolInput.Prompt)
+			recordVerifierLaunch(input.Cwd, input.SessionID, input.Tool.Prompt)
 		}
-		return nil
+		return agents.Decision{}, nil
 	}
 	reason := stamp("this %s launch was not run; fix each problem, then launch again:\n- %s", agent, joinProblems(problems, "\n- "))
-	if dirErr == nil {
+	if dir != "" {
 		_ = zones.LogDenial(dir, zones.Observation{Time: time.Now(), Session: input.SessionID, Zone: zone, Denied: reason})
 	}
-	return deny(out, input, "pre-tool-use-agent", rulesOf(problems), refusal(reason))
+	return deny(input, "pre-tool-use-agent", rulesOf(problems), refusal(reason))
 }
 
 // fillOverride rewrites a built-in agent's launch to carry the configured model and effort the call does not
 // name; a value the call names wins. It leaves the permission decision to the user's rules, and lets the call
 // run unchanged when the config is unreadable or adds nothing.
-func fillOverride(raw []byte, agent string, out io.Writer) error {
-	dir, err := configDir()
-	if err != nil {
-		return nil
+func fillOverride(input agents.Event, agent string) agents.Decision {
+	if input.StateDir == "" {
+		return agents.Decision{}
 	}
-	cfg, err := config.Load(dir)
+	cfg, err := config.Load(input.StateDir)
 	if err != nil {
-		return nil
+		return agents.Decision{}
 	}
 	o := cfg.Agents[agent]
-	var call struct {
-		ToolInput map[string]json.RawMessage `json:"tool_input"`
-	}
-	if json.Unmarshal(raw, &call) != nil {
-		return nil
-	}
+	tool := input.RawTool
 	changed := false
 	for _, f := range [][2]string{{"model", o.Model}, {"effort", o.Effort}} {
 		key, value := f[0], f[1]
-		if v := string(call.ToolInput[key]); value == "" || v != "" && v != "null" && v != `""` {
+		if v := string(tool[key]); value == "" || v != "" && v != "null" && v != `""` {
 			continue
 		}
-		call.ToolInput[key], _ = json.Marshal(value)
+		tool[key], _ = json.Marshal(value)
 		changed = true
 	}
 	if !changed {
-		return nil
+		return agents.Decision{}
 	}
-	return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PreToolUse", UpdatedInput: call.ToolInput}})
+	return agents.Decision{UpdatedInput: tool}
 }
 
 // recheckProblem refuses a bushi-verifier launch while cwd's branch has verifierRechecks or more blocked verdicts

@@ -3,7 +3,9 @@ package atomicfile
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -15,6 +17,37 @@ func TestWriteCreatesFileWithMode(t *testing.T) {
 	}
 	if !changed {
 		t.Error("changed = false for a new file")
+	}
+	assertFile(t, path, "{}\n", 0o600)
+}
+
+func TestAProgramOutsideTestsFlushesToTheDisk(t *testing.T) {
+	if out, err := exec.Command("go", "run", "./testdata/sync").CombinedOutput(); err != nil {
+		t.Errorf("%v: %s", err, out)
+	}
+}
+
+func TestWriteFlushesTheFileBeforeItsRenameAndTheDirectoryAfterIt(t *testing.T) {
+	old := flush
+	defer func() { flush = old }()
+	path := filepath.Join(t.TempDir(), "new.json")
+	var got []string
+	flush = func(f *os.File) error {
+		what := "file"
+		if f.Name() == filepath.Dir(path) {
+			what = "directory"
+		}
+		if _, err := os.Stat(path); err == nil {
+			what += " after the rename"
+		}
+		got = append(got, what)
+		return f.Sync()
+	}
+	if _, err := Write(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"file", "directory after the rename"}; !slices.Equal(got, want) {
+		t.Errorf("flushed %q, want %q", got, want)
 	}
 	assertFile(t, path, "{}\n", 0o600)
 }

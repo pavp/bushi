@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
@@ -29,26 +29,6 @@ import (
 
 // fieldLimit keeps each output field under Claude Code's 10,000-character cap on hook output fields.
 const fieldLimit = 9500
-
-type hookInput struct {
-	Cwd            string `json:"cwd"`
-	AgentType      string `json:"agent_type"`
-	AgentID        string `json:"agent_id"`
-	SessionID      string `json:"session_id"`
-	TranscriptPath string `json:"transcript_path"`
-	ToolUseID      string `json:"tool_use_id"`
-	Source         string `json:"source"`
-	Prompt         string `json:"prompt"`
-	ToolInput      struct {
-		FilePath     string `json:"file_path"`
-		NotebookPath string `json:"notebook_path"`
-		Command      string `json:"command"`
-		// RunInBackground is Bash's run_in_background: the call returns before the command finishes.
-		RunInBackground bool   `json:"run_in_background"`
-		SubagentType    string `json:"subagent_type"`
-		Prompt          string `json:"prompt"`
-	} `json:"tool_input"`
-}
 
 type hookSpecific struct {
 	HookEventName            string `json:"hookEventName"`
@@ -66,38 +46,34 @@ type hookOutput struct {
 	HookSpecificOutput *hookSpecific `json:"hookSpecificOutput,omitempty"`
 }
 
-// PostToolUse validates a task document after a Write or Edit; any other file produces no output.
-func PostToolUse(in io.Reader, out io.Writer) error {
-	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
-		return err
-	}
-	path := input.ToolInput.FilePath
+// AfterEdit validates a task document after a Write or Edit; any other file produces no output.
+func AfterEdit(input agents.Event) (agents.Decision, error) {
+	defer begin(input)()
+	path := input.Tool.FilePath
 	if path != "" && !filepath.IsAbs(path) {
 		path = filepath.Join(input.Cwd, path)
 	}
 	path = filepath.Clean(path)
 	dir := filepath.Dir(path)
 	if filepath.Ext(path) != ".md" || filepath.Base(dir) != "tasks" || filepath.Base(filepath.Dir(dir)) != ".bushi" {
-		return nil
+		return agents.Decision{}, nil
 	}
 	if !sessionOwns(input.Cwd, filepath.Dir(dir)) {
-		return nil
+		return agents.Decision{}, nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
 	if err := recordPlan(input.Cwd, path, "post-tool-use"); err != nil {
 		logGate("post-tool-use", err)
 	}
-	results, err := risk.CheckDir(dir, docLimits())
+	results, err := risk.CheckDir(dir, docLimits(input.StateDir))
 	if err != nil {
-		return err
+		return agents.Decision{}, err
 	}
 	r, ok := results[path]
 	if !ok {
-		return nil
+		return agents.Decision{}, nil
 	}
-	var o hookOutput
+	var d agents.Decision
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
 	if len(r.Errors) == 0 {
 		if src, err := os.ReadFile(path); err == nil {
@@ -105,8 +81,8 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		}
 	}
 	if len(r.Errors) > 0 {
-		o.Decision = "block"
-		o.Reason = limit(fmt.Sprintf("Task document %s is invalid; fix it now:\n%s", path, r.Report(name)))
+		d.Block = true
+		d.BlockReason = limit(fmt.Sprintf("Task document %s is invalid; fix it now:\n%s", path, r.Report(name)))
 	}
 	if len(r.Warnings) > 0 {
 		var b strings.Builder
@@ -114,61 +90,57 @@ func PostToolUse(in io.Reader, out io.Writer) error {
 		for _, w := range r.Warnings {
 			fmt.Fprintln(&b, w)
 		}
-		o.HookSpecificOutput = &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(b.String())}
+		d.Context = limit(b.String())
 	}
-	if o.Decision == "" && o.HookSpecificOutput == nil {
-		return nil
+	if d.Block {
+		return deny(input, "post-tool-use", []rule{ruleTaskDocument}, d)
 	}
-	if o.Decision == "block" {
-		return deny(out, input, "post-tool-use", []rule{ruleTaskDocument}, o)
-	}
-	return json.NewEncoder(out).Encode(o)
+	return d, nil
 }
 
-// SessionStart announces the task document of the current branch, with its validation findings,
+// OnSessionStart announces the task document of the current branch, with its validation findings,
 // so a fresh, resumed or compacted session knows it exists, and warns the user on startup and resume
 // about settings that keep Bushi from loading. Sessions started as an agent get nothing.
-func SessionStart(in io.Reader, out io.Writer) error {
-	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
-		return err
-	}
+func OnSessionStart(input agents.Event) (agents.Decision, error) {
+	defer begin(input)()
 	if input.AgentType != "" {
-		return nil
+		return agents.Decision{}, nil
 	}
-	var o hookOutput
+	host := hostOf(input)
+	var d agents.Decision
 	if input.Source == "startup" || input.Source == "resume" {
-		o.SystemMessage = sessionWarnings(input.Cwd)
-		if s := configWarning(); s != "" {
-			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+		if host.SessionWarnings != nil {
+			d.UserMessage = host.SessionWarnings(input.Cwd)
+		}
+		if s := configWarning(input.StateDir); s != "" {
+			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 		}
 	}
 	if input.Source == "startup" || input.Source == "resume" {
-		if s := skewWarning(); s != "" {
-			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+		if s := skewWarning(host, input.StateDir); s != "" {
+			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 		}
 	}
 	offer := ""
 	if input.Source == "startup" {
 		if s := evidenceWarning(input.Cwd, time.Now()); s != "" {
-			o.SystemMessage = strings.TrimPrefix(o.SystemMessage+"\n"+s, "\n")
+			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
 			offer = evidenceOffer(s)
 		}
 	}
-	line := instanceLine()
+	line := instanceLine(host, input.StateDir)
 	announcement, err := announce(input, len(line)+len(offer))
 	if err != nil {
-		return err
+		return agents.Decision{}, err
 	}
 	announcement += offer
 	if input.Source == "compact" {
-		if s := takeZone(input.SessionID, zones.TakeCurrent); s != "" {
-			o.SystemMessage = s
+		if s := takeZone(input.StateDir, input.SessionID, zones.TakeCurrent); s != "" {
+			d.UserMessage = s
 			announcement += s + "\n"
 		}
 	}
-	if input.Cwd != "" && !optedOut(config.OptOutEngram) {
+	if input.Cwd != "" && !optedOut(input.StateDir, config.OptOutEngram) {
 		// Engram's own SessionStart hook does not run on compact, so nothing is starting the server to wait for.
 		wait := 2 * time.Second
 		if input.Source == "compact" {
@@ -178,30 +150,25 @@ func SessionStart(in io.Reader, out io.Writer) error {
 	}
 	if announcement != "" {
 		announcement = line + announcement
-		o.HookSpecificOutput = &hookSpecific{HookEventName: "SessionStart", AdditionalContext: announcement}
+		d.Context = announcement
 	}
-	if o.SystemMessage == "" && o.HookSpecificOutput == nil {
-		return nil
-	}
-	return json.NewEncoder(out).Encode(o)
+	return d, nil
 }
 
 // instanceLine names this instance's config directory, since instances sharing an Engram store see each other's prompts.
-func instanceLine() string {
-	dir, err := configDir()
-	if err != nil {
+func instanceLine(h agents.Host, dir string) string {
+	if dir == "" {
 		return ""
 	}
-	return fmt.Sprintf("This instance's Claude Code config directory is %s; recent prompts that memory tools show may belong to another instance.\n", dir)
+	return fmt.Sprintf("This instance's %s config directory is %s; recent prompts that memory tools show may belong to another instance.\n", h.Product, dir)
 }
 
 // engramIndex lists the project's Engram decisions within max bytes, or nothing when Engram cannot answer.
 var engramIndex = defaultEngramIndex
 
 // optedOut reads a persisted opt-out; an unreadable config falls back to the defaults, as other hooks do.
-func optedOut(name string) bool {
-	dir, err := configDir()
-	if err != nil {
+func optedOut(dir, name string) bool {
+	if dir == "" {
 		return false
 	}
 	cfg, err := config.Load(dir)
@@ -231,19 +198,19 @@ func sessionWarnings(cwd string) string {
 }
 
 // announce reports the branch's task documents within the field limit less reserve bytes.
-func announce(input hookInput, reserve int) (string, error) {
+func announce(input agents.Event, reserve int) (string, error) {
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", nil
 	}
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		seedFingerprint(root, input.SessionID, nil)
+		seedFingerprint(root, input.StateDir, input.SessionID, nil)
 		return "", nil
 	}
 	docs, ignored := branchDocumentsIgnoring(root, branch)
-	seedFingerprint(root, input.SessionID, docs)
-	results, err := taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), docLimits())
+	seedFingerprint(root, input.StateDir, input.SessionID, docs)
+	results, err := taskdoc.CheckDirWith(filepath.Join(root, taskdoc.Dir), docLimits(input.StateDir))
 	if err != nil {
 		return "", err
 	}
@@ -259,7 +226,7 @@ func announce(input hookInput, reserve int) (string, error) {
 		r, ok := results[path]
 		if !ok {
 			// A document from another worktree is checked in its own directory, beside the documents it may clash with.
-			more, err := taskdoc.CheckDirWith(filepath.Dir(path), docLimits())
+			more, err := taskdoc.CheckDirWith(filepath.Dir(path), docLimits(input.StateDir))
 			if err != nil {
 				continue
 			}
@@ -287,24 +254,20 @@ func announce(input hookInput, reserve int) (string, error) {
 	return limitTo(b.String(), fieldLimit-reserve), nil
 }
 
-// PostToolUseBash settles the current branch's task document, which the command may have written, reports a
+// AfterBash settles the current branch's task document, which the command may have written, reports a
 // commit that skipped the commit checks, in every agent, and, in the main
 // thread, the slice's measured lines after a commit landed (and, once per slice start and budget, an overrun
 // after any git command moved HEAD), and
 // a pending zone change and, for a commit naming item 1 or 2, the verifier it makes due, on the call where
 // a commit landed.
-func PostToolUseBash(in io.Reader, out io.Writer) error {
-	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
-		return err
-	}
+func AfterBash(input agents.Event) (agents.Decision, error) {
+	defer begin(input)()
 	settleShellWrite(input.Cwd)
-	if !strings.Contains(input.ToolInput.Command, "git") {
-		return nil
+	if !strings.Contains(input.Tool.Command, "git") {
+		return agents.Decision{}, nil
 	}
 	var msgs []string
-	if warn := closeCommand(input.ToolInput.Command, input.Cwd, input.ToolUseID); warn != "" {
+	if warn := closeCommand(input.Tool.Command, input.Cwd, input.ToolUseID); warn != "" {
 		msgs = append(msgs, warn)
 	}
 	s, landed := postCheck(input.Cwd)
@@ -313,30 +276,33 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	}
 	var zone string
 	if input.AgentType == "" {
-		s, err := sizeReport(input)
+		s, err := sizeReport(input.Cwd)
 		if err != nil {
-			return err
+			return agents.Decision{}, err
 		}
 		if s != "" {
 			msgs = append(msgs, s)
 		}
 		if landed {
-			if zone = takeZone(input.SessionID, zones.TakePending); zone != "" {
+			if zone = takeZone(input.StateDir, input.SessionID, zones.TakePending); zone != "" {
 				msgs = append(msgs, zone)
 			}
 			if s := verifierDue(input.Cwd); s != "" {
+				if note := hostOf(input).NoVerifier; note != "" && strings.Contains(s, "bushi-verifier") {
+					s += " " + note
+				}
 				msgs = append(msgs, s)
 			}
 		}
 	}
 	if len(msgs) == 0 {
-		return nil
+		return agents.Decision{}, nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: zone, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolUse", AdditionalContext: limit(onceWarned(msgs))}})
+	return agents.Decision{UserMessage: zone, Context: limit(onceWarned(msgs))}, nil
 }
 
-func sizeReport(input hookInput) (string, error) {
-	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
+func sizeReport(cwd string) (string, error) {
+	root, err := gitOutput(cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", nil
 	}
@@ -399,9 +365,8 @@ func zoneMessage(r zones.Reading, ok bool) string {
 }
 
 // takeZone delivers the session's zone through take, failing open when the config directory is unknown.
-func takeZone(session string, take func(string, string) (zones.Reading, bool)) string {
-	dir, err := configDir()
-	if err != nil {
+func takeZone(dir, session string, take func(string, string) (zones.Reading, bool)) string {
+	if dir == "" {
 		return ""
 	}
 	return zoneMessage(take(dir, session))
@@ -644,21 +609,19 @@ func limitTo(s string, n int) string {
 
 // skewWarning compares the digest this binary would install with the manifest's, reading only the
 // manifest: hooks never converge and take no lock.
-func skewWarning() string {
-	home, _ := os.UserHomeDir()
-	root, err := ResolveRoot(os.Getenv, home)
-	if err != nil {
+func skewWarning(h agents.Host, dir string) string {
+	if dir == "" {
 		return ""
 	}
-	m, err := manifest.Load(root.Dir)
+	m, err := manifest.Load(dir)
 	if errors.Is(err, manifest.ErrNewerSchema) {
 		return "Bushi: this install was written by a newer bushi: upgrade bushi"
 	}
 	if err != nil || len(m.Artifacts) == 0 {
 		return ""
 	}
-	if digest, err := content.Digest(Adapter{}.RenderVersion()); err == nil && digest != m.Digest {
-		return "Bushi: this install was written by another bushi version: run bushi install"
+	if digest, err := content.Digest(h.RenderVersion); err == nil && digest != m.Digest {
+		return "Bushi: this install was written by another bushi version: run " + h.Install
 	}
 	return ""
 }

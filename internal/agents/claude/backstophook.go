@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/hooklog"
 	"github.com/pavp/bushi/internal/taskdoc"
@@ -24,24 +25,20 @@ const (
 	maxTail  = 16 << 20
 )
 
-// PostToolBatch records the main thread's context zone and delivers a change to high or critical at once.
+// AfterBatch records the main thread's context zone and delivers a change to high or critical at once.
 // A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the zones.
-func PostToolBatch(in io.Reader, out io.Writer) error {
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
-		return err
-	}
+func AfterBatch(input agents.Event) (agents.Decision, error) {
 	if input.AgentType != "" {
-		return nil
+		return agents.Decision{}, nil
 	}
 	usage, ok, err := lastUsage(input.TranscriptPath)
 	if err != nil || !ok {
-		return err
+		return agents.Decision{}, err
 	}
-	dir, err := configDir()
-	if err != nil {
-		return err
+	dir := input.StateDir
+	if dir == "" {
+		return agents.Decision{}, errNoStateDir
 	}
 	cfg := hookConfig(dir)
 	now := time.Now()
@@ -52,13 +49,13 @@ func PostToolBatch(in io.Reader, out io.Writer) error {
 		_ = hooklog.Append(dir, now, "post-tool-batch", "zones: "+err.Error())
 	}
 	if !zone.AtLeast(zones.High) {
-		return nil
+		return agents.Decision{}, nil
 	}
 	s := zoneMessage(zones.TakePending(dir, input.SessionID))
 	if s == "" {
-		return nil
+		return agents.Decision{}, nil
 	}
-	return json.NewEncoder(out).Encode(hookOutput{SystemMessage: s, HookSpecificOutput: &hookSpecific{HookEventName: "PostToolBatch", AdditionalContext: s}})
+	return agents.Decision{UserMessage: s, Context: s}, nil
 }
 
 // backstopK is the configured backstop, zone high's absolute floor, else one derived from the window.
@@ -69,7 +66,7 @@ func backstopK(cfg *config.Config, window zones.Window) int {
 	return zones.DefaultBackstop(window, cfg.Resolve(nil).ContextBackstopTokensK*1000) / 1000
 }
 
-func resolveWindow(dir string, cfg *config.Config, input hookInput, model string) zones.Window {
+func resolveWindow(dir string, cfg *config.Config, input agents.Event, model string) zones.Window {
 	files := []string{filepath.Join(dir, "settings.json")}
 	project := cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), input.Cwd)
 	if project != "" {
@@ -78,7 +75,7 @@ func resolveWindow(dir string, cfg *config.Config, input hookInput, model string
 	return zones.ResolveWindow(zones.Sources{Getenv: os.Getenv, SettingsFiles: files, Model: model, FallbackTokens: cfg.AutoCompactWindowTokens(), GlobalConfig: globalConfigPath(dir)})
 }
 
-func recordZone(dir string, input hookInput, u usage, window zones.Window, backstopK int, now time.Time) (zones.Zone, error) {
+func recordZone(dir string, input agents.Event, u usage, window zones.Window, backstopK int, now time.Time) (zones.Zone, error) {
 	zone := zones.Classify(u.tokens, zones.Limits{Window: window.Tokens, Backstop: backstopK * 1000})
 	_, err := zones.Record(dir, zones.Observation{Time: now, Session: input.SessionID, Used: u.tokens, Window: window, Zone: zone})
 	return zone, err
@@ -187,9 +184,8 @@ func lastAssistant(f *os.File, start, end int64) (last *transcriptEntry, compact
 }
 
 // docLimits are the task-document size limits from the Bushi config, else the defaults.
-func docLimits() taskdoc.Limits {
-	dir, err := configDir()
-	if err != nil {
+func docLimits(dir string) taskdoc.Limits {
+	if dir == "" {
 		return taskdoc.DefaultLimits()
 	}
 	return taskdoc.LimitsFrom(hookConfig(dir).Resolve(nil))
@@ -205,9 +201,8 @@ func hookConfig(dir string) *config.Config {
 	return cfg
 }
 
-func configWarning() string {
-	dir, err := configDir()
-	if err != nil {
+func configWarning(dir string) string {
+	if dir == "" {
 		return ""
 	}
 	if _, err := config.Load(dir); err != nil {
@@ -215,6 +210,9 @@ func configWarning() string {
 	}
 	return ""
 }
+
+// errNoStateDir is a hook's error when its event carries no state directory.
+var errNoStateDir = errors.New("cannot locate Bushi's state directory")
 
 func configDir() (string, error) {
 	home, _ := os.UserHomeDir()

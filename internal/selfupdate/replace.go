@@ -56,7 +56,7 @@ func writeStaged(path string, bin []byte) error {
 		f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := atomicfile.Sync(f); err != nil {
 		f.Close()
 		return err
 	}
@@ -69,5 +69,5 @@ func syncDir(dir string) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	return atomicfile.Sync(d)
 }

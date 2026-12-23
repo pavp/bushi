@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/atomicfile"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
@@ -1136,41 +1136,23 @@ func listCommits(commits []riskCommit, prefix string) string {
 	return b.String()
 }
 
-type subagentInput struct {
-	Cwd                  string `json:"cwd"`
-	SessionID            string `json:"session_id"`
-	AgentID              string `json:"agent_id"`
-	AgentType            string `json:"agent_type"`
-	LastAssistantMessage string `json:"last_assistant_message"`
-}
-
-func decodeVerifier(in io.Reader) (subagentInput, bool, error) {
-	var input subagentInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
-		return input, false, err
-	}
-	return input, input.AgentType == "bushi-verifier", nil
-}
-
-// SubagentStart records HEAD as a bushi-verifier starts, foreground or background, with the other repositories
+// OnSubagentStart records HEAD as a bushi-verifier starts, foreground or background, with the other repositories
 // its session's launch named; other agents pass. It never writes output.
-func SubagentStart(in io.Reader, out io.Writer) error {
-	defer memoGit()()
-	input, ok, err := decodeVerifier(in)
-	if ok {
+func OnSubagentStart(input agents.Event) (agents.Decision, error) {
+	defer begin(input)()
+	if input.AgentType == "bushi-verifier" {
 		recordVerifierStart(input.Cwd, input.AgentID)
 		claimLaunch(input.Cwd, input.AgentID, input.SessionID)
 	}
-	return err
+	return agents.Decision{}, nil
 }
 
-// SubagentStop records a bushi-verifier's verdict once it finishes; PostToolUse cannot, because it fires
+// OnSubagentStop records a bushi-verifier's verdict once it finishes; PostToolUse cannot, because it fires
 // at launch for a background agent. Other agents pass. It never writes output.
-func SubagentStop(in io.Reader, out io.Writer) error {
-	defer memoGit()()
-	input, ok, err := decodeVerifier(in)
-	if ok {
-		recordVerdict(input.Cwd, input.AgentID, input.LastAssistantMessage)
+func OnSubagentStop(input agents.Event) (agents.Decision, error) {
+	defer begin(input)()
+	if input.AgentType == "bushi-verifier" {
+		recordVerdict(input.Cwd, input.AgentID, input.LastMessage)
 	}
-	return err
+	return agents.Decision{}, nil
 }

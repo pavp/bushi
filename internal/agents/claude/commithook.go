@@ -2,9 +2,7 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -17,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/commitmsg"
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/risk"
@@ -67,7 +66,7 @@ type emailOverride struct {
 // readable reports whether the hook knows the value: a variable or command substitution is not evaluated.
 func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$`") }
 
-// PreToolUseBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
+// GuardBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
 // a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
 // delete .bushi/, a git reset --hard, checkout, switch or restore that would discard uncommitted changes to
 // tracked files outside a scratch repository, and a git commit that follows a staging command in the same Bash command, whose staged
@@ -77,37 +76,33 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // on the default branch while a task document owns open work, or that the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
 // (stateProblems). It runs in every agent, subagents included, since a subagent's commit lands on the same
 // branch. It never asks.
-func PreToolUseBash(in io.Reader, out io.Writer) error {
-	defer memoGit()()
-	var input hookInput
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
-		return err
-	}
+func GuardBash(input agents.Event) (agents.Decision, error) {
+	defer begin(input)()
 	var problems []problem
 	var secrets []string
-	calls := commitCalls(input.ToolInput.Command, input.Cwd)
+	calls := commitCalls(input.Tool.Command, input.Cwd)
 	// GIT_DIR, --git-dir and their work-tree pair send a commit to a repository other than the directory
 	// it runs in, which the hook does not follow, so such a command never counts as scratch.
-	if !gitDirRedirect.MatchString(input.ToolInput.Command) {
+	if !gitDirRedirect.MatchString(input.Tool.Command) {
 		calls = slices.DeleteFunc(calls, func(c commitCall) bool { return scratchRepository(input.Cwd, c.dir) })
 	}
 	var markers []int
 	var marked bool
 	var markerProblems []problem
 	if len(calls) > 0 {
-		markers, marked, markerProblems = riskMarkers(input.ToolInput.Command, input.Cwd)
+		markers, marked, markerProblems = riskMarkers(input.Tool.Command, input.Cwd)
 	}
 	for _, c := range calls {
-		p, s := commitProblems(c, input.SessionID, markers, marked)
+		p, s := commitProblems(c, input.StateDir, input.SessionID, markers, marked)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
 	if len(calls) > 0 {
 		problems = append(problems, markerProblems...)
-		if len(markers) > 0 && pushesIn(input.ToolInput.Command, input.Cwd) {
+		if len(markers) > 0 && pushesIn(input.Tool.Command, input.Cwd) {
 			problems = addProblem(problems, "a git push in the same command as a commit whose risk declaration names an item would publish it unverified, since the push check reads only commits that already landed: run the commit with its echo declaration alone, then the push as its own command")
 		}
-		if input.ToolInput.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
-			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without run_in_background or a trailing &")
+		if input.Tool.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
+			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without "+backgroundWays(hostOf(input)))
 		}
 		for _, c := range calls {
 			if reflogDisabled(c.dir) {
@@ -118,8 +113,15 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 			}
 		}
 	}
-	published, warnings := publishProblems(input.ToolInput.Command, input.Cwd)
-	for _, p := range append(published, stateProblems(input.ToolInput.Command, input.Cwd)...) {
+	published, warnings := publishProblems(input.Tool.Command, input.Cwd)
+	if note := hostOf(input).NoVerifier; note != "" {
+		for i := range published {
+			if published[i].rule == rulePublishUnverified {
+				published[i].text += ". " + note
+			}
+		}
+	}
+	for _, p := range append(published, stateProblems(input.Tool.Command, input.Cwd, input.StateDir)...) {
 		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
 			problems = append(problems, p)
 		}
@@ -153,14 +155,14 @@ func PreToolUseBash(in io.Reader, out io.Writer) error {
 		problems = []problem{{ruleCommitSecrets, ""}}
 	default:
 		if len(warnings) == 0 {
-			return nil
+			return agents.Decision{}, nil
 		}
-		return json.NewEncoder(out).Encode(hookOutput{HookSpecificOutput: &hookSpecific{HookEventName: "PreToolUse", AdditionalContext: strings.Join(warnings, "\n")}})
+		return agents.Decision{Context: strings.Join(warnings, "\n")}, nil
 	}
 	if len(warnings) > 0 {
 		reason += "\n" + strings.Join(warnings, "\n")
 	}
-	return deny(out, input, "pre-tool-use-bash", rulesOf(problems), refusal(reason))
+	return deny(input, "pre-tool-use-bash", rulesOf(problems), refusal(reason))
 }
 
 var gitDirRedirect = regexp.MustCompile(`GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree`)
@@ -200,7 +202,7 @@ func scratchRepository(cwd, dir string) bool {
 }
 
 // commitProblems returns the problems that deny the commit and its secret findings.
-func commitProblems(c commitCall, session string, markers []int, marked bool) ([]problem, []string) {
+func commitProblems(c commitCall, dir, session string, markers []int, marked bool) ([]problem, []string) {
 	var problems []problem
 	// GIT_DIR and --git-dir name a repository other than the one c.dir resolves to, so no later check or
 	// the author lookup would read the repository the commit lands in.
@@ -220,7 +222,7 @@ func commitProblems(c commitCall, session string, markers []int, marked bool) ([
 		if markers := conflictMarkers(added); len(markers) > 0 {
 			problems = append(problems, problem{ruleCommitConflictMarkers, fmt.Sprintf("the commit adds conflict markers at %s: resolve the conflict, remove the markers and stage the files again", strings.Join(markers, ", "))})
 		}
-		if p := sizeProblem(root, c); p != "" {
+		if p := sizeProblem(root, dir, c); p != "" {
 			problems = append(problems, problem{ruleCommitSliceBudget, p})
 		}
 		if p := unstagedTestsProblem(root, c); p != "" {
@@ -263,7 +265,7 @@ func commitProblems(c commitCall, session string, markers []int, marked bool) ([
 			problems = append(problems, problem{ruleCommitDefaultBranchRisk, p})
 		}
 	}
-	if p := planProblem(root, c, blind, session); p != "" {
+	if p := planProblem(root, dir, c, blind, session); p != "" {
 		problems = append(problems, problem{rulePlanGate, p})
 	}
 	return problems, secrets
@@ -312,7 +314,7 @@ func emailProblem(own string, overrides []emailOverride) string {
 
 // planProblem refuses the commit as the edit gate refuses edits while the branch's plan waits for the
 // user; a commit of task documents alone under .bushi/ passes.
-func planProblem(root string, c commitCall, blind bool, session string) string {
+func planProblem(root, dir string, c commitCall, blind bool, session string) string {
 	// Without an absolute directory the root is resolved from the process's own, not the session's.
 	if !filepath.IsAbs(c.dir) {
 		return ""
@@ -323,7 +325,7 @@ func planProblem(root string, c commitCall, blind bool, session string) string {
 			return ""
 		}
 	}
-	reason, err := planWaits(root, session, "commit", "pre-tool-use-bash")
+	reason, err := planWaits(root, dir, session, "commit", "pre-tool-use-bash")
 	if err != nil {
 		logGate("pre-tool-use-bash", err)
 	}
@@ -332,15 +334,14 @@ func planProblem(root string, c commitCall, blind bool, session string) string {
 
 // defaultSliceBudget is the slice budget a task document without one is measured against: the Bushi
 // config's, else the built-in default.
-func defaultSliceBudget() int {
-	dir, err := configDir()
-	if err != nil {
+func defaultSliceBudget(dir string) int {
+	if dir == "" {
 		return content.DefaultThresholds.SliceBudget
 	}
 	return hookConfig(dir).Resolve(nil).SliceBudget
 }
 
-func sizeProblem(root string, c commitCall) string {
+func sizeProblem(root, dir string, c commitCall) string {
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return ""
@@ -356,7 +357,7 @@ func sizeProblem(root string, c commitCall) string {
 		}
 		value := taskdoc.SliceBudget(src, row)
 		if value == "" {
-			value = strconv.Itoa(defaultSliceBudget())
+			value = strconv.Itoa(defaultSliceBudget(dir))
 		}
 		if !taskdoc.ValidBudget(value) {
 			given := "budget: " + value

@@ -104,6 +104,29 @@ func TestDoctorAllReportsEveryRecordedInstall(t *testing.T) {
 	}
 }
 
+func TestDoctorAllChecksAnInstallOfAnUnregisteredRuntimeAsClaudeCode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(globalrecord.HomeEnv, home)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("install exit %d: %s", code, stderr.String())
+	}
+	record, err := globalrecord.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Add(dir, "other")
+	if err := globalrecord.Save(home, record); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := run([]string{"doctor", "--all", "--offline"}, &stdout, &stderr); code != 0 || !bytes.Contains(stdout.Bytes(), []byte("== "+dir)) {
+		t.Errorf("exit %d, stderr %q\n%s", code, stderr.String(), stdout.String())
+	}
+}
+
 func TestARelativeBushiHomeFailsTheInstall(t *testing.T) {
 	t.Setenv(globalrecord.HomeEnv, "relative")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())

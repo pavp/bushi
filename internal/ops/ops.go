@@ -19,14 +19,14 @@ type Status struct {
 	Installed bool
 	// Current reports that the install was written by this bushi's content (the manifest digest matches).
 	Current bool
-	// Recorded lists the install directories the global record holds other than ConfigDir.
+	// Recorded lists the Claude Code install directories the global record holds other than ConfigDir.
 	Recorded []string
 	// ShellDir is the config directory the shell that started bushi targets; ShellNamesDir says its
 	// CLAUDE_CONFIG_DIR names it, rather than the default directory.
 	ShellDir      string
 	ShellNamesDir bool
 	// RecordPath is the global record's file; Candidates are the installs the selector offers: every
-	// install the record lists, then the shell's target when the record lacks it.
+	// Claude Code install the record lists, then the shell's target when the record lacks it.
 	RecordPath string
 	Candidates []Candidate
 	// Binary is this bushi's executable, the path the hooks it writes run.
@@ -37,9 +37,11 @@ type Status struct {
 
 // Candidate is one install the selector offers. A Recorded candidate that is not Installed has lost its
 // manifest; Shell marks the shell's own target. Foreign is the other bushi binary its hooks run, empty
-// when they run this bushi or a bushi that is gone.
+// when they run this bushi or a bushi that is gone. Runtime is the runtime the record lists for it, or
+// this bushi's own for the shell's unrecorded target.
 type Candidate struct {
 	Dir                string
+	Runtime            string
 	Installed, Current bool
 	Recorded, Shell    bool
 	Foreign            string

@@ -26,15 +26,19 @@ type SkillFile struct {
 	Content string
 }
 
-// Skills returns Bushi's skills, sorted by name, with thresholds rendered into every file.
+// Skills returns Bushi's skills, sorted by name, with thresholds and Claude Code's vocabulary rendered into every file.
 func Skills(th Thresholds) ([]Skill, error) {
+	return skills(th, Vocabulary{})
+}
+
+func skills(th Thresholds, v Vocabulary) ([]Skill, error) {
 	dirs, err := fs.ReadDir(skillFiles, "skills")
 	if err != nil {
 		return nil, err
 	}
 	var out []Skill
 	for _, d := range dirs {
-		s, err := loadSkill(path.Join("skills", d.Name()), th)
+		s, err := loadSkill(path.Join("skills", d.Name()), th, v)
 		if err != nil {
 			return nil, err
 		}
@@ -43,7 +47,7 @@ func Skills(th Thresholds) ([]Skill, error) {
 	return out, nil
 }
 
-func loadSkill(dir string, th Thresholds) (Skill, error) {
+func loadSkill(dir string, th Thresholds, v Vocabulary) (Skill, error) {
 	s := Skill{Name: path.Base(dir)}
 	var entry *SkillFile
 	err := fs.WalkDir(skillFiles, dir, func(p string, d fs.DirEntry, err error) error {
@@ -54,7 +58,7 @@ func loadSkill(dir string, th Thresholds) (Skill, error) {
 		if err != nil {
 			return err
 		}
-		text, err := renderText(p, string(body), th)
+		text, err := renderText(p, string(body), th, v)
 		if err != nil {
 			return err
 		}
@@ -93,13 +97,13 @@ func frontmatterValue(text, key string) (string, error) {
 	return "", nil
 }
 
-func renderText(name, body string, th Thresholds) (string, error) {
+func renderText(name, body string, th Thresholds, v Vocabulary) (string, error) {
 	t, err := template.New(name).Option("missingkey=error").Parse(body)
 	if err != nil {
 		return "", err
 	}
 	var b bytes.Buffer
-	if err := t.Execute(&b, newTemplateData(th)); err != nil {
+	if err := t.Execute(&b, newTemplateData(th, v)); err != nil {
 		return "", err
 	}
 	return b.String(), nil
