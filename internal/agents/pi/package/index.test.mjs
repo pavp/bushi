@@ -642,7 +642,7 @@ test("what a background command leaves running counts and stops with the session
 test("a background command starts after something else removed the logs", async () => {
 	const s = await session("exit 0\n");
 	s.emit("session_start", { reason: "startup" });
-	rmSync(join(await inBackground(s, "c1", "sleep 60"), ".."), { recursive: true });
+	rmSync(join(await inBackground(s, "c1", "sleep 60"), ".."), { recursive: true, maxRetries: 5 }); // The job may still be writing there.
 	const log = await inBackground(s, "c2", "echo ready");
 	await until("output", () => readFileSync(log, "utf8") === "ready\n");
 	await s.emit("session_shutdown", { reason: "quit" });
