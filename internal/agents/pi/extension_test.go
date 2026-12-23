@@ -7,8 +7,13 @@ import (
 	"testing"
 )
 
-// TestTheExtension runs the extension's own tests, which need a Node that runs TypeScript, as Pi's does.
-func TestTheExtension(t *testing.T) {
+func TestTheExtension(t *testing.T) { runNodeTests(t, "package/index.test.mjs") }
+
+func TestTheAgentSessions(t *testing.T) { runNodeTests(t, "package/agents.test.mjs") }
+
+// runNodeTests runs the extension's own tests, which need a Node that runs TypeScript, as Pi's does.
+func runNodeTests(t *testing.T, file string) {
+	t.Helper()
 	out, err := exec.Command("node", "--version").Output()
 	have, ok := parseVersion(strings.TrimPrefix(string(out), "v"))
 	if err != nil || !ok || less(have, [3]int{22, 18, 0}) {
@@ -18,10 +23,10 @@ func TestTheExtension(t *testing.T) {
 		t.Skipf("node 22.18 or later is needed: %q, %v", out, err)
 	}
 	// Reading the file makes it an input of Go's test cache, which does not see what node reads.
-	if _, err := os.ReadFile("package/index.test.mjs"); err != nil {
+	if _, err := os.ReadFile(file); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("node", "--test", "--test-reporter=tap", "package/index.test.mjs")
+	cmd := exec.Command("node", "--test", "--test-reporter=tap", file)
 	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("%v\n%s", err, out)
