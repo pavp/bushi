@@ -98,3 +98,13 @@ func TestVLegacySkipAdopted(t *testing.T) {
 		t.Errorf("legacy skip refused: %q", got)
 	}
 }
+
+// Writer launch while a substack waits and publish was changed by Bash.
+func TestVWriterLaunchRefusedAfterBashPublishChange(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	writeGateDocRaw(t, repo, doc, withPublish(substackGateDoc(true, lines...), "slice"))
+	if got := launchDecision(t, repo, "bushi-writer", writerPrompt); !strings.Contains(got, "substack 1-1 in ") {
+		t.Errorf("launch: %q", got)
+	}
+}
