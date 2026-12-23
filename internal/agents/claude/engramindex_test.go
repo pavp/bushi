@@ -24,6 +24,8 @@ var startConfigDir string
 // every hook a test runs without its own config directory off the real denial ledger and state.
 func TestMain(m *testing.M) {
 	testgit.PreferReal()
+	// Most tests check what a rule finds, which its refusal shows best; withDefaultLevels brings the notices back.
+	noticeByDefault = nil
 	startConfigDir, _ = configDir()
 	config, err := os.MkdirTemp("", "bushi-claude-config-")
 	if err != nil {

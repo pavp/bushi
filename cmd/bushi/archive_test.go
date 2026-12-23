@@ -302,7 +302,7 @@ func TestTheDefaultBranchCommitRefusalOffersTheArchive(t *testing.T) {
 	r.git("switch", "-q", "main")
 	r.write(t, filepath.Join(r.dir, "a.txt"), "a\n")
 	r.git("add", "a.txt")
-	raw, _ := json.Marshal(map[string]any{"cwd": r.dir, "tool_name": "Bash", "tool_input": map[string]any{"command": "git commit -m \"feat: a\" -m \"Risk: none\""}})
+	raw, _ := json.Marshal(map[string]any{"cwd": r.dir, "tool_name": "Bash", "tool_input": map[string]any{"command": "echo \"Risk: none\" && git commit -m \"feat: a\""}})
 	var out bytes.Buffer
 	if err := claude.PreToolUseBash(bytes.NewReader(raw), &out); err != nil {
 		t.Fatal(err)

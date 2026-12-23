@@ -84,7 +84,7 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 			problems = append(problems, problemsOf(ruleLaunchSurfaces, surfacesProblems(body)...)...)
 		}
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
-			problems = append(problems, problem{ruleLaunchStaleDocument, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log, then launch again", zone, doc)})
+			problems = append(problems, problem{ruleLaunchStaleDocument, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log", zone, doc)})
 		}
 		if reason, err := planWaits(input.Cwd, dir, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
 			logGate("pre-tool-use-agent", err)
