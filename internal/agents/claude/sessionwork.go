@@ -65,8 +65,14 @@ func unquoted(path string) string {
 	return path
 }
 
-// gitDirs maps the git directory of each worktree the git commands of command run in to that worktree.
+// mayCommit are the git subcommands that make a commit of the session's own. Any other leaves no window open, or
+// it would take a commit another session or the user lands meanwhile.
+var mayCommit = []string{"commit", "merge", "revert", "cherry-pick"}
+
+// gitDirs maps the git directory of each worktree the git commands of command run in to that worktree; it is empty
+// when none of them may commit.
 func gitDirs(command, cwd string) map[string]string {
+	commits := false
 	dirs := map[string]string{}
 	add := func(dir string) {
 		if gitDir, err := gitOutput(dir, "rev-parse", "--absolute-git-dir"); err == nil {
@@ -76,9 +82,13 @@ func gitDirs(command, cwd string) map[string]string {
 	add(cwd)
 	for _, sc := range shellCommands(command, cwd) {
 		if w := withoutKeywords(sc.words); len(w) > 1 && filepath.Base(w[0]) == "git" {
-			_, _, d := gitSubcommand(w[1:], sc.dir)
+			sub, _, d := gitSubcommand(w[1:], sc.dir)
+			commits = commits || slices.Contains(mayCommit, sub)
 			add(d)
 		}
+	}
+	if !commits {
+		return nil
 	}
 	return dirs
 }
@@ -144,10 +154,13 @@ func declareReply(root string, input agents.Event) {
 	if err != nil {
 		return
 	}
+	// An edit already committed is about that commit, which may be verified or on the default branch by now.
 	var files []string
-	for _, e := range sessionLines(input.StateDir, sessionEdits, input.SessionID) {
-		if rel, ok := strings.CutPrefix(e, root+"/"); ok {
-			files = append(files, rel)
+	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
+	uncommitted, _ := risk.ChangedPaths(root, "HEAD")
+	for _, p := range uncommitted {
+		if slices.Contains(edits, filepath.Join(root, unquoted(p))) {
+			files = append(files, p)
 		}
 	}
 	stored := loadStored(root)

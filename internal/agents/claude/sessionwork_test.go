@@ -226,3 +226,35 @@ func TestOnlyTheNewestCommitTakesAnItemNoPathRaises(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEarlierEditDoesNotHideADeclaredItem(t *testing.T) {
+	repo := sessionRepo(t)
+	editedFile(t, repo, "internal/auth/a.go")
+	runBash(t, repo, repo, commitAuth)
+	gitIn(t, repo, "branch", "-f", "main", "HEAD")
+	writeFile(t, repo, "bf.go", "package x\n")
+	runBash(t, repo, repo, "git add -A && git commit -qm 'feat: bf'")
+	endTurn(t, repo, "s1", "Done.\n\nRisk: security [R2] (tokens)")
+	if items, ok := loadStored(repo).headDeclared(repo); !ok || !slices.Contains(items, 2) {
+		t.Errorf("declared %v, %v; want item 2", items, ok)
+	}
+}
+
+func TestACommandThatCannotCommitTakesNoCommit(t *testing.T) {
+	repo := sessionRepo(t)
+	call := func(session, cmd string) map[string]any {
+		return map[string]any{"cwd": repo, "session_id": session, "tool_use_id": "toolu_" + session, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+	}
+	commit, status := call("s1", "git add -A && git commit -qm 'feat(auth): a' && make test"), call("s2", "git status && make")
+	hookText(t, PreToolUseBash, commit)
+	hookText(t, PreToolUseBash, status)
+	commitFile(t, repo, "internal/auth/a.go", "package x\n", "feat(auth): a")
+	hookText(t, PostToolUseBash, status)
+	hookText(t, PostToolUseBash, commit)
+	if got := endTurn(t, repo, "s2", "Done."); got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("the session that only read the status: %+v", got)
+	}
+	if got := endTurn(t, repo, "s1", "Done."); got.Decision != "block" {
+		t.Errorf("the session that committed: %+v", got)
+	}
+}
