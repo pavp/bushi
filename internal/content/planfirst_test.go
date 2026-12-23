@@ -85,7 +85,8 @@ func TestTheWriterTriggerCountsChangedLinesAndPastZoneHighIsAJudgment(t *testing
 	}
 	floor := fmt.Sprint(DefaultThresholds.InlineWriteFloorLines)
 	for _, w := range []string{
-		"each needs about " + floor + "+ changed lines, launch one `bushi-writer` per unit, all in one turn, in any zone, once a plan that waits is approved.",
+		"each time you write or change a plan of two or more units, estimate each unit and tell the user in one line which units can be built at once, or why none",
+		"need about " + floor + "+ changed lines each get one `bushi-writer` per unit, launched in one turn, in any zone, once a plan that waits is approved",
 		"size alone, a large task, file count or cost is never a reason to delegate a writer.",
 		"From zone high on, delegating a single unit is a judgment, not a trigger.",
 		"keep working inline when the rest is short or depends on what you hold.",
@@ -97,4 +98,23 @@ func TestTheWriterTriggerCountsChangedLinesAndPastZoneHighIsAJudgment(t *testing
 	if strings.Contains(style, "several files or about") {
 		t.Error("the writer trigger still counts files")
 	}
+}
+
+func TestTheWriterComparesARefactorByRunningBothVersions(t *testing.T) {
+	agents, err := Agents(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		if a.Name != "bushi-writer" {
+			continue
+		}
+		for _, w := range []string{"never claim equality from reading the code", "Same: <n> cases compared, <m> differ", "leaves the task incomplete"} {
+			if !strings.Contains(a.Body, w) {
+				t.Errorf("writer lacks %q", w)
+			}
+		}
+		return
+	}
+	t.Error("no bushi-writer")
 }
