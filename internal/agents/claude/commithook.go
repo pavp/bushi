@@ -876,10 +876,11 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 			case "push":
 				settle(d)
 				add(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env)...)
-				// Read as HEAD only in a push that is plain that way: the base check of any other must see it unread.
+				// Read as HEAD only in a push that is plain that way, since the base check of any other must see it
+				// unread, and without git options such as -C, since the shell runs it in its own directory.
 				named := slices.Clone(args)
 				for i, a := range named {
-					if a == "$(git branch --show-current)" {
+					if a == "$(git branch --show-current)" && w[1] == "push" {
 						named[i] = "HEAD"
 					}
 				}

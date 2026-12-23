@@ -158,6 +158,10 @@ func TestCleanupAndTagsNeverTouchTheDefaultBranch(t *testing.T) {
 	check("git switch main && git push --force origin \"$(git branch --show-current)\"", "refused")
 	check("git switch main && git merge feat/x && git push origin \"$(git branch --show-current)\"", "refused")
 	gitIn(t, repo, "switch", "-q", "main")
+	wt := t.TempDir() + "/wt"
+	gitIn(t, repo, "worktree", "add", "-q", wt, "feat/x")
+	check("git -C "+wt+" push --force-with-lease origin \"$(git branch --show-current)\"", "refused")
+	check("cd "+wt+" && git push --force-with-lease origin \"$(git branch --show-current)\"", "")
 	for _, del := range []string{"--delete", "-d"} {
 		check("git push origin "+del+" \"$(git branch --show-current)\"", "refused")
 		check("git pull && git push origin "+del+" \"$(git branch --show-current)\"", "refused")
