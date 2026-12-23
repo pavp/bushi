@@ -1136,7 +1136,7 @@ test("an agent asks on its session's screen, one question at a time, and an answ
 test("stopping an agent takes back its question", async () => {
 	const stop = new AbortController();
 	const s = await withAgents(question, () => new Promise(() => {}));
-	s.ctx.ui.select = (text, choices, { signal }) => new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined)));
+	s.ctx.ui.select = (text, choices, { signal }) => new Promise((resolve) => signal?.addEventListener("abort", () => resolve(undefined)));
 	const answer = s.agent("a1").call(stop.signal);
 	setTimeout(() => stop.abort(), 100);
 	assert.equal((await answer).block, true);
@@ -1150,6 +1150,9 @@ test("an agent is refused at once when its session has no screen", async () => {
 
 test("a call of an agent that bushi did not answer follows the session's mode, and the user is told once", async () => {
 	const s = await withAgents(question, (choices) => choices[0]);
+	// The session's own start is over, so what fails from here on is an agent's call.
+	await s.main.before_agent_start({ systemPromptOptions: { sections: {} } }, s.ctx);
+	assert.deepEqual(s.notices, []);
 	writeFileSync(join(s.agentDir, "fake-bushi.sh"), "exit 3\n");
 	const modes = globalThis[Symbol.for("bushi.modes")];
 	for (const [mode, blocked, asked] of [["bypassPermissions", undefined, 0], ["dontAsk", true, 0], ["default", undefined, 1]]) {
