@@ -3,8 +3,10 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,12 +22,12 @@ func TestDecodeEventReadsEveryField(t *testing.T) {
 		"background_tasks":[{"id":"b1"}],
 		"tool_input":{"file_path":"/w/a.go","notebook_path":"/w/n.ipynb","command":"ls","run_in_background":true,
 		"subagent_type":"bushi-explorer","prompt":"map it","description":"kept"}}`
-	e, err := DecodeEvent(agents.PreToolUse, strings.NewReader(payload))
+	e, err := DecodeEvent(agents.Stop, strings.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := agents.Event{
-		Name: agents.PreToolUse, Cwd: "/w", SessionID: "s1", AgentID: "a1", AgentType: "bushi-writer",
+		Name: agents.Stop, Cwd: "/w", SessionID: "s1", AgentID: "a1", AgentType: "bushi-writer",
 		TranscriptPath: "/t.jsonl", ToolUseID: "tu1", Source: "compact", Prompt: "hi",
 		Tool: agents.ToolInput{FilePath: "/w/a.go", NotebookPath: "/w/n.ipynb", Command: "ls", RunInBackground: true,
 			SubagentType: "bushi-explorer", Prompt: "map it"},
@@ -49,6 +51,33 @@ func TestDecodeEventWithoutToolInput(t *testing.T) {
 	}
 	if _, err := DecodeEvent(agents.Stop, strings.NewReader("{bad")); err == nil {
 		t.Error("bad JSON decoded without an error")
+	}
+}
+
+// A field only the stop events use must not switch the guards off when its type is not the expected one.
+func TestAWrongTypedStopFieldLeavesTheGuardsOn(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	usedBy := map[string][]string{
+		`"stop_hook_active":"x"`:     {agents.Stop},
+		`"background_tasks":{}`:      {agents.Stop},
+		`"last_assistant_message":1`: {agents.Stop, agents.SubagentStart, agents.SubagentStop},
+	}
+	for field, users := range usedBy {
+		var out bytes.Buffer
+		payload := `{"cwd":"` + repo + `","session_id":"s1","tool_input":{"command":"git push --force origin main"},` + field + `}`
+		if err := PreToolUseBash(strings.NewReader(payload), &out); err != nil || !strings.Contains(out.String(), `"permissionDecision":"deny"`) {
+			t.Errorf("force push with %s: wrote %q, err %v; want a denial", field, out.String(), err)
+		}
+		for name := range wireNames {
+			_, err := DecodeEvent(name, strings.NewReader(payload))
+			if used := slices.Contains(users, name); (err != nil) != used {
+				t.Errorf("%s with %s: err %v, want an error only where the field is used", name, field, err)
+			}
+		}
 	}
 }
 

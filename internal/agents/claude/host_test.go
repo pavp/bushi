@@ -13,7 +13,7 @@ import (
 )
 
 // otherHost is a runtime other than Claude Code, as its codec would describe it.
-var otherHost = &agents.Host{Product: "Other", Install: "bushi install --runtime other", NoVerifier: "Other cannot launch one yet.", RenderVersion: 1}
+var otherHost = &agents.Host{Product: "Other", Install: "install-other", NoVerifier: "Other cannot launch one yet.", RenderVersion: 1}
 
 func TestTheRefusalsNameTheRuntimeOfTheEvent(t *testing.T) {
 	withBushiConfig(t)
@@ -57,7 +57,7 @@ func TestSessionStartDescribesTheRuntimeOfTheEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(d.UserMessage, "run bushi install --runtime other") || strings.Contains(d.UserMessage, "output style") {
+	if !strings.Contains(d.UserMessage, "run install-other") || strings.Contains(d.UserMessage, "output style") {
 		t.Errorf("warnings: %q", d.UserMessage)
 	}
 	if !strings.Contains(d.Context, "Other config directory is "+dir) || strings.Contains(d.Context, "Claude Code") {
