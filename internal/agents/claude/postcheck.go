@@ -169,13 +169,14 @@ func commitSecrets(root, sha string) []string {
 }
 
 func diffSecrets(root string, revs ...string) []string {
-	diff, _ := gitOutput(root, append([]string{"diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-commit-id"}, revs...)...)
-	files, _ := gitOutput(root, append([]string{"diff-tree", "-r", "--no-commit-id", "--name-only", "--diff-filter=AMR"}, revs...)...)
+	diff, _ := gitOutput(root, append([]string{"diff-tree", "-p", "-U0", "--no-textconv", "--no-color", "--no-ext-diff", "--no-commit-id"}, revs...)...)
+	files, _ := gitOutput(root, append([]string{"-c", "core.quotePath=false", "diff-tree", "-r", "--no-commit-id", "--name-only", "--diff-filter=AMR"}, revs...)...)
 	return secretFindings(strings.Split(files, "\n"), parseAdded(diff))
 }
 
-// secretBudget is the time a push may take to read its commits, inside the hook's own timeout.
-var secretBudget = 1500 * time.Millisecond
+// secretBudget is the time the pushes of one command may take together to read their commits, counted from the start
+// of the hook and inside its own timeout.
+var secretBudget = 2500 * time.Millisecond
 
 // carriedSecrets refuses a push that would publish a commit with a possible secret. It reads every commit no remote
 // holds, not a record of what landed, since no record sees each way a commit lands. A revision that names no commit
@@ -184,7 +185,7 @@ func carriedSecrets(root string, revs []string) []problem {
 	if len(revs) == 0 {
 		return nil
 	}
-	args := []string{"-c", "log.showRoot=true", "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=%x00%H %P"}
+	args := []string{"-c", "log.showRoot=true", "-c", "core.quotePath=false", "log", "-p", "--raw", "-U0", "--no-renames", "--no-textconv", "--no-color", "--no-ext-diff", "--format=%x00%H %P"}
 	for _, rev := range revs {
 		if sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", rev+"^{commit}"); err == nil {
 			args = append(args, sha)
@@ -202,15 +203,15 @@ func carriedSecrets(root string, revs []string) []problem {
 		for _, commit := range strings.Split(out, "\x00")[1:] {
 			ids, diff, _ := strings.Cut(commit, "\n")
 			sha, parents, _ := strings.Cut(ids, " ")
-			// git log shows no diff for a merge, and names no path of an empty file, which holds no secret.
-			added := parseAdded(diff)
+			// The raw lines name every file, also one whose diff git does not show; a deleted one has status D.
 			var files []string
-			for _, a := range added {
-				if !slices.Contains(files, a.path) {
-					files = append(files, a.path)
+			for _, l := range strings.Split(diff, "\n") {
+				if meta, name, ok := strings.Cut(l, "\t"); ok && strings.HasPrefix(l, ":") && !strings.HasSuffix(meta, "D") {
+					files = append(files, strings.Trim(name, "\""))
 				}
 			}
-			secrets := secretFindings(files, added)
+			// git log shows no diff for a merge.
+			secrets := secretFindings(files, parseAdded(diff))
 			if strings.Contains(parents, " ") {
 				secrets = commitSecrets(root, sha)
 			}
@@ -223,7 +224,7 @@ func carriedSecrets(root string, revs []string) []problem {
 	select {
 	case problems := <-done:
 		return problems
-	case <-time.After(secretBudget):
+	case <-time.After(time.Until(gitMemo.began.Add(secretBudget))):
 		return []problem{{ruleCommitSecrets, "the push publishes more commits than the hook can read for secrets in time: leave it to the user"}}
 	}
 }

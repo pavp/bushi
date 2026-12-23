@@ -511,6 +511,11 @@ func TestAPushReadsEveryCommitItPublishesHoweverItLanded(t *testing.T) {
 			gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/w", wt)
 			return wt
 		},
+		"a textconv attribute": func(t *testing.T, repo string) string {
+			gitIn(t, repo, "config", "diff.hide.textconv", "echo hidden; true")
+			writeFile(t, repo, ".gitattributes", "*.txt diff=hide\n")
+			return repo
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo, dir := secretRepo(t)
@@ -529,5 +534,34 @@ func TestAPushReadsEveryCommitItPublishesHoweverItLanded(t *testing.T) {
 	secretBudget = 0
 	if out, got := pushRules(t, repo, dir, "git push"); !strings.Contains(got, "refused commit-secrets") || !strings.Contains(out, "in time") {
 		t.Errorf("out of time: logged %q\n%s", got, out)
+	}
+}
+
+func TestAPushNamesAnEnvironmentFileHoweverGitShowsIt(t *testing.T) {
+	for path, prepare := range map[string]func(t *testing.T, repo string){
+		"my app/.env": func(t *testing.T, repo string) { writeFile(t, repo, "my app/.env", "KEY=1\n") },
+		"a/.env": func(t *testing.T, repo string) {
+			commitFile(t, repo, "a/conf.txt", "KEY=1\n", "feat: conf")
+			gitIn(t, repo, "mv", "a/conf.txt", "a/.env")
+		},
+		".env": func(t *testing.T, repo string) {
+			writeFile(t, repo, ".gitattributes", ".env -diff\n")
+			writeFile(t, repo, ".env", "KEY=1\n")
+		},
+	} {
+		t.Run(path, func(t *testing.T) {
+			repo, dir := secretRepo(t)
+			prepare(t, repo)
+			gitIn(t, repo, "add", "-A", "--", ".", ":!creds.txt")
+			gitIn(t, repo, "commit", "-qm", "feat: env")
+			if out, got := pushRules(t, repo, dir, "git push"); !strings.Contains(got, "refused commit-secrets") || !strings.Contains(out, "environment file "+path) {
+				t.Errorf("logged %q\n%s", got, out)
+			}
+			gitIn(t, repo, "rm", "-q", path)
+			gitIn(t, repo, "commit", "-q", "--amend", "--allow-empty", "-m", "feat: env")
+			if out, got := pushRules(t, repo, dir, "git push"); strings.Contains(got, "refused commit-secrets") {
+				t.Errorf("after taking it out: %s", out)
+			}
+		})
 	}
 }

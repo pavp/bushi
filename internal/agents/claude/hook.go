@@ -535,6 +535,8 @@ var gitMemo memo
 type memo struct {
 	mu  sync.Mutex
 	out map[string]*memoEntry
+	// began is when the hook call started.
+	began time.Time
 }
 
 type memoEntry struct {
@@ -560,7 +562,7 @@ func (m *memo) entry(key string) *memoEntry {
 // memoGit turns the memo on for one hook call; the function it returns turns it off.
 func memoGit() func() {
 	gitMemo.mu.Lock()
-	gitMemo.out = map[string]*memoEntry{}
+	gitMemo.out, gitMemo.began = map[string]*memoEntry{}, time.Now()
 	gitMemo.mu.Unlock()
 	return func() {
 		gitMemo.mu.Lock()
