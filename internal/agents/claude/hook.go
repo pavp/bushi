@@ -567,6 +567,7 @@ func askOrigin(root string) (changed bool, cure string) {
 	case err != nil:
 		return false, fmt.Sprintf("\nOrigin did not say whether %s is still its default branch; if it is not, run git remote set-head origin -a", def)
 	case taskdoc.BranchRef(root, name) == "":
+		gitMemo.setUnfetched(name)
 		return false, fmt.Sprintf("\nOrigin's default branch is now %s, which is not known here: run git fetch origin && git remote set-head origin -a", name)
 	}
 	repo, err := commonDir(root)
@@ -589,6 +590,21 @@ type memo struct {
 	// asked is set once origin was asked for its default branch, and head is its answer for the repository repo.
 	asked      bool
 	repo, head string
+	// unfetched is the default branch origin named when no ref here holds it.
+	unfetched string
+}
+
+func (m *memo) setUnfetched(branch string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.unfetched = branch
+}
+
+// originDefault reports whether branch is the default origin named that is not known here.
+func (m *memo) originDefault(branch string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return branch != "" && strings.EqualFold(branch, m.unfetched)
 }
 
 // ask reports whether this hook call may still ask origin, and spends its question.
@@ -651,7 +667,7 @@ func (m *memo) entry(key string) *memoEntry {
 // memoGit turns the memo on for one hook call; the function it returns turns it off.
 func memoGit() func() {
 	gitMemo.mu.Lock()
-	gitMemo.out, gitMemo.started, gitMemo.asked, gitMemo.head = map[string]*memoEntry{}, time.Now(), false, ""
+	gitMemo.out, gitMemo.started, gitMemo.asked, gitMemo.head, gitMemo.unfetched = map[string]*memoEntry{}, time.Now(), false, "", ""
 	gitMemo.mu.Unlock()
 	return func() {
 		gitMemo.mu.Lock()

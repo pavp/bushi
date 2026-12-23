@@ -77,6 +77,21 @@ func TestAForcedOrDeletingPushAlwaysAsksOrigin(t *testing.T) {
 	if out := bashAs(t, repo, "s1", "git push origin feat/y"); out != "" || *calls != 0 {
 		t.Errorf("a plain push: %d questions, %s", *calls, out)
 	}
+	originAnswers(t, "next", nil)
+	for _, cmd := range []string{"git push -f origin feat/y:next", "git push origin +HEAD:refs/heads/next", "git push origin --delete next", "git push origin :next"} {
+		if out := bashAs(t, repo, "s1", cmd); !refusedCall(out) || !strings.Contains(out, "git fetch origin") {
+			t.Errorf("%s, a default branch not fetched yet: %s", cmd, out)
+		}
+	}
+	gitIn(t, repo, "switch", "-q", "feat/y")
+	commitFile(t, repo, "auth/y.go", "package auth\n", "feat(auth): y")
+	if out := bashAs(t, repo, "s1", "git push origin feat/y:next"); !refusedCall(out) {
+		t.Errorf("unverified work to a default branch not fetched yet: %s", out)
+	}
+	gitIn(t, repo, "reset", "-q", "--hard", "HEAD^")
+	if out := bashAs(t, repo, "s1", "git push -f origin feat/y"); out != "" {
+		t.Errorf("a feature branch beside a default not fetched yet: %s", out)
+	}
 	originAnswers(t, "", errors.New("no route"))
 	if out := bashAs(t, repo, "s1", "git push --force origin trunk"); out != "" {
 		t.Errorf("offline: %s", out)

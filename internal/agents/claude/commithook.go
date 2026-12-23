@@ -652,8 +652,9 @@ func rejudge(root, stateDir string, rewrites bool, judge func() []problem) []pro
 		return ps
 	}
 	changed, cure := askOrigin(root)
+	ps = found()
 	if changed {
-		return found()
+		return ps
 	}
 	if len(ps) > 0 {
 		ps[len(ps)-1].text += cure
@@ -1127,7 +1128,7 @@ func plainPush(command string, commands []shellCommand, dir string, args []strin
 	def := taskdoc.DefaultBranch(root)
 	other := func(ref string) bool {
 		name := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/"), "heads/")
-		return plainRef.MatchString(ref) && !strings.EqualFold(name, def)
+		return plainRef.MatchString(ref) && !strings.EqualFold(name, def) && !gitMemo.originDefault(name)
 	}
 	var positional []string
 	tags, force, del := false, false, false
@@ -1256,8 +1257,9 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 		problems = append(problems, defaultPushProblems(root)...)
 		sources = append(sources, "HEAD")
 	}
-	if pushes && force && branch == def {
-		problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
+	isDefault := func(name string) bool { return name == def || gitMemo.originDefault(name) }
+	if pushes && force && isDefault(branch) {
+		problems = append(problems, problem{rulePushScope, forcePushProblem(branch)})
 	}
 	for _, r := range refspecs {
 		if del {
@@ -1282,14 +1284,14 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 		if dst == "HEAD" || dst == "@" {
 			dst = branch
 		}
-		if (force || plus) && strings.TrimPrefix(dst, "refs/heads/") == def {
-			problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
+		if name := strings.TrimPrefix(dst, "refs/heads/"); (force || plus) && isDefault(name) {
+			problems = append(problems, problem{rulePushScope, forcePushProblem(name)})
 		}
 	}
 	for _, d := range deleted {
 		name := strings.TrimPrefix(d, "refs/heads/")
-		if name == def {
-			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", def)})
+		if isDefault(name) {
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", name)})
 			continue
 		}
 		merged, last := false, ""
