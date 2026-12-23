@@ -37,6 +37,8 @@ const (
 	// first those of branches no worktree has checked out: a branch open in a worktree never loses its verdict to another branch's.
 	verdictsPerBranch = 20
 	verdictsKept      = 100
+	// sessionVerifierKept is how long the file of a session outside a repository stays after its last write.
+	sessionVerifierKept = 7 * 24 * time.Hour
 )
 
 type verifierState struct {
@@ -135,6 +137,39 @@ func (s startedVerifier) heads() []string {
 	return s.Heads
 }
 
+// sessionVerifierFile holds the running verifiers of a session whose cwd is in no repository, where the launch
+// prompt alone names what is checked. Its files are pruned after a week.
+func sessionVerifierFile(stateDir, session string) (string, bool) {
+	return filepath.Join(stateDir, "bushi", "verifier", session+".json"), stateDir != "" && agentIDForm.MatchString(session)
+}
+
+// verifierHome is where a session keeps its running verifiers: its repository's file, else its own.
+func verifierHome(input agents.Event) (file string, outside, ok bool) {
+	if file, ok := verifierFile(input.Cwd); ok {
+		return file, false, true
+	}
+	file, ok = sessionVerifierFile(input.StateDir, input.SessionID)
+	return file, true, ok
+}
+
+// recordSessionStart is recordVerifierStart outside a repository: without a HEAD of its own the start credits only
+// the repositories claimLaunch gives it.
+func recordSessionStart(file, id string) {
+	if id == "" {
+		return
+	}
+	entries, _ := os.ReadDir(filepath.Dir(file))
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > sessionVerifierKept {
+			_ = os.Remove(filepath.Join(filepath.Dir(file), e.Name()))
+		}
+	}
+	defer lockState(file)()
+	st := loadVerifier(file)
+	st.Started = lastN(append(st.Started, startedVerifier{ID: id, At: time.Now()}), startsKept)
+	saveVerifier(file, st)
+}
+
 func recordVerifierStart(cwd, id string) {
 	file, ok := verifierFile(cwd)
 	head, err := gitOutput(cwd, "rev-parse", "HEAD")
@@ -149,8 +184,9 @@ func recordVerifierStart(cwd, id string) {
 
 // recordVerifierLaunch snapshots the worktree HEADs of each other repository the launch prompt names, for the
 // session's next verifier start to claim.
-func recordVerifierLaunch(cwd, session, prompt string) {
-	file, ok := verifierFile(cwd)
+func recordVerifierLaunch(input agents.Event) {
+	cwd, session, prompt := input.Cwd, input.SessionID, input.Tool.Prompt
+	file, _, ok := verifierHome(input)
 	if !ok || session == "" {
 		return
 	}
@@ -171,9 +207,8 @@ func recordVerifierLaunch(cwd, session, prompt string) {
 }
 
 // claimLaunch moves the session's fresh pending repositories into the start of verifier id.
-func claimLaunch(cwd, id, session string) {
-	file, ok := verifierFile(cwd)
-	if !ok || id == "" || session == "" {
+func claimLaunch(file, id, session string) {
+	if id == "" || session == "" {
 		return
 	}
 	defer lockState(file)()
@@ -313,8 +348,14 @@ func finalVerdict(report string) string {
 // the same rules, each against its HEADs at the launch, and a verdict is recorded in the one holding the head,
 // on the branch of its worktree holding it.
 func recordVerdict(cwd, id, report string) {
-	file, ok := verifierFile(cwd)
-	if !ok || id == "" {
+	if file, ok := verifierFile(cwd); ok {
+		recordVerdictIn(file, cwd, id, report)
+	}
+}
+
+// recordVerdictIn is recordVerdict for the start kept in file.
+func recordVerdictIn(file, cwd, id, report string) {
+	if id == "" {
 		return
 	}
 	// Each repository's file is written under its own lock alone, so two sessions crediting each other's
@@ -1158,9 +1199,13 @@ func listCommits(commits []riskCommit, prefix string) string {
 // its session's launch named; other agents pass. It never writes output.
 func OnSubagentStart(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	if input.AgentType == "bushi-verifier" {
-		recordVerifierStart(input.Cwd, input.AgentID)
-		claimLaunch(input.Cwd, input.AgentID, input.SessionID)
+	if file, outside, ok := verifierHome(input); ok && input.AgentType == "bushi-verifier" {
+		if outside {
+			recordSessionStart(file, input.AgentID)
+		} else {
+			recordVerifierStart(input.Cwd, input.AgentID)
+		}
+		claimLaunch(file, input.AgentID, input.SessionID)
 	}
 	return agents.Decision{}, nil
 }
@@ -1169,8 +1214,8 @@ func OnSubagentStart(input agents.Event) (agents.Decision, error) {
 // at launch for a background agent. Other agents pass. It never writes output.
 func OnSubagentStop(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	if input.AgentType == "bushi-verifier" {
-		recordVerdict(input.Cwd, input.AgentID, input.LastMessage)
+	if file, _, ok := verifierHome(input); ok && input.AgentType == "bushi-verifier" {
+		recordVerdictIn(file, input.Cwd, input.AgentID, input.LastMessage)
 	}
 	return agents.Decision{}, nil
 }

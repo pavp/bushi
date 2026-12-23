@@ -23,7 +23,7 @@ func verifierStartedIn(t *testing.T, cwd, id string) {
 
 func verifierStoppedIn(t *testing.T, cwd, id, report string) {
 	t.Helper()
-	subagentCall(t, SubagentStop, map[string]any{"cwd": cwd, "agent_id": id, "agent_type": "bushi-verifier", "last_assistant_message": report})
+	subagentCall(t, SubagentStop, map[string]any{"cwd": cwd, "session_id": "s1", "agent_id": id, "agent_type": "bushi-verifier", "last_assistant_message": report})
 }
 
 func TestAPassNamingTheWorktreeHeadVerifiesTheWorktree(t *testing.T) {
