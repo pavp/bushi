@@ -45,7 +45,9 @@ func TestThePlanStopFollowsTheSliceCount(t *testing.T) {
 	taskdoc := section(t, style, "### Task document")
 	for _, w := range []string{
 		"Plan one slice unless the total exceeds `budget` or the user asked for deliverables kept apart; a one-slice plan is shown, never asked.",
-		"Show a plan of two or more slices asking, in plain text, for approval and Stacked or Chain",
+		"Show a plan of two or more slices asking once, in plain text, for approval and Stacked or Chain",
+		"An approval naming neither takes the one you recommended.",
+		"What the user then asks to add is approved: tell the delta and build; only growth you propose waits.",
 	} {
 		if !strings.Contains(taskdoc, w) {
 			t.Errorf("task document section lacks %q", w)
@@ -69,7 +71,8 @@ func TestThePlanStopFollowsTheSliceCount(t *testing.T) {
 		"under the budget it never justifies slicing; only the user asking for deliverables kept apart does.",
 		"| Total within budget, no deliverables asked apart |",
 		"| Within budget, the user asked for deliverables kept apart | Slice plan, one slice per deliverable; ask Stacked or Chain; stop. |",
-		"The stop follows the slice count: one slice row within budget never waits; two or more wait for approval and `Stacked` or `Chain`, under budget too.",
+		"The stop follows the slice count: one slice row within budget never waits; two or more wait once for approval, under budget too.",
+		"A reply that approves the plan and names neither takes the recommended one: say which in one line and build, never ask again; a question or a requested change is not an approval.",
 		"never remove rows to pass the gate",
 	} {
 		if !strings.Contains(text, w) {

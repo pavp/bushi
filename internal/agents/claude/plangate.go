@@ -701,7 +701,7 @@ func planWaits(cwd, dir, session, again, event string) (string, error) {
 		// The last substack of a finished plan has nothing left to refuse.
 		return "", nil
 	case planWaiting(a, src):
-		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts, and any reply they type releases it; after it, write delivery: stacked or delivery: chain in its frontmatter, then %s again.%s", name, again, release), nil
+		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts, and any reply they type releases it; after it, write delivery: stacked or delivery: chain in its frontmatter, the one you recommended when the reply approves without naming one, then %s again.%s", name, again, release), nil
 	}
 	if sub, waits := substackWaits(a); waits {
 		if told, err := substackTold(dir, session, doc, sub); err != nil {
