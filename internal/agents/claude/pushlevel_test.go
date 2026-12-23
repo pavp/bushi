@@ -75,6 +75,77 @@ func TestAPushFromTheDefaultBranchLands(t *testing.T) {
 	}
 }
 
+func TestAnIndirectNameOfTheDefaultBranchKeepsItsProtection(t *testing.T) {
+	repo := pushDeleteRepo(t)
+	withDefaultLevels(t)
+	dir := withBushiConfig(t)
+	commitFile(t, repo, ".github/workflows/ci.yml", "on: push\n", "ci: job")
+	gitIn(t, repo, "branch", "feat/main")
+	check := func(cmd, want string) {
+		t.Helper()
+		out, got := pushRules(t, repo, dir, cmd)
+		if want == "" && got != "" || !strings.Contains(got, want) || strings.HasPrefix(want, "notice") && refusedCall(out) {
+			t.Errorf("%s: logged %q; want %q\n%s", cmd, got, want, out)
+		}
+	}
+	for cmd, want := range map[string]string{
+		"git push origin --delete heads/main":                                  "refused push-scope",
+		"git push origin :heads/main":                                          "refused push-scope",
+		"B=main; git push origin --delete $B":                                  "refused push-scope",
+		"git push origin --delete \"$UNKNOWN\"":                                "refused push-scope",
+		"B=main; git push --force origin $B":                                   "refused push-scope",
+		"git push --force origin \"HEAD:$UNKNOWN\"":                            "refused push-scope",
+		"git switch main && git push --force":                                  "refused push-scope",
+		"git push origin feat/x:heads/main":                                    "refused merge-unverified",
+		"B=main; git push origin HEAD:$B":                                      "refused merge-unverified",
+		"B='HEAD:main'; git push origin ${B}":                                  "refused merge-unverified",
+		"git push origin HEAD:$UNKNOWN":                                        "refused merge-unverified",
+		"git push origin $(git branch --show-current):main":                    "refused merge-unverified",
+		"git switch main && git merge feat/x && git push":                      "refused merge-unverified",
+		"git checkout main && git merge feat/x && git push origin HEAD":        "refused merge-unverified",
+		"git checkout -B main && git push":                                     "refused merge-unverified",
+		"git push origin 'refs/heads/feat/*:refs/heads/*'":                     "refused merge-unverified",
+		"git push origin feat/x && git push origin feat/x:main":                "refused merge-unverified",
+		"git push origin $(git branch --show-current)":                         "notice publish-unverified",
+		"git push origin \"HEAD:$(git branch --show-current)\"":                "notice publish-unverified",
+		"B=feat/x; git push -u origin $B":                                      "notice publish-unverified",
+		"git switch -c feat/y main && git switch feat/x && git push -u origin": "notice publish-unverified",
+		"git checkout main -- a.txt && git push origin feat/x":                 "notice publish-unverified",
+		"git push origin 'refs/heads/feat/*:refs/heads/feat/*'":                "notice publish-unverified",
+	} {
+		check(cmd, want)
+	}
+	for spec, want := range map[string]string{
+		"+refs/heads/*:refs/heads/*":          "refused push-scope",
+		"+refs/heads/main:refs/heads/main":    "refused push-scope",
+		"HEAD:refs/heads/main":                "refused merge-unverified",
+		"refs/heads/feat/x:refs/heads/main":   "refused merge-unverified",
+		"refs/heads/feat/x:refs/heads/feat/x": "notice publish-unverified",
+	} {
+		gitIn(t, repo, "config", "remote.origin.push", spec)
+		check("git push", want)
+		check("git push origin", want)
+	}
+	gitIn(t, repo, "config", "--unset", "remote.origin.push")
+	gitIn(t, repo, "config", "remote.fork.push", "refs/heads/feat/x:refs/heads/main")
+	check("git push fork feat/x", "refused merge-unverified")
+	check("git push fork", "refused merge-unverified")
+	check("git push origin feat/x", "notice publish-unverified")
+}
+
+func TestEachRuleHasItsShippedLevel(t *testing.T) {
+	withDefaultLevels(t)
+	for _, r := range []rule{
+		ruleCommitConflictMarkers, ruleCommitSliceBudget, ruleCommitSubject, ruleCommitDefaultBranch, ruleCommitDefaultBranchRisk,
+		ruleCommitTestsUnstaged, ruleCommitTestWeakened, ruleLaunchPrompt, ruleLaunchStaleDocument, ruleLaunchContradiction,
+		ruleLaunchSurfaces, ruleTaskDocument, rulePublishUnverified, rulePushDeleteBranch,
+	} {
+		if _, notices := byLevel(t.TempDir(), []problem{{r, "x"}}); len(notices) != 1 {
+			t.Errorf("%s does not give a notice by default", r)
+		}
+	}
+}
+
 func TestADeletedBranchIsNamedWithItsLastCommit(t *testing.T) {
 	repo := pushDeleteRepo(t)
 	withDefaultLevels(t)

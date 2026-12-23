@@ -122,7 +122,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		}
 	}
 	for _, p := range append(published, stateProblems(input.Tool.Command, input.Cwd, input.StateDir)...) {
-		if !slices.ContainsFunc(problems, func(q problem) bool { return q.text == p.text }) {
+		if !slices.Contains(problems, p) {
 			problems = append(problems, p)
 		}
 	}
@@ -860,22 +860,28 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 	}
 	add := func(ps ...problem) {
 		for _, p := range ps {
-			if p.text != "" && !slices.ContainsFunc(out, func(q problem) bool { return q.text == p.text }) {
+			if p.text != "" && !slices.Contains(out, p) {
 				out = append(out, p)
 			}
 		}
 	}
+	var switched []string
 	for _, sc := range shellCommands(command, cwd) {
 		if len(sc.words) == 0 {
 			continue
 		}
 		switch w := sc.words; w[0] {
 		case "git":
-			switch sub, args, d := gitSubcommand(w[1:], sc.dir); sub {
+			sub, args, d := gitSubcommand(w[1:], sc.dir)
+			switched = append(switched, switchTarget(sub, args))
+			switch sub {
 			case "push":
 				settle(d)
 				add(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env)...)
-				add(pushProblems(d, args)...)
+				// The $ left where an unquoted substitution was cut: the reading below checks that push.
+				if !slices.ContainsFunc(args, func(a string) bool { return strings.HasSuffix(a, "$") }) {
+					add(pushProblems(d, expandArgs(args, sc.env), switched)...)
+				}
 			case "clean":
 				add(problem{ruleGitClean, cleanProblem(d, args)})
 			case "reset", "checkout", "switch", "restore":
@@ -899,18 +905,126 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 			}
 		}
 	}
+	// The reading above cuts a command at an unquoted substitution, so a push that holds one is read again whole.
+	switched = nil
+	for _, sc := range shellCommandsIn(command, cwd, nil, true) {
+		if len(sc.words) == 0 || sc.words[0] != "git" {
+			continue
+		}
+		sub, args, d := gitSubcommand(sc.words[1:], sc.dir)
+		switched = append(switched, switchTarget(sub, args))
+		if sub == "push" && slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "$(") || strings.Contains(a, "`") }) {
+			add(pushProblems(d, expandArgs(args, sc.env), switched)...)
+		}
+	}
 	return out, warnings
 }
 
+// currentBranch are the substitutions that print the current branch.
+var currentBranch = strings.NewReplacer("$(git branch --show-current)", "HEAD", "`git branch --show-current`", "HEAD",
+	"$(git rev-parse --abbrev-ref HEAD)", "HEAD", "`git rev-parse --abbrev-ref HEAD`", "HEAD")
+
+var shellVariable = regexp.MustCompile(`\$(\w+|\{\w+\})`)
+
+// expandArgs replaces in args the variables the command itself assigned and the substitutions that print the
+// current branch; what it cannot tell stays as written.
+func expandArgs(args []string, env map[string]string) []string {
+	var out []string
+	for _, a := range args {
+		expanded := shellVariable.ReplaceAllStringFunc(currentBranch.Replace(a), func(v string) string {
+			if value, ok := env[strings.Trim(v, "${}")]; ok {
+				return currentBranch.Replace(value)
+			}
+			return v
+		})
+		if expanded == a {
+			out = append(out, a)
+		} else {
+			out = append(out, strings.Fields(expanded)...)
+		}
+	}
+	return out
+}
+
+// unreadable reports whether a word still holds an expansion the hook cannot tell.
+func unreadable(word string) bool { return strings.ContainsAny(word, "$`") }
+
+// switchTarget returns the branch a git command may leave checked out, or "".
+func switchTarget(sub string, args []string) string {
+	if i := slices.Index(args, "--"); i >= 0 {
+		return ""
+	}
+	var names []string
+	for i, a := range args {
+		switch {
+		case i+1 < len(args) && slices.Contains([]string{"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"}, a) && (sub == "switch" || sub == "checkout"):
+			return args[i+1]
+		case a == "-" || !strings.HasPrefix(a, "-"):
+			names = append(names, a)
+		}
+	}
+	switch {
+	case len(names) == 0:
+		return ""
+	case sub == "switch" || sub == "checkout":
+		return names[0]
+	case sub == "rebase" && len(names) > 1, sub == "branch" && slices.ContainsFunc(args, func(a string) bool { return a == "-m" || a == "-M" }):
+		return names[len(names)-1]
+	}
+	return ""
+}
+
+// branchName drops the prefixes git accepts before a branch's name.
+func branchName(ref string) string {
+	if name, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return name
+	}
+	return strings.TrimPrefix(ref, "heads/")
+}
+
+// starMatch returns what the * of a refspec pattern stands for in ref.
+func starMatch(pattern, ref string) (string, bool) {
+	before, after, star := strings.Cut(pattern, "*")
+	if !star || len(ref) < len(before)+len(after) || !strings.HasPrefix(ref, before) || !strings.HasSuffix(ref, after) {
+		return "", false
+	}
+	return ref[len(before) : len(ref)-len(after)], true
+}
+
+// configuredPush returns the refspec a remote's push refspecs give a branch named without a destination.
+func configuredPush(specs []string, name string) string {
+	for _, s := range specs {
+		plus := ""
+		if strings.HasPrefix(s, "+") {
+			plus = "+"
+		}
+		src, dst, mapped := strings.Cut(strings.TrimPrefix(s, "+"), ":")
+		if !mapped {
+			dst = src
+		}
+		if star, ok := starMatch(src, "refs/heads/"+name); ok {
+			return plus + name + ":" + strings.Replace(dst, "*", star, 1)
+		}
+		if src != "" && branchName(src) == name {
+			return plus + name + ":" + dst
+		}
+	}
+	return ""
+}
+
 // pushProblems checks a git push: it must not force or delete the default branch, what lands there falls under
-// the merge rule, and the rest is named when it is unverified, unreadable or deletes an unmerged branch.
-func pushProblems(dir string, args []string) []problem {
+// the merge rule, and the rest is named when it is unverified, unreadable or deletes an unmerged branch. A destination it cannot
+// read counts as the default branch, and so does HEAD when an earlier command may have switched to that branch.
+func pushProblems(dir string, args, switched []string) []problem {
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil
 	}
 	def := taskdoc.DefaultBranch(root)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+	onDef := branch == def || slices.ContainsFunc(switched, func(s string) bool {
+		return branchName(s) == def || s == "-" || s == "@{-1}" || unreadable(s)
+	})
 	del, force, wide := false, false, false
 	var unread []string
 	var positional []string
@@ -946,7 +1060,14 @@ func pushProblems(dir string, args []string) []problem {
 	if len(positional) > 0 {
 		remote, refspecs = positional[0], positional[1:]
 	}
-	var deleted, sources []string
+	if len(positional) == 0 {
+		if r, _ := gitOutput(root, "for-each-ref", "--format=%(push:remotename)", "refs/heads/"+branch); r != "" {
+			remote = r
+		}
+	}
+	configured, _ := gitOutput(root, "config", "--get-all", "remote."+remote+".push")
+	specs := strings.Fields(configured)
+	var deleted, sources, maybe []string
 	landing := map[string]bool{}
 	pushes := len(refspecs) == 0 && !del
 	if pushes {
@@ -955,7 +1076,8 @@ func pushProblems(dir string, args []string) []problem {
 			unread = append(unread, p)
 		}
 		sources = append(sources, "HEAD")
-		landing["HEAD"] = branch == def || pushesTo(root, branch, def)
+		landing["HEAD"] = onDef || unreadable(remote) || pushesTo(root, branch, def)
+		refspecs = specs
 	}
 	if force && landing["HEAD"] {
 		problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
@@ -969,8 +1091,13 @@ func pushProblems(dir string, args []string) []problem {
 		src, dst, mapped := strings.Cut(strings.TrimPrefix(r, "+"), ":")
 		if strings.Contains(r, "*") || strings.TrimPrefix(r, "+") == ":" {
 			force = force || plus
-			before, _, _ := strings.Cut(src, "*")
-			wide = wide || strings.HasPrefix("refs/heads/"+def, before)
+			if !mapped {
+				dst = src
+			}
+			if star, ok := starMatch(dst, "refs/heads/"+def); ok {
+				maybe = append(maybe, strings.Replace(src, "*", star, 1))
+			}
+			wide = wide || src == "" || unreadable(r)
 			unread = append(unread, fmt.Sprintf("git push %s pushes every branch it matches, which the hook cannot check for unverified work in time: push named branches to have it checked", r))
 			continue
 		}
@@ -983,19 +1110,34 @@ func pushProblems(dir string, args []string) []problem {
 		if !mapped {
 			dst = src
 		}
+		lands := unreadable(dst)
 		if dst == "HEAD" || dst == "@" {
-			dst = branch
+			dst, lands = branch, onDef
 		}
-		name := strings.TrimPrefix(dst, "refs/heads/")
-		if name == def || !mapped && pushesTo(root, name, def) {
+		if !mapped {
+			lands = lands || pushesTo(root, branchName(dst), def)
+			if c := configuredPush(specs, branchName(dst)); c != "" {
+				plus = plus || strings.HasPrefix(c, "+")
+				_, dst, _ = strings.Cut(c, ":")
+			}
+		}
+		if lands || branchName(dst) == def {
 			landing[src] = true
 			if force || plus {
-				problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
+				text := forcePushProblem(def)
+				if unreadable(dst) {
+					text = fmt.Sprintf("the push force-pushes %s, which the hook cannot read and may be the default branch %s: write the branch's name", dst, def)
+				}
+				problems = append(problems, problem{rulePushScope, text})
 			}
 		}
 	}
 	for _, d := range deleted {
-		name := strings.TrimPrefix(d, "refs/heads/")
+		name := branchName(d)
+		if unreadable(d) {
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes %s, which the hook cannot read and may be the default branch %s: write the branch's name", d, def)})
+			continue
+		}
 		if name == def {
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", def)})
 			continue
@@ -1020,7 +1162,10 @@ func pushProblems(dir string, args []string) []problem {
 		}
 		problems = append(problems, problem{r, text})
 	}
-	if local := "refs/heads/" + def; wide {
+	if wide {
+		maybe = append(maybe, "refs/heads/"+def)
+	}
+	for _, local := range maybe {
 		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", local); err == nil {
 			pushes, landing[local] = true, true
 			sources = append(sources, local)
