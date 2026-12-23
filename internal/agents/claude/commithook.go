@@ -116,7 +116,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 	published, warnings := publishProblems(input.Tool.Command, input.Cwd)
 	if note := hostOf(input).NoVerifier; note != "" {
 		for i := range published {
-			if published[i].rule == rulePublishUnverified {
+			if r := published[i].rule; r == rulePublishUnverified || r == ruleMergeUnverified {
 				published[i].text += ". " + note
 			}
 		}
@@ -894,7 +894,7 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 					add(problem{rulePublishUnverified, unverifiedProblem(sc.dir, "HEAD")})
 				case "merge":
 					settle(sc.dir)
-					add(problem{rulePublishUnverified, mergeProblem(sc.dir, rest[2:])})
+					add(problem{ruleMergeUnverified, mergeProblem(sc.dir, rest[2:])})
 				}
 			}
 		}
@@ -902,8 +902,8 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 	return out, warnings
 }
 
-// pushProblems checks a git push: a branch it deletes must be merged into the default branch, it must
-// not force the default branch, and anything else it pushes waits for the verifier like gh pr create.
+// pushProblems checks a git push: it must not force or delete the default branch, what lands there falls under
+// the merge rule, and the rest is named when it is unverified, unreadable or deletes an unmerged branch.
 func pushProblems(dir string, args []string) []problem {
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -911,7 +911,8 @@ func pushProblems(dir string, args []string) []problem {
 	}
 	def := taskdoc.DefaultBranch(root)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	del, force := false, false
+	del, force, wide := false, false, false
+	var unread []string
 	var positional []string
 	var problems []problem
 	for i := 0; i < len(args); i++ {
@@ -926,7 +927,8 @@ func pushProblems(dir string, args []string) []problem {
 		case a == "--mirror" || a == "--prune":
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s can delete or overwrite any remote branch, the default branch included: push named branches instead, or leave it to the user", a)})
 		case a == "--all" || a == "--branches" || a == "--tags":
-			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s pushes every local branch or tag, which the hook cannot check in time: push named branches instead", a)})
+			wide = wide || a != "--tags"
+			unread = append(unread, fmt.Sprintf("git push %s pushes every local branch or tag, which the hook cannot check for unverified work in time: push named branches to have it checked", a))
 		case a == "--repo" || a == "--push-option" || a == "--receive-pack" || a == "--exec":
 			i++
 		case strings.HasPrefix(a, "--"):
@@ -945,12 +947,17 @@ func pushProblems(dir string, args []string) []problem {
 		remote, refspecs = positional[0], positional[1:]
 	}
 	var deleted, sources []string
+	landing := map[string]bool{}
 	pushes := len(refspecs) == 0 && !del
 	if pushes {
-		problems = append(problems, defaultPushProblems(root)...)
+		if p := defaultPushProblem(root); p != "" {
+			wide = true
+			unread = append(unread, p)
+		}
 		sources = append(sources, "HEAD")
+		landing["HEAD"] = branch == def || pushesTo(root, branch, def)
 	}
-	if pushes && force && branch == def {
+	if force && landing["HEAD"] {
 		problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
 	}
 	for _, r := range refspecs {
@@ -961,7 +968,10 @@ func pushProblems(dir string, args []string) []problem {
 		plus := strings.HasPrefix(r, "+")
 		src, dst, mapped := strings.Cut(strings.TrimPrefix(r, "+"), ":")
 		if strings.Contains(r, "*") || strings.TrimPrefix(r, "+") == ":" {
-			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push %s pushes every branch it matches, which the hook cannot check in time: push named branches instead", r)})
+			force = force || plus
+			before, _, _ := strings.Cut(src, "*")
+			wide = wide || strings.HasPrefix("refs/heads/"+def, before)
+			unread = append(unread, fmt.Sprintf("git push %s pushes every branch it matches, which the hook cannot check for unverified work in time: push named branches to have it checked", r))
 			continue
 		}
 		if mapped && src == "" {
@@ -976,8 +986,12 @@ func pushProblems(dir string, args []string) []problem {
 		if dst == "HEAD" || dst == "@" {
 			dst = branch
 		}
-		if (force || plus) && strings.TrimPrefix(dst, "refs/heads/") == def {
-			problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
+		name := strings.TrimPrefix(dst, "refs/heads/")
+		if name == def || !mapped && pushesTo(root, name, def) {
+			landing[src] = true
+			if force || plus {
+				problems = append(problems, problem{rulePushScope, forcePushProblem(def)})
+			}
 		}
 	}
 	for _, d := range deleted {
@@ -986,19 +1000,34 @@ func pushProblems(dir string, args []string) []problem {
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", def)})
 			continue
 		}
-		merged := false
+		merged, last := false, ""
 		for _, ref := range []string{"refs/remotes/" + remote + "/" + name, "refs/heads/" + name} {
-			if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err == nil {
+			if sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err == nil {
+				last = ", whose last commit here is " + sha
 				merged = onDefault(root, def, ref)
 				break
 			}
 		}
 		if !merged {
-			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes branch %s, which is not merged into %s: merge it first, or leave the deletion to the user", name, def)})
+			problems = append(problems, problem{rulePushDeleteBranch, fmt.Sprintf("the push deletes %s%s, which is not merged into %s: check that nothing in it is still needed", name, last, def)})
+		}
+	}
+	for _, text := range unread {
+		// A force-push the hook cannot read may rewrite the default branch.
+		r := rulePublishUnverified
+		if force {
+			r = rulePushScope
+		}
+		problems = append(problems, problem{r, text})
+	}
+	if local := "refs/heads/" + def; wide {
+		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", local); err == nil {
+			pushes, landing[local] = true, true
+			sources = append(sources, local)
 		}
 	}
 	if pushes {
-		problems = append(problems, pushedProblems(dir, root, sources)...)
+		problems = append(problems, pushedProblems(dir, root, sources, landing)...)
 	}
 	return problems
 }
@@ -1022,21 +1051,34 @@ func pushConfigProblems(g gitInvocation, env map[string]string) []problem {
 	return []problem{{rulePushScope, "git push with git config set on its command line or in its environment can push branches the hook does not see: push named branches without -c, --config-env or GIT_CONFIG variables"}}
 }
 
-// defaultPushProblems denies a push without refspecs that would push more than the current branch:
+// pushesTo reports whether git's config sends a push of the local branch to the default branch, as
+// push.default=upstream does for a branch that tracks it.
+func pushesTo(root, branch, def string) bool {
+	out, _ := gitOutput(root, "for-each-ref", "--format=%(push:remotename) %(push)", "refs/heads/"+branch)
+	remote, ref, _ := strings.Cut(out, " ")
+	return remote != "" && ref == "refs/remotes/"+remote+"/"+def
+}
+
+// defaultPushProblem says when a push without refspecs would push more than the current branch:
 // push.default=matching, or any remote's own push refspecs.
-func defaultPushProblems(root string) []problem {
+func defaultPushProblem(root string) string {
 	mode, _ := gitOutput(root, "config", "--get", "push.default")
 	// Any remote counts: remote.pushDefault, branch.<name>.pushRemote and branch.<name>.remote pick which one.
 	specs, _ := gitOutput(root, "config", "--get-regexp", `^remote\..*\.push$`)
 	if mode != "matching" && specs == "" {
-		return nil
+		return ""
 	}
-	return []problem{{rulePushScope, "git push without a branch pushes what push.default or a remote's push refspecs name, which the hook cannot check in time: push named branches instead"}}
+	return "git push without a branch pushes what push.default or a remote's push refspecs name, which the hook cannot check for unverified work in time: push named branches to have it checked"
 }
 
 // pushedProblems checks each pushed source on its own commits, HEAD's own way when the source is HEAD's commit
-// (the task base and fork point count there), and denies a source that names no commit.
-func pushedProblems(dir, root string, sources []string) []problem {
+// (the task base and fork point count there), and names a source that is no commit. What lands on the default
+// branch falls under the merge rule, checked or not.
+func pushedProblems(dir, root string, sources []string, landing map[string]bool) []problem {
+	unchecked := rulePublishUnverified
+	if slices.ContainsFunc(sources, func(s string) bool { return landing[s] }) {
+		unchecked = ruleMergeUnverified
+	}
 	named := map[string]bool{}
 	for _, src := range sources {
 		if src != "HEAD" && src != "@" {
@@ -1044,22 +1086,28 @@ func pushedProblems(dir, root string, sources []string) []problem {
 		}
 	}
 	if len(named) > maxPushedRefs {
-		return []problem{{rulePushScope, fmt.Sprintf("git push names %d branches or tags, more than the hook can check in time: push named branches, at most %d per command", len(named), maxPushedRefs)}}
+		return []problem{{unchecked, fmt.Sprintf("git push names %d branches or tags, more than the hook can check for unverified work in time: push at most %d per command to have them checked", len(named), maxPushedRefs)}}
 	}
 	head, _ := gitOutput(root, "rev-parse", "HEAD")
 	var problems []problem
-	type scan struct{ src, ref string }
+	type scan struct{ src, ref, sha string }
 	var scans []scan
-	seen := map[string]bool{}
+	seen, lands := map[string]bool{}, map[string]bool{}
 	for _, src := range sources {
+		land := landing[src]
 		if src == "@" {
 			src = "HEAD"
 		}
 		sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", src+"^{commit}")
 		if err != nil {
-			problems = append(problems, problem{rulePushScope, fmt.Sprintf("git push names %s, which is no commit here: push named branches instead", src)})
+			r := rulePublishUnverified
+			if land {
+				r = ruleMergeUnverified
+			}
+			problems = append(problems, problem{r, fmt.Sprintf("git push names %s, which is no commit here yet, so it was not checked for unverified work: push named branches to have it checked", src)})
 			continue
 		}
+		lands[sha] = lands[sha] || land
 		if seen[sha] {
 			continue
 		}
@@ -1068,7 +1116,7 @@ func pushedProblems(dir, root string, sources []string) []problem {
 		if sha == head {
 			ref = "HEAD"
 		}
-		scans = append(scans, scan{src, ref})
+		scans = append(scans, scan{src, ref, sha})
 	}
 	results := make([]string, len(scans))
 	var wg sync.WaitGroup
@@ -1084,14 +1132,18 @@ func pushedProblems(dir, root string, sources []string) []problem {
 	select {
 	case <-done:
 	case <-time.After(pushBudget):
-		return append(problems, problem{rulePushScope, "the push check did not finish in time, so the push was not let through unchecked: push fewer branches per command"})
+		return append(problems, problem{unchecked, "the check for unverified work did not finish in time: push fewer branches per command to have them checked"})
 	}
 	for i, s := range scans {
 		if p := results[i]; p != "" {
 			if s.ref != "HEAD" {
 				p = "pushing " + s.src + ": " + p
 			}
-			problems = append(problems, problem{rulePublishUnverified, p})
+			r := rulePublishUnverified
+			if lands[s.sha] {
+				r = ruleMergeUnverified
+			}
+			problems = append(problems, problem{r, p})
 		}
 	}
 	return problems

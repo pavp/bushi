@@ -28,7 +28,9 @@ const (
 	ruleCommitTestWeakened      rule = "commit-test-weakened"
 	rulePlanGate                rule = "plan-gate"
 	rulePushScope               rule = "push-scope"
+	rulePushDeleteBranch        rule = "push-delete-branch"
 	rulePublishUnverified       rule = "publish-unverified"
+	ruleMergeUnverified         rule = "merge-unverified"
 	ruleGitClean                rule = "git-clean-bushi"
 	ruleGitDiscard              rule = "git-discard-uncommitted"
 	ruleBushiState              rule = "bushi-state"
@@ -86,7 +88,7 @@ func refusal(reason string) agents.Decision {
 var noticeByDefault = []rule{
 	ruleCommitConflictMarkers, ruleCommitSliceBudget, ruleCommitSubject, ruleCommitDefaultBranch, ruleCommitDefaultBranchRisk,
 	ruleCommitTestsUnstaged, ruleCommitTestWeakened, ruleLaunchPrompt, ruleLaunchStaleDocument, ruleLaunchContradiction,
-	ruleLaunchSurfaces, ruleTaskDocument,
+	ruleLaunchSurfaces, ruleTaskDocument, rulePublishUnverified, rulePushDeleteBranch,
 }
 
 // byLevel sorts problems by the level of their rule, the config's or else the default: those that refuse the

@@ -156,7 +156,7 @@ func TestProtectionsStayRefusedByDefault(t *testing.T) {
 	withDefaultLevels(t)
 	want := []rule{
 		ruleCommitStagedFirst, ruleCommitRiskTrailer, ruleCommitIdentity, ruleCommitSecrets, rulePlanGate, rulePushScope,
-		rulePublishUnverified, ruleGitClean, ruleGitDiscard, ruleBushiState, ruleWriterSurfaces, ruleVerifierRecheckLimit,
+		ruleMergeUnverified, ruleGitClean, ruleGitDiscard, ruleBushiState, ruleWriterSurfaces, ruleVerifierRecheckLimit,
 		ruleStopRisk, ruleStopVerifier, ruleStopSubstack,
 	}
 	for _, r := range want {
