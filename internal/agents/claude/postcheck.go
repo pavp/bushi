@@ -150,47 +150,82 @@ func landedSecrets(dir string) string {
 	return joinLines(reports...)
 }
 
-// commitSecrets finds the possible secrets the commit sha adds.
+// commitSecrets finds the possible secrets the commit sha adds; a merge adds only what none of its parents has.
 func commitSecrets(root, sha string) []string {
-	diff, _ := gitOutput(root, "diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--root", "--no-commit-id", sha)
-	files, _ := gitOutput(root, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--diff-filter=AMR", sha)
+	parents, _ := gitOutput(root, "log", "-1", "--format=%P", sha)
+	from := strings.Fields(parents)
+	if len(from) == 0 {
+		return diffSecrets(root, "--root", sha)
+	}
+	found := diffSecrets(root, from[0], sha)
+	for _, p := range from[1:] {
+		if len(found) == 0 {
+			break
+		}
+		other := diffSecrets(root, p, sha)
+		found = slices.DeleteFunc(found, func(s string) bool { return !slices.Contains(other, s) })
+	}
+	return found
+}
+
+func diffSecrets(root string, revs ...string) []string {
+	diff, _ := gitOutput(root, append([]string{"diff-tree", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-commit-id"}, revs...)...)
+	files, _ := gitOutput(root, append([]string{"diff-tree", "-r", "--no-commit-id", "--name-only", "--diff-filter=AMR"}, revs...)...)
 	return secretFindings(strings.Split(files, "\n"), parseAdded(diff))
 }
 
-// carriedSecrets refuses a push that would send a commit landedSecrets kept, or a rebased or cherry-picked copy
-// of one, which shares its author email and time, while it still holds the secret. A revision that names no
-// commit yet stands for every one here.
+// secretBudget is the time a push may take to read its commits, inside the hook's own timeout.
+var secretBudget = 1500 * time.Millisecond
+
+// carriedSecrets refuses a push that would publish a commit with a possible secret. It reads every commit no remote
+// holds, not a record of what landed, since no record sees each way a commit lands. A revision that names no commit
+// yet stands for every branch and tag; commits it cannot read in time are left to the user.
 func carriedSecrets(root string, revs []string) []problem {
-	kept := loadPostCheck(secretsFile(root)).Secrets
-	if len(kept) == 0 || len(revs) == 0 {
+	if len(revs) == 0 {
 		return nil
 	}
-	authored := map[string]bool{}
-	for _, sha := range kept {
-		if d, err := landedDeclaration(root, sha); err == nil {
-			authored[fmt.Sprintf("%s %d", d.Email, d.Time)] = true
-		}
-	}
-	args := []string{"log", "--format=%H %ae %at"}
+	args := []string{"-c", "log.showRoot=true", "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=%x00%H %P"}
 	for _, rev := range revs {
-		sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+		if sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", rev+"^{commit}"); err == nil {
+			args = append(args, sha)
+		} else {
+			args = append(args, "--branches", "--tags")
+		}
+	}
+	done := make(chan []problem, 1)
+	go func() {
+		out, err := gitOutput(root, append(args, "--not", "--remotes")...)
+		var problems []problem
 		if err != nil {
-			sha = "--all"
+			problems = append(problems, problem{ruleCommitSecrets, "the commits of this push could not be read for secrets: leave it to the user"})
 		}
-		args = append(args, sha)
+		for _, commit := range strings.Split(out, "\x00")[1:] {
+			ids, diff, _ := strings.Cut(commit, "\n")
+			sha, parents, _ := strings.Cut(ids, " ")
+			// git log shows no diff for a merge, and names no path of an empty file, which holds no secret.
+			added := parseAdded(diff)
+			var files []string
+			for _, a := range added {
+				if !slices.Contains(files, a.path) {
+					files = append(files, a.path)
+				}
+			}
+			secrets := secretFindings(files, added)
+			if strings.Contains(parents, " ") {
+				secrets = commitSecrets(root, sha)
+			}
+			if len(secrets) > 0 {
+				problems = append(problems, problem{ruleCommitSecrets, fmt.Sprintf("the push may carry commit %.12s, which may hold secrets: %s; take them out of that commit first (git reset --soft %.12s^, then commit again without them), push a branch without it as its own command, or, when the user confirms they are not secrets, leave the push to the user", sha, strings.Join(secrets, ", "), sha)})
+			}
+		}
+		done <- problems
+	}()
+	select {
+	case problems := <-done:
+		return problems
+	case <-time.After(secretBudget):
+		return []problem{{ruleCommitSecrets, "the push publishes more commits than the hook can read for secrets in time: leave it to the user"}}
 	}
-	out, _ := gitOutput(root, append(args, "--not", "--remotes")...)
-	var problems []problem
-	for _, line := range strings.Split(out, "\n") {
-		sha, author, _ := strings.Cut(line, " ")
-		if !authored[author] {
-			continue
-		}
-		if secrets := commitSecrets(root, sha); len(secrets) > 0 {
-			problems = append(problems, problem{ruleCommitSecrets, fmt.Sprintf("the push may carry commit %.12s, which may hold secrets: %s; take them out of that commit first (git reset --soft %.12s^, then commit again without them), push a branch without it as its own command, or, when the user confirms they are not secrets, leave the push to the user", sha, strings.Join(secrets, ", "), sha)})
-		}
-	}
-	return problems
 }
 
 func checkLanded(cwd string) (report string, landed bool) {

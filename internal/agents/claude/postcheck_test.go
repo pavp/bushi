@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pavp/bushi/internal/risk"
 )
@@ -448,7 +449,7 @@ func TestAPushThatCarriesALandedSecretIsRefused(t *testing.T) {
 	check(repo, true, "git push", "git push -u origin feat/x", "git push origin HEAD:feat/y", "git push origin v1", "git push --tags",
 		"git push origin feat/x:main", "git push --all", "git switch -c feat/new && git push -u origin feat/new",
 		"git switch clean && git merge feat/x && git push origin clean", "if true; then git push; fi")
-	check(repo, false, "git push origin clean", "git push origin --delete feat/x", "git status")
+	check(repo, false, "git push origin clean", "git status && git log -1 && git push origin clean", "git push origin --delete feat/x", "git status")
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", wt, "clean")
 	check(wt, true, "git push origin feat/x")
@@ -488,5 +489,45 @@ func TestLandedSecretsFollowTheirLevelBesideTheOtherFindings(t *testing.T) {
 		if out, got := pushRules(t, repo, dir, "git push"); got != want {
 			t.Errorf("%s: logged %q; want %q\n%s", level, got, want, out)
 		}
+	}
+}
+
+func TestAPushReadsEveryCommitItPublishesHoweverItLanded(t *testing.T) {
+	for name, land := range map[string]func(t *testing.T, repo string) (cwd string){
+		"a merge commit": func(t *testing.T, repo string) string {
+			gitIn(t, repo, "branch", "other")
+			commitFile(t, repo, "a.txt", "a\n", "feat: a")
+			gitIn(t, repo, "switch", "-q", "other")
+			commitFile(t, repo, "b.txt", "b\n", "feat: b")
+			gitIn(t, repo, "merge", "-q", "--no-commit", "feat/x")
+			return repo
+		},
+		"no reflog": func(t *testing.T, repo string) string {
+			gitIn(t, repo, "config", "core.logAllRefUpdates", "false")
+			return repo
+		},
+		"another worktree": func(t *testing.T, repo string) string {
+			wt := filepath.Join(t.TempDir(), "wt")
+			gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/w", wt)
+			return wt
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, dir := secretRepo(t)
+			cwd := land(t, repo)
+			writeFile(t, cwd, "creds.txt", "key = "+secretValue+"\n")
+			gitIn(t, cwd, "add", "creds.txt")
+			gitIn(t, cwd, "commit", "-qm", "feat: creds")
+			branch, _ := gitOutput(cwd, "branch", "--show-current")
+			if out, got := pushRules(t, repo, dir, "git push origin "+branch); !strings.Contains(got, "refused commit-secrets") || !strings.Contains(out, "creds.txt:1") || strings.Contains(out, secretValue) {
+				t.Errorf("logged %q\n%s", got, out)
+			}
+		})
+	}
+	repo, dir := secretRepo(t)
+	defer func(b time.Duration) { secretBudget = b }(secretBudget)
+	secretBudget = 0
+	if out, got := pushRules(t, repo, dir, "git push"); !strings.Contains(got, "refused commit-secrets") || !strings.Contains(out, "in time") {
+		t.Errorf("out of time: logged %q\n%s", got, out)
 	}
 }

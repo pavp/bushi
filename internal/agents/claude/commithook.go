@@ -899,7 +899,15 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 		}
 	}
 	commands := shellCommands(command, cwd)
-	gits := slices.DeleteFunc(slices.Clone(commands), func(sc shellCommand) bool { return !namesGit.MatchString(strings.Join(sc.words, " ")) })
+	gits := slices.DeleteFunc(slices.Clone(commands), func(sc shellCommand) bool {
+		if w := withoutKeywords(sc.words); len(w) > 1 && w[0] == "git" {
+			switch sub, _, _ := gitSubcommand(w[1:], sc.dir); sub {
+			case "status", "log", "diff", "show", "fetch", "rev-parse":
+				return true
+			}
+		}
+		return !namesGit.MatchString(strings.Join(sc.words, " "))
+	})
 	for _, sc := range commands {
 		w := withoutKeywords(sc.words)
 		if len(w) == 0 {
@@ -910,7 +918,6 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 			switch sub, args, d := gitSubcommand(w[1:], sc.dir); sub {
 			case "push":
 				settle(d)
-				landedSecrets(d)
 				add(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env)...)
 				// Read as HEAD only in a push that is plain that way, since the base check of any other must see it
 				// unread, and without git options such as -C, since the shell runs it in its own directory.
