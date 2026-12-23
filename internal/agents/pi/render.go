@@ -36,9 +36,14 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	if err != nil {
 		return nil, err
 	}
+	agents, err := agentDefinitions(state.Agents)
+	if err != nil {
+		return nil, err
+	}
 	out := []plan.Desired{
 		file("package.json", filepath.Join(pkg, "package.json"), string(manifestJSON)+"\n"),
 		file("instructions", filepath.Join(pkg, "instructions.md"), state.OutputStyle),
+		file("agents", filepath.Join(pkg, "agents.json"), agents),
 		file("extension.settings", filepath.Join(pkg, relaySettings), string(relayJSON)+"\n"),
 		file("extension.jobs", filepath.Join(pkg, "jobs.ts"), extensionJobs),
 		file("extension", filepath.Join(pkg, "index.ts"), extension),
@@ -77,6 +82,32 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 		})
 	}
 	return out, nil
+}
+
+// agentTools are Pi's tools for each role. No agent has the ones that launch agents, use the web or run a command in
+// the background.
+var agentTools = map[content.Access][]string{
+	content.AccessRead:  {"read", "grep", "find", "ls", "bash"},
+	content.AccessWrite: {"read", "grep", "find", "ls", "bash", "edit", "write"},
+}
+
+type agentDefinition struct {
+	Description string   `json:"description"`
+	Tools       []string `json:"tools"`
+	// Skills is whether the agent is told of the user's skills: only the writer is given skills to load.
+	Skills   bool   `json:"skills"`
+	MaxTurns int    `json:"maxTurns,omitempty"`
+	Prompt   string `json:"prompt"`
+}
+
+// agentDefinitions is the package file the extension opens agents from, by name.
+func agentDefinitions(agents []content.Agent) (string, error) {
+	definitions := map[string]agentDefinition{}
+	for _, a := range agents {
+		definitions[a.Name] = agentDefinition{Description: a.Description, Tools: agentTools[a.Access], Skills: a.Access == content.AccessWrite, MaxTurns: a.MaxTurns, Prompt: a.Body}
+	}
+	out, err := json.MarshalIndent(definitions, "", "  ")
+	return string(out) + "\n", err
 }
 
 func file(id, path, content string) plan.Desired {

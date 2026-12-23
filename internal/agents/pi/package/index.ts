@@ -111,7 +111,21 @@ const backgroundTool = "bash_background";
 // checked are the tools bushi's guards follow: they run in order, and their results are relayed.
 const checked = new Set(["bash", "powershell", "edit", "write", backgroundTool]);
 
-export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
+// Identity is the agent an instance of the extension serves, and the session it works for. It comes with the instance,
+// since every agent of a session shares its process.
+type Identity = { id: string; type: string; sessionId: string };
+
+// agentSpec is what a new agent of a type is opened with.
+export function agentSpec(type: string, id: string, sessionId: string) {
+	const agents = JSON.parse(readFileSync(new URL("./agents.json", import.meta.url), "utf8"));
+	if (!Object.hasOwn(agents, type)) throw new Error(`Bushi has no agent ${type}: launch ${Object.keys(agents).join(", ")}`);
+	const { tools, skills, prompt } = agents[type] as { tools: string[]; skills: boolean; prompt: string };
+	return { id, tools, skills, prompt, extension: (pi: ExtensionAPI) => bushi(pi, undefined, { id, type, sessionId }) };
+}
+
+// bushi serves a session of the user's or, with agent, one of an agent: only its calls are checked, as the session's.
+export default function bushi(pi: ExtensionAPI, timeoutMs = 5000, agent?: Identity) {
+	const sessionOf = (ctx: ExtensionContext) => agent?.sessionId ?? ctx.sessionManager.getSessionId();
 	let warned = false;
 	// told are the notices about tool calls the user has seen in this session.
 	const told = new Set<string>();
@@ -128,7 +142,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	async function relay(event: string, fields: object | (() => object), ctx: ExtensionContext): Promise<Reply> {
 		try {
 			const own = typeof fields === "function" ? fields() : fields;
-			const reply = await run(event, { cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(), ...own }, timeoutMs);
+			const reply = await run(event, { cwd: ctx.cwd, sessionId: sessionOf(ctx), ...(agent && { agentId: agent.id, agentType: agent.type }), ...own }, timeoutMs);
 			try {
 				if (reply.notice && !reply.reload && !(event === "tool-call" && told.has(reply.notice))) ctx.ui.notify(reply.notice, "info");
 				if (reply.notice) told.add(reply.notice);
@@ -152,10 +166,10 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	}
 
 	const permitted = (ctx: ExtensionContext) => {
-		const id = ctx.sessionManager.getSessionId();
+		const id = sessionOf(ctx);
 		return permissions.get(id) ?? permissions.set(id, new Set()).get(id)!;
 	};
-	const modeOf = (ctx: ExtensionContext) => modes.get(ctx.sessionManager.getSessionId()) ?? chosen().mode ?? "default";
+	const modeOf = (ctx: ExtensionContext) => modes.get(sessionOf(ctx)) ?? chosen().mode ?? "default";
 	// unanswered is what happens to a call bushi did not answer about: ask, refuse, or let it run.
 	const unanswered = (ctx: ExtensionContext) => {
 		const mode = modeOf(ctx);
@@ -302,6 +316,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	}
 
 	pi.on("session_start", (event, ctx) => {
+		if (agent) return runInOrder(ctx);
 		warned = false;
 		told.clear();
 		unsaid = [];
@@ -323,12 +338,14 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	pi.on("session_shutdown", (event, ctx) => {
+		if (agent) return;
 		if (event.reason !== "reload") for (const kept of [permissions, modes]) kept.delete(ctx.sessionManager.getSessionId());
 		clearTimeout(taken);
 		return jobs.stopAll();
 	});
 
 	pi.on("input", async (event, ctx) => {
+		if (agent) return;
 		taking = true;
 		clearTimeout(taken);
 		const { context } = await relay("input", { text: event.text, source: event.source }, ctx);
@@ -355,7 +372,7 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 	});
 
 	const relayCall = (name: string, event: any, ctx: ExtensionContext): Promise<Reply> =>
-		relay(name, { piVersion: piTools.VERSION, toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx)], permissionMode: modes.get(ctx.sessionManager.getSessionId()) }, ctx);
+		relay(name, { piVersion: piTools.VERSION, toolName: event.toolName, toolCallId: event.toolCallId, input: event.input, isError: false, mode: ctx.mode, runningJobs: jobs.running() + passed.size, screen: ctx.hasUI, sessionRules: [...permitted(ctx)], permissionMode: modes.get(sessionOf(ctx)) }, ctx);
 
 	pi.on("tool_execution_start", (event) => {
 		if (!event.parentToolCallId) return;
@@ -413,6 +430,9 @@ export default function bushi(pi: ExtensionAPI, timeoutMs = 5000) {
 		// Pi drops the structured content of a result whose content is replaced alone.
 		return event.structuredContent === undefined ? { content } : { content, structuredContent: event.structuredContent };
 	});
+
+	// The rest is about the user's own session.
+	if (agent) return;
 
 	const contextUsage = (ctx: ExtensionContext) => ({ usage: ctx.getContextUsage(), compaction: pi.getSettings().compaction, model: ctx.model && `${ctx.model.provider}/${ctx.model.id}` });
 

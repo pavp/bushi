@@ -51,6 +51,7 @@ var vocabulary = content.Vocabulary{
 	Product:      "Pi",
 	Agent:        "subagent",
 	Skill:        "read",
+	SkillFile:    true,
 	Shell:        "bash",
 	Ask:          "ask_user",
 	FileEdit:     "edit, write",
@@ -58,9 +59,10 @@ var vocabulary = content.Vocabulary{
 	Style:        "instructions",
 }
 
-// Features leaves the Memory section out: Engram's own Pi setup teaches its protocol.
+// Features leaves the Memory section out: Engram's own Pi setup teaches its protocol. Pi gives MCP servers only to the
+// main session.
 func (a Adapter) Features() content.Features {
-	return content.Features{NoMemorySection: true, Vocabulary: vocabulary}
+	return content.Features{NoMemorySection: true, NoAgentDocsLookup: true, Vocabulary: vocabulary}
 }
 
 // PermissionMode is zero: Pi has no permission mode setting.

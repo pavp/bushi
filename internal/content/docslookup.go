@@ -17,6 +17,9 @@ type Features struct {
 	NoMemory     bool
 	// NoMemorySection leaves the Memory section out of the instructions while Engram stays installed.
 	NoMemorySection bool
+	// NoAgentDocsLookup leaves the documentation server out of the agents' definitions, on a runtime whose agents
+	// cannot reach it.
+	NoAgentDocsLookup bool
 	// Vocabulary is the runtime's wording for its tools and product.
 	Vocabulary Vocabulary
 }
