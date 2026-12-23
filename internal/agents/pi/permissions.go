@@ -148,6 +148,9 @@ var ruleTools = map[string]string{
 func CheckPermissions(e agents.Event) (d agents.Decision, refused bool, notice string) {
 	home, _ := os.UserHomeDir()
 	c := call{e, ruleTools[e.ToolName], permission.Dirs{Cwd: e.Cwd, Home: home, Rules: e.StateDir, Agent: e.StateDir}}
+	if e.Tool.AgentID != "" {
+		c.tool = "Agent"
+	}
 	if c.tool == "" {
 		c.tool = e.ToolName
 	}
@@ -221,6 +224,11 @@ func (c call) denied(rules []string) (rule string, denied bool) {
 			}
 		}
 		return permission.DeniedTool(rules, c.tool)
+	case "Agent":
+		if rule, denied := permission.DeniedTool(rules, c.tool); denied {
+			return rule, true
+		}
+		return permission.DeniedTool(rules, c.ToolName)
 	case "WebFetch":
 		for _, address := range c.addresses() {
 			if rule, denied := permission.DeniedURL(rules, address); denied {
@@ -409,6 +417,11 @@ func (c call) free(rules []string) bool {
 	case "bash_output", "kill_shell", "get_search_content", "codemode":
 		// They follow what an earlier call was let do, or make calls that are checked one by one.
 		return true
+	case "Agent":
+		// So are those of an agent of Bushi's; another extension's tool of that name checks nothing.
+		if c.Tool.AgentID != "" {
+			return true
+		}
 	}
 	return slices.ContainsFunc(rules, func(rule string) bool {
 		if strings.HasPrefix(rule, "mcp__") {

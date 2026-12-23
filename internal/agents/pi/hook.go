@@ -27,6 +27,8 @@ var hookNames = map[string]string{
 	"before-settle": agents.Stop,
 	"turn-end":      agents.PostToolBatch,
 	"compacted":     agents.PreCompact,
+	"agent-start":   agents.SubagentStart,
+	"agent-stop":    agents.SubagentStop,
 	"context":       agents.ContextReport,
 }
 
@@ -36,6 +38,9 @@ var sources = map[string]string{"startup": "startup", "new": "startup", "resume"
 
 // backgroundTool is the tool that runs a command in the background, which Pi's bash tool cannot do.
 const backgroundTool = "bash_background"
+
+// agentTool is the tool that launches an agent.
+const agentTool = "subagent"
 
 // host is what Bushi's handlers need to know of Pi.
 var host = agents.Host{
@@ -48,8 +53,13 @@ var host = agents.Host{
 }
 
 type wireEvent struct {
-	Cwd         string                     `json:"cwd"`
-	SessionID   string                     `json:"sessionId"`
+	Cwd       string `json:"cwd"`
+	SessionID string `json:"sessionId"`
+	// AgentID and AgentType name the agent an event comes from, whose SessionID is that of the session it works for.
+	AgentID   string `json:"agentId"`
+	AgentType string `json:"agentType"`
+	// LaunchID is the id of the agent that a call of the subagent tool launches.
+	LaunchID    string                     `json:"launchId"`
 	PiVersion   string                     `json:"piVersion"`
 	ToolName    string                     `json:"toolName"`
 	ToolCallID  string                     `json:"toolCallId"`
@@ -135,7 +145,7 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 	if err := json.NewDecoder(in).Decode(&w); err != nil {
 		return agents.Event{}, false, err
 	}
-	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.ToolCallID, ToolName: w.ToolName, RawTool: w.Input,
+	e = agents.Event{Name: hookNames[name], Cwd: w.Cwd, SessionID: w.SessionID, AgentID: w.AgentID, AgentType: w.AgentType, ToolUseID: w.ToolCallID, ToolName: w.ToolName, RawTool: w.Input,
 		OneAnswer: w.Mode == "print" || w.Mode == "json", RunningJobs: w.RunningJobs, NoScreen: !w.Screen, SessionRules: w.SessionRules, PermissionMode: w.PermissionMode, StateDir: stateDir, Host: &host}
 	switch e.Name {
 	case agents.PreToolUse, agents.PostToolUse:
@@ -156,8 +166,16 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 			e.Tool.RunInBackground = w.ToolName == backgroundTool
 		case "edit", "write":
 			e.Tool.FilePath, err = field(w.Input, "path")
+		case agentTool:
+			// Another extension's tool of that name tells no id, and is a tool like any other. CheckLaunch refuses what
+			// is not text here, since an error would let the call run.
+			if w.LaunchID != "" {
+				e.Tool.AgentID = w.LaunchID
+				e.Tool.SubagentType, _ = field(w.Input, "agent")
+				e.Tool.Prompt, _ = field(w.Input, "task")
+			}
 		}
-		// A permission rule may name any tool; the guards follow only commands and edits.
+		// A permission rule may name any tool; the guards follow only commands, edits and launches.
 		return e, e.Name == agents.PreToolUse || e.Tool.Command != "" || e.Tool.FilePath != "", err
 	case agents.SessionStart:
 		e.Source = sources[w.Reason]
@@ -170,6 +188,9 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 		// The checks run once per change, so a run that failed or was aborted must not use them up.
 		e.LastMessage = w.LastMessage
 		return e, w.Outcome == "completed", nil
+	case agents.SubagentStart, agents.SubagentStop:
+		e.LastMessage = w.LastMessage
+		return e, true, nil
 	case agents.PostToolBatch:
 		e.Usage = w.usage()
 		return e, e.Usage != nil && !e.Usage.Unmeasured, nil
@@ -226,7 +247,7 @@ func macSpellings(path string) []string {
 
 // refuse is the decision that refuses the call of e for reason, with its line in the denial ledger.
 func refuse(e agents.Event, rule, reason string) agents.Decision {
-	denial := hooklog.Denial{Time: time.Now().UTC(), Session: e.SessionID, Event: "tool-call", Rule: rule}
+	denial := hooklog.Denial{Time: time.Now().UTC(), Session: e.SessionID, Event: "tool-call", Rule: rule, AgentType: e.AgentType}
 	if err := hooklog.AppendDenials(e.StateDir, []hooklog.Denial{denial}); err != nil {
 		_ = hooklog.Append(e.StateDir, denial.Time, denial.Event, "denial ledger: "+err.Error())
 	}
