@@ -79,13 +79,13 @@ func surfaceCovers(entry, rel string) bool {
 // surfaceRefusal refuses, inside a bushi-writer, an edit of a path inside the repository that the last
 // edit-surfaces section of the writer's launch prompt, or of the last parent message that re-sent one, does
 // not cover; an entry covering the whole repository grants nothing there, and a refusal under a section the
-// launch check would refuse tells the writer to have the parent fix it. Both come from the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
+// launch check would refuse tells the writer to have the parent fix it. Both come with the event or, on Claude Code, from the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
 // when it or its section cannot be read, the edit passes.
 func surfaceRefusal(input agents.Event, file string) string {
-	if input.AgentType != "bushi-writer" || file == "" || input.TranscriptPath == "" || !agentIDForm.MatchString(input.AgentID) {
+	if input.AgentType != "bushi-writer" || file == "" {
 		return ""
 	}
-	prompt, ok := surfacesPrompt(filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl"))
+	prompt, ok := toldSurfaces(input)
 	if !ok {
 		return ""
 	}
@@ -168,6 +168,24 @@ func fileWorktree(cwd, abs string) (string, bool) {
 		return "", false
 	}
 	return resolveMissing(top), true
+}
+
+// toldSurfaces returns what holds the surfaces of the writer input comes from: its launch prompt, or the last later
+// message with an edit-surfaces section.
+func toldSurfaces(input agents.Event) (string, bool) {
+	if len(input.AgentTasks) > 0 {
+		prompt := input.AgentTasks[0]
+		for _, message := range input.AgentTasks[1:] {
+			if _, has := surfacesSection(message); has {
+				prompt = message
+			}
+		}
+		return prompt, true
+	}
+	if input.TranscriptPath == "" || !agentIDForm.MatchString(input.AgentID) {
+		return "", false
+	}
+	return surfacesPrompt(filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl"))
 }
 
 // surfacesPrompt returns, from a writer's transcript, the text of its first user entry (the launch prompt)

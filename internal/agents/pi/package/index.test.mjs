@@ -16,7 +16,7 @@ writeFileSync(fakeBushi, '#!/bin/sh\n. "$PI_CODING_AGENT_DIR/fake-bushi.sh"\n', 
 async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], prefix = "set -e", agent } = {}) {
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "bushi-pi-")));
 	// Every test uses the same session id.
-	globalThis[Symbol.for("bushi.modes")]?.clear();
+	for (const kept of ["bushi.modes", "bushi.permissions"]) globalThis[Symbol.for(kept)]?.clear();
 	const pkg = join(agentDir, "bushi", "package");
 	mkdirSync(pkg, { recursive: true });
 	if (script !== null) writeFileSync(join(agentDir, "fake-bushi.sh"), script);
@@ -1064,10 +1064,11 @@ test("an agent's calls are checked as its session's, naming the agent", async ()
 	globalThis[Symbol.for("bushi.modes")].set("parent", "dontAsk");
 	s.emit("session_start", { reason: "startup" });
 	assert.deepEqual(s.registered.map(({ name, executionMode }) => [name, executionMode]), ["bash", "powershell", "edit", "write"].filter((name) => name !== "powershell").map((name) => [name, "sequential"]));
+	await s.emit("input", { text: "Fix it.", source: "rpc" });
 	const edit = call("edit", "c1", { path: "a.go" });
 	assert.equal(await s.emit("tool_call", edit), undefined);
 	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")), {
-		cwd: s.agentDir, sessionId: "parent", agentId: "a1", agentType: "bushi-writer", piVersion: "1.11.0", toolName: "edit", toolCallId: "c1", input: { path: "a.go" }, isError: false, mode: "print", runningJobs: 0, screen: false, sessionRules: [], permissionMode: "dontAsk",
+		cwd: s.agentDir, sessionId: "parent", agentId: "a1", agentType: "bushi-writer", piVersion: "1.11.0", toolName: "edit", toolCallId: "c1", input: { path: "a.go" }, isError: false, mode: "print", runningJobs: 0, screen: false, sessionRules: [], permissionMode: "dontAsk", agentTasks: ["Fix it."],
 	});
 	assert.deepEqual((await s.emit("tool_result", result(edit, "done"))).content.map(({ text }) => text), ["done", "see the plan", "a finding"]);
 });
@@ -1090,4 +1091,71 @@ test("an agent is opened with the tools, skills and prompt of its type, and an u
 	const { extension, ...spec } = agentSpec("bushi-writer", "a1", "parent");
 	assert.deepEqual([typeof extension, spec], ["function", { id: "a1", tools: ["read", "edit"], skills: true, prompt: "You write." }]);
 	for (const name of ["other", "toString"]) assert.throws(() => agentSpec(name, "a1", "parent"), /no agent (other|toString).*bushi-writer/);
+});
+
+// withAgents is a session whose bushi asks about every call, and a way to load agents of it, each with a context
+// without a screen, as Pi gives them.
+async function withAgents(reply, choose, options) {
+	const s = await asking(reply, choose, options);
+	const { default: extension, agentSpec } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "index.ts")).href);
+	const load = (serve) => {
+		const handlers = {};
+		serve({ on: (name, handler) => (handlers[name] = handler), registerCommand() {}, registerShortcut() {}, registerTool() {}, getAllTools: () => [], getActiveTools: () => [], setActiveTools() {}, getSettings: () => ({}), sendMessage() {} });
+		return handlers;
+	};
+	const main = load(extension);
+	await main.session_start({ reason: "startup" }, s.ctx);
+	const agent = (id) => {
+		const handlers = load(agentSpec("bushi-writer", id, "s1").extension);
+		const ctx = { cwd: s.agentDir, mode: "print", hasUI: false, ui: { select: () => assert.fail("asked on the agent's own screen"), notify: () => assert.fail("told on the agent's own screen") }, sessionManager: { getSessionId: () => "child-" + id } };
+		return { ctx, call: (signal) => handlers.tool_call({ toolName: "bash", toolCallId: id, input: { command: "x" } }, { ...ctx, signal }) };
+	};
+	return Object.assign(s, { agent, main, mainCall: () => main.tool_call({ toolName: "bash", toolCallId: "m", input: { command: "x" } }, s.ctx) });
+}
+
+test("an agent asks on its session's screen, one question at a time, and an answer for the session holds for all", async () => {
+	let open = 0;
+	const s = await withAgents(question, async (choices, n) => {
+		assert.equal(++open, 1);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		open--;
+		return choices[n === 1 ? 2 : n === 2 ? 0 : 1];
+	});
+	assert.equal((await s.agent("a1").call()).block, true);
+	assert.equal(s.questions[0][0], "bushi-writer (a1) asks:\n\nRun it?");
+	// Bushi answers these in any order; the last one finds the answer given for the session.
+	assert.deepEqual(await Promise.all([s.agent("a2").call(), s.mainCall(), s.agent("a3").call()]), [undefined, undefined, undefined]);
+	assert.equal(s.questions.length, 3);
+	for (const [text] of s.questions) assert.match(text, /^(bushi-writer \(a\d\) asks:\n\n)?Run it\?$/);
+	await s.agent("a4").call();
+	assert.deepEqual([s.relayed().screen, s.relayed().sessionRules], [true, ["Bash(x)"]]);
+	await s.main.session_shutdown({ reason: "quit" }, s.ctx);
+	assert.deepEqual([(await s.agent("a5").call()).block, s.relayed().screen, s.questions.length], [true, false, 3]);
+});
+
+test("stopping an agent takes back its question", async () => {
+	const stop = new AbortController();
+	const s = await withAgents(question, () => new Promise(() => {}));
+	s.ctx.ui.select = (text, choices, { signal }) => new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined)));
+	const answer = s.agent("a1").call(stop.signal);
+	setTimeout(() => stop.abort(), 100);
+	assert.equal((await answer).block, true);
+});
+
+test("an agent is refused at once when its session has no screen", async () => {
+	const s = await withAgents(question, () => assert.fail("asked"), { hasUI: false });
+	await s.agent("a1").call();
+	assert.equal(s.relayed().screen, false);
+});
+
+test("a call of an agent that bushi did not answer follows the session's mode, and the user is told once", async () => {
+	const s = await withAgents(question, (choices) => choices[0]);
+	writeFileSync(join(s.agentDir, "fake-bushi.sh"), "exit 3\n");
+	const modes = globalThis[Symbol.for("bushi.modes")];
+	for (const [mode, blocked, asked] of [["bypassPermissions", undefined, 0], ["dontAsk", true, 0], ["default", undefined, 1]]) {
+		modes.set("s1", mode);
+		assert.deepEqual([(await s.agent(mode).call())?.block, s.questions.length], [blocked, asked], mode);
+	}
+	assert.match(s.questions[0][0], /^bushi-writer \(default\) asks:\n\nBushi could not check this call/);
+	assert.equal(s.notices.filter(([, text]) => /did not answer/.test(text)).length, 1);
 });
