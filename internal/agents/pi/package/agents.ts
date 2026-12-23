@@ -2,12 +2,15 @@
 // is bushi's decision. The copy of the providers and the order of closing are taken from pi-subagents 0.91.0 (MIT,
 // Copyright (c) 2026 Nico Bailon; see THIRD_PARTY_NOTICES.md).
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes } from "node:crypto";
 import * as sdk from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export type AgentSpec = {
+	// id is given by whoever launches the agent, since bushi hears of the launch before the agent starts.
+	id: string;
 	tools: string[];
+	// skills is whether the agent is told of the user's skills.
+	skills: boolean;
 	// prompt is added to Pi's own system prompt.
 	prompt: string;
 	// model is provider/id, the session's own when absent.
@@ -103,7 +106,7 @@ export function createAgents(limitMs = 3000) {
 			const agentDir = sdk.getAgentDir();
 			const settingsManager = sdk.SettingsManager.create(cwd, agentDir, { projectTrusted: ctx.isProjectTrusted() });
 			const resourceLoader = new sdk.DefaultResourceLoader({
-				cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
+				cwd, agentDir, settingsManager, noExtensions: true, noSkills: !spec.skills, noPromptTemplates: true, noThemes: true,
 				appendSystemPrompt: [spec.prompt],
 				extensionFactories: [{ name: "bushi", factory: spec.extension }],
 			});
@@ -138,7 +141,7 @@ export function createAgents(limitMs = 3000) {
 			await shut(session, self);
 			throw late;
 		}
-		const id = `agent_${randomBytes(3).toString("hex")}`;
+		const { id } = spec;
 		type Cut = Pick<AgentEnd, "outcome" | "reason">;
 		// work is the task in progress until Pi is done with it, which may be after its end was given; cut is why it was ended.
 		type Work = { cut?: Cut; give: (end: AgentEnd) => void; done: Promise<unknown> };

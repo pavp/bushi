@@ -13,7 +13,7 @@ const fakeBushi = join(mkdtempSync(join(tmpdir(), "bushi-fake-")), "bushi");
 writeFileSync(fakeBushi, '#!/bin/sh\n. "$PI_CODING_AGENT_DIR/fake-bushi.sh"\n', { mode: 0o755 });
 
 // session loads the extension from an agent directory whose bushi is the shell script given, null for none.
-async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], prefix = "set -e" } = {}) {
+async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], prefix = "set -e", agent } = {}) {
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "bushi-pi-")));
 	// Every test uses the same session id.
 	globalThis[Symbol.for("bushi.modes")]?.clear();
@@ -22,6 +22,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 	if (script !== null) writeFileSync(join(agentDir, "fake-bushi.sh"), script);
 	for (const name of ["index.ts", "jobs.ts"]) copyFileSync(new URL("./" + name, import.meta.url), join(pkg, name));
 	writeFileSync(join(pkg, "instructions.md"), "be careful\n");
+	writeFileSync(join(pkg, "agents.json"), JSON.stringify({ "bushi-writer": { tools: ["read", "edit"], skills: true, prompt: "You write." } }));
 	writeFileSync(join(pkg, "bushi.json"), JSON.stringify({ bin: script === null ? join(agentDir, "missing") : fakeBushi }));
 	// Pi gives extensions its own module; this one says what each tool was created with.
 	const lib = join(agentDir, "node_modules", "@earendil-works", "pi-coding-agent");
@@ -75,8 +76,9 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 	// load is what Pi does on start and on reload: a new instance of the module takes over the events.
 	let loads = 0;
 	const load = async () => {
-		const { default: extension } = await import(pathToFileURL(join(pkg, "index.ts")).href + "?" + loads++);
-		extension(pi, timeoutMs);
+		const { default: extension, agentSpec } = await import(pathToFileURL(join(pkg, "index.ts")).href + "?" + loads++);
+		if (agent) agentSpec(...agent).extension(pi);
+		else extension(pi, timeoutMs);
 	};
 	await load();
 	const ctx = { cwd: agentDir, mode: "tui", isIdle: () => true, hasUI, model: { provider: "p", id: "a/b" }, getContextUsage: () => ({ tokens: 7, contextWindow: 90, percent: 8 }), ui: { notify: (text, level) => notices.push([level, text]), setStatus: (key, text) => (statuses[key] = text) }, sessionManager: { getSessionId: () => "s1" } };
@@ -84,7 +86,7 @@ async function session(script, { timeoutMs = 5000, hasUI = true, tools = [], pre
 		const event = { systemPromptOptions: { sections: {} } };
 		return Promise.resolve(handlers.before_agent_start(event, ctx)).then((result) => ({ event, result }));
 	};
-	return { press: (key) => keys[key]?.handler(ctx), statuses, command: (name, args = "") => commands[name]?.handler(args, ctx), background, follow, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
+	return { handlers, commands, keys, press: (key) => keys[key]?.handler(ctx), statuses, command: (name, args = "") => commands[name]?.handler(args, ctx), background, follow, sent, ctx, agentDir, notices, registered, active: () => active, load, start, emit: (name, event) => handlers[name]?.(event, ctx), log: () => (existsSync(join(agentDir, "bushi", "hook.log")) ? readFileSync(join(agentDir, "bushi", "hook.log"), "utf8") : "") };
 }
 
 const record = 'cat > "$PI_CODING_AGENT_DIR/$4.json"; echo "$@" > "$PI_CODING_AGENT_DIR/$4.args"\n';
@@ -1053,4 +1055,39 @@ test("/bushi:permissions shows what bushi says, and adds or removes one rule onc
 	assert.match(last(), /did not answer/);
 	assert.equal(readFileSync(s.rules, "utf8"), text);
 	await s.emit("session_shutdown", {});
+});
+
+test("an agent's calls are checked as its session's, naming the agent", async () => {
+	const tools = ["read", "bash", "edit", "write"].map((name) => [name, "builtin"]);
+	const s = await session(record + `case "$4" in tool-call) echo '{"context":"see the plan"}';; tool-result) echo '{"context":"a finding"}';; esac\n`, { tools, hasUI: false, agent: ["bushi-writer", "a1", "parent"] });
+	s.ctx.mode = "print";
+	globalThis[Symbol.for("bushi.modes")].set("parent", "dontAsk");
+	s.emit("session_start", { reason: "startup" });
+	assert.deepEqual(s.registered.map(({ name, executionMode }) => [name, executionMode]), ["bash", "powershell", "edit", "write"].filter((name) => name !== "powershell").map((name) => [name, "sequential"]));
+	const edit = call("edit", "c1", { path: "a.go" });
+	assert.equal(await s.emit("tool_call", edit), undefined);
+	assert.deepEqual(JSON.parse(readFileSync(join(s.agentDir, "tool-call.json"), "utf8")), {
+		cwd: s.agentDir, sessionId: "parent", agentId: "a1", agentType: "bushi-writer", piVersion: "1.11.0", toolName: "edit", toolCallId: "c1", input: { path: "a.go" }, isError: false, mode: "print", runningJobs: 0, screen: false, sessionRules: [], permissionMode: "dontAsk",
+	});
+	assert.deepEqual((await s.emit("tool_result", result(edit, "done"))).content.map(({ text }) => text), ["done", "see the plan", "a finding"]);
+});
+
+test("an agent has nothing that belongs to its session", async () => {
+	const s = await session(record, { agent: ["bushi-writer", "a1", "parent"] });
+	const modes = globalThis[Symbol.for("bushi.modes")];
+	modes.set("parent", "acceptEdits");
+	s.emit("session_start", { reason: "startup" });
+	await s.emit("input", { text: "yes, chain", source: "interactive" });
+	await s.emit("session_shutdown", { reason: "quit" });
+	assert.deepEqual([s.background, Object.keys(s.commands), Object.keys(s.keys), modes.get("parent")], [[], [], [], "acceptEdits"]);
+	for (const event of ["before_agent_start", "agent_before_settle", "turn_end", "session_compact", "agent_start", "agent_settled"]) assert.equal(s.handlers[event], undefined, event);
+	for (const event of ["session-start", "input"]) assert.ok(!existsSync(join(s.agentDir, event + ".json")), event);
+});
+
+test("an agent is opened with the tools, skills and prompt of its type, and an unknown one is refused", async () => {
+	const s = await session("exit 0\n");
+	const { agentSpec } = await import(pathToFileURL(join(s.agentDir, "bushi", "package", "index.ts")).href);
+	const { extension, ...spec } = agentSpec("bushi-writer", "a1", "parent");
+	assert.deepEqual([typeof extension, spec], ["function", { id: "a1", tools: ["read", "edit"], skills: true, prompt: "You write." }]);
+	for (const name of ["other", "toString"]) assert.throws(() => agentSpec(name, "a1", "parent"), /no agent (other|toString).*bushi-writer/);
 });

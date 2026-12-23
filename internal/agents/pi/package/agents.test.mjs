@@ -69,7 +69,7 @@ const registry = {
 	getRegisteredProviderConfig: (id) => (id === "acme" ? { models: [{ id: "a" }] } : undefined),
 };
 const ctx = (provider = "acme", id = "a") => ({ cwd: "/repo", model: { provider, id }, modelRegistry: registry, isProjectTrusted: () => false });
-const spec = { tools: ["read", "bash"], prompt: "You explore.", thinking: "low", extension: () => {} };
+const spec = { id: "a1", skills: false, tools: ["read", "bash"], prompt: "You explore.", thinking: "low", extension: () => {} };
 const answers = (text) => (fake.answer = async () => ({ text, stopReason: "stop" }));
 const never = () => new Promise(() => {});
 
@@ -88,10 +88,11 @@ test("an agent works with a provider an extension registered, with only its own 
 	}
 });
 
-test("its own model replaces the session's", async () => {
+test("its own id, model and skills are used", async () => {
 	answers("ok");
-	const agent = await createAgents().open({ ...spec, model: "own/m" }, ctx());
-	assert.deepEqual(fake.made.at(-1).options.model, { provider: "own", id: "m" });
+	const agent = await createAgents().open({ ...spec, model: "own/m", skills: true }, ctx());
+	const { model, resourceLoader } = fake.made.at(-1).options;
+	assert.deepEqual([agent.id, model, resourceLoader.options.noSkills], ["a1", { provider: "own", id: "m" }, false]);
 	await agent.close();
 });
 
@@ -123,7 +124,7 @@ function alone(code) {
 		const { createAgents } = await import("./agents.ts");
 		const fake = globalThis.fakePi;
 		const ctx = { cwd: "/repo", model: { provider: "own", id: "m" }, modelRegistry: { getRegisteredProviderIds: () => [] }, isProjectTrusted: () => true };
-		const spec = { tools: [], prompt: "", extension: () => {} };
+		const spec = { id: "a1", skills: false, tools: [], prompt: "", extension: () => {} };
 		const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		${code}`], { cwd: dir, encoding: "utf8", timeout: 20_000 });
 	return { status, stdout, stderr };

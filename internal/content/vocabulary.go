@@ -7,6 +7,8 @@ type Vocabulary struct {
 	Product string
 	// Agent, Skill, Shell and Ask are the tools that delegate, load a skill, run a command and ask the user.
 	Agent, Skill, Shell, Ask string
+	// SkillFile reports that Skill reads a skill's file, which an agent can do too.
+	SkillFile bool
 	// FileEdit lists the tools that write files, as one comma-separated phrase.
 	FileEdit string
 	// GeneralAgent is the built-in subagent that takes reviews, consultations and blind walks.

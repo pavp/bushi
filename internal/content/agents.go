@@ -43,6 +43,7 @@ func AgentRole(name string) string {
 
 // Agents returns Bushi's agent definitions in install order.
 func Agents(th Thresholds, f Features) ([]Agent, error) {
+	f.NoDocsLookup = f.NoDocsLookup || f.NoAgentDocsLookup
 	out := make([]Agent, 0, len(agentSpecs))
 	for _, s := range agentSpecs {
 		body, err := renderFS(templates, s.template, th, f)
