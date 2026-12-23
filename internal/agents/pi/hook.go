@@ -203,7 +203,7 @@ func toolPath(version, tool, path, cwd string) string {
 	// The others need an entry that exists: Pi tries these spellings in order and keeps the first that is there.
 	for _, spelling := range append(macSpellings(path), macSpellings(unicodeSpaces.ReplaceAllString(path, " "))...) {
 		candidate := expandTilde(spelling, home)
-		place := candidate
+		place := filepath.Clean(candidate)
 		if !filepath.IsAbs(place) {
 			place = filepath.Join(cwd, place)
 		}

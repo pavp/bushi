@@ -120,6 +120,10 @@ func TestAFilePathIsReadAsPi111Does(t *testing.T) {
 	if err := os.Symlink("gone", filepath.Join(dir, "link\u00a0gone.md")); err != nil {
 		t.Fatal(err)
 	}
+	// Pi drops a .. together with the name before it, whatever that name is on the disk.
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "elsewhere")); err != nil {
+		t.Fatal(err)
+	}
 	const all, existing = "write edit read grep find ls", "edit read grep find ls"
 	for _, tc := range []struct{ tools, version, path, want string }{
 		{all, "1.11.0", "@both.md", "@both.md"},
@@ -130,6 +134,10 @@ func TestAFilePathIsReadAsPi111Does(t *testing.T) {
 		{"write", "1.11.0", "plain\u3000only.md", "plain\u3000only.md"},
 		{existing, "1.11.0", "plain\u3000only.md", "plain only.md"},
 		{existing, "1.11.0", filepath.Join(dir, "plain\u3000only.md"), filepath.Join(dir, "plain only.md")},
+		{existing, "1.11.0", dir + "/both.md/../plain\u3000only.md", dir + "/both.md/../plain only.md"},
+		{existing, "1.11.0", dir + "/missing/../plain\u3000only.md", dir + "/missing/../plain only.md"},
+		{existing, "1.11.0", dir + "/elsewhere/../plain\u3000only.md", dir + "/elsewhere/../plain only.md"},
+		{existing, "1.11.0", "missing/../plain\u3000only.md", "missing/../plain only.md"},
 		{existing, "1.11.0", "none\u3000here.md", "none\u3000here.md"},
 		{existing, "1.11.0", "at 9.41 AM.png", "at 9.41\u202fAM.png"},
 		{existing, "1.11.0", "d'accord.md", "d\u2019accord.md"},

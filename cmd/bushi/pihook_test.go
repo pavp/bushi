@@ -530,7 +530,7 @@ func TestPermissionRulesFollowTheFilePi111Uses(t *testing.T) {
 		block               bool
 	}{
 		{"1.11.0", "write", "@own.txt", true}, {"1.11.0", "write", "@locked.txt", false}, {"1.11.0", "write", "locked.txt", true},
-		{"1.11.0", "read", "a\u3000secret.txt", true},
+		{"1.11.0", "read", "a\u3000secret.txt", true}, {"1.11.0", "read", repo + "/missing/../a\u3000secret.txt", true},
 		{"1.10.0", "write", "@own.txt", false}, {"1.10.0", "write", "@locked.txt", true},
 	} {
 		call := fileCall(tc.tool, tc.path)
