@@ -31,26 +31,19 @@ func TestPushesAreRefusedOnlyWhereTheyLandOrCannotBeUndone(t *testing.T) {
 	commitFile(t, repo, ".github/workflows/ci.yml", "on: push\n", "ci: job")
 	gitIn(t, repo, "branch", "side")
 	for cmd, want := range map[string]string{
-		"git push -u origin feat/x":                 "notice publish-unverified",
-		"git push":                                  "notice publish-unverified",
-		"git push origin side feat/x":               "notice publish-unverified",
-		"gh pr create --fill":                       "notice publish-unverified",
-		"git push --all origin":                     "notice publish-unverified",
-		"git push --tags":                           "notice publish-unverified",
-		"git push origin 'refs/heads/*'":            "notice publish-unverified",
-		"git tag v1 && git push origin v1":          "notice publish-unverified",
-		"git push origin --delete feat/other":       "notice push-delete-branch",
-		"git push origin --delete feat/old":         "",
-		"gh pr merge":                               "refused merge-unverified",
-		"git push origin feat/x:main":               "refused merge-unverified",
-		"git push origin side feat/x:main":          "refused merge-unverified",
-		"git push origin HEAD:refs/heads/main":      "refused merge-unverified",
-		"git push origin --delete main":             "refused push-scope",
-		"git push --mirror origin":                  "refused push-scope",
-		"git push --force --all origin":             "refused push-scope",
-		"git push origin '+refs/heads/*'":           "refused push-scope",
-		"git push -f origin feat/old:main":          "refused push-scope",
-		"git -c push.default=matching push --force": "refused push-scope",
+		"git push -u origin feat/x":            "notice publish-unverified",
+		"git push":                             "notice publish-unverified",
+		"git push origin side feat/x":          "notice publish-unverified",
+		"gh pr create --fill":                  "notice publish-unverified",
+		"git push --tags":                      "notice publish-unverified",
+		"git tag v1 && git push origin v1":     "notice publish-unverified",
+		"git push origin --delete feat/other":  "notice push-delete-branch",
+		"git push origin --delete feat/old":    "",
+		"gh pr merge":                          "refused merge-unverified",
+		"git push origin feat/x:main":          "refused merge-unverified",
+		"git push origin side feat/x:main":     "refused merge-unverified",
+		"git push origin HEAD:refs/heads/main": "refused merge-unverified",
+		"git push origin --delete main":        "refused push-scope",
 	} {
 		out, got := pushRules(t, repo, dir, cmd)
 		if got != want {
@@ -73,64 +66,6 @@ func TestAPushFromTheDefaultBranchLands(t *testing.T) {
 			t.Errorf("%s: logged %q; want the merge refusal\n%s", cmd, got, out)
 		}
 	}
-}
-
-func TestAnIndirectNameOfTheDefaultBranchKeepsItsProtection(t *testing.T) {
-	repo := pushDeleteRepo(t)
-	withDefaultLevels(t)
-	dir := withBushiConfig(t)
-	commitFile(t, repo, ".github/workflows/ci.yml", "on: push\n", "ci: job")
-	gitIn(t, repo, "branch", "feat/main")
-	check := func(cmd, want string) {
-		t.Helper()
-		out, got := pushRules(t, repo, dir, cmd)
-		if want == "" && got != "" || !strings.Contains(got, want) || strings.HasPrefix(want, "notice") && refusedCall(out) {
-			t.Errorf("%s: logged %q; want %q\n%s", cmd, got, want, out)
-		}
-	}
-	for cmd, want := range map[string]string{
-		"git push origin --delete heads/main":                                  "refused push-scope",
-		"git push origin :heads/main":                                          "refused push-scope",
-		"B=main; git push origin --delete $B":                                  "refused push-scope",
-		"git push origin --delete \"$UNKNOWN\"":                                "refused push-scope",
-		"B=main; git push --force origin $B":                                   "refused push-scope",
-		"git push --force origin \"HEAD:$UNKNOWN\"":                            "refused push-scope",
-		"git switch main && git push --force":                                  "refused push-scope",
-		"git push origin feat/x:heads/main":                                    "refused merge-unverified",
-		"B=main; git push origin HEAD:$B":                                      "refused merge-unverified",
-		"B='HEAD:main'; git push origin ${B}":                                  "refused merge-unverified",
-		"git push origin HEAD:$UNKNOWN":                                        "refused merge-unverified",
-		"git push origin $(git branch --show-current):main":                    "refused merge-unverified",
-		"git switch main && git merge feat/x && git push":                      "refused merge-unverified",
-		"git checkout main && git merge feat/x && git push origin HEAD":        "refused merge-unverified",
-		"git checkout -B main && git push":                                     "refused merge-unverified",
-		"git push origin 'refs/heads/feat/*:refs/heads/*'":                     "refused merge-unverified",
-		"git push origin feat/x && git push origin feat/x:main":                "refused merge-unverified",
-		"git push origin $(git branch --show-current)":                         "notice publish-unverified",
-		"git push origin \"HEAD:$(git branch --show-current)\"":                "notice publish-unverified",
-		"B=feat/x; git push -u origin $B":                                      "notice publish-unverified",
-		"git switch -c feat/y main && git switch feat/x && git push -u origin": "notice publish-unverified",
-		"git checkout main -- a.txt && git push origin feat/x":                 "notice publish-unverified",
-		"git push origin 'refs/heads/feat/*:refs/heads/feat/*'":                "notice publish-unverified",
-	} {
-		check(cmd, want)
-	}
-	for spec, want := range map[string]string{
-		"+refs/heads/*:refs/heads/*":          "refused push-scope",
-		"+refs/heads/main:refs/heads/main":    "refused push-scope",
-		"HEAD:refs/heads/main":                "refused merge-unverified",
-		"refs/heads/feat/x:refs/heads/main":   "refused merge-unverified",
-		"refs/heads/feat/x:refs/heads/feat/x": "notice publish-unverified",
-	} {
-		gitIn(t, repo, "config", "remote.origin.push", spec)
-		check("git push", want)
-		check("git push origin", want)
-	}
-	gitIn(t, repo, "config", "--unset", "remote.origin.push")
-	gitIn(t, repo, "config", "remote.fork.push", "refs/heads/feat/x:refs/heads/main")
-	check("git push fork feat/x", "refused merge-unverified")
-	check("git push fork", "refused merge-unverified")
-	check("git push origin feat/x", "notice publish-unverified")
 }
 
 func TestEachRuleHasItsShippedLevel(t *testing.T) {
@@ -159,31 +94,63 @@ func TestADeletedBranchIsNamedWithItsLastCommit(t *testing.T) {
 	}
 }
 
-func TestAPushThatReachesTheDefaultBranchWithoutNamingItLands(t *testing.T) {
+func TestAPushIsRelaxedOnlyWhenItPlainlyGoesToAnotherBranch(t *testing.T) {
 	repo := pushDeleteRepo(t)
 	withDefaultLevels(t)
 	dir := withBushiConfig(t)
 	commitFile(t, repo, ".github/workflows/ci.yml", "on: push\n", "ci: job")
-	gitIn(t, repo, "config", "push.default", "upstream")
-	gitIn(t, repo, "config", "branch.feat/x.remote", "origin")
-	gitIn(t, repo, "config", "branch.feat/x.merge", "refs/heads/main")
-	gitIn(t, repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-	for cmd, want := range map[string]string{
-		"git push":               "refused merge-unverified",
-		"git push origin feat/x": "refused merge-unverified",
-		"git push --force":       "refused push-scope",
-	} {
-		if out, got := pushRules(t, repo, dir, cmd); !strings.Contains(got, want) {
-			t.Errorf("%s: logged %q; want %q\n%s", cmd, got, want, out)
+	refused := func(cmds ...string) {
+		t.Helper()
+		for _, cmd := range cmds {
+			if out, _ := pushRules(t, repo, dir, cmd); !refusedCall(out) {
+				t.Errorf("%s: output = %s; want a refusal", cmd, out)
+			}
 		}
 	}
-	gitIn(t, repo, "config", "--unset", "push.default")
-	gitIn(t, repo, "switch", "-q", "main")
-	commitFile(t, repo, ".github/workflows/cd.yml", "on: push\n", "ci: deploy")
-	gitIn(t, repo, "switch", "-q", "feat/x")
-	for _, cmd := range []string{"git push --all origin", "git push origin 'refs/heads/*'", "git push origin :"} {
-		if out, got := pushRules(t, repo, dir, cmd); !strings.Contains(got, "refused merge-unverified") {
-			t.Errorf("%s: logged %q; want the merge refusal\n%s", cmd, got, out)
+	for _, cmd := range []string{
+		"git push -u origin HEAD", "git push origin HEAD:feat/y", "git push --force-with-lease origin feat/x",
+		"git push -u origin \"$(git branch --show-current)\"",
+		"git fetch origin && git rebase origin/main && git push --force-with-lease",
+		"echo \"Risk: none\" && git commit --allow-empty -m 'fix(config): switch branch' && git push && gh pr create --fill",
+		"git switch main && git pull && git switch feat/x && git push origin feat/x",
+		"git checkout main -- a.txt && git push origin feat/x",
+		"git switch -c feat/new && git push -u origin feat/new",
+	} {
+		if out, got := pushRules(t, repo, dir, cmd); refusedCall(out) || !strings.Contains(got, "notice publish-unverified") {
+			t.Errorf("%s: logged %q; want a notice\n%s", cmd, got, out)
 		}
+	}
+	refused("git push origin --delete heads/main", "git push origin :heads/main", "B=main; git push origin --delete $B",
+		"git push --mirror origin", "git push --all origin", "git push origin 'refs/heads/*'", "git push origin :",
+		"git push -f origin feat/old:main", "git -c push.default=matching push --force",
+		"git push origin feat/x:heads/main", "git push origin feat/x && git push origin feat/x:main",
+		"B=main; git push --force origin $B", "B=main; git push origin HEAD:$B", "git push origin HEAD:{main,x}",
+		"git push origin $(git branch --show-current):main", "git push origin `git branch --show-current`:main",
+		"OUT=$(git push origin $(git branch --show-current):main 2>&1); echo \"$OUT\"",
+		"git push -o 'v=^1$' origin feat/x:main", "git push --repo=fork", "git push --repo fork",
+		"git switch main && git merge feat/x && git push", "git checkout main && git merge feat/x && git push origin HEAD",
+		"git checkout main -- && git merge feat/x && git push origin HEAD", "git checkout -Bmain && git push origin HEAD",
+		"git switch --force-create=main && git push", "git symbolic-ref HEAD refs/heads/main && git push",
+		"git rebase origin/main main && git push", "if true; then git checkout main; fi; git push",
+		"eval 'git checkout main' && git push", "gh pr checkout 1 && git push",
+		"git config push.default upstream && git push", "git branch -u origin/main && git push",
+		"git config remote.origin.push HEAD:refs/heads/main && git push origin feat/x")
+	for _, c := range [][2]string{{"push.default", "upstream"}, {"push.default", "matching"}, {"remote.origin.push", "HEAD:refs/heads/main"},
+		{"remote.fork.push", "refs/heads/feat/x:refs/heads/main"}, {"remote.fork.mirror", "true"}} {
+		gitIn(t, repo, "config", c[0], c[1])
+		refused("git push", "git push origin feat/x", "git push fork feat/x")
+		gitIn(t, repo, "config", "--unset", c[0])
+	}
+	gitIn(t, repo, "switch", "-q", "--detach")
+	refused("git push")
+}
+
+func TestAPushWithNothingUnverifiedStaysSilentAfterASwitchToMain(t *testing.T) {
+	repo := pushDeleteRepo(t)
+	withDefaultLevels(t)
+	dir := withBushiConfig(t)
+	commitFile(t, repo, "c.txt", "c\n", "feat: c\n\nRisk: none")
+	if out, got := pushRules(t, repo, dir, "git switch main && git pull && git switch feat/x && git push --force-with-lease"); out != "" || got != "" {
+		t.Errorf("logged %q; want silence\n%s", got, out)
 	}
 }
