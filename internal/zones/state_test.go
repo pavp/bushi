@@ -67,18 +67,70 @@ func TestTakeDeliversEachZoneChangeOnce(t *testing.T) {
 	if r, ok := TakePending(dir, "s1"); ok {
 		t.Errorf("delivered twice: %+v", r)
 	}
-	if r, ok := TakeCurrent(dir, "s1"); !ok || r != want {
-		t.Errorf("TakeCurrent = %+v, %v; want %+v", r, ok, want)
-	}
 	rec(60_000, Normal)
-	if r, ok := TakeCurrent(dir, "s1"); !ok || r.Zone != Normal {
-		t.Errorf("TakeCurrent = %+v, %v; want normal", r, ok)
+	if r, ok := TakePending(dir, "s1"); !ok || r.Zone != Normal {
+		t.Errorf("TakePending = %+v, %v; want normal", r, ok)
+	}
+	if _, ok := TakePending(dir, "none"); ok {
+		t.Error("an unknown session has a zone")
+	}
+}
+
+func TestTellUserTellsAChangeOnceAndLeavesItPending(t *testing.T) {
+	dir := t.TempDir()
+	rec := func(used int, z Zone) {
+		t.Helper()
+		if _, err := Record(dir, Observation{Time: time.Now(), Session: "s1", Used: used, Window: Window{Tokens: 200_000}, Zone: z}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		used int
+		zone Zone
+	}{{120_000, High}, {170_000, Critical}} {
+		rec(step.used, step.zone)
+		want := Reading{Zone: step.zone, Used: step.used, Window: 200_000}
+		if r, ok := TellUser(dir, "s1"); !ok || r != want {
+			t.Errorf("TellUser = %+v, %v; want %+v", r, ok, want)
+		}
+		if r, ok := TellUser(dir, "s1"); ok {
+			t.Errorf("told twice: %+v", r)
+		}
+		want.Told = true
+		if r, ok := TakePending(dir, "s1"); !ok || r != want {
+			t.Errorf("TakePending = %+v, %v; want %+v", r, ok, want)
+		}
+	}
+	rec(120_000, High)
+	TakePending(dir, "s1")
+	if r, ok := TellUser(dir, "s1"); ok {
+		t.Errorf("a delivered change was told: %+v", r)
+	}
+}
+
+func TestResetDropsOnlyTheSessionsReading(t *testing.T) {
+	dir := t.TempDir()
+	for _, session := range []string{"s1", "s2"} {
+		if _, err := Record(dir, Observation{Time: time.Now(), Session: session, Used: 160_000, Window: Window{Tokens: 200_000}, Zone: High}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := Reset(dir, "s1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if z, ok := Current(dir, "s1"); ok {
+		t.Errorf("Current = %s after Reset", z)
 	}
 	if r, ok := TakePending(dir, "s1"); ok {
-		t.Errorf("TakeCurrent left the change pending: %+v", r)
+		t.Errorf("TakePending = %+v after Reset", r)
 	}
-	if _, ok := TakeCurrent(dir, "none"); ok {
-		t.Error("an unknown session has a zone")
+	if z, _ := Current(dir, "s2"); z != High {
+		t.Errorf("another session's zone = %q, want high", z)
+	}
+	if err := Reset(dir, "../zones/s2"); err == nil {
+		t.Error("a session id with a path accepted")
 	}
 }
 

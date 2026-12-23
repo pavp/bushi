@@ -143,10 +143,7 @@ func OnSessionStart(input agents.Event) (agents.Decision, error) {
 	}
 	announcement += offer
 	if input.Source == "compact" {
-		if s := takeZone(input.StateDir, input.SessionID, zones.TakeCurrent); s != "" {
-			d.UserMessage = s
-			announcement += s + "\n"
-		}
+		resetZone(input)
 	}
 	if input.Cwd != "" && !optedOut(input.StateDir, config.OptOutEngram) {
 		// Engram's own SessionStart hook does not run on compact, so nothing is starting the server to wait for.
@@ -283,7 +280,7 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 	if s != "" {
 		msgs = append(msgs, s)
 	}
-	var zone string
+	var zone agents.Decision
 	if input.AgentType == "" {
 		s, err := sizeReport(input.Cwd)
 		if err != nil {
@@ -293,8 +290,8 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 			msgs = append(msgs, s)
 		}
 		if landed {
-			if zone = takeZone(input.StateDir, input.SessionID, zones.TakePending); zone != "" {
-				msgs = append(msgs, zone)
+			if zone = takeZone(input.StateDir, input.SessionID); zone.Context != "" {
+				msgs = append(msgs, zone.Context)
 			}
 			if s := verifierDue(input.Cwd); s != "" {
 				if note := hostOf(input).NoVerifier; note != "" && strings.Contains(s, "bushi-verifier") {
@@ -307,7 +304,7 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 	if len(msgs) == 0 {
 		return agents.Decision{}, nil
 	}
-	return agents.Decision{UserMessage: zone, Context: limit(onceWarned(msgs))}, nil
+	return agents.Decision{UserMessage: zone.UserMessage, Context: limit(onceWarned(msgs))}, nil
 }
 
 func sizeReport(cwd string) (string, error) {
@@ -373,12 +370,18 @@ func zoneMessage(r zones.Reading, ok bool) string {
 	return stamp("context zone %s: usage reached about %dK tokens of a %dK-token auto-compact window.", r.Zone, r.Used/1000, r.Window/1000)
 }
 
-// takeZone delivers the session's zone through take, failing open when the config directory is unknown.
-func takeZone(dir, session string, take func(string, string) (zones.Reading, bool)) string {
+// takeZone delivers the session's pending zone change to the model, and to the user unless Stop told them
+// already; it fails open when the config directory is unknown.
+func takeZone(dir, session string) agents.Decision {
 	if dir == "" {
-		return ""
+		return agents.Decision{}
 	}
-	return zoneMessage(take(dir, session))
+	r, ok := zones.TakePending(dir, session)
+	d := agents.Decision{Context: zoneMessage(r, ok)}
+	if !r.Told {
+		d.UserMessage = d.Context
+	}
+	return d
 }
 
 func stamp(format string, args ...any) string {

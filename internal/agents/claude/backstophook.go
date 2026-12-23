@@ -32,13 +32,23 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}
+	zone, err := readZone(input, "post-tool-batch")
+	if err != nil || !zone.AtLeast(zones.High) {
+		return agents.Decision{}, err
+	}
+	return takeZone(input.StateDir, input.SessionID), nil
+}
+
+// readZone records the context zone of the transcript's last reading and returns it, or "" when there is none
+// yet; event names the hook in the log of a failing zone store.
+func readZone(input agents.Event, event string) (zones.Zone, error) {
 	usage, ok, err := lastUsage(input.TranscriptPath)
 	if err != nil || !ok {
-		return agents.Decision{}, err
+		return "", err
 	}
 	dir := input.StateDir
 	if dir == "" {
-		return agents.Decision{}, errNoStateDir
+		return "", errNoStateDir
 	}
 	cfg := hookConfig(dir)
 	now := time.Now()
@@ -46,16 +56,19 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	zone, err := recordZone(dir, input, usage, window, backstopK(cfg, window), now)
 	if err != nil {
 		// The hook log, not the hook's error, so a failing zone store shows in bushi doctor.
-		_ = hooklog.Append(dir, now, "post-tool-batch", "zones: "+err.Error())
+		_ = hooklog.Append(dir, now, event, "zones: "+err.Error())
 	}
-	if !zone.AtLeast(zones.High) {
-		return agents.Decision{}, nil
+	return zone, nil
+}
+
+// resetZone drops the zone read before a compaction, which no longer measures the session.
+func resetZone(input agents.Event) {
+	if input.StateDir == "" {
+		return
 	}
-	s := zoneMessage(zones.TakePending(dir, input.SessionID))
-	if s == "" {
-		return agents.Decision{}, nil
+	if err := zones.Reset(input.StateDir, input.SessionID); err != nil {
+		_ = hooklog.Append(input.StateDir, time.Now(), "session-start", "zones: "+err.Error())
 	}
-	return agents.Decision{UserMessage: s, Context: s}, nil
 }
 
 // backstopK is the configured backstop, zone high's absolute floor, else one derived from the window.
