@@ -39,6 +39,8 @@ type planApproval struct {
 	Branches []string `json:"branches,omitempty"`
 	// Released are branches the user released from this plan; they are never bound again.
 	Released []string `json:"released,omitempty"`
+	// Branch is the document's branch value; one that changes together with the tasks and slices names another plan.
+	Branch string `json:"branch,omitempty"`
 	// Skip is the current fingerprint of a plan the user let through by typing skipWords, carried across changes.
 	Skip string `json:"skip,omitempty"`
 	// Core is the fingerprint of the tasks and slices alone; a state saved before it existed has none.
@@ -369,7 +371,7 @@ func sameTask(st map[string]planApproval, task string) string {
 }
 
 // settle brings a plan's state up to the document: a released plan stays released however it changes, and any
-// other waits as the document reads now. keep is false when the document has no slices and its plan was never
+// other waits as the document reads now. Another plan written in its place starts anew. keep is false when the document has no slices and its plan was never
 // released.
 func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 	fp := planFingerprint(src)
@@ -378,11 +380,15 @@ func settle(a planApproval, known bool, src []byte) (planApproval, bool) {
 		a.substackWait = settleSubstack(a.substackWait, seen, src)
 		return a, wasReleased(a) || a.Skip != ""
 	}
+	core, branch := coreFingerprint(src), taskdoc.FrontmatterValue(src, "branch")
+	if a.Core != "" && a.Core != core && a.Branch != "" && a.Branch != branch {
+		a, known = planApproval{}, false
+	}
 	a.Seen = lastLogEntry(src)
 	if !known {
 		seen = a.Seen
 	}
-	a.Fingerprint, a.Core = fp, coreFingerprint(src)
+	a.Fingerprint, a.Core, a.Branch = fp, core, branch
 	switch {
 	case wasReleased(a):
 		a = release(a, src)
@@ -417,7 +423,7 @@ func finished(src []byte) bool {
 
 func equalApproval(x, y planApproval) bool {
 	return x.Fingerprint == y.Fingerprint && x.Approved == y.Approved && x.Delivery == y.Delivery &&
-		x.Session == y.Session && x.Seen == y.Seen &&
+		x.Session == y.Session && x.Branch == y.Branch && x.Seen == y.Seen &&
 		slices.Equal(x.Branches, y.Branches) && slices.Equal(x.Released, y.Released) && x.Skip == y.Skip && x.Core == y.Core && x.Accepted == y.Accepted &&
 		equalWait(x.substackWait, y.substackWait)
 }

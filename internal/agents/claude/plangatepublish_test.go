@@ -127,3 +127,24 @@ func TestASkippedPlanWithAPublishToggleIsNotApproved(t *testing.T) {
 		t.Errorf("skip became an approval: %+v", a)
 	}
 }
+
+func TestChangingPublishOrSubstacksWhileASubstackWaitsKeepsItsQuestion(t *testing.T) {
+	for name, change := range map[string]func(string) string{
+		"publish end":    func(s string) string { return withPublish(s, "end") },
+		"publish slice":  func(s string) string { return withPublish(s, "slice") },
+		"substacks none": func(s string) string { return strings.Replace(s, "substacks: 1\n", "substacks: none\n", 1) },
+		"no substacks":   func(s string) string { return strings.Replace(s, "substacks: 1\n", "", 1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, doc := gateRepo(t, "")
+			lines := finishSubstack(t, repo, doc)
+			writeGateDoc(t, repo, doc, change(substackGateDoc(true, lines...)))
+			if got := refused(t, repo); !strings.Contains(got, "substack 1-1 in ") {
+				t.Errorf("edit: %q", got)
+			}
+			userSays(t, repo, "deliver it later")
+			writeGateDoc(t, repo, doc, change(substackGateDoc(true, append(lines, "- L4 2026-12-05 approval: substack 1-1: \"deliver it later\"")...)))
+			checkPlanRuns(t, repo, "after the answer")
+		})
+	}
+}

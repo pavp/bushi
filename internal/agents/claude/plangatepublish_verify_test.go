@@ -11,6 +11,47 @@ func vCommitRefusal(t *testing.T, repo string) string {
 	return runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, "")
 }
 
+// Commit backstop: publish: end while a substack waits.
+func TestVPublishEndWhileSubstackWaitsRefusesCommit(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	writeGateDoc(t, repo, doc, withPublish(substackGateDoc(true, lines...), "end"))
+	if got := vCommitRefusal(t, repo); !strings.Contains(got, "substack 1-1 in ") {
+		t.Errorf("commit: %q", got)
+	}
+}
+
+// Same change written by Bash (no PostToolUse): gate settles on its own.
+func TestVPublishEndByBashWhileSubstackWaitsRefuses(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	lines := finishSubstack(t, repo, doc)
+	writeGateDocRaw(t, repo, doc, strings.Replace(substackGateDoc(true, lines...), "substacks: 1\n", "substacks: none\n", 1))
+	if got := refused(t, repo); !strings.Contains(got, "substack 1-1 in ") {
+		t.Errorf("edit: %q", got)
+	}
+	if got := vCommitRefusal(t, repo); !strings.Contains(got, "substack 1-1 in ") {
+		t.Errorf("commit: %q", got)
+	}
+}
+
+// Moving the cuts (substacks: 1 -> invalid / case variant of publish).
+func TestVOtherPublishSpellingsRefuse(t *testing.T) {
+	for name, ch := range map[string]func(string) string{
+		"Substack case": func(s string) string { return withPublish(s, "Substack") },
+		"bad cut":       func(s string) string { return strings.Replace(s, "substacks: 1\n", "substacks: 7\n", 1) },
+		"garbage":       func(s string) string { return withPublish(s, "later") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, doc := gateRepo(t, "")
+			lines := finishSubstack(t, repo, doc)
+			writeGateDoc(t, repo, doc, ch(substackGateDoc(true, lines...)))
+			if got := refused(t, repo); got == "" {
+				t.Errorf("passed")
+			}
+		})
+	}
+}
+
 // Unapproved plan: change publish, then the user's earlier reply approves it (deliberate deviation).
 func TestVPublishChangeBeforeApprovalKeepsPrompts(t *testing.T) {
 	repo, doc := gateRepo(t, "")

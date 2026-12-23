@@ -463,14 +463,14 @@ func TestALinkedWorktreeCopyChangedAfterTheBranchWasGatedWaits(t *testing.T) {
 
 func TestADocumentOfAKnownTaskStartsFromItsState(t *testing.T) {
 	for _, c := range []struct {
-		name, src string
-		released  bool
+		name, src       string
+		released, waits bool
 	}{
-		{"identical plan", withLog("stacked"), true},
-		{"grown plan", grownPlan(), true},
-		{"other delivery", withLog("chain"), true},
-		{"no delivery", withLog(""), true},
-		{"grown plan of a waiting one", grownPlan(), false},
+		{"identical plan", withLog("stacked"), true, false},
+		{"grown plan", grownPlan(), true, true},
+		{"other delivery", withLog("chain"), true, false},
+		{"no delivery", withLog(""), true, false},
+		{"grown plan of a waiting one", grownPlan(), false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, _ := gateRepo(t, "stacked")
@@ -480,7 +480,7 @@ func TestADocumentOfAKnownTaskStartsFromItsState(t *testing.T) {
 			gitIn(t, repo, "switch", "-q", "-c", "feat/z")
 			other := filepath.Join(repo, ".bushi", "tasks", "z.md")
 			writeGateDocRaw(t, repo, other, strings.Replace(c.src, "branch: feat/x", "branch: feat/z", 1))
-			if got := refused(t, repo); c.released != (got == "") {
+			if got := refused(t, repo); c.waits != (got != "") {
 				t.Errorf("refusal %q", got)
 			}
 		})

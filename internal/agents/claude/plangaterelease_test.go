@@ -186,3 +186,32 @@ func TestAStateWithoutASessionWaitsForAReplyOnItsBranch(t *testing.T) {
 	userSays(t, repo, "ok")
 	checkPlanRuns(t, repo, "after a reply on its branch")
 }
+
+func TestAnotherPlanInAReleasedPlansPlaceWaits(t *testing.T) {
+	other := strings.Replace(addTask3(withLog("")), "branch: feat/x\n", "branch: feat/new\n", 1)
+	for _, reply := range []string{"ok", skipWords} {
+		for name, replace := range map[string]func(t *testing.T, repo, doc string){
+			"same path": func(t *testing.T, repo, doc string) { writeGateDoc(t, repo, doc, other) },
+			"same task": func(t *testing.T, repo, doc string) {
+				writeGateDoc(t, repo, filepath.Join(filepath.Dir(doc), "t2.md"), other)
+			},
+		} {
+			t.Run(name+" after "+reply, func(t *testing.T) {
+				repo, doc := gateRepo(t, "")
+				userSays(t, repo, reply)
+				gitIn(t, repo, "checkout", "-q", "-b", "feat/new", "main")
+				replace(t, repo, doc)
+				if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") {
+					t.Errorf("edit: %q", got)
+				}
+			})
+		}
+	}
+}
+
+func TestAReleasedPlanWhoseBranchIsRenamedStaysReleased(t *testing.T) {
+	repo, doc := gateRepo(t, "")
+	userSays(t, repo, "ok")
+	writeGateDoc(t, repo, doc, strings.Replace(withLog(""), "branch: feat/x\n", "branch: feat/y\n", 1))
+	checkPlanRuns(t, repo, "after the rename")
+}
