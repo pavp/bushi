@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/pavp/bushi/internal/agents/pi"
+	"github.com/pavp/bushi/internal/globalrecord"
 )
 
 // isolatePi is isolate with a pi of version on PATH and its agent directory.
@@ -55,6 +56,45 @@ func TestRuntimePiInstallsChecksAndUninstallsOnlyPi(t *testing.T) {
 	}
 	if after := snapshot(t, claudeDir); !maps.Equal(after, claude) {
 		t.Errorf("uninstall --runtime pi changed the Claude Code install: %v, want %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(claude)))
+	}
+}
+
+func TestUpgradeConvergesARecordedPiInstallAsPi(t *testing.T) {
+	_, piDir := isolatePi(t, pi.MinVersion)
+	runOK(t, "install", "--runtime", "pi")
+	index := filepath.Join(piDir, "bushi", "package", "index.ts")
+	want, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(index); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	recordDir := os.Getenv(globalrecord.HomeEnv)
+	converged, skipped, failed, err := convergeRecorded(recordDir, &out)
+	if err != nil || len(converged) != 1 || !globalrecord.SameDir(converged[0], piDir) || len(skipped)+len(failed) != 0 {
+		t.Fatalf("converged %v, skipped %v, failed %v, err = %v, output:\n%s", converged, skipped, failed, err, out.String())
+	}
+	if got, _ := os.ReadFile(index); !bytes.Equal(got, want) {
+		t.Error("the Pi package was not restored")
+	}
+	if _, err := os.Stat(filepath.Join(piDir, "agents")); !os.IsNotExist(err) {
+		t.Errorf("Claude Code's files are in the Pi directory: %v", err)
+	}
+	record, err := globalrecord.Load(recordDir)
+	if err != nil || len(record.Installs) != 1 || record.Installs[0].Runtime != pi.RuntimeID {
+		t.Errorf("record after the upgrade: %+v, %v", record, err)
+	}
+}
+
+func TestDoctorAllChecksARecordedPiInstallAsPi(t *testing.T) {
+	isolatePi(t, pi.MinVersion)
+	runOK(t, "install", "--runtime", "pi")
+	var stdout, stderr bytes.Buffer
+	run([]string{"doctor", "--all", "--offline"}, &stdout, &stderr)
+	if out := stdout.String(); !strings.Contains(out, "ok    pi-package") || !strings.Contains(out, "ok    artifacts") || strings.Contains(out, "claude-version") {
+		t.Errorf("doctor --all:\n%s%s", out, stderr.String())
 	}
 }
 
