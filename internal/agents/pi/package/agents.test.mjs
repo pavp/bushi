@@ -13,13 +13,14 @@ mkdirSync(lib, { recursive: true });
 writeFileSync(join(lib, "package.json"), '{"type":"module","exports":"./index.js"}');
 // The fake keeps what each session was made with in made; a session answers as fake.answer says.
 writeFileSync(join(lib, "index.js"), `
-	export const fake = globalThis.fakePi = { made: [], answer: undefined, authorized: ["own", "acme", "native"], shutdown: async () => {} };
+	export const fake = globalThis.fakePi = { made: [], answer: undefined, authorized: ["own", "acme", "native"], shutdown: async () => {}, bind: async () => {}, before: async () => {}, loadErrors: [] };
 	export const getAgentDir = () => "/agent";
 	export const SettingsManager = { create: (cwd, agentDir, options) => ({ cwd, agentDir, ...options }) };
 	export const SessionManager = { inMemory: (cwd) => ({ cwd, inMemory: true }) };
 	export class DefaultResourceLoader {
 		constructor(options) { this.options = options; }
 		async reload() { this.reloaded = true; }
+		getExtensions() { return { errors: fake.loadErrors }; }
 	}
 	export class ModelRuntime {
 		static async create() { return new ModelRuntime(); }
@@ -31,11 +32,24 @@ writeFileSync(join(lib, "index.js"), `
 	}
 	export async function createAgentSession(options) {
 		const session = {
-			options, messages: [], events: [], aborted: false, disposed: false,
+			options, messages: [], events: [], listeners: [], disposed: false,
 			extensionRunner: { emit: async (event) => { session.events.push(event); await fake.shutdown(); } },
-			bindExtensions: async (bindings) => { session.bindings = bindings; },
-			prompt: async (task) => { const message = await fake.answer(task, session); if (message) session.messages.push({ role: "assistant", ...message }); },
-			abort: async () => { session.aborted = true; await session.onAbort?.(); },
+			subscribe: (listener) => { session.listeners.push(listener); },
+			bindExtensions: async (bindings) => { session.bindings = bindings; await fake.bind(bindings); },
+			// As Pi's, a prompt first waits for hooks, when there is nothing to abort yet.
+			prompt: async (task) => {
+				if (session.running) throw new Error("Agent is already processing");
+				await fake.before();
+				const aborted = new Promise((resolve) => (session.cancel = () => resolve({ stopReason: "aborted", errorMessage: "aborted" })));
+				session.running = true;
+				for (const listener of session.listeners) listener({ type: "agent_start" });
+				try {
+					session.messages.push({ role: "assistant", ...(await Promise.race([aborted, fake.answer(task, session)])) });
+				} finally {
+					session.running = false;
+				}
+			},
+			abort: async () => { if (session.running) { await session.onAbort?.(); session.cancel(); } },
 			getLastAssistantText: () => session.messages.at(-1)?.text,
 			getSessionStats: () => ({ tokens: { total: 7 } }),
 			dispose: () => { session.disposed = true; },
@@ -142,6 +156,108 @@ test("a rejection that comes from no agent is still Pi's to handle", () => {
 	assert.equal(reloaded.status, 1);
 });
 
+test("a rejection while an agent starts ends only that start", () => {
+	const { status, stdout, stderr } = alone(`
+		const agents = createAgents();
+		const good = await agents.open(spec, ctx);
+		fake.answer = async () => (await sleep(60), { text: "fine", stopReason: "stop" });
+		const run = good.run("x");
+		fake.bind = () => (void Promise.reject(new Error("stray")), new Promise(() => {}));
+		const refused = await agents.open(spec, ctx).catch((error) => error.message);
+		console.log(JSON.stringify([refused, (await run).outcome]));
+		await agents.closeAll();`);
+	assert.equal(status, 0, stderr);
+	assert.deepEqual(JSON.parse(stdout), ["stray", "completed"]);
+});
+
+test("an agent whose rejection ended a task is stopped, and takes another at once", () => {
+	const { status, stdout, stderr } = alone(`
+		const agent = await createAgents().open(spec, ctx);
+		fake.answer = async () => (setTimeout(() => void Promise.reject(new Error("stray")), 5), new Promise(() => {}));
+		const first = await agent.run("x");
+		const { running } = fake.made.at(-1);
+		fake.answer = async () => ({ text: "fine", stopReason: "stop" });
+		console.log(JSON.stringify([first.reason, running, (await agent.run("y")).outcome]));`);
+	assert.equal(status, 0, stderr);
+	assert.deepEqual(JSON.parse(stdout), ["stray", false, "completed"]);
+});
+
+test("a stop before the model is asked keeps the agent from working", async () => {
+	const agent = await createAgents().open(spec, ctx());
+	fake.before = () => new Promise((resolve) => setTimeout(resolve, 20));
+	fake.answer = never;
+	const end = agent.run("x");
+	await agent.stop("escape");
+	fake.before = async () => {};
+	assert.deepEqual([(await end).outcome, fake.made.at(-1).running], ["stopped", false]);
+	// When the wait for the stop is over before the hooks are, the prompt that starts later is aborted too.
+	const slow = await createAgents(10).open(spec, ctx());
+	fake.before = () => new Promise((resolve) => setTimeout(resolve, 40));
+	const late = slow.run("x");
+	await slow.stop("escape");
+	assert.equal((await late).outcome, "stopped");
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	fake.before = async () => {};
+	assert.equal(fake.made.at(-1).running, false);
+});
+
+test("a second task is refused while one is in progress, which still ends", async () => {
+	const agent = await createAgents(50).open(spec, ctx());
+	fake.answer = never;
+	fake.made.at(-1).onAbort = never;
+	const first = agent.run("x");
+	await assert.rejects(agent.run("y"), /already working/);
+	await agent.stop("escape");
+	assert.equal((await first).outcome, "stopped");
+});
+
+test("what Pi says after a stop does not change how the agent ended, and an abort of Pi's own is a failure", async () => {
+	for (const answer of [async () => { throw new Error("late"); }, async () => ({ text: "late", stopReason: "stop" })]) {
+		const agent = await createAgents().open(spec, ctx());
+		const session = fake.made.at(-1);
+		let release;
+		session.onAbort = () => (release(), never());
+		fake.answer = async () => (await new Promise((resolve) => (release = resolve)), answer());
+		const end = agent.run("x");
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		void agent.stop("escape");
+		assert.deepEqual(await end, { outcome: "stopped", report: "", reason: "escape", tokens: 7 });
+	}
+	const agent = await createAgents().open(spec, ctx());
+	fake.answer = async () => ({ stopReason: "aborted" });
+	assert.deepEqual(await agent.run("x"), { outcome: "failed", report: "", reason: "aborted", tokens: 7 });
+});
+
+test("an agent whose extension does not load or start is refused", async () => {
+	fake.loadErrors = [{ path: "<inline:bushi>", error: "no bushi" }];
+	await assert.rejects(createAgents().open(spec, ctx()), /no bushi/);
+	fake.loadErrors = [];
+	fake.bind = async ({ onError }) => onError({ event: "session_start", error: "no start" });
+	await assert.rejects(createAgents().open(spec, ctx()), /no start/);
+	fake.bind = async () => {};
+	assert.ok(fake.made.at(-1).disposed);
+});
+
+test("closing all ends a task in progress and a start that hangs, and waits for a close in progress", async () => {
+	const agents = createAgents();
+	const agent = await agents.open(spec, ctx());
+	const session = fake.made.at(-1);
+	fake.answer = never;
+	const end = agent.run("x");
+	let closed = false;
+	fake.shutdown = () => new Promise((resolve) => setTimeout(resolve, 40));
+	void agent.close().then(() => (closed = true));
+	fake.bind = never;
+	const hung = assert.rejects(agents.open(spec, ctx()), /closed while the agent was starting/);
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	await agents.closeAll();
+	fake.bind = fake.shutdown = async () => {};
+	assert.ok(closed);
+	assert.equal(session.events.length, 1);
+	assert.equal((await end).outcome, "stopped");
+	await hung;
+});
+
 test("a stopped agent gives control back even when it does not answer", async () => {
 	const agent = await createAgents(50).open(spec, ctx());
 	fake.answer = never;
@@ -150,7 +266,6 @@ test("a stopped agent gives control back even when it does not answer", async ()
 	const end = agent.run("x");
 	await agent.stop("the user stopped it");
 	assert.deepEqual(await end, { outcome: "stopped", report: "", reason: "the user stopped it", tokens: 7 });
-	assert.ok(session.aborted);
 	await agent.close();
 	assert.equal((await agent.run("again")).outcome, "stopped");
 });

@@ -84,47 +84,89 @@ async function usableModel(spec: AgentSpec, ctx: ExtensionContext) {
 // createAgents keeps the agents of one session. limitMs is how long an agent may take to stop, and again to close.
 export function createAgents(limitMs = 3000) {
 	const live = new Set<Agent>();
-	let closings = 0;
+	// starting has, for each agent not yet open, what gives its start up and when that is over.
+	const starting = new Map<() => void, Promise<unknown>>();
 
-	async function open(spec: AgentSpec, ctx: ExtensionContext): Promise<Agent> {
-		const before = closings;
-		const { model, modelRuntime } = await usableModel(spec, ctx);
-		const { cwd } = ctx;
-		const agentDir = sdk.getAgentDir();
-		const settingsManager = sdk.SettingsManager.create(cwd, agentDir, { projectTrusted: ctx.isProjectTrusted() });
-		let stopped: string | undefined;
-		// interrupt ends the run in progress without waiting for the session.
-		let interrupt = (_end: AgentEnd) => {};
-		const end = (outcome: AgentEnd["outcome"], report: string, reason?: string): AgentEnd => ({ outcome, report, ...(reason && { reason }), tokens: session.getSessionStats().tokens.total });
-		const self: Owner = {
-			fail(error) {
-				interrupt(end("failed", "", message(error)));
-				void session.abort().catch(() => {});
-			},
-		};
-		const { session } = await owner.run(self, async () => {
+	// shut ends a session. Disposing leaves its extension without a context, so it hears of the end before.
+	async function shut(session: sdk.AgentSession, self: Owner) {
+		await within(limitMs, owner.run(self, async () => session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" })));
+		session.dispose();
+	}
+
+	// start makes the session of an agent. It ends on refused too, since a handler of its extension may never return.
+	async function start(spec: AgentSpec, ctx: ExtensionContext, self: Owner, refused: Promise<never>) {
+		let session: sdk.AgentSession | undefined;
+		let over = false;
+		const making = owner.run(self, async () => {
+			const { model, modelRuntime } = await usableModel(spec, ctx);
+			const { cwd } = ctx;
+			const agentDir = sdk.getAgentDir();
+			const settingsManager = sdk.SettingsManager.create(cwd, agentDir, { projectTrusted: ctx.isProjectTrusted() });
 			const resourceLoader = new sdk.DefaultResourceLoader({
 				cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
 				appendSystemPrompt: [spec.prompt],
 				extensionFactories: [{ name: "bushi", factory: spec.extension }],
 			});
 			await resourceLoader.reload();
+			// Pi goes on without an extension that does not load, and the agent would work without Bushi's checks.
+			const [unloaded] = resourceLoader.getExtensions().errors;
+			if (unloaded) throw new Error(unloaded.error);
 			const made = await sdk.createAgentSession({
 				cwd, agentDir, modelRuntime, model, resourceLoader, settingsManager, tools: spec.tools, thinkingLevel: spec.thinking,
 				sessionManager: sdk.SessionManager.inMemory(cwd),
 				sessionStartEvent: { type: "session_start", reason: "startup" },
 			});
-			await made.session.bindExtensions({ mode: "print" });
-			return made;
+			if (over) return made.session.dispose();
+			session = made.session;
+			await session.bindExtensions({ mode: "print", onError: ({ event, error }: { event: string; error: string }) => event === "session_start" && self.fail(new Error(error)) });
+		});
+		try {
+			await Promise.race([refused, making]);
+			return session!;
+		} catch (error) {
+			over = true;
+			if (session) await shut(session, self);
+			throw error;
+		}
+	}
+
+	async function opened(spec: AgentSpec, ctx: ExtensionContext, self: Owner, refused: Promise<never>, failure: () => Error | undefined): Promise<Agent> {
+		const session = await start(spec, ctx, self, refused);
+		// The start may have been given up just as it ended.
+		const late = failure();
+		if (late) {
+			await shut(session, self);
+			throw late;
+		}
+		const id = `agent_${randomBytes(3).toString("hex")}`;
+		type Cut = Pick<AgentEnd, "outcome" | "reason">;
+		// work is the task in progress until Pi is done with it, which may be after its end was given; cut is why it was ended.
+		type Work = { cut?: Cut; give: (end: AgentEnd) => void; done: Promise<unknown> };
+		let work: Work | undefined;
+		let stopped: string | undefined;
+		let closing: Promise<void> | undefined;
+		const end = (outcome: AgentEnd["outcome"], report: string, reason?: string): AgentEnd => ({ outcome, report, ...(reason && { reason }), tokens: session.getSessionStats().tokens.total });
+
+		// cut ends the task in progress, and gives control back when Pi does not end it in time.
+		async function cut(why: Cut) {
+			const cutting = work;
+			if (!cutting) return;
+			cutting.cut ??= why;
+			await within(limitMs, Promise.all([session.abort(), cutting.done]));
+			cutting.give(end(cutting.cut.outcome, "", cutting.cut.reason));
+		}
+		self.fail = (error) => void cut({ outcome: "failed", reason: message(error) });
+		// Pi has nothing to abort while a prompt waits for its hooks, and starts to work after them.
+		session.subscribe((event: { type: string }) => {
+			if (event.type === "agent_start" && work?.cut) void session.abort().catch(() => {});
 		});
 
 		async function answer(task: string): Promise<AgentEnd> {
 			try {
 				await session.prompt(task);
 			} catch (error) {
-				return stopped === undefined ? end("failed", "", message(error)) : end("stopped", "", stopped);
+				return end("failed", "", message(error));
 			}
-			if (stopped !== undefined) return end("stopped", "", stopped);
 			const last: any = session.messages.findLast((said: any) => said.role === "assistant");
 			if (last?.stopReason === "error" || last?.stopReason === "aborted") return end("failed", "", last.errorMessage ?? last.stopReason);
 			const report = session.getLastAssistantText();
@@ -132,38 +174,51 @@ export function createAgents(limitMs = 3000) {
 		}
 
 		const agent: Agent = {
-			id: `agent_${randomBytes(3).toString("hex")}`,
+			id,
 			async run(task) {
 				if (stopped !== undefined) return end("stopped", "", stopped);
-				const interrupted = new Promise<AgentEnd>((resolve) => (interrupt = resolve));
-				return Promise.race([interrupted, owner.run(self, () => answer(task))]);
+				if (work) throw new Error(`${id} is already working on a task`);
+				const { promise, resolve } = Promise.withResolvers<AgentEnd>();
+				const mine: Work = (work = { give: resolve, done: Promise.resolve() });
+				mine.done = owner.run(self, () => answer(task)).then((answered) => {
+					work = undefined;
+					resolve(mine.cut ? end(mine.cut.outcome, "", mine.cut.reason) : answered);
+				});
+				return promise;
 			},
 			async stop(reason) {
 				stopped ??= reason;
-				await within(limitMs, session.abort());
-				interrupt(end("stopped", "", stopped));
+				await cut({ outcome: "stopped", reason: stopped });
 			},
-			async close() {
-				if (!live.delete(agent)) return;
-				await agent.stop("it was closed");
-				// Disposing leaves its extension without a context, so it hears of the end before.
-				await within(limitMs, owner.run(self, async () => session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" })));
-				session.dispose();
-			},
+			close: () =>
+				(closing ??= (async () => {
+					await agent.stop("it was closed");
+					await shut(session, self);
+					live.delete(agent);
+				})()),
 		};
 		live.add(agent);
-		if (closings !== before) {
-			await agent.close();
-			throw new Error("the session closed while the agent was starting");
-		}
 		return agent;
 	}
 
 	return {
-		open,
+		async open(spec: AgentSpec, ctx: ExtensionContext): Promise<Agent> {
+			const { promise: refused, reject } = Promise.withResolvers<never>();
+			refused.catch(() => {});
+			let failure: Error | undefined;
+			const refuse = (error: unknown) => reject((failure ??= error instanceof Error ? error : new Error(message(error))));
+			const giveUp = () => refuse(new Error("the session closed while the agent was starting"));
+			const opening = opened(spec, ctx, { fail: refuse }, refused, () => failure);
+			starting.set(giveUp, opening.catch(() => {}));
+			try {
+				return await opening;
+			} finally {
+				starting.delete(giveUp);
+			}
+		},
 		async closeAll() {
-			closings++;
-			await Promise.all([...live].map((agent) => agent.close()));
+			for (const giveUp of starting.keys()) giveUp();
+			await Promise.all([...starting.values(), ...[...live].map((agent) => agent.close())]);
 		},
 	};
 }
