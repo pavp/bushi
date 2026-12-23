@@ -3,11 +3,16 @@ package pi
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/hooklog"
@@ -45,6 +50,7 @@ var host = agents.Host{
 type wireEvent struct {
 	Cwd         string                     `json:"cwd"`
 	SessionID   string                     `json:"sessionId"`
+	PiVersion   string                     `json:"piVersion"`
 	ToolName    string                     `json:"toolName"`
 	ToolCallID  string                     `json:"toolCallId"`
 	Input       map[string]json.RawMessage `json:"input"`
@@ -137,13 +143,19 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 		if w.IsError {
 			return e, false, nil
 		}
+		// From here on, the path of a file tool is the file Pi will use.
+		switch w.ToolName {
+		case "read", "grep", "find", "ls", "edit", "write":
+			if path, err := field(w.Input, "path"); err == nil && path != "" {
+				w.Input["path"], _ = json.Marshal(toolPath(w.PiVersion, w.ToolName, path, w.Cwd))
+			}
+		}
 		switch w.ToolName {
 		case "bash", "powershell", backgroundTool:
 			e.Tool.Command, err = field(w.Input, "command")
 			e.Tool.RunInBackground = w.ToolName == backgroundTool
 		case "edit", "write":
 			e.Tool.FilePath, err = field(w.Input, "path")
-			e.Tool.FilePath = toolPath(e.Tool.FilePath)
 		}
 		// A permission rule may name any tool; the guards follow only commands and edits.
 		return e, e.Name == agents.PreToolUse || e.Tool.Command != "" || e.Tool.FilePath != "", err
@@ -172,14 +184,44 @@ func DecodeEvent(name string, in io.Reader, stateDir string) (e agents.Event, ok
 	return e, false, nil
 }
 
-// unicodeSpaces are the spaces Pi's file tools read as a plain one.
+// unicodeSpaces are the spaces Pi's file tools may read as a plain one.
 var unicodeSpaces = regexp.MustCompile("[\u00A0\u2000-\u200A\u202F\u205F\u3000]")
 
-// toolPath reads path as Pi's file tools do, so the guards check the file the tool will change.
-func toolPath(path string) string {
+// pathsAsGiven is the first Pi whose file tools take a path as it was given.
+var pathsAsGiven = [3]int{1, 11, 0}
+
+// toolPath is the file that tool of Pi version uses for path, so the guards and rules check that one.
+func toolPath(version, tool, path, cwd string) string {
 	home, _ := os.UserHomeDir()
-	path = expandTilde(strings.TrimPrefix(unicodeSpaces.ReplaceAllString(path, " "), "@"), home)
-	return path
+	if v, ok := parseVersion(version); !ok || less(v, pathsAsGiven) {
+		return expandTilde(strings.TrimPrefix(unicodeSpaces.ReplaceAllString(path, " "), "@"), home)
+	}
+	given := expandTilde(path, home)
+	if tool == "write" {
+		return given
+	}
+	// The others need an entry that exists: Pi tries these spellings in order and keeps the first that is there.
+	for _, spelling := range append(macSpellings(path), macSpellings(unicodeSpaces.ReplaceAllString(path, " "))...) {
+		candidate := expandTilde(spelling, home)
+		place := filepath.Clean(candidate)
+		if !filepath.IsAbs(place) {
+			place = filepath.Join(cwd, place)
+		}
+		if _, err := os.Lstat(place); !errors.Is(err, fs.ErrNotExist) {
+			return candidate
+		}
+	}
+	return given
+}
+
+var beforeAMPM = regexp.MustCompile(`(?i) (AM|PM)\.`)
+
+// macSpellings is path and how macOS spells names that are usually typed otherwise: a narrow space before AM or PM,
+// decomposed accents and a curly apostrophe.
+func macSpellings(path string) []string {
+	decomposed := norm.NFD.String(path)
+	return []string{path, beforeAMPM.ReplaceAllString(path, "\u202f${1}."), decomposed,
+		strings.ReplaceAll(path, "'", "\u2019"), strings.ReplaceAll(decomposed, "'", "\u2019")}
 }
 
 // refuse is the decision that refuses the call of e for reason, with its line in the denial ledger.

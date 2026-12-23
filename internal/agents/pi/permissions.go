@@ -272,7 +272,7 @@ func (c call) text(key string) string {
 // paths are the files the call names. A search names its directory, the session's by default, and what its
 // filter spells out.
 func (c call) paths() []string {
-	path := toolPath(c.text("path"))
+	path := c.text("path")
 	var filter string
 	switch c.tool {
 	case "Grep":
@@ -305,7 +305,7 @@ func (c call) addresses() []string {
 func (c call) namesFileURL() bool {
 	switch c.tool {
 	case "Read", "Grep", "Glob", "LS", "Edit", "Write":
-		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(toolPath(c.text("path")))), "file:")
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.text("path"))), "file:")
 	}
 	return false
 }
@@ -335,7 +335,7 @@ func (c call) shown() string {
 	case "Bash", "PowerShell":
 		return c.Tool.Command
 	case "Read", "Edit", "Write":
-		path := toolPath(c.text("path"))
+		path := c.text("path")
 		if real := permission.Resolve(path, c.dirs); real != filepath.Join(c.Cwd, path) && real != filepath.Clean(path) {
 			return path + " (leads to " + real + ")"
 		}
@@ -367,9 +367,9 @@ func (c call) exactRule() (rule string) {
 			}
 		}
 	case "Read":
-		rule = "Read(/" + permission.Resolve(toolPath(c.text("path")), c.dirs) + ")"
+		rule = "Read(/" + permission.Resolve(c.text("path"), c.dirs) + ")"
 	case "Edit", "Write":
-		if path := toolPath(c.text("path")); !permission.Protected(path, c.dirs) {
+		if path := c.text("path"); !permission.Protected(path, c.dirs) {
 			rule = c.tool + "(/" + permission.Resolve(path, c.dirs) + ")"
 		}
 	case "WebFetch":
@@ -397,7 +397,7 @@ func (c call) free(rules []string) bool {
 	case "Read", "Grep", "Glob", "LS":
 		return !slices.ContainsFunc(c.paths(), func(path string) bool { return !c.readable(rules, path) })
 	case "Edit", "Write":
-		return permission.AllowedFile(rules, c.tool, toolPath(c.text("path")), c.dirs)
+		return permission.AllowedFile(rules, c.tool, c.text("path"), c.dirs)
 	case "WebFetch":
 		addresses := slices.DeleteFunc(c.addresses(), func(address string) bool { return address == "" })
 		return len(addresses) > 0 && !slices.ContainsFunc(addresses, func(address string) bool {
