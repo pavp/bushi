@@ -193,6 +193,13 @@ func carriedSecrets(root string, revs []string) []problem {
 			args = append(args, "--branches", "--tags")
 		}
 	}
+	key := root + "\x00" + strings.Join(args, "\x00")
+	gitMemo.mu.Lock()
+	known, ok := gitMemo.read[key]
+	gitMemo.mu.Unlock()
+	if ok {
+		return slices.Clone(known)
+	}
 	done := make(chan []problem, 1)
 	go func() {
 		out, err := gitOutput(root, append(args, "--not", "--remotes")...)
@@ -223,7 +230,12 @@ func carriedSecrets(root string, revs []string) []problem {
 	}()
 	select {
 	case problems := <-done:
-		return problems
+		gitMemo.mu.Lock()
+		if gitMemo.out != nil {
+			gitMemo.read[key] = problems
+		}
+		gitMemo.mu.Unlock()
+		return slices.Clone(problems)
 	case <-time.After(gitMemo.readingLeft(secretBudget)):
 		return []problem{{ruleCommitSecrets, "the push publishes more commits than the hook can read for secrets in time: leave it to the user"}}
 	}

@@ -591,6 +591,8 @@ type memo struct {
 	mu      sync.Mutex
 	out     map[string]*memoEntry
 	started time.Time
+	// read keeps what each push's commits hold, so judging again after origin answers does not read them twice.
+	read map[string][]problem
 	// asking is the time spent waiting for origin.
 	asking time.Duration
 	// asked is set once origin was asked for its default branch, and head is its answer for the repository repo.
@@ -683,7 +685,7 @@ func (m *memo) entry(key string) *memoEntry {
 func memoGit() func() {
 	gitMemo.mu.Lock()
 	gitMemo.out, gitMemo.started, gitMemo.asked, gitMemo.head, gitMemo.unfetched = map[string]*memoEntry{}, time.Now(), false, "", ""
-	gitMemo.asking = 0
+	gitMemo.asking, gitMemo.read = 0, map[string][]problem{}
 	gitMemo.mu.Unlock()
 	return func() {
 		gitMemo.mu.Lock()

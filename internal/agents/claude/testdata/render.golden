@@ -174,7 +174,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/references/slicing-details.md",
     "Match": "",
-    "Hash": "504e7eeaf64031cc83a927f98c64b26f0196909c9a162af1b98cccd0406739b4",
+    "Hash": "0a1b1d2130e7d35acee969d87d0ffdaacb89a8c7af5a173d68067f2273a0db5a",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -204,7 +204,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-plan/SKILL.md",
     "Match": "",
-    "Hash": "d88042e0db421e23e70abdbb3f6862901a9800c3a3a15aef9e0cac8bb62ee1ec",
+    "Hash": "dc29dba9fa774121485afd0752492d69bf0f711591ed0f2f3a233bf1bbb859c0",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

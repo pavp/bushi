@@ -219,3 +219,24 @@ func TestAPushTheHookHasNoTimeToCheckIsRefusedUnread(t *testing.T) {
 		t.Errorf("%d questions, %s", *calls, out)
 	}
 }
+
+func TestAPushIsReadForSecretsOnceWhenOriginIsAsked(t *testing.T) {
+	withBushiConfig(t)
+	withDefaultLevels(t)
+	repo := staleHeadRepo(t)
+	commitFile(t, repo, "auth/b.go", "package auth\n", "feat(auth): b")
+	saved, budget := taskdoc.RemoteDefaultBranch, secretBudget
+	t.Cleanup(func() { taskdoc.RemoteDefaultBranch, secretBudget = saved, budget })
+	taskdoc.RemoteDefaultBranch = func(string, time.Duration) (string, error) {
+		secretBudget = 0 // a second reading would find no time left
+		return "main", nil
+	}
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); refusedCall(out) || !strings.Contains(out, "feat(auth): b") {
+		t.Errorf("a plain push: %s; want a notice", out)
+	}
+	secretBudget = budget
+	commitFile(t, repo, "creds.txt", secretValue+"\n", "feat: creds")
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); !refusedCall(out) || !strings.Contains(out, "may hold secrets") {
+		t.Errorf("a push with a secret: %s; want a refusal", out)
+	}
+}

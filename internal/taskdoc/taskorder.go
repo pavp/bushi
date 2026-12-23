@@ -45,7 +45,7 @@ func checkSliceCoverage(r *Result, src []byte, frontmatter []string, tasks []bod
 	}
 	for i, l := range frontmatter {
 		if m := keyLine.FindStringSubmatch(l); m != nil && m[1] == "slices" {
-			r.warnf(i+2, "%s in no slices row; add each ID to the row of the slice that builds it, in the same write as its task line, since a later row change needs a new approval", subject)
+			r.warnf(i+2, "%s in no slices row; add each ID to the row of the slice that builds it, in the same write as its task line", subject)
 			return
 		}
 	}

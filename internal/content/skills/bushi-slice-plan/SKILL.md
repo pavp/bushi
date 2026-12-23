@@ -42,7 +42,7 @@ Load this skill when an implementation is about to start and its size is unplann
 4. Slice plan: define slices — contents (files, planned commits), estimated lines, order, what each depends on, and what can be checked when it lands (the spec it completes or the test it adds; a slice with nothing to check merges into its consumer or says why in one line). A forecast item covering several slices (a test suite, a shared config) splits across them in proportion to the code each slice carries; state that split, since it decides whether a slice is over budget.
 5. Slice plan: order each entry point last, derive the strategy recommendation from the landing test of each slice, and present both options. Each slice's base follows from that choice, so state it only once the user has approved.
 6. Present the plan (or the single-unit total) with the overrun checkpoint embedded, and stop when a gate requires confirmation.
-7. On confirmation of the plan — and, on a slice plan, of the strategy — run the capability probe, then restate the slice table with each slice's resolved base and the table's one native-grouping line, then implementation follows it slice by slice, commits scoped to the current slice; the implementer opens each slice's PR in plan order on its stated base. `bushi-slice-diff` enters only if a cut diff is itself oversized.
+7. On confirmation of the plan, run the capability probe, then restate the slice table with each slice's resolved base and the table's one native-grouping line, then implementation follows it slice by slice, commits scoped to the current slice; the implementer opens each slice's PR in plan order on its stated base. `bushi-slice-diff` enters only if a cut diff is itself oversized.
 
 
 ## Output Contract
