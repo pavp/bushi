@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pavp/bushi/internal/agents"
@@ -20,9 +21,10 @@ const (
 	sessionCommits = "commits"
 	sessionEdits   = "edits"
 	sessionTrees   = "worktrees"
-	// sessionQueue is the worktrees reached since a Stop last checked them, and sessionBatch those the last one did.
+	// sessionQueue is the worktrees reached since a Stop last checked them, and sessionHeld those checked while a
+	// verifier ran on them, whose reminder waits for it.
 	sessionQueue = "unchecked"
-	sessionBatch = "checked"
+	sessionHeld  = "held"
 	// sessionPrints is the fingerprint of the work Stop last checked in each repository, for a session in none.
 	sessionPrints = "fingerprints"
 	// sessionRaised is each item the paths of the session's work raised, with its repository, for a session in none.
@@ -84,15 +86,17 @@ func reachTrees(dir, session string, trees ...string) {
 	_ = sessionstate.Put(dir, sessionTrees, session, strings.Join(lastN(append(kept, trees...), sessionLinesKept), "\n"), time.Now())
 }
 
-// leaveQueue takes trees, just checked, out of the queue.
-func leaveQueue(dir, session string, trees []string) {
+// leaveQueue takes trees, just checked, out of the queue, and keeps those in held to be checked again.
+func leaveQueue(dir, session string, trees, held []string) {
 	if dir == "" || session == "" {
 		return
 	}
 	defer lockState(filepath.Join(dir, "bushi", "session-work"))()
-	kept := slices.DeleteFunc(sessionLines(dir, sessionQueue, session), func(t string) bool { return t == "" || slices.Contains(trees, t) })
-	_ = sessionstate.Put(dir, sessionQueue, session, strings.Join(kept, "\n"), time.Now())
-	_ = sessionstate.Put(dir, sessionBatch, session, strings.Join(trees, "\n"), time.Now())
+	left := func(kind string) []string {
+		return slices.DeleteFunc(sessionLines(dir, kind, session), func(t string) bool { return t == "" || slices.Contains(trees, t) })
+	}
+	_ = sessionstate.Put(dir, sessionQueue, session, strings.Join(left(sessionQueue), "\n"), time.Now())
+	_ = sessionstate.Put(dir, sessionHeld, session, strings.Join(append(left(sessionHeld), held...), "\n"), time.Now())
 }
 
 // unquoted is path as the file system has it: git quotes a name with characters outside ASCII.
@@ -194,15 +198,15 @@ func declareReply(roots []string, input agents.Event) {
 	}
 	var files []string
 	found = false
-	undeclared := make([][]risk.Declaration, len(roots))
+	undeclared, changed, declared := make([][]risk.Declaration, len(roots)), make([][]string, len(roots)), make([][]string, len(roots))
+	eachRoot(roots, func(i int, root string) { undeclared[i], changed[i], declared[i] = undeclaredCommits(root, input) })
 	folder := !inRepository(input.Cwd)
 	newest := 0
 	for i, root := range roots {
-		ds, names, declared := undeclaredCommits(root, input)
-		files = append(files, names...)
-		undeclared[i] = ds
+		ds := undeclared[i]
+		files = append(files, changed[i]...)
 		if folder {
-			for _, f := range risk.Classify(append(declared, names...)) {
+			for _, f := range risk.Classify(append(declared[i], changed[i]...)) {
 				addSessionLines(input.StateDir, sessionRaised, input.SessionID, fmt.Sprint(f.Item, " ", root))
 			}
 		}
@@ -229,6 +233,21 @@ func declareReply(roots []string, input agents.Event) {
 			_ = risk.RecordAll(risk.StorePath(common), undeclared[i])
 		}
 	}
+}
+
+// eachRoot runs read for each root, several at once.
+func eachRoot(roots []string, read func(i int, root string)) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for i, root := range roots {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			read(i, root)
+		}()
+	}
+	wg.Wait()
 }
 
 // undeclaredCommits are the session's commits in root that hold no declaration, the newest first and without items,

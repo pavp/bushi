@@ -1001,13 +1001,11 @@ func verifierReason(root string, input agents.Event) string {
 	if !due() {
 		return ""
 	}
-	started, timingLine := st.Started, "Before launching, "+verifierTiming
+	timingLine := "Before launching, " + verifierTiming
 	if !inRepository(input.Cwd) {
-		started = append(started, launchedFor(root, input)...)
 		timingLine = "Name " + root + " in its prompt, or its verdict is not recorded. " + timingLine
 	}
-	if head, err := gitOutput(root, "rev-parse", "HEAD"); len(input.BackgroundTasks) > 0 && err == nil &&
-		slices.ContainsFunc(started, func(s startedVerifier) bool { return slices.Contains(s.heads(), head) }) {
+	if verifierRunning(root, st, input) {
 		return ""
 	}
 	changed, cure := askOrigin(root)
@@ -1020,6 +1018,19 @@ func verifierReason(root string, input agents.Event) string {
 		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
 	}
 	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
+}
+
+// verifierRunning says whether a background verifier started on root's HEAD.
+func verifierRunning(root string, st verifierState, input agents.Event) bool {
+	if len(input.BackgroundTasks) == 0 {
+		return false
+	}
+	started := st.Started
+	if !inRepository(input.Cwd) {
+		started = append(started, launchedFor(root, input)...)
+	}
+	head, err := gitOutput(root, "rev-parse", "HEAD")
+	return err == nil && slices.ContainsFunc(started, func(s startedVerifier) bool { return slices.Contains(s.heads(), head) })
 }
 
 // launchedFor are the running verifiers a session in no repository launched on root's.

@@ -306,3 +306,58 @@ func TestStopInAFolderNamesEveryRepositoryInALongMessage(t *testing.T) {
 		t.Errorf("%d characters: %s", len(got.Reason), got.Reason)
 	}
 }
+
+func TestStopInAFolderDeclaresAnItemWhereItBelongsHoweverManyWereWorkedIn(t *testing.T) {
+	parent, app, web := folderSession(t)
+	commitOutside(t, parent, app, "internal/auth/a.go")
+	commitOutside(t, parent, web, "schema.txt")
+	repos := moreRepos(t, parent, folderReposChecked)
+	for _, repo := range repos {
+		editOutside(t, parent, repo, "docs/a.txt")
+	}
+	endTurn(t, parent, "s1", "Done.\n\nRisk: security [R2] (app auth), data [R1] (web schema)")
+	for repo, want := range map[string][]int{app: {}, web: {1}} {
+		if items, ok := declaredAtHead(t, repo); !ok || !slices.Equal(items, want) {
+			t.Errorf("%s: %v, %v; want %v", repo, items, ok, want)
+		}
+	}
+}
+
+func TestTheReplyStopAskedForDeclaresWorkDoneAfterTheBlock(t *testing.T) {
+	parent, app, web := folderSession(t)
+	commitOutside(t, parent, app, "internal/auth/a.go")
+	if got := endTurn(t, parent, "s1", "Done."); got.Decision != "block" {
+		t.Fatalf("app: %+v", got)
+	}
+	commitOutside(t, parent, web, "schema.txt")
+	runStopAlone(t, map[string]any{"session_id": "s1", "cwd": parent, "stop_hook_active": true, "last_assistant_message": "Risk: security [R2] (app auth), data [R1] (web schema)"})
+	for repo, want := range map[string][]int{app: {}, web: {1}} {
+		if items, ok := declaredAtHead(t, repo); !ok || !slices.Equal(items, want) {
+			t.Errorf("%s: %v, %v; want %v", repo, items, ok, want)
+		}
+	}
+	if got := endTurn(t, parent, "s1", "Done."); got.Decision != "block" || !strings.Contains(got.Reason, "in "+web+", 1 high-risk") {
+		t.Errorf("the next turn: %+v, want web's verifier", got)
+	}
+}
+
+func TestStopInAFolderRemindsAfterABlockedVerdictHoweverManyWereWorkedInSince(t *testing.T) {
+	parent, app, _ := folderSession(t)
+	commitOutside(t, parent, app, "internal/auth/a.go")
+	verifierLaunchedIn(t, parent, "Verify the change in "+app+" from baseline main.")
+	verifierStartedInSession(t, parent, "agent_1")
+	stop := func() hookOutput {
+		return runStopAlone(t, map[string]any{"session_id": "s1", "cwd": parent, "last_assistant_message": riskLineOf, "background_tasks": []any{map[string]any{"id": "agent_1"}}})
+	}
+	stop()
+	for _, repo := range moreRepos(t, parent, folderReposChecked) {
+		editOutside(t, parent, repo, "docs/a.txt")
+		if got := stop(); got.Decision != "" {
+			t.Errorf("while it runs: %+v", got)
+		}
+	}
+	verifierStoppedIn(t, parent, "agent_1", "Verified: "+shortHead(t, app)+"\nVerdict: blocked")
+	if got := endTurn(t, parent, "s1", riskLineOf); got.Decision != "block" || !strings.Contains(got.Reason, "in "+app+", 1 high-risk") {
+		t.Errorf("after the blocked verdict: %+v, want app's reminder", got)
+	}
+}
