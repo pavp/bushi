@@ -102,7 +102,7 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 	notePlanChange("pre-tool-use-agent", problems, notices, input.Cwd)
 	if len(problems) == 0 {
 		if agent == "bushi-verifier" {
-			recordVerifierLaunch(input.Cwd, input.SessionID, input.Tool.Prompt)
+			recordVerifierLaunch(input)
 		}
 		return agents.Decision{Context: notify(input, "pre-tool-use-agent", notices)}, nil
 	}

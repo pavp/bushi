@@ -125,7 +125,11 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		}
 	}
 	published, warnings := publishProblems(input.Tool.Command, input.Cwd, landing)
-	if note := hostOf(input).NoVerifier; note != "" {
+	note := hostOf(input).NoVerifier
+	if _, err := gitOutput(input.Cwd, "rev-parse", "--git-dir"); note == "" && err != nil {
+		note = "This session runs in no repository, so the bushi-verifier's launch prompt must name the repository's absolute path, or its verdict is not recorded"
+	}
+	if note != "" {
 		for i := range published {
 			if r := published[i].rule; r == rulePublishUnverified || r == ruleMergeUnverified {
 				published[i].text += ". " + note

@@ -43,6 +43,25 @@ func isState(areas []stateArea, path string) bool {
 	})
 }
 
+// isStateAnywhere is isState that also finds the state of the repository holding path, whatever directory the
+// areas were read from.
+func isStateAnywhere(areas []stateArea, path string) bool {
+	if isState(areas, path) {
+		return true
+	}
+	if !slices.Contains(strings.Split(path, string(filepath.Separator)), "bushi") {
+		return false
+	}
+	dir := filepath.Dir(path)
+	for dir != filepath.Dir(dir) {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			break
+		}
+		dir = filepath.Dir(dir)
+	}
+	return isState(stateAreas(dir, ""), path)
+}
+
 func within(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -59,7 +78,7 @@ func editStateRefusal(cwd, stateDir, path string) string {
 		return ""
 	}
 	abs := resolveMissing(joinDir(cwd, path))
-	if !isState(stateAreas(cwd, stateDir), abs) {
+	if !isStateAnywhere(stateAreas(cwd, stateDir), abs) {
 		return ""
 	}
 	return "this edit was not run: " + stateRefusal(path)
@@ -86,7 +105,7 @@ func stateProblems(command, cwd, stateDir string) []problem {
 			if _, ok := areas[sc.dir]; !ok {
 				areas[sc.dir] = stateAreas(sc.dir, stateDir)
 			}
-			if isState(areas[sc.dir], resolveMissing(joinDir(sc.dir, target))) {
+			if isStateAnywhere(areas[sc.dir], resolveMissing(joinDir(sc.dir, target))) {
 				p := problem{ruleBushiState, stateRefusal(target)}
 				if !slices.Contains(out, p) {
 					out = append(out, p)
