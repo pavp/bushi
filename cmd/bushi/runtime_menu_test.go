@@ -82,6 +82,15 @@ func TestInstallOffersTheOtherRuntime(t *testing.T) {
 	if back := operations.OtherRuntime(); back.Runtime != "claude-code" || back.Problem != "" || back.Installed || back.Dir == claudeDir {
 		t.Errorf("from OpenCode: %+v; want the shell's Claude Code directory", back)
 	}
+	if s, err := operations.Status(); err != nil || s.RuntimeProblem != "" {
+		t.Errorf("status on a usable OpenCode: %+v, %v", s, err)
+	}
+	path := os.Getenv("PATH")
+	os.Setenv("PATH", t.TempDir())
+	if s, err := operations.Status(); err != nil || s.Runtime != "opencode" || s.RuntimeProblem == "" {
+		t.Errorf("status on OpenCode without it: %+v, %v; want the reason", s, err)
+	}
+	os.Setenv("PATH", path)
 	restoreShellConfigDir()
 	t.Setenv("PATH", t.TempDir())
 	if got := operations.OtherRuntime(); got.Problem == "" || got.Command != "npm install -g @opencode/cli@latest" {

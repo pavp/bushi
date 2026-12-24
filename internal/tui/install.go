@@ -13,10 +13,11 @@ import (
 	"github.com/pavp/bushi/internal/ops"
 )
 
-// openInstall asks which runtime to install for when the other one can take Bushi, else shows the plan.
+// openInstall asks which runtime to install for when both can take Bushi, else shows the plan, which says why the
+// menu's own runtime cannot.
 func (m Model) openInstall() (tea.Model, tea.Cmd) {
 	m.other, m.installFrom = m.ops.OtherRuntime(), nil
-	if m.other.Dir == "" || m.other.Problem != "" {
+	if m.other.Dir == "" || m.other.Problem != "" || m.status.RuntimeProblem != "" {
 		return m.install(true)
 	}
 	targets := m.installTargets()

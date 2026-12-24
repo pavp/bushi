@@ -42,7 +42,7 @@ func (cliOps) Status() (ops.Status, error) {
 	s.Binary = self
 	s.ConfigDir, s.Runtime = adapter.ConfigDir(), adapter.RuntimeID()
 	if a, ok := adapter.(opencode.Adapter); ok {
-		s.RuntimeVersion = a.Installed()
+		s.RuntimeVersion, s.RuntimeProblem = a.Usable()
 	}
 	var recorded []globalrecord.Install
 	s.RecordPath, recorded = recordedInstalls()

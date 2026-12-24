@@ -16,10 +16,10 @@ import (
 type Status struct {
 	ConfigDir string
 	// Runtime is the runtime ConfigDir belongs to, empty for Claude Code; RuntimeVersion is its installed
-	// release, empty when it is unknown or Claude Code's.
-	Runtime, RuntimeVersion string
-	Version                 string
-	Installed               bool
+	// release, empty when it is unknown or Claude Code's; RuntimeProblem says why that release cannot take Bushi.
+	Runtime, RuntimeVersion, RuntimeProblem string
+	Version                                 string
+	Installed                               bool
 	// Current reports that the install was written by this bushi's content (the manifest digest matches).
 	Current bool
 	// Recorded lists the install directories the global record holds other than ConfigDir.

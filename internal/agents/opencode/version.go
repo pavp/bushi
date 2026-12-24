@@ -40,9 +40,6 @@ func (a Adapter) Preflight() error {
 	return nil
 }
 
-// Installed is the OpenCode release on this machine, empty when it cannot be read.
-func (a Adapter) Installed() string { return a.readVersion().String() }
-
 // Usable is the OpenCode release on this machine and why Bushi cannot use it, empty when it can.
 func (a Adapter) Usable() (release, problem string) {
 	v := a.readVersion()

@@ -102,6 +102,20 @@ func TestInstallSaysWhyOpenCodeIsNotOffered(t *testing.T) {
 		"To add it, run this, then Install again:", "npm install -g @opencode/cli@latest", "Proceed with this install? [y/N]")
 }
 
+func TestInstallOnAnUnusableOpenCodeSaysWhyWithoutAsking(t *testing.T) {
+	const why = "OpenCode 2.5.9 is older than 2.6.0, the oldest version Bushi supports; run npm install -g @opencode/cli@latest"
+	f := &fakeOps{status: ops.Status{ConfigDir: "/u/opencode", ShellDir: "/u/opencode", Runtime: "opencode", RuntimeVersion: "2.5.9", RuntimeProblem: "OpenCode 2.5.9 is older than 2.6.0", Installed: true, Current: true}}
+	f.other = ops.InstallTarget{Candidate: ops.Candidate{Dir: "/u/.claude", Runtime: "claude-code", Shell: true}}
+	f.planErr = errors.New(why)
+	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	m, cmd := choose(t, m, "Install")
+	view := plain(settle(t, m, cmd))
+	hasAll(t, "unusable OpenCode", view, "Install OpenCode · /u/opencode", why)
+	if strings.Contains(view, "Install Bushi for") || len(f.selected) != 0 {
+		t.Errorf("Install asks for a runtime with only one possible, selected %v:\n%s", f.selected, view)
+	}
+}
+
 func TestTheInstallQuestionFitsShortTerminals(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {60, 20}, {40, 15}} {
 		_, m := offeringOpenCode(t, size[0], size[1])
