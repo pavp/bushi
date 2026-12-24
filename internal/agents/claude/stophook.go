@@ -102,17 +102,18 @@ func remindersOf(root string, input agents.Event) (problems []problem, waiting, 
 
 // checkFolderWork is checkWork for a session in no repository: it checks each one the session worked in, throwaway ones
 // aside, and names it in every message. The reply's Risk line answers for all of them, since which one an item is
-// about shows only in them all. Checking them all could outlast the hook, so it takes the first ones in stopOrder, and
+// about shows only in them all. Checking them all could outlast the hook, so it takes the first ones of sortForStop, and
 // one it does not reach stays in the queue for the next turn. What cannot be read of one repository does not cost the
 // others their check.
 func checkFolderWork(input agents.Event) (agents.Decision, error) {
-	roots := stopOrder(input)
+	roots := slices.DeleteFunc(sessionRoots(input), throwaway)
 	told := make([]string, len(roots))
 	eachRoot(roots, func(i int, root string) { told[i] = settleWarning(root) })
 	declareReply(roots, input)
 	if input.StopActive {
 		return agents.Decision{}, nil
 	}
+	sortForStop(roots, input)
 	roots = roots[:min(len(roots), folderReposChecked)]
 	var problems []problem
 	var held []string
@@ -156,10 +157,9 @@ func checkFolderWork(input agents.Event) (agents.Decision, error) {
 // folderReposChecked bounds the repositories one Stop checks, at up to a second each.
 const folderReposChecked = 5
 
-// stopOrder is the repositories the session worked in as Stop takes them: those in the queue, those held for a verifier,
-// then the others, each kind with the one worked in last first.
-func stopOrder(input agents.Event) []string {
-	roots := slices.DeleteFunc(sessionRoots(input), throwaway)
+// sortForStop puts roots, the one worked in last first, in the order Stop takes them: those in the queue, those held for
+// a verifier, then the others.
+func sortForStop(roots []string, input agents.Event) {
 	queue, held := sessionLines(input.StateDir, sessionQueue, input.SessionID), sessionLines(input.StateDir, sessionHeld, input.SessionID)
 	rank := func(root string) int {
 		switch {
@@ -171,7 +171,6 @@ func stopOrder(input agents.Event) []string {
 		return 2
 	}
 	slices.SortStableFunc(roots, func(a, b string) int { return rank(a) - rank(b) })
-	return roots
 }
 
 // placed is a stamped message with the repository it is about named first.

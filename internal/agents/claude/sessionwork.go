@@ -228,6 +228,10 @@ func declareReply(roots []string, input agents.Event) {
 			undeclared[newest][0].Items = append(undeclared[newest][0].Items, item)
 		}
 	}
+	if folder && len(undeclared[newest][0].Items) > 0 {
+		// Its verifier may be due only now, however long ago the session worked there.
+		addSessionLines(input.StateDir, sessionQueue, input.SessionID, roots[newest])
+	}
 	for i, root := range roots {
 		if common, err := commonDir(root); err == nil && len(undeclared[i]) > 0 {
 			_ = risk.RecordAll(risk.StorePath(common), undeclared[i])

@@ -361,3 +361,20 @@ func TestStopInAFolderRemindsAfterABlockedVerdictHoweverManyWereWorkedInSince(t 
 		t.Errorf("after the blocked verdict: %+v, want app's reminder", got)
 	}
 }
+
+func TestAnItemDeclaredLateAsksForItsVerifierHoweverManyWereWorkedInSince(t *testing.T) {
+	parent, app, _ := folderSession(t)
+	commitOutside(t, parent, app, "schema.txt")
+	endTurn(t, parent, "s1", "Done.")
+	for _, repo := range moreRepos(t, parent, folderReposChecked) {
+		editOutside(t, parent, repo, "docs/a.txt")
+		endTurn(t, parent, "s1", "Done.")
+	}
+	const line = "Risk: data [R1] (app schema)"
+	if got := endTurn(t, parent, "s1", line); got.Decision != "block" || !strings.Contains(got.Reason, "in "+app+", 1 high-risk") {
+		t.Errorf("%+v, want app's verifier", got)
+	}
+	if got := endTurn(t, parent, "s1", line); got.Decision != "" {
+		t.Errorf("the next turn: %+v", got)
+	}
+}
