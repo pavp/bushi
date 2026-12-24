@@ -166,6 +166,7 @@ var denyCases = []denyCase{
 			if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module x\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			ownWork(t, repo, "s1")
 			in := func(msg string) map[string]any {
 				return map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": msg}
 			}

@@ -93,6 +93,7 @@ func TestStopProbeCorruptGateKeepsTheRiskBlock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	ownWork(t, repo, "s9")
 	raw, _ := json.Marshal(map[string]any{"session_id": "s9", "cwd": repo, "last_assistant_message": "Risk: none"})
 	var out bytes.Buffer
 	err := Stop(bytes.NewReader(raw), &out)

@@ -46,7 +46,8 @@ type hookOutput struct {
 	HookSpecificOutput *hookSpecific `json:"hookSpecificOutput,omitempty"`
 }
 
-// AfterEdit validates a task document after a Write or Edit; any other file produces no output.
+// AfterEdit keeps the edited file as the session's work and validates a task document after a Write or Edit; any
+// other file produces no output.
 func AfterEdit(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
 	path := input.Tool.FilePath
@@ -54,6 +55,7 @@ func AfterEdit(input agents.Event) (agents.Decision, error) {
 		path = filepath.Join(input.Cwd, path)
 	}
 	path = filepath.Clean(path)
+	addSessionEdit(input.StateDir, input.SessionID, path)
 	dir := filepath.Dir(path)
 	if filepath.Ext(path) != ".md" || filepath.Base(dir) != "tasks" || filepath.Base(filepath.Dir(dir)) != ".bushi" {
 		return agents.Decision{}, nil
@@ -272,6 +274,7 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 	if !strings.Contains(input.Tool.Command, "git") {
 		return agents.Decision{}, nil
 	}
+	addSessionCommits(input)
 	var msgs []string
 	if warn := closeCommand(input.Tool.Command, input.Cwd, input.ToolUseID); warn != "" {
 		msgs = append(msgs, warn)

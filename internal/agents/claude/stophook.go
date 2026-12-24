@@ -21,13 +21,13 @@ import (
 // OnStop settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the declarations (echo or Risk trailer) of the branch's commits for committed
 // work, when the work changed since the last check. It blocks when the changed paths raise an item nobody declares, and once
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
-// a bushi-verifier started on HEAD still runs in the background. It also blocks once per session when a
+// a bushi-verifier started on HEAD still runs in the background. Both read only the session's own work. It also blocks once per session when a
 // finished substack waits for the user's answer, deliver now or later; a missing declaration only tells the user,
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
 // since most delegated turns end with one.
 func OnStop(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	if input.StopActive || input.AgentType != "" {
+	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
@@ -35,6 +35,11 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, nil
 	}
 	warning := settleWarning(root)
+	// A Risk line that comes in a later reply, or in the one Stop asked for, still declares the commits.
+	declareReply(root, input)
+	if input.StopActive {
+		return agents.Decision{}, nil
+	}
 	block, notice, err := riskLine(root, input)
 	if err != nil {
 		return agents.Decision{}, err
@@ -43,7 +48,7 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 	if block != "" {
 		problems = append(problems, problem{ruleStopRisk, block})
 	}
-	if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
+	if v := verifierReason(root, input.StateDir, input.SessionID, len(input.BackgroundTasks) > 0); v != "" {
 		problems = append(problems, problem{ruleStopVerifier, v})
 	}
 	// A broken gate state must not cost the blocks already built above.
@@ -156,7 +161,8 @@ func planNotice(root, dir, session string) (string, error) {
 }
 
 // riskLine returns the block reason for raised items nobody declares, or the notice when nothing declares the
-// work, when the work changed since the last check. A commit's declaration declares committed work only, so
+// work, when the work changed since the last check, each item once per session. It reads only what the session itself
+// committed or edited (see sessionwork.go). A commit's declaration declares committed work only, so
 // uncommitted paths answer to the reply's Risk line alone.
 func riskLine(root string, input agents.Event) (block, notice string, err error) {
 	base := taskBase(root)
@@ -169,42 +175,54 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 	if err != nil {
 		return "", "", err
 	}
+	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
+	uncommitted = slices.DeleteFunc(uncommitted, func(p string) bool { return !slices.Contains(edits, filepath.Join(root, unquoted(p))) })
+	replyItems, replyFound := risk.Declared(input.LastMessage)
+	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
 	var committed []string
 	if head == "HEAD" {
-		// The same commits branchDeclarations reads, what the default branch already holds answering to no reply,
-		// plus merges, read with --cc, which also lists a file both sides changed cleanly (mergePaths reads less).
-		own := slices.DeleteFunc(ownCommits(root, base, "HEAD"), func(arg string) bool { return arg == "--no-merges" })
-		out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=", "--cc"}, own...)...)
+		// A merge is read with --cc, which also lists a file both sides changed cleanly (mergePaths reads less).
+		args := slices.DeleteFunc(ownCommits(root, base, "HEAD"), func(arg string) bool { return arg == "--no-merges" })
+		out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=%x00%ae %at", "--cc"}, args...)...)
 		if err != nil {
 			return "", "", err
 		}
-		for _, p := range strings.Fields(out) {
-			if !slices.Contains(committed, p) {
-				committed = append(committed, p)
+		for _, commit := range strings.Split(out, "\x00")[1:] {
+			key, files, _ := strings.Cut(commit, "\n")
+			for _, p := range strings.Fields(files) {
+				if slices.Contains(own, key) && !slices.Contains(committed, p) {
+					committed = append(committed, p)
+				}
 			}
 		}
 	}
 	if len(uncommitted) == 0 && len(committed) == 0 {
 		return "", "", nil
 	}
-	replyItems, replyFound := risk.Declared(input.LastMessage)
 	trailerItems, trailerFound := branchDeclarations(root, base, loadStored(root))
+	remind := func(items ...int) bool {
+		var lines []string
+		for _, item := range items {
+			lines = append(lines, fmt.Sprint("risk ", item))
+		}
+		return addSessionLines(input.StateDir, sessionReminded, input.SessionID, lines...)
+	}
 	var reasons []string
-	if raised := risk.Classify(uncommitted); len(risk.Missing(raised, replyItems)) > 0 {
+	if raised := risk.Classify(uncommitted); len(risk.Missing(raised, replyItems)) > 0 && remind(risk.Missing(raised, replyItems)...) {
 		reasons = append(reasons, missingReason("the uncommitted paths raise high-risk items the Risk line omits", raised, risk.Missing(raised, replyItems)))
 	}
 	declared := append(slices.Clone(replyItems), trailerItems...)
-	if raised := risk.Classify(committed); len(risk.Missing(raised, declared)) > 0 {
+	if raised := risk.Classify(committed); len(risk.Missing(raised, declared)) > 0 && remind(risk.Missing(raised, declared)...) {
 		reasons = append(reasons, missingReason("the branch's commits raise high-risk items neither the Risk line nor their declarations (echo or Risk trailer) name", raised, risk.Missing(raised, declared)))
 	}
 	switch {
 	case len(reasons) > 0:
 		return limit(stamp("%s", strings.Join(reasons, ""))), "", nil
-	case replyFound:
+	case replyFound || len(risk.Classify(append(uncommitted, committed...))) > 0:
 		return "", "", nil
-	case len(uncommitted) > 0:
+	case len(uncommitted) > 0 && remind(0):
 		return "", stamp("the branch has %d uncommitted paths; none raises a high-risk item, and the reply has no Risk line.", len(uncommitted)), nil
-	case !trailerFound:
+	case len(uncommitted) == 0 && !trailerFound && remind(0):
 		return "", stamp("the branch changed %d paths since %s; the path check raised no high-risk item, and there is no Risk line in the reply nor a risk declaration on the branch's commits.", len(committed), base), nil
 	}
 	return "", "", nil

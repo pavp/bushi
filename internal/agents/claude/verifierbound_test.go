@@ -38,7 +38,12 @@ func shortHead(t *testing.T, repo string) string {
 
 func stopReason(t *testing.T, repo string) string {
 	t.Helper()
-	got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: security [R2] (auth), delivery [R5] (go.mod)"})
+	dir, err := configDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setLevel(t, dir, "off", ruleStopRisk)
+	got := runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done.\n\nRisk: none"})
 	if got.Decision != "block" {
 		return ""
 	}

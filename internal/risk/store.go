@@ -56,6 +56,17 @@ func Record(path string, d Declaration) error {
 	return write(path, d.SHA, d)
 }
 
+// RecordAll is Record for several commits in one write.
+func RecordAll(path string, ds []Declaration) error {
+	return updateList(path, func(decls []Declaration) []Declaration {
+		decls = slices.DeleteFunc(decls, func(o Declaration) bool {
+			return slices.ContainsFunc(ds, func(d Declaration) bool { return d.SHA == o.SHA })
+		})
+		decls = append(decls, ds...)
+		return decls[max(0, len(decls)-MaxDeclarations):]
+	})
+}
+
 // Amend stores d for the commit that rewrote old, replacing old's declaration: an amend keeps the author
 // email and time but not the sha, and another commit sharing that key keeps its own.
 func Amend(path, old string, d Declaration) error {

@@ -1,0 +1,187 @@
+package claude
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pavp/bushi/internal/agents"
+	"github.com/pavp/bushi/internal/risk"
+	"github.com/pavp/bushi/internal/sessionstate"
+)
+
+// The kinds of lines a session keeps about its own work: the author and time of its commits, which an amend and a
+// rebase keep, the files it edited, what Stop already reminded it of and where each running git command started.
+const (
+	sessionCommits  = "commits"
+	sessionEdits    = "edits"
+	sessionReminded = "reminded"
+	sessionStarted  = "started"
+	// sessionLinesKept bounds each kind.
+	sessionLinesKept = 1000
+	// commitOwner keeps, by sha, the session whose command first saw a commit land, so another session whose longer
+	// command was running in the same worktree does not take it for its own.
+	commitOwner = "commit-owner"
+)
+
+func sessionLines(dir, kind, session string) []string {
+	if dir == "" || session == "" {
+		return nil
+	}
+	value, _, _ := sessionstate.Get(dir, kind, session)
+	return strings.Split(value, "\n")
+}
+
+// addSessionLines keeps lines for session and reports whether any is new. A line it cannot keep is lost, which only
+// makes Stop say less.
+func addSessionLines(dir, kind, session string, lines ...string) bool {
+	if dir == "" || session == "" {
+		return false
+	}
+	defer lockState(filepath.Join(dir, "bushi", "session-work"))()
+	kept := sessionLines(dir, kind, session)
+	fresh := slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return l == "" || slices.Contains(kept, l) })
+	if len(fresh) == 0 {
+		return false
+	}
+	all := slices.DeleteFunc(append(kept, fresh...), func(l string) bool { return l == "" })
+	return sessionstate.Put(dir, kind, session, strings.Join(lastN(all, sessionLinesKept), "\n"), time.Now()) == nil
+}
+
+func addSessionEdit(dir, session, path string) {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		addSessionLines(dir, sessionEdits, session, real)
+	}
+}
+
+// unquoted is path as the file system has it: git quotes a name with characters outside ASCII.
+func unquoted(path string) string {
+	if name, err := strconv.Unquote(path); err == nil {
+		return name
+	}
+	return path
+}
+
+// mayCommit are the git subcommands that make a commit of the session's own. Any other leaves no window open, or
+// it would take a commit another session or the user lands meanwhile.
+var mayCommit = []string{"commit", "merge", "revert", "cherry-pick"}
+
+// gitDirs maps the git directory of each worktree the git commands of command run in to that worktree; it is empty
+// when none of them may commit.
+func gitDirs(command, cwd string) map[string]string {
+	commits := false
+	dirs := map[string]string{}
+	add := func(dir string) {
+		if gitDir, err := gitOutput(dir, "rev-parse", "--absolute-git-dir"); err == nil {
+			dirs[gitDir] = dir
+		}
+	}
+	add(cwd)
+	for _, sc := range shellCommands(command, cwd) {
+		if w := withoutKeywords(sc.words); len(w) > 1 && filepath.Base(w[0]) == "git" {
+			sub, _, d := gitSubcommand(w[1:], sc.dir)
+			commits = commits || slices.Contains(mayCommit, sub)
+			add(d)
+		}
+	}
+	if !commits {
+		return nil
+	}
+	return dirs
+}
+
+// startSessionCommand marks where the reflog of each worktree a Bash call may commit in ends before it runs.
+func startSessionCommand(input agents.Event) {
+	if input.ToolUseID == "" || !strings.Contains(input.Tool.Command, "git") {
+		return
+	}
+	var lines []string
+	for gitDir := range gitDirs(input.Tool.Command, input.Cwd) {
+		entries := headReflog(gitDir)
+		lines = append(lines, strings.Join([]string{input.ToolUseID, gitDir, strconv.Itoa(len(entries)), anchorAt(entries, len(entries))}, "\t"))
+	}
+	addSessionLines(input.StateDir, sessionStarted, input.SessionID, lines...)
+}
+
+// addSessionCommits keeps the commits the Bash call made, those the reflogs hold since it started. A clean merge, a
+// rebase or a cherry-pick brings work made elsewhere, so it is not the session's.
+func addSessionCommits(input agents.Event) {
+	for _, line := range sessionLines(input.StateDir, sessionStarted, input.SessionID) {
+		f := strings.SplitN(line, "\t", 4)
+		if len(f) != 4 || f[0] != input.ToolUseID {
+			continue
+		}
+		since, _ := strconv.Atoi(f[2])
+		entries := headReflog(f[1])
+		if since > len(entries) || !anchored(entries, since, f[3]) {
+			continue
+		}
+		args := []string{"--git-dir=" + f[1], "log", "--no-walk=unsorted", "--format=%ae %at"}
+		for _, e := range entries[since:] {
+			if !strings.HasPrefix(e.subject, "commit") && !strings.HasPrefix(e.subject, "revert") {
+				continue
+			}
+			if addSessionLines(input.StateDir, commitOwner, e.sha, input.SessionID) && len(sessionLines(input.StateDir, commitOwner, e.sha)) == 1 {
+				args = append(args, e.sha)
+			}
+		}
+		if len(args) == 4 {
+			continue
+		}
+		if out, err := gitOutput(input.Cwd, args...); err == nil {
+			addSessionLines(input.StateDir, sessionCommits, input.SessionID, strings.Split(out, "\n")...)
+		}
+	}
+}
+
+func commitKey(email string, at int64) string { return fmt.Sprintf("%s %d", email, at) }
+
+// declareReply stores the items of the reply's Risk line for the session's commits that hold no declaration. What
+// the paths raise is known for each commit, and which commit any other item is about is not, so the newest one
+// carries those: a verifier's range up to it holds the rest. An unreadable store is its readers' to report.
+func declareReply(root string, input agents.Event) {
+	items, found := risk.Declared(input.LastMessage)
+	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
+	common, err := commonDir(root)
+	if !found || len(own) == 0 || err != nil {
+		return
+	}
+	args := slices.DeleteFunc(ownCommits(root, taskBase(root), "HEAD"), func(arg string) bool { return arg == "--no-merges" })
+	out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=%x00%H %at %ae", "--cc"}, args...)...)
+	if err != nil {
+		return
+	}
+	// An edit already committed is about that commit, which may be verified or on the default branch by now.
+	var files []string
+	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
+	uncommitted, _ := risk.ChangedPaths(root, "HEAD")
+	for _, p := range uncommitted {
+		if slices.Contains(edits, filepath.Join(root, unquoted(p))) {
+			files = append(files, p)
+		}
+	}
+	stored := loadStored(root)
+	var ds []risk.Declaration
+	for _, commit := range strings.Split(out, "\x00")[1:] {
+		head, names, _ := strings.Cut(commit, "\n")
+		f := strings.SplitN(head, " ", 3)
+		at, _ := strconv.ParseInt(f[1], 10, 64)
+		if _, declared := stored.of(f[0], f[2], at); declared || !slices.Contains(own, commitKey(f[2], at)) {
+			continue
+		}
+		files = append(files, strings.Fields(names)...)
+		ds = append(ds, risk.Declaration{SHA: f[0], Email: f[2], Time: at, Items: []int{}})
+	}
+	if len(ds) == 0 {
+		return
+	}
+	for _, item := range items {
+		if !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool { return f.Item == item }) {
+			ds[0].Items = append(ds[0].Items, item)
+		}
+	}
+	_ = risk.RecordAll(risk.StorePath(common), ds)
+}
