@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/image/font"
@@ -213,8 +214,14 @@ func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 			fg = mixRGB(fg, colorAt(palette.bg), dimMix)
 		}
 		face := fs[styleIndex(c.Style)]
+		if r, n := utf8.DecodeRuneInString(c.Text); n == len(c.Text) {
+			if s, ok := symbol(r, face, l.cellW); ok {
+				s.draw(img, box, box.Min.Y+l.ascent, fg)
+				c.Text = ""
+			}
+		}
 		d := font.Drawer{Dst: img, Src: image.NewUniform(fg), Face: face, Dot: fixed.P(box.Min.X, box.Min.Y+l.ascent)}
-		d.DrawString(runnerMarks.Replace(c.Text))
+		d.DrawString(standIns.Replace(c.Text))
 		if c.Style.Underline {
 			y := box.Min.Y + l.ascent + 2*scale
 			draw.Draw(img, image.Rect(box.Min.X, y, box.Max.X, y+scale), image.NewUniform(fg), image.Point{}, draw.Src)
@@ -222,8 +229,8 @@ func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 	}
 }
 
-// runnerMarks swaps the pass and fail marks test runners print, which Go Mono lacks, for one-cell glyphs it has.
-var runnerMarks = strings.NewReplacer("✓", "√", "✔", "√", "✗", "×", "✘", "×", "✖", "×")
+// standIns swaps the marks test runners and prompts print, which Go Mono lacks, for one-cell glyphs it has.
+var standIns = strings.NewReplacer("✓", "√", "✔", "√", "✗", "×", "✘", "×", "✖", "×", "❯", "›", "❮", "‹", "⏺", "●")
 
 func fgOrDefault(c color.Color) color.Color {
 	if c == nil {
