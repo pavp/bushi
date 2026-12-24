@@ -178,3 +178,20 @@ func TestRenderHTMLRefusesAnImageThatIsNotAPNG(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestRenderHTMLTagsABeforeThatSaysWhereAsABefore(t *testing.T) {
+	dir := t.TempDir()
+	writeTestPNG(t, dir, "b.png", 100, 40, false)
+	writeTestPNG(t, dir, "a.png", 100, 40, false)
+	b, err := ParseBlock(block("### T", "", "**Before (main branch)**", "", "![b](./b.png)", "", "**After**", "", "![a](./a.png)"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RenderHTML(b, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<figcaption class="tag before">Before (main branch)</figcaption>`; !strings.Contains(string(out), want) {
+		t.Errorf("page lacks %s", want)
+	}
+}

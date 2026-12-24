@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/pavp/bushi/internal/engram"
+	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/selfupdate"
 )
 
@@ -110,5 +111,57 @@ func TestUpgradeComesBeforeRestartingEngram(t *testing.T) {
 	m = settle(t, m, m.Init())
 	if v := plain(m); !strings.Contains(v, "Suggested\n    ▸ Upgrade to 0.3.0") {
 		t.Errorf("want the upgrade suggested first:\n%s", v)
+	}
+}
+
+func newerEngram() fakeOps {
+	f := installed()
+	f.update = selfupdate.Report{Version: "0.3.0", Latest: selfupdate.Version{Minor: 3}, Installed: selfupdate.Installed{Method: selfupdate.Brew},
+		Engram: &selfupdate.EngramUpdate{From: "3.7.2", To: "3.8.0"}}
+	return f
+}
+
+// assertRestartSuggested leaves an upgrade's result once engram is current and only its server is stale.
+func assertRestartSuggested(t *testing.T, m tea.Model, f *fakeOps) {
+	t.Helper()
+	f.update.Engram, f.restartPlan = nil, staleEngram()
+	m, cmd := press(t, m, "enter")
+	m = settle(t, m, cmd)
+	view := plain(m)
+	if !strings.Contains(view, "Suggested\n    ▸ Restart Engram: 3.7.2 → 3.8.0   enter") || strings.Contains(view, "Upgrade engram") || strings.Contains(view, "engram 3.8.0 available") || !strings.Contains(view, "up to date") {
+		t.Errorf("the menu after the upgrade does not move on to the restart:\n%s", view)
+	}
+	if got := m.(Model).items()[m.(Model).cursor]; got != "Restart Engram" {
+		t.Errorf("cursor on %s, want Restart Engram", got)
+	}
+}
+
+func TestAnEngramUpgradeIsNoLongerSuggestedOnceItRan(t *testing.T) {
+	f := newerEngram()
+	m, cmd := press(t, openUpgrade(t, &f, true, 0, 0), "enter")
+	assertRestartSuggested(t, settle(t, m, cmd), &f)
+}
+
+func TestTheNewBinarysMenuChecksAgainAfterItUpgradedEngram(t *testing.T) {
+	f := newerEngram()
+	m := afterUpgrade(t, &f, converge(ops.Upgraded{From: "0.2.0", To: "0.3.0", EngramFrom: "3.7.2", EngramTo: "3.8.0"}, nil), 100, 40)
+	assertRestartSuggested(t, m, &f)
+}
+
+func TestACheckStartedBeforeTheUpgradeIsIgnoredAfterIt(t *testing.T) {
+	f := newerEngram()
+	m := openUpgrade(t, &f, false, 0, 0)
+	late := m.Init()().(tea.BatchMsg)[0]()
+	m, cmd := press(t, m, "enter")
+	m = settle(t, m, cmd)
+	f.update.Engram = nil
+	m, cmd = press(t, m, "enter")
+	m, _ = m.Update(late)
+	if m.(Model).update != updateChecking || m.(Model).check.Err() != nil {
+		t.Errorf("the late check ended the new one: update %v", m.(Model).update)
+	}
+	m = settle(t, m, cmd)
+	if view := plain(m); strings.Contains(view, "Upgrade engram") || !strings.Contains(view, "up to date") {
+		t.Errorf("the menu shows the check from before the upgrade:\n%s", view)
 	}
 }

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -120,7 +119,7 @@ func (m Model) runUpgrade() (tea.Model, tea.Cmd) {
 // the start-up rules, so the installs update under the shell's CLAUDE_CONFIG_DIR.
 func AfterUpgrade(o ops.Ops, converge func(out io.Writer) (ops.Upgraded, error)) Model {
 	m := Model{ops: o, st: newStyles(true), afterUpgrade: true}
-	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
+	m.startCheck()
 	next, _ := m.run("upgrade", func(w *lineWriter) (string, error) {
 		started := time.Now()
 		u, err := converge(w)
