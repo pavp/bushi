@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/sessionstate"
@@ -19,6 +20,8 @@ const (
 	sessionPlansKept = 20
 	// namedPathsKept bounds the paths of a prompt looked up.
 	namedPathsKept = 400
+	// longestFileName is what file systems allow.
+	longestFileName = 255
 )
 
 // concernedPlan is a plan the user's reply may be about: its document, the worktree it was met in and, when it
@@ -67,37 +70,76 @@ func settleOutside(cwd, dir string) {
 }
 
 var (
-	quotedText = regexp.MustCompile("\"[^\"\\n]+\"|'[^'\\n]+'|`[^`\\n]+`")
-	pathBreaks = regexp.MustCompile("[\\s\"'`()<>\\[\\]{}=:;,|&*]+")
+	// pathStart is a word up to its first slash.
+	pathStart = regexp.MustCompile("[^\\s\"'`()<>\\[\\]{}=:;,|&*“”‘’«»…]*/")
+	// escapes are the forms a space, a quote and a line end take in a prompt or a command.
+	escapes = strings.NewReplacer("\\ ", " ", "\\\"", "\"", "\\n", "\n", "${HOME}/", "$HOME/")
 )
 
 // namedRoots are the top directories of the repositories holding the paths text names, relative ones from cwd; a word
 // without a slash is none.
 func namedRoots(text, cwd string) []string {
-	// A home variable loses its braces, which end a path elsewhere.
-	text = strings.ReplaceAll(text, "${HOME}/", "$HOME/")
-	var names []string
-	for _, q := range quotedText.FindAllString(text, -1) {
-		names = append(names, q[1:len(q)-1])
-	}
-	names = append(names, pathBreaks.Split(text, -1)...)
-	seen := map[string]bool{}
 	var roots []string
-	for _, name := range names {
-		name = strings.TrimRight(name, ".!?")
-		if name == "" || seen[name] || !strings.Contains(name, "/") {
-			continue
-		}
-		if seen[name] = true; len(seen) > namedPathsKept {
-			break
-		}
-		// The child of the path makes the path itself the nearest directory when it is one.
-		root := repositoryAbove(realPath(nearestDir(filepath.Join(joinDir(cwd, expandHome(name)), "x"))))
-		if root != "" && !slices.Contains(roots, root) {
-			roots = append(roots, root)
+	seen := map[string]bool{}
+	for _, line := range strings.Split(escapes.Replace(text), "\n") {
+		for _, at := range pathStart.FindAllStringIndex(line, -1) {
+			start := strings.TrimLeft(line[at[0]:at[1]], "_-#@!")
+			dir, rest := namedStart(cwd, start), line[at[1]:]
+			if dir == "" || seen[dir+"\x00"+rest] {
+				continue
+			}
+			if seen[dir+"\x00"+rest] = true; len(seen) > namedPathsKept {
+				return roots
+			}
+			root := repositoryAbove(realPath(nearestDir(filepath.Join(descend(dir, rest), "x"))))
+			if root != "" && !slices.Contains(roots, root) {
+				roots = append(roots, root)
+			}
 		}
 	}
 	return roots
+}
+
+// namedStart is the directory a path starting with start, which ends in its first slash, begins in; empty when there
+// is none.
+func namedStart(cwd, start string) string {
+	dir := joinDir(cwd, expandHome(start))
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// descend follows rest, a path the text after it runs into, from dir as far as it exists: nothing marks where a path
+// with spaces ends in prose, so each name is the longest one there is.
+func descend(dir, rest string) string {
+	for _, name := range strings.Split(rest, "/") {
+		found := longestName(dir, name)
+		if found == "" && name != "" {
+			break
+		}
+		dir = filepath.Join(dir, found)
+		if found != name {
+			break
+		}
+	}
+	return dir
+}
+
+// longestName is the longest start of text, cut at the end of a word, that names an entry of dir.
+func longestName(dir, text string) string {
+	runes := []rune(text)
+	word := func(i int) bool { return i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i])) }
+	for end := min(len(runes), longestFileName); end > 0; end-- {
+		if word(end) || end < len(runes) && strings.ContainsRune("-_.", runes[end]) && word(end+1) {
+			continue
+		}
+		name := string(runes[:end])
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return name
+		}
+	}
+	return ""
 }
 
 // repositoryAbove is the closest directory from dir up that holds a .git, found without running git; empty when none.
@@ -241,16 +283,18 @@ func answerPlans(input agents.Event) {
 		p := waiting[last]
 		answered = p
 		file, _ := planGateFile(p.root)
-		switch {
-		case control:
-			err = answerPlan(p.root, input.SessionID, input.Prompt)
-		case inside && file == own:
-			// A plan of another worktree or branch of this repository is not the one answerPlan reads.
-			if err = answerPlan(input.Cwd, input.SessionID, input.Prompt); err == nil && currentPlan(input.Cwd) != p.doc && p.waitsFor(input.SessionID) {
-				err = answerDocument(p, input.Prompt)
+		if inside && file == own {
+			// A reply in the plan's own repository first goes to what the session's branch and the session have there.
+			before := waitingDocuments(own)
+			err = answerPlan(input.Cwd, input.SessionID, input.Prompt)
+			after := waitingDocuments(own)
+			if slices.ContainsFunc(before, func(doc string) bool { return !slices.Contains(after, doc) }) {
+				answered = concernedPlan{}
+			} else if err == nil && currentPlan(input.Cwd) != p.doc {
+				err = answerDocument(p, input.SessionID, input.Prompt)
 			}
-		default:
-			err = answerDocument(p, input.Prompt)
+		} else {
+			err = answerDocument(p, input.SessionID, input.Prompt)
 		}
 	} else if inside {
 		err = answerPlan(input.Cwd, input.SessionID, input.Prompt)
@@ -263,6 +307,25 @@ func answerPlans(input agents.Event) {
 	changePlans(input.StateDir, input.SessionID, func(ps []concernedPlan) []concernedPlan {
 		return slices.DeleteFunc(ps, func(p concernedPlan) bool { return p.doc != answered.doc || !p.waitsFor(input.SessionID) })
 	})
+}
+
+// waitingDocuments are the documents in the state file whose plan waits for the user.
+func waitingDocuments(file string) []string {
+	st, err := loadPlanGate(file)
+	if err != nil {
+		return nil
+	}
+	var docs []string
+	for doc, a := range st {
+		src, err := os.ReadFile(doc)
+		if err != nil {
+			continue
+		}
+		if a, keep := settle(a, true, src); keep && planWaiting(a, src) {
+			docs = append(docs, doc)
+		}
+	}
+	return docs
 }
 
 // currentPlan is the task document of cwd's branch, empty when it has none.
@@ -282,8 +345,8 @@ func currentPlan(cwd string) string {
 	return realPath(doc)
 }
 
-// answerDocument gives the user's prompt to p's plan alone.
-func answerDocument(p concernedPlan, prompt string) error {
+// answerDocument gives the user's prompt to p's plan alone, whatever its worktree has checked out by now.
+func answerDocument(p concernedPlan, session, prompt string) error {
 	file, ok := planGateFile(p.root)
 	if !ok {
 		return nil
@@ -294,9 +357,21 @@ func answerDocument(p concernedPlan, prompt string) error {
 	if err != nil {
 		return err
 	}
-	if a, known, _ := planState(st, p.doc, src); known {
+	words := collapse(prompt)
+	switch a, known, _ := planState(st, p.doc, src); {
+	case !known:
+		return nil
+	case strings.EqualFold(words, skipWords):
+		skipDocument(st, p.doc)
+	case strings.EqualFold(words, releaseWords):
+		if doc, _, _ := resolvePlan(p.root, st); doc != "" && realPath(doc) == p.doc {
+			releaseBranch(p.root, st)
+		}
+		if a.Session == session {
+			releasePlan(st, p.doc)
+		}
+	default:
 		keepReply(st, p.doc, a, src, prompt)
-		return savePlanGate(file, "user-prompt-submit", st)
 	}
-	return nil
+	return savePlanGate(file, "user-prompt-submit", st)
 }

@@ -370,3 +370,92 @@ func TestAWriterLaunchOutsideFollowsALinkIntoARepository(t *testing.T) {
 	}
 	wantWaits(t, "launch", writerLaunch(t, parent, link))
 }
+
+// secondPlan writes the plan of a new branch feat/n in dir's repository and returns its document.
+func secondPlan(t *testing.T, dir string) string {
+	t.Helper()
+	doc := filepath.Join(dir, ".bushi", "tasks", "n.md")
+	putPlan(t, dir, doc)
+	src, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(doc, []byte(strings.NewReplacer("task: x", "task: n", "branch: feat/x", "branch: feat/n").Replace(string(src))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func writesAs(t *testing.T, cwd, session, doc string) {
+	t.Helper()
+	hookText(t, PostToolUse, map[string]any{"cwd": cwd, "session_id": session, "tool_name": "Write", "tool_input": map[string]any{"file_path": doc}})
+}
+
+func TestAReplyOutsideReachesOnePlanOfARepositoryWithTwo(t *testing.T) {
+	for _, words := range []string{"ok", "bushi skip plan", "bushi release"} {
+		t.Run(words, func(t *testing.T) {
+			withBushiConfig(t)
+			parent, repo, _ := outsidePlan(t)
+			wt := filepath.Join(t.TempDir(), "wt")
+			mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/n", wt, "main")
+			writesAs(t, parent, "s1", secondPlan(t, wt))
+			userSays(t, parent, words)
+			wantRuns(t, "the latest plan", editRefusal(t, parent, "Edit", filepath.Join(wt, "a.go")))
+			wantWaits(t, "the other plan", editRefusal(t, parent, "Edit", filepath.Join(repo, "a.go")))
+		})
+	}
+}
+
+func TestSkipWordsOutsideLeaveThePlanOfABranchCheckedOutLater(t *testing.T) {
+	for _, words := range []string{"bushi skip plan", "bushi release"} {
+		t.Run(words, func(t *testing.T) {
+			withBushiConfig(t)
+			parent, repo, _ := outsidePlan(t)
+			mustGit(t, repo, "switch", "-q", "-c", "feat/n", "main")
+			writesAs(t, repo, "s2", secondPlan(t, repo))
+			userSays(t, parent, words)
+			wantWaits(t, "the other session's edit", editRefusalFor(t, repo, "s2", "Edit", filepath.Join(repo, "a.go")))
+			mustGit(t, repo, "switch", "-q", "feat/x")
+			wantRuns(t, "the plan the words were for", editRefusal(t, parent, "Edit", filepath.Join(repo, "a.go")))
+		})
+	}
+}
+
+func TestAReplyInsideReleasesItsOwnPlanBeforeTheOneOfAnotherWorktree(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	writesAs(t, repo, "s2", putPlanIn(t, repo))
+	wt := filepath.Join(t.TempDir(), "wt")
+	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat/n", wt, "main")
+	writesAs(t, wt, "s2", secondPlan(t, wt))
+	commit := func() string {
+		return runPreToolUseBashAs(t, repo, "s1", "git -C "+wt+" commit --allow-empty -m 'feat: n'")
+	}
+	wantWaits(t, "the commit", commit())
+	userSays(t, repo, "ok")
+	wantRuns(t, "its own branch's plan", editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")))
+	userSays(t, repo, "and what time is it?")
+	wantWaits(t, "the commit after replies that reached its own plan", commit())
+	userSays(t, repo, "ok")
+	if got := commit(); strings.Contains(got, planWaitsText) {
+		t.Errorf("the commit after its own reply: %q", got)
+	}
+}
+
+func TestAWriterLaunchOutsideReadsPathsInProse(t *testing.T) {
+	parent, _ := devRepo(t)
+	spaced := filepath.Join(parent, "My App")
+	if err := os.Rename(repoOnBranch(t, "feat/x"), spaced); err != nil {
+		t.Fatal(err)
+	}
+	writePlanFrom(t, parent, spaced, putPlanIn(t, spaced))
+	for _, named := range []string{
+		"Don't touch other folders: work in `" + spaced + "`, the user's repository.",
+		"Don't push. Work in \"" + spaced + "\"; it's on feat/x.",
+		"“" + spaced + "”", "‘" + spaced + "’", "«" + spaced + "»", spaced + "…", spaced + "\\nThen stop", "_" + spaced + "_",
+		spaced + " on feat/x", strings.ReplaceAll(spaced, " ", "\\ ") + " now", "~/dev/My App/pkg/new.go:12", "./My App/", "${HOME}/dev/My App.",
+	} {
+		wantWaits(t, "launch naming "+named, writerLaunch(t, parent, named))
+	}
+	wantRuns(t, "launch naming a folder that only starts alike", writerLaunch(t, parent, parent+"/app-new"))
+}

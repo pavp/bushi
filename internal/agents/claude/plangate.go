@@ -599,9 +599,11 @@ func keepPrompt(kept []string, prompt string) []string {
 // skipPlan marks the current plan of cwd's branch as let through, as it reads now.
 func skipPlan(cwd string, st map[string]planApproval) bool {
 	doc, _, _ := resolvePlan(cwd, st)
-	if doc == "" {
-		return false
-	}
+	return doc != "" && skipDocument(st, doc)
+}
+
+// skipDocument marks doc's plan as let through, as it reads now.
+func skipDocument(st map[string]planApproval, doc string) bool {
 	src, err := os.ReadFile(doc)
 	if err != nil {
 		return false
