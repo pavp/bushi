@@ -50,6 +50,25 @@ func TestSelectSetsTheConfigDirAndUnsetsItForTheDefault(t *testing.T) {
 	}
 }
 
+func TestSelectGoesBackToTheConfigDirAsTheShellSpellsIt(t *testing.T) {
+	def, other := selectHome(t, "")
+	for _, shell := range []string{def, def + "/", other + "/"} {
+		shellConfigDir = shell
+		t.Setenv("CLAUDE_CONFIG_DIR", shell)
+		for _, away := range []ops.Candidate{{Dir: filepath.Join(filepath.Dir(def), "opencode"), Runtime: "opencode"}, {Dir: filepath.Join(filepath.Dir(def), ".claude-x")}} {
+			if err := operations.Select(away); err != nil {
+				t.Fatal(err)
+			}
+			if err := operations.Select(ops.Candidate{Dir: filepath.Clean(shell), Runtime: "claude-code"}); err != nil {
+				t.Fatal(err)
+			}
+			if got := os.Getenv("CLAUDE_CONFIG_DIR"); got != shell {
+				t.Errorf("back from %s, CLAUDE_CONFIG_DIR=%q; want the shell's %q", away.Dir, got, shell)
+			}
+		}
+	}
+}
+
 func TestStatusSaysWhenTheShellNamesTheConfigDir(t *testing.T) {
 	_, other := selectHome(t, "")
 	shellConfigDir = other

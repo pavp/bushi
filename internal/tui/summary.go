@@ -71,6 +71,11 @@ func readPlan(lines []string) planFiles {
 	return p
 }
 
+// Changed tells whether an install's or uninstall's output names a file it writes or removes.
+func Changed(output string) bool {
+	return readPlan(strings.Split(output, "\n")).counts(true, false) != ""
+}
+
 // counts is the plan's one-line count: "41 files created" for one kind, "3 created, 2 updated" for
 // several, as the design reads. done is false for a dry run, which says what it would do instead; removedFirst leads with the
 // removed files, as an uninstall does.

@@ -133,9 +133,9 @@ func shellGetenv(k string) string {
 }
 
 // Select points this process at c's runtime and sets the variable that names its directory, so install's
-// subprocesses (engram setup, claude plugin, opencode) target the same directory; the default directory unsets
-// it, since Claude Code keys its login by the variable's spelling. A runtime this bushi does not know is read
-// as Claude Code.
+// subprocesses (engram setup, claude plugin, opencode) target the same directory. The shell's directory gets the
+// shell's own spelling back and the default one unsets it, since Claude Code keys its login by the variable's
+// spelling. A runtime this bushi does not know is read as Claude Code.
 func (cliOps) Select(c ops.Candidate) error {
 	runtimeID := c.Runtime
 	if dirEnv(runtimeID) == "" {
@@ -147,8 +147,11 @@ func (cliOps) Select(c ops.Candidate) error {
 		return err
 	}
 	selectedRuntime = runtimeID
-	dir := c.Dir
-	if globalrecord.SameDir(dir, def.ConfigDir()) {
+	dir, shell := c.Dir, shellGetenv(dirEnv(runtimeID))
+	switch {
+	case shell != "" && globalrecord.SameDir(dir, shell):
+		dir = shell
+	case globalrecord.SameDir(dir, def.ConfigDir()):
 		dir = ""
 	}
 	return setOrUnset(dirEnv(runtimeID), dir)

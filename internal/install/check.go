@@ -39,12 +39,12 @@ func Check(a Adapter, bushiPath string) []check.Finding {
 	out := []check.Finding{finding("manifest", check.OK, fmt.Sprintf("%s readable (schema %d)", manifest.Path(dir), m.Schema), "")}
 
 	if len(m.Pending) > 0 {
-		out = append(out, finding("install-pending", check.Warn, "an install was interrupted or is still running", "run bushi install once no other install is running"))
+		out = append(out, finding("install-pending", check.Warn, "an install was interrupted or is still running", "run "+a.InstallCommand()+" once no other install is running"))
 	} else {
 		out = append(out, finding("install-pending", check.OK, "no interrupted install", ""))
 	}
 	if digest, err := content.Digest(a.RenderVersion()); err == nil && digest != m.Digest {
-		out = append(out, finding("install-skew", check.Warn, "the install was written by a different bushi version than this one", "run bushi install"))
+		out = append(out, finding("install-skew", check.Warn, "the install was written by a different bushi version than this one", "run "+a.InstallCommand()))
 	} else if err == nil {
 		out = append(out, finding("install-skew", check.OK, "installed by this bushi version", ""))
 	}
@@ -70,20 +70,20 @@ func artifactFindings(a Adapter, bushiPath string, cfg *config.Config, m *manife
 	}
 	decisions, err := classify(desired, m)
 	if err != nil {
-		return []check.Finding{finding("artifacts", check.Fail, err.Error(), "fix the JSON in that file, then run bushi install")}
+		return []check.Finding{finding("artifacts", check.Fail, err.Error(), "fix the JSON in that file, then run "+a.InstallCommand())}
 	}
 	var out, hooks []check.Finding
 	ok := 0
 	for _, d := range decisions {
-		if f, isHook := hookFinding(d, bushiPath); isHook {
+		if f, isHook := hookFinding(d, bushiPath, a.InstallCommand()); isHook {
 			hooks = append(hooks, f)
 			if f.Level != check.OK {
 				continue
 			}
 		}
-		level, text, remedy := artifactState(d.State)
+		level, text, remedy := artifactState(d.State, a.InstallCommand())
 		if d.State == plan.Update && d.Desired.Reclaim && handChanged(d, m) {
-			text = "changed by hand; the next bushi install writes it again"
+			text = "changed by hand; the next " + a.InstallCommand() + " writes it again"
 		}
 		if level == check.OK || d.State == plan.Foreign && matchesDesired(*d.Desired) {
 			ok++
@@ -103,7 +103,7 @@ func artifactFindings(a Adapter, bushiPath string, cfg *config.Config, m *manife
 
 // hookFinding looks up a Bushi hook by the command the manifest recorded, since a moved binary
 // renders a different command and would otherwise read as a missing hook.
-func hookFinding(d plan.Decision, bushiPath string) (check.Finding, bool) {
+func hookFinding(d plan.Decision, bushiPath, command string) (check.Finding, bool) {
 	if d.Desired == nil || d.Desired.Kind != manifest.KindJSONElement || !content.IsBushiHookCommand(d.Desired.Match) {
 		return check.Finding{}, false
 	}
@@ -116,9 +116,9 @@ func hookFinding(d plan.Decision, bushiPath string) (check.Finding, bool) {
 	}
 	recorded := content.HookBinary(d.Recorded.Match)
 	if _, err := os.Stat(recorded); err != nil {
-		return finding("hook-path", check.Fail, fmt.Sprintf("%s runs %s, which does not exist, so the hook fails", d.ID(), recorded), "run bushi install with the bushi you use now"), true
+		return finding("hook-path", check.Fail, fmt.Sprintf("%s runs %s, which does not exist, so the hook fails", d.ID(), recorded), "run "+command+" with the bushi you use now"), true
 	}
-	return finding("hook-path", check.Warn, fmt.Sprintf("%s runs %s, not this bushi (%s)", d.ID(), recorded, bushiPath), "run bushi install with the bushi you want the hooks to run"), true
+	return finding("hook-path", check.Warn, fmt.Sprintf("%s runs %s, not this bushi (%s)", d.ID(), recorded, bushiPath), "run "+command+" with the bushi you want the hooks to run"), true
 }
 
 // matchesDesired reports a value Bushi did not record but that is already exactly Bushi's, such as a
@@ -134,8 +134,8 @@ func handChanged(d plan.Decision, m *manifest.Manifest) bool {
 	return err == nil && obs.Present && !m.Owns(d.ID(), obs.Hash)
 }
 
-func artifactState(s plan.State) (check.Level, string, string) {
-	const converge = "run bushi install"
+func artifactState(s plan.State, command string) (check.Level, string, string) {
+	converge := "run " + command
 	switch s {
 	case plan.Missing:
 		return check.Fail, "missing", converge
@@ -146,9 +146,9 @@ func artifactState(s plan.State) (check.Level, string, string) {
 	case plan.Overwrite:
 		return check.Warn, "holds another value that install replaces, keeping it for uninstall", converge
 	case plan.Modified:
-		return check.Warn, "changed by hand; Bushi leaves it as it is", "undo the change and run bushi install to get Bushi's version back"
+		return check.Warn, "changed by hand; Bushi leaves it as it is", "undo the change and run " + command + " to get Bushi's version back"
 	case plan.Foreign:
-		return check.Warn, "holds a value Bushi does not own; Bushi leaves it as it is", "remove it and run bushi install to use Bushi's"
+		return check.Warn, "holds a value Bushi does not own; Bushi leaves it as it is", "remove it and run " + command + " to use Bushi's"
 	case plan.Retire:
 		return check.Warn, "no longer part of Bushi", converge
 	case plan.RetiredModified:
@@ -159,14 +159,15 @@ func artifactState(s plan.State) (check.Level, string, string) {
 
 // unrecordedFindings reports what looks like Bushi's when no manifest proves ownership.
 func unrecordedFindings(a Adapter, bushiPath, reason string) []check.Finding {
+	converge := "run " + a.InstallCommand()
 	found, err := unrecorded(a, bushiPath)
 	if err != nil {
-		return []check.Finding{finding("manifest", check.Fail, reason, "run bushi install"), finding("manifest", check.Fail, err.Error(), "fix that file")}
+		return []check.Finding{finding("manifest", check.Fail, reason, converge), finding("manifest", check.Fail, err.Error(), "fix that file")}
 	}
 	if len(found) == 0 {
-		return []check.Finding{finding("manifest", check.Fail, reason, "run bushi install")}
+		return []check.Finding{finding("manifest", check.Fail, reason, converge)}
 	}
-	out := []check.Finding{finding("manifest", check.Fail, reason+", but Bushi artifacts are present and Bushi cannot prove it owns them", "remove them by hand, then run bushi install")}
+	out := []check.Finding{finding("manifest", check.Fail, reason+", but Bushi artifacts are present and Bushi cannot prove it owns them", "remove them by hand, then "+converge)}
 	for _, d := range found {
 		out = append(out, finding("manifest", check.Fail, fmt.Sprintf("%s (%s)", d.ID, d.File), "remove it by hand"))
 	}

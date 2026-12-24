@@ -11,7 +11,7 @@ import (
 	"github.com/pavp/bushi/internal/manifest"
 )
 
-const reinstall = "run bushi install --runtime " + RuntimeID
+var reinstall = "run " + Host.Install
 
 // RuntimeChecks reports what keeps OpenCode from running Bushi as installed. OpenCode says nothing of a plugin it
 // could not load, so doctor looks for each cause and for the record a started plugin leaves.

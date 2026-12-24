@@ -430,7 +430,7 @@ Status: experimental (2026-12-24). Reverses the OpenCode part of the dropped "Op
 - Versions: install refuses OpenCode below 2.6, a missing binary and a version it cannot read before it writes anything, and warns above the last tested minor.
 - Channel: skills and Markdown agents in the config directory, and one plugin without dependencies that adds the instructions to the build and plan agents, adds Context7 unless the user has it, and relays each shell call to `bushi hook --runtime opencode`. No `opencode.json` edit and no global AGENTS.md, which would hide the user's `~/.claude/CLAUDE.md`.
 - A plugin error never refuses a call: when Bushi cannot answer, the command runs and the session is told. OpenCode unloads silently a plugin whose setup fails, so the plugin records its start and doctor says whether it has.
-- Models are each runtime's own: `provider/model` with its variant as the effort, checked against the list OpenCode gives, or written as typed when that list cannot be read.
+- Models are each runtime's own: `provider/model` with its variant as the effort, checked against the list OpenCode gives. A model outside that list, or any model when it cannot be read, is written as typed with a warning.
 - Not there yet: the plan gate, the publish, verifier and risk checks, edit guards, stop checks, zones and Engram. `--no-engram`, `--no-plan-gate` and `--permission-mode` are refused there because they would do nothing.
 
 ## Dropped accessory features

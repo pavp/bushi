@@ -113,7 +113,7 @@ func TestAnUpgradeConvergesEachInstallWithItsOwnRuntime(t *testing.T) {
 		t.Errorf("refresh %+v, %v; want both installs converged", u, err)
 	}
 	var out bytes.Buffer
-	if code := convergeAndReport(record, "0.1.0", &out, &out); code != 0 || !strings.Contains(out.String(), "Restart your Claude Code and OpenCode sessions:") {
+	if code := convergeAndReport(record, "0.1.0", &out, &out); code != 0 || !strings.Contains(out.String(), "Restart your Claude Code and OpenCode sessions: running ones keep the old hooks, plugin and engram.\n") {
 		t.Errorf("exit %d; the upgrade does not name both runtimes to restart:\n%s", code, out.String())
 	}
 	if _, err := os.Stat(instructions); err != nil {
