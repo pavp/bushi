@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/pavp/bushi/internal/agents/claude"
 	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/config"
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/evidence"
@@ -1227,9 +1229,11 @@ func repoRoot() string {
 	return cwd
 }
 
-func resolve() (install.Adapter, string, error) {
+func resolve() (install.Adapter, string, error) { return resolveRuntime(claude.RuntimeID) }
+
+func resolveRuntime(runtimeID string) (install.Adapter, string, error) {
 	home, _ := os.UserHomeDir()
-	a, err := newAdapter(claude.RuntimeID, os.Getenv, home, false)
+	a, err := newAdapter(runtimeID, os.Getenv, home, false)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1255,6 +1259,19 @@ func newAdapter(runtimeID string, getenv func(string) string, home string, probe
 			a.Probe = claude.HTTPProbe
 		}
 		return a, nil
+	case opencode.RuntimeID:
+		dir, err := opencode.ResolveDir(getenv, home)
+		if err != nil {
+			return nil, err
+		}
+		catalog := sync.OnceValues(func() ([]content.Model, error) {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return nil, err
+			}
+			return opencode.ReadModels(context.Background(), cwd)
+		})
+		return opencode.Adapter{Dir: dir, Version: opencode.CommandVersion, Catalog: catalog}, nil
 	}
 	return nil, fmt.Errorf("%w %q", errUnknownRuntime, runtimeID)
 }

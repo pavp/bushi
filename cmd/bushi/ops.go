@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -145,7 +146,7 @@ func (cliOps) Install(opts install.Options) error   { return wired(install.Insta
 func (cliOps) Uninstall(opts install.Options) error { return wired(install.Uninstall, opts) }
 
 func wired(op func(install.Options) error, opts install.Options) error {
-	adapter, self, err := resolve()
+	adapter, self, err := resolveRuntime(cmp.Or(opts.RuntimeID, claude.RuntimeID))
 	home, _ := os.UserHomeDir()
 	if err == nil {
 		opts.RecordDir, err = globalrecord.Dir(os.Getenv, home)

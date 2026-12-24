@@ -23,6 +23,8 @@ type Adapter struct {
 	Dir string
 	// Version reads what the installed opencode prints for --version.
 	Version func(context.Context) (string, error)
+	// Catalog reads the models OpenCode offers; it runs OpenCode, so whoever builds the adapter caches it.
+	Catalog func() ([]content.Model, error)
 }
 
 // Host is what the hook handlers need to know of OpenCode.

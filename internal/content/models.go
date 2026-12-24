@@ -15,6 +15,8 @@ type Model struct {
 	ID      string
 	Efforts []string
 	Alias   bool
+	// EffortOptional means the model has a default effort of its own, so an override may leave it out.
+	EffortOptional bool
 }
 
 // AgentNames returns Bushi's agent names in install order.
@@ -43,8 +45,12 @@ func CheckOverride(catalog []Model, model, effort string) (warnings []string, er
 		return []string{fmt.Sprintf("model %q does not support effort; %q is ignored", model, effort)}, nil
 	case len(efforts) == 0:
 		return nil, nil
+	case effort == "" && catalog[i].EffortOptional:
+		return nil, nil
 	case effort == "":
 		return nil, fmt.Errorf("model %q needs an effort (one of %s)", model, strings.Join(efforts, ", "))
+	case !slices.Contains(efforts, effort) && catalog[i].EffortOptional:
+		return []string{fmt.Sprintf("model %q has no %q effort; it has %s", model, effort, strings.Join(efforts, ", "))}, nil
 	case !slices.Contains(efforts, effort):
 		return []string{fmt.Sprintf("model %q has no %q effort; it runs as %s", model, effort, fallback(efforts, effort))}, nil
 	}

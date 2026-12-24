@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/install"
 )
 
 func TestConfigSetAndResetGeneralPurpose(t *testing.T) {
@@ -97,5 +100,86 @@ func TestConfigSetAndReset(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(verifier); bytes.Contains(got, []byte("model:")) {
 		t.Errorf("reset left the model pinned:\n%s", got)
+	}
+}
+
+// fakeOpenCode puts an opencode on PATH that offers one model, and returns a config directory Bushi is installed in.
+func fakeOpenCode(t *testing.T) string {
+	t.Helper()
+	bin, dir := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(bin, "opencode"), `#!/bin/sh
+case "$1" in
+--version) echo "opencode v2.6.7" ;;
+api) echo '{"data":[{"id":"x","providerID":"acme","type":"chat","enabled":true,"variants":[{"id":"minimal"},{"id":"high"}]}]}' ;;
+esac
+`)
+	if err := os.Chmod(filepath.Join(bin, "opencode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("OPENCODE_CONFIG_DIR", dir)
+	if err := operations.Install(install.Options{RuntimeID: "opencode", Out: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestConfigSetForOneRuntimeLeavesTheOtherAsItWas(t *testing.T) {
+	claudeDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	dir := fakeOpenCode(t)
+	config := func(args ...string) (string, string, int) {
+		var stdout, stderr bytes.Buffer
+		code := run(append([]string{"config"}, args...), &stdout, &stderr)
+		return stdout.String(), stderr.String(), code
+	}
+	read := func(path ...string) string {
+		data, _ := os.ReadFile(filepath.Join(path...))
+		return string(data)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("install exit %d: %s", code, stderr.String())
+	}
+	if _, errOut, code := config("set", "writer", "--model", "opus", "--effort", "high"); code != 0 {
+		t.Fatalf("config set on Claude Code: exit %d, %s", code, errOut)
+	}
+	claudeConfig, claudeWriter := read(claudeDir, "bushi", "config.json"), read(claudeDir, "agents", "bushi-writer.md")
+
+	for _, args := range [][]string{
+		{"set", "writer", "--runtime", "opencode", "--model", "acme/x#minimal"},
+		{"set", "writer", "--runtime", "opencode", "--model", "acme/x", "--effort", "minimal"},
+	} {
+		out, errOut, code := config(args...)
+		if code != 0 || !strings.Contains(out, "bushi-writer: model acme/x, effort minimal") || strings.Contains(out, "warning") {
+			t.Errorf("config %v: exit %d, %s%s", args, code, out, errOut)
+		}
+		if got := read(dir, "agents", "bushi-writer.md"); !strings.Contains(got, "\nmodel: acme/x#minimal\n") {
+			t.Errorf("config %v left the agent as\n%s", args, got)
+		}
+	}
+	if out, _, code := config("set", "writer", "--runtime", "opencode", "--model", "acme/typed"); code != 0 || !strings.Contains(out, "not in the catalog") {
+		t.Errorf("a model OpenCode does not list: exit %d, %s; want it written with a warning", code, out)
+	}
+	for _, tt := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"set", "writer", "--runtime", "opencode", "--model", "opus", "--effort", "high"}, 1, "provider/model"},
+		{[]string{"set", "general-purpose", "--runtime", "opencode", "--model", "acme/x"}, 1, "Claude Code"},
+		{[]string{"set", "writer", "--runtime", "opencode", "--model", "acme/x#high", "--effort", "high"}, 2, "config set"},
+		{[]string{"set", "writer", "--runtime", "other", "--model", "acme/x"}, 1, "unknown runtime"},
+		{[]string{"set", "writer", "--model", "acme/x", "--effort", "minimal"}, 1, "unknown effort"},
+	} {
+		if _, errOut, code := config(tt.args...); code != tt.code || !strings.Contains(errOut, tt.want) {
+			t.Errorf("config %v: exit %d, %q; want %d and %q", tt.args, code, errOut, tt.code, tt.want)
+		}
+	}
+	if _, errOut, code := config("reset", "writer", "--runtime", "opencode"); code != 0 || strings.Contains(read(dir, "agents", "bushi-writer.md"), "model:") {
+		t.Errorf("config reset: exit %d, %s", code, errOut)
+	}
+	if read(claudeDir, "bushi", "config.json") != claudeConfig || read(claudeDir, "agents", "bushi-writer.md") != claudeWriter {
+		t.Error("a change on OpenCode reached Claude Code's install")
 	}
 }
