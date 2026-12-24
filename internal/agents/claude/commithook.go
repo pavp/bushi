@@ -369,7 +369,7 @@ func sizeProblem(root, dir string, c commitCall) string {
 			if row.Budget != "" {
 				given = "budget=" + value + " in its slices row"
 			}
-			return fmt.Sprintf("task document %s gives the current slice %s, which is invalid: end the slice's row with budget=<n> for a positive number of changed lines or budget=exception, or write a positive budget for every slice, with the user's words in its Log, then commit again", path, given)
+			return fmt.Sprintf("task document %s gives the current slice %s, which is invalid: end the slice's row with budget=<n> for a positive number of changed lines or budget=exception, or write a positive budget for every slice, with the user's words in its Log", path, given)
 		}
 		budget, nan := strconv.Atoi(value)
 		if nan != nil || lines <= size.Ceiling(src, row, budget) {

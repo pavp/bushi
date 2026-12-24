@@ -23,6 +23,9 @@ func denialFinding(configDir string, now time.Time) check.Finding {
 	}
 	counts := map[string]int{}
 	for _, d := range ds {
+		if d.Notice {
+			continue
+		}
 		counts[d.Rule]++
 	}
 	var repeated []string

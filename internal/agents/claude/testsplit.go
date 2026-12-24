@@ -69,7 +69,7 @@ func unstagedTestsProblem(root string, c commitCall) string {
 	if len(tests) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("the commit stages %s but leaves its tests %s unstaged: stage them with the code they test (git add, as its own Bash command), then commit again; a test change that belongs to other work goes in its own commit first", strings.Join(codes, ", "), strings.Join(tests, ", "))
+	return fmt.Sprintf("the commit stages %s but leaves its tests %s unstaged: stage them with the code they test (git add, as its own Bash command); a test change that belongs to other work goes in its own commit first", strings.Join(codes, ", "), strings.Join(tests, ", "))
 }
 
 // weakenedTestsProblem refuses a commit that adds a skip marker to a test file or deletes a test file

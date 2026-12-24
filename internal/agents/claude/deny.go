@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -80,18 +81,32 @@ func refusal(reason string) agents.Decision {
 	return agents.Decision{Deny: true, DenyReason: limit(reason)}
 }
 
-// byLevel sorts problems by the level the config sets for their rule: those that refuse the call and those
-// that only give a notice; one that is off is dropped. A config that cannot be read leaves every rule at block.
+// noticeByDefault are the rules that only give a notice unless the config says otherwise: what they find can
+// still be fixed after the call.
+var noticeByDefault = []rule{
+	ruleCommitConflictMarkers, ruleCommitSliceBudget, ruleCommitSubject, ruleCommitDefaultBranch, ruleCommitDefaultBranchRisk,
+	ruleCommitTestsUnstaged, ruleCommitTestWeakened, ruleLaunchPrompt, ruleLaunchStaleDocument, ruleLaunchContradiction,
+	ruleLaunchSurfaces, ruleTaskDocument,
+}
+
+// byLevel sorts problems by the level of their rule, the config's or else the default: those that refuse the
+// call and those that only give a notice; one that is off is dropped. A config that cannot be read sets none.
 func byLevel(stateDir string, ps []problem) (refused, notices []problem) {
-	if len(ps) == 0 || stateDir == "" {
-		return ps, nil
+	if len(ps) == 0 {
+		return nil, nil
 	}
-	cfg, err := config.Load(stateDir)
-	if err != nil {
-		return ps, nil
+	cfg := &config.Config{}
+	if stateDir != "" {
+		if c, err := config.Load(stateDir); err == nil {
+			cfg = c
+		}
 	}
 	for _, p := range ps {
-		switch cfg.Controls[string(p.rule)] {
+		level := cfg.Controls[string(p.rule)]
+		if level == "" && slices.Contains(noticeByDefault, p.rule) {
+			level = "notice"
+		}
+		switch level {
 		case "off":
 		case "notice":
 			notices = append(notices, p)
@@ -114,7 +129,14 @@ func notify(input agents.Event, event string, notices []problem) string {
 		return ""
 	}
 	logRules(input, event, rulesOf(notices), true)
-	return stamp("notice only, nothing was refused:\n- %s", joinProblems(notices, "\n- "))
+	what := map[string]string{
+		"pre-tool-use-bash":  "the command runs; fix what applies afterwards",
+		"pre-tool-use-agent": "the launch runs; send the agent what it lacks if it needs it",
+	}[event]
+	if what == "" {
+		what = "nothing was refused"
+	}
+	return stamp("notice only, %s:\n- %s", what, joinProblems(notices, "\n- "))
 }
 
 // logRules appends one ledger line per distinct rule. A ledger failure goes to the hook log and never changes

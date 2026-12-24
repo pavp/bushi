@@ -126,7 +126,7 @@ func TestPreToolUseAgentChecksTheDocumentFreshnessFromZoneHigh(t *testing.T) {
 		}
 		touch(t, doc, stale)
 		got := launchDecision(t, repo, "bushi-writer", completePrompt)
-		for _, want := range []string{"zone high", doc, "update the task document's ## Log, then launch again"} {
+		for _, want := range []string{"zone high", doc, "update the task document's ## Log"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("reason lacks %q: %q", want, got)
 			}

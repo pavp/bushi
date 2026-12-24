@@ -85,6 +85,11 @@ func TestDenialFindingListsRulesRefusedThreeTimesInAWeek(t *testing.T) {
 	at(8*24*time.Hour, "commit-subject", 3)
 	at(time.Hour, "commit-subject", 2)
 	at(time.Hour, "plan-gate", 2)
+	for range 3 {
+		if err := hooklog.AppendDenials(dir, []hooklog.Denial{{Time: now, Rule: "launch-prompt", Notice: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if f := denialFinding(dir, now); f.Level != check.OK {
 		t.Errorf("no rule at 3 within the week: %+v", f)
 	}
