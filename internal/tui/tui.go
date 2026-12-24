@@ -121,8 +121,10 @@ type Model struct {
 	typed  string
 	// leaveAfter is set by a save chosen on the way out of Models, so its result leads to the menu.
 	leaveAfter bool
-	// reading marks a provider list still being read.
-	reading bool
+	// reading marks a provider list still being read; filter is the picker's text while filtering.
+	reading   bool
+	filtering bool
+	filter    string
 	// pinnedOpen unfolds the picker's pinned versions.
 	pinnedOpen bool
 	// question and onYes describe the confirmation that follows a successful dry-run plan.

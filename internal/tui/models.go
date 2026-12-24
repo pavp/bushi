@@ -35,6 +35,9 @@ type option struct {
 // toggle, then a typed ID. A built-in agent's launch takes an alias only, so it gets the first two.
 // Validation stays in core and runs at apply.
 func (m Model) options() []option {
+	if m.byProvider() {
+		return m.providerOptions()
+	}
 	out := []option{{kind: modelOption}}
 	var pinned []option
 	for _, c := range m.models.Catalog {
@@ -56,6 +59,7 @@ func (m Model) options() []option {
 
 // openPicker shows the picker with the current model selected, unfolding the pinned list when it is one.
 func (m Model) openPicker() Model {
+	m.filter, m.filtering = "", false
 	model := m.current(m.agent).Model
 	m.pinnedOpen = model != "" && !m.alias(model) && slices.ContainsFunc(m.models.Catalog, func(c content.Model) bool { return c.ID == model })
 	m.screen, m.sel = modelScreen, max(slices.Index(m.options(), option{modelOption, model}), 0)
@@ -171,6 +175,9 @@ func (m Model) chooseModel(model string) Model {
 
 func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
+	if m.byProvider() && m.screen == modelScreen {
+		return m.providerKey(msg)
+	}
 	switch m.screen {
 	case typeScreen:
 		switch {
@@ -317,6 +324,9 @@ func (m Model) viewModels(b *strings.Builder) {
 const pickerChrome = 6
 
 func (m Model) viewPicker() string {
+	if m.byProvider() {
+		return m.viewProviders()
+	}
 	s, w := m.st, m.contentWidth()
 	agent := m.models.Agents[m.agent].Name
 	head := ansi.Truncate(s.bold.Render("Model for "+agent)+s.dim.Render("  now: "+describeOverride(m.current(m.agent))), w, "…")
