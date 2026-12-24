@@ -77,6 +77,7 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 		zone, _ = zones.Current(dir, input.SessionID)
 	}
 	var problems []problem
+	var planDirs []string
 	if agent == "bushi-writer" {
 		doc := gateDocument(input.Cwd)
 		problems = problemsOf(ruleLaunchPrompt, promptProblems(input.Tool.Prompt, doc)...)
@@ -86,10 +87,14 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 		if doc != "" && zone.AtLeast(zones.High) && staleDocument(input.Cwd, doc) {
 			problems = append(problems, problem{ruleLaunchStaleDocument, fmt.Sprintf("in context zone %s the task document %s must be newer than the last source edit: update the task document's ## Log", zone, doc)})
 		}
-		if p, err := planCheck(input.Cwd, dir, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
-			logGate("pre-tool-use-agent", err)
-		} else if p.text != "" {
-			problems = append(problems, p)
+		planDirs = launchPlanDirs(input.Cwd, input.Tool.Prompt)
+		for _, d := range planDirs {
+			settleOutside(input.Cwd, d)
+			if p, err := planCheck(d, dir, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
+				logGate("pre-tool-use-agent", err)
+			} else if p.text != "" {
+				problems = append(problems, p)
+			}
 		}
 	}
 	if agent == "bushi-verifier" && dir != "" {
@@ -99,7 +104,7 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 	}
 	problems = append(problems, problemsOf(ruleLaunchContradiction, contradictions(agent, input.Tool.Prompt)...)...)
 	problems, notices := byLevel(dir, problems)
-	notePlanChange("pre-tool-use-agent", problems, notices, input.Cwd)
+	notePlanChange("pre-tool-use-agent", problems, notices, planDirs...)
 	if len(problems) == 0 {
 		if agent == "bushi-verifier" {
 			recordVerifierLaunch(input)

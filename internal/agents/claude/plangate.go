@@ -549,12 +549,18 @@ func answerPlan(cwd, session, prompt string) error {
 		}
 		return nil
 	}
-	// A task document written by other means than an Edit or Write is settled first, so that a substack it
-	// finished keeps this reply.
+	keepReply(st, doc, a, src, prompt)
+	return savePlanGate(file, "user-prompt-submit", st)
+}
+
+// keepReply releases the plan of doc, whose state is a, when it waits, and keeps prompt for a substack that waits for
+// its answer. A task document written by other means than an Edit or Write is settled first, so that a substack it
+// finished keeps this reply.
+func keepReply(st map[string]planApproval, doc string, a planApproval, src []byte, prompt string) {
 	a, keep := settle(a, true, src)
 	if !keep {
 		delete(st, doc)
-		return savePlanGate(file, "user-prompt-submit", st)
+		return
 	}
 	if r := []rune(prompt); len(r) > keptPromptSize {
 		prompt = string(r[:keptPromptSize])
@@ -564,7 +570,6 @@ func answerPlan(cwd, session, prompt string) error {
 	}
 	st[doc] = a
 	releasePlan(st, doc)
-	return savePlanGate(file, "user-prompt-submit", st)
 }
 
 // releasePlan lets the plan of doc, a key of st, through for good when it waits for the user, and reports
@@ -594,9 +599,11 @@ func keepPrompt(kept []string, prompt string) []string {
 // skipPlan marks the current plan of cwd's branch as let through, as it reads now.
 func skipPlan(cwd string, st map[string]planApproval) bool {
 	doc, _, _ := resolvePlan(cwd, st)
-	if doc == "" {
-		return false
-	}
+	return doc != "" && skipDocument(st, doc)
+}
+
+// skipDocument marks doc's plan as let through, as it reads now.
+func skipDocument(st map[string]planApproval, doc string) bool {
 	src, err := os.ReadFile(doc)
 	if err != nil {
 		return false
@@ -701,9 +708,11 @@ func planWaits(cwd, dir, session, again, event string) (string, error) {
 		// The last substack of a finished plan has nothing left to refuse.
 		return "", nil
 	case planWaiting(a, src):
+		rememberPlan(dir, session, root, doc, a.Fingerprint)
 		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts, and any reply they type releases it; after it, write delivery: stacked or delivery: chain in its frontmatter, the one you recommended when the reply approves without naming one, then %s again.%s", name, again, release), nil
 	}
 	if sub, waits := substackWaits(a); waits {
+		rememberPlan(dir, session, root, doc, a.Fingerprint)
 		if told, err := substackTold(dir, session, doc, sub); err != nil {
 			logGate(event, err)
 		} else if told {
@@ -724,12 +733,14 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 	if path == "" {
 		path = input.Tool.NotebookPath
 	}
+	home := planDir(input.Cwd, path)
+	settleOutside(input.Cwd, home)
 	var notices []problem
 	for _, check := range []func() problem{
 		func() problem { return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)} },
 		func() problem { return problem{ruleWriterSurfaces, surfaceRefusal(input, path)} },
 		func() problem {
-			p, err := planRefusal(input.Cwd, input.StateDir, input.SessionID, path)
+			p, err := planRefusal(home, input.StateDir, input.SessionID, joinDir(input.Cwd, path))
 			if err != nil {
 				logGate("pre-tool-use-edit", err)
 				return problem{}
@@ -743,7 +754,7 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 		}
 		problems, noted := byLevel(input.StateDir, []problem{p})
 		// The plan is the last check, so a notice of it means the edit runs.
-		notePlanChange("pre-tool-use-edit", problems, noted, input.Cwd)
+		notePlanChange("pre-tool-use-edit", problems, noted, home)
 		if len(problems) > 0 {
 			return deny(input, "pre-tool-use-edit", rulesOf(problems), refusal(stamp("%s", p.text)))
 		}

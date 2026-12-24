@@ -64,9 +64,10 @@ func AfterEdit(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, nil
 	}
 	_ = taskdoc.EnsureExcluded(filepath.Dir(filepath.Dir(dir)))
-	if err := recordPlan(input.Cwd, path, input.SessionID, "post-tool-use"); err != nil {
+	if err := recordPlan(planDir(input.Cwd, path), path, input.SessionID, "post-tool-use"); err != nil {
 		logGate("post-tool-use", err)
 	}
+	rememberPlan(input.StateDir, input.SessionID, dir, path, "")
 	results, err := risk.CheckDir(dir, docLimits(input.StateDir))
 	if err != nil {
 		return agents.Decision{}, err
