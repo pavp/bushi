@@ -224,7 +224,7 @@ func carriedSecrets(root string, revs []string) []problem {
 	select {
 	case problems := <-done:
 		return problems
-	case <-time.After(time.Until(gitMemo.began.Add(secretBudget))):
+	case <-time.After(time.Until(gitMemo.started.Add(secretBudget))):
 		return []problem{{ruleCommitSecrets, "the push publishes more commits than the hook can read for secrets in time: leave it to the user"}}
 	}
 }

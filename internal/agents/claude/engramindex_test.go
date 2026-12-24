@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pavp/bushi/internal/taskdoc"
 	"github.com/pavp/bushi/internal/testgit"
 )
 
@@ -55,6 +56,9 @@ func TestMain(m *testing.M) {
 		}
 	}
 	engramIndex = func(string, int, time.Duration) string { return "" }
+	// A loaded machine must not spend the budget before a hook asks origin.
+	hookBudget = time.Minute
+	taskdoc.RemoteDefaultBranch = func(repo string, _ time.Duration) (string, error) { return taskdoc.DefaultBranch(repo), nil }
 	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
 	code := m.Run()
 	os.RemoveAll(config)

@@ -186,6 +186,19 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 	if err != nil || !changed {
 		return "", "", err
 	}
+	block, notice, err = undeclaredRisk(root, base, input)
+	if block == "" {
+		return block, notice, err
+	}
+	other, cure := askOrigin(root)
+	if other {
+		return undeclaredRisk(root, taskBase(root), input)
+	}
+	return block + cure, notice, err
+}
+
+// undeclaredRisk is riskLine's answer for the work since base, whether or not it changed.
+func undeclaredRisk(root, base string, input agents.Event) (block, notice string, err error) {
 	head := headOrEmpty(root)
 	uncommitted, err := risk.ChangedPaths(root, head)
 	if err != nil {
