@@ -105,6 +105,27 @@ func writeFile(t *testing.T, path, body string) {
 	}
 }
 
+func TestOpenCodeKeepsTheControlsBesideAnEffortOfItsOwn(t *testing.T) {
+	repo, dir := hookRepo(t, nil)
+	cfg := jsonOf(t, config.Config{Schema: config.SchemaVersion, Controls: map[string]string{"git-discard-uncommitted": "off", "commit-subject": "block"},
+		Agents: map[string]config.AgentOverride{"bushi-verifier": {Model: "prov/x", Effort: "turbo"}}})
+	for _, d := range []string{dir, os.Getenv("CLAUDE_CONFIG_DIR")} {
+		writeFile(t, config.Path(d), cfg)
+	}
+	writeFile(t, filepath.Join(repo, "a.txt"), "changed\n")
+	gitIn(t, repo, "add", ".")
+	if got := onOpenCode(t, dir, repo, "git reset --hard", false); got.Deny {
+		t.Errorf("a control turned off still refuses: %+v", got)
+	}
+	if got := onOpenCode(t, dir, repo, `git commit -m "bad subject"`, false); !got.Deny {
+		t.Errorf("a control set to block does not refuse: %+v", got)
+	}
+	// Claude Code cannot take that effort, so there the config is unreadable and the defaults apply.
+	if got := onClaudeCode(t, repo, "git reset --hard", false); got == "" {
+		t.Error("Claude Code read a config with an effort it does not know")
+	}
+}
+
 func TestOpenCodeRefusesWithClaudeCodesReason(t *testing.T) {
 	for _, c := range []struct{ name, command, want string }{
 		{"secrets", `git commit -m "feat: conf"`, "may hold secrets"},

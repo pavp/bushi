@@ -125,7 +125,7 @@ func fillOverride(input agents.Event, agent string) agents.Decision {
 	if input.StateDir == "" {
 		return agents.Decision{}
 	}
-	cfg, err := config.Load(input.StateDir)
+	cfg, err := loadConfig(input.StateDir)
 	if err != nil {
 		return agents.Decision{}
 	}

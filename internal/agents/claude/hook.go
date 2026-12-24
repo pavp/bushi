@@ -177,7 +177,7 @@ func optedOut(dir, name string) bool {
 	if dir == "" {
 		return false
 	}
-	cfg, err := config.Load(dir)
+	cfg, err := loadConfig(dir)
 	return err == nil && cfg.OptedOut(name)
 }
 
