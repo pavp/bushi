@@ -8,7 +8,6 @@ import (
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/sessionstate"
-	"github.com/pavp/bushi/internal/zones"
 )
 
 const (
@@ -45,11 +44,7 @@ func OnPrompt(input agents.Event) (agents.Decision, error) {
 	if err := sessionstate.Put(dir, promptKind, input.SessionID, fmt.Sprintf("%d %d", count+1, now.Unix()), now); err != nil {
 		return agents.Decision{}, err
 	}
-	s := zoneMessage(zones.TakePending(dir, input.SessionID))
-	if s == "" {
-		return agents.Decision{}, nil
-	}
-	return agents.Decision{UserMessage: s, Context: s}, nil
+	return takeZone(dir, input.SessionID), nil
 }
 
 // typedByUser reports whether the user typed prompt: a turn Claude Code starts itself opens with a tag.

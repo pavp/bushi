@@ -16,20 +16,36 @@ import (
 	"github.com/pavp/bushi/internal/risk"
 	"github.com/pavp/bushi/internal/sessionstate"
 	"github.com/pavp/bushi/internal/taskdoc"
+	"github.com/pavp/bushi/internal/zones"
 )
 
-// OnStop settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the declarations (echo or Risk trailer) of the branch's commits for committed
+// OnStop checks the finished work in the main thread and tells the user a context zone the answer crossed,
+// which no tool batch reads; the model gets it with the next prompt, because Stop additionalContext would
+// make Claude reply once more.
+func OnStop(input agents.Event) (agents.Decision, error) {
+	defer begin(input)()
+	if input.AgentType != "" {
+		return agents.Decision{}, nil
+	}
+	d, err := checkWork(input)
+	if err != nil {
+		return agents.Decision{}, err
+	}
+	// An unreadable transcript stays silent here: AfterBatch reports it.
+	if zone, err := readZone(input, "stop"); err == nil && zone.AtLeast(zones.High) {
+		d.UserMessage = joinNotices(d.UserMessage, zoneMessage(zones.TellUser(input.StateDir, input.SessionID)))
+	}
+	return d, nil
+}
+
+// checkWork settles the pending risk declarations of the worktree, warning when that fails, then checks the final message's Risk line, with the declarations (echo or Risk trailer) of the branch's commits for committed
 // work, when the work changed since the last check. It blocks when the changed paths raise an item nobody declares, and once
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
 // a bushi-verifier started on HEAD still runs in the background. Both read only the session's own work. It also blocks once per session when a
 // finished substack waits for the user's answer, deliver now or later; a missing declaration only tells the user,
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
 // since most delegated turns end with one.
-func OnStop(input agents.Event) (agents.Decision, error) {
-	defer begin(input)()
-	if input.AgentType != "" {
-		return agents.Decision{}, nil
-	}
+func checkWork(input agents.Event) (agents.Decision, error) {
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return agents.Decision{}, nil

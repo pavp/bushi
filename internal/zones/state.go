@@ -15,7 +15,7 @@ import (
 
 var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// Observation is one PostToolBatch reading, as the zone log records it.
+// Observation is one reading of the context usage, as the zone log records it.
 type Observation struct {
 	Time    time.Time `json:"time"`
 	Session string    `json:"session"`
@@ -32,6 +32,8 @@ type Reading struct {
 	Zone   Zone
 	Used   int
 	Window int
+	// Told is set when TellUser already gave the reading to the user.
+	Told bool
 }
 
 type state struct {
@@ -40,6 +42,7 @@ type state struct {
 	Used    int       `json:"used"`
 	Window  int       `json:"window"`
 	Pending bool      `json:"pending"`
+	Told    bool      `json:"told,omitempty"`
 }
 
 const (
@@ -99,28 +102,49 @@ func Record(configDir string, o Observation) (bool, error) {
 }
 
 // TakePending returns the session's undelivered zone change and marks it delivered.
-func TakePending(configDir, session string) (Reading, bool) { return take(configDir, session, false) }
+func TakePending(configDir, session string) (Reading, bool) {
+	return take(configDir, session, func(st *state) bool {
+		pending := st.Pending
+		st.Pending = false
+		return pending
+	})
+}
 
-// TakeCurrent returns the session's last recorded zone, delivered or not, and marks it delivered.
-func TakeCurrent(configDir, session string) (Reading, bool) { return take(configDir, session, true) }
+// TellUser returns the session's undelivered zone change the user was not told yet and marks it told; it
+// stays pending for the model.
+func TellUser(configDir, session string) (Reading, bool) {
+	return take(configDir, session, func(st *state) bool {
+		untold := st.Pending && !st.Told
+		st.Told = true
+		return untold
+	})
+}
 
-func take(configDir, session string, delivered bool) (Reading, bool) {
+// take returns the session's reading when mark, which records the delivery, reports there is one to deliver.
+func take(configDir, session string, mark func(*state) bool) (Reading, bool) {
 	path, err := statePath(configDir, session)
 	if err != nil {
 		return Reading{}, false
 	}
 	st, ok := readState(path)
-	if !ok || !st.Pending && !delivered {
+	r := Reading{Zone: st.Zone, Used: st.Used, Window: st.Window, Told: st.Told}
+	// A change that cannot be marked delivered stays unsaid, so it is not repeated at every boundary.
+	if !ok || !mark(&st) || save(path, st) != nil {
 		return Reading{}, false
 	}
-	// A change that cannot be marked delivered stays unsaid, so it is not repeated at every boundary.
-	if st.Pending {
-		st.Pending = false
-		if save(path, st) != nil {
-			return Reading{}, false
-		}
+	return r, true
+}
+
+// Reset drops the session's reading, so the next one is recorded afresh.
+func Reset(configDir, session string) error {
+	path, err := statePath(configDir, session)
+	if err != nil {
+		return err
 	}
-	return Reading{Zone: st.Zone, Used: st.Used, Window: st.Window}, true
+	if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // LogDenial appends a launch the hooks denied to the zone log, so the zone floors can be calibrated.
