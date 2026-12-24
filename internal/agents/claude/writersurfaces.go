@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/agents"
@@ -76,9 +77,9 @@ func surfaceCovers(entry, rel string) bool {
 	return false
 }
 
-// surfaceRefusal refuses, inside a bushi-writer, an edit of a path inside the repository that the last
-// edit-surfaces section of the writer's launch prompt, or of the last parent message that re-sent one, does
-// not cover; an entry covering the whole repository grants nothing there, and a refusal under a section the
+// surfaceRefusal refuses, inside a bushi-writer, an edit of a path inside the repository, or inside any when the
+// session is in none, that the last edit-surfaces section of the writer's launch prompt, or of the last parent
+// message that re-sent one, does not cover; an entry covering the whole repository grants nothing there, and a refusal under a section the
 // launch check would refuse tells the writer to have the parent fix it. Both come from the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
 // when it or its section cannot be read, the edit passes.
 func surfaceRefusal(input agents.Event, file string) string {
@@ -93,27 +94,28 @@ func surfaceRefusal(input agents.Event, file string) string {
 	if !ok {
 		return ""
 	}
-	abs := resolveMissing(joinDir(input.Cwd, file))
-	root, ok := fileWorktree(input.Cwd, abs)
-	if !ok {
+	names, whole := surfaceNames(input.Cwd, resolveMissing(joinDir(input.Cwd, file)))
+	if len(names) == 0 {
 		return ""
 	}
-	rel, err := filepath.Rel(root, abs)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return ""
-	}
-	rel = filepath.ToSlash(rel)
+	rel := names[0]
+	problems := surfacesProblems(body)
 	var entries []string
 	if !editsNothing(body) {
 		for _, e := range surfaceEntries(body) {
-			if !coversRepo(e) {
+			switch {
+			case coversRepo(e):
+			case whole != "" && surfaceCovers(e, whole):
+				// From the session's directory it grants nothing, yet it may name a file from the repository.
+				if slices.ContainsFunc(names[1:], func(name string) bool { return surfaceCovers(e, name) }) {
+					return ""
+				}
+				problems = append(problems, wholeRepoProblem(e))
+			case slices.ContainsFunc(names, func(name string) bool { return surfaceCovers(e, name) }):
+				return ""
+			default:
 				entries = append(entries, e)
 			}
-		}
-	}
-	for _, e := range entries {
-		if surfaceCovers(e, rel) {
-			return ""
 		}
 	}
 	listed := "none"
@@ -121,10 +123,47 @@ func surfaceRefusal(input agents.Event, file string) string {
 		listed = strings.Join(entries, ", ")
 	}
 	msg := fmt.Sprintf("this edit was not run: %s is outside this writer's ## %s (%s); stop and return this exact path to the parent with the reason it is needed", rel, content.Sections.EditSurfaces, listed)
-	if problems := surfacesProblems(body); len(problems) > 0 {
+	if len(problems) > 0 {
 		msg += "; also tell the parent to re-send the section fixed, since this check does not honor it as written: " + strings.Join(problems, "; ")
 	}
 	return msg
+}
+
+// surfaceNames are the paths a surfaces entry may name abs by, the one a refusal shows first: relative to the
+// worktree fileWorktree finds or, from a cwd in no repository, to cwd and to every repository around abs. whole is
+// then a path from cwd, as the first name is, that only an entry covering the whole repository covers. No name means abs is not held.
+func surfaceNames(cwd, abs string) (names []string, whole string) {
+	if cwd != "" && !inRepository(cwd) {
+		outer := ""
+		for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
+			if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+				outer = dir
+				rel, _ := relInside(dir, abs)
+				names = append([]string{rel}, names...)
+			}
+			if dir == filepath.Dir(dir) {
+				break
+			}
+		}
+		if at, ok := relInside(realPath(cwd), outer); ok && outer != "" {
+			names = append([]string{filepath.Join(at, names[0])}, names...)
+			whole = filepath.ToSlash(filepath.Join(at, "\x00"))
+		}
+	} else if root, ok := fileWorktree(cwd, abs); ok {
+		if rel, ok := relInside(root, abs); ok {
+			names = []string{rel}
+		}
+	}
+	for i := range names {
+		names[i] = filepath.ToSlash(names[i])
+	}
+	return names, whole
+}
+
+// relInside is path relative to dir; ok is false when dir does not hold it. A name may start with two dots.
+func relInside(dir, path string) (rel string, ok bool) {
+	rel, err := filepath.Rel(dir, path)
+	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // fileWorktree returns the root of the worktree holding abs when it belongs to the same repository as
