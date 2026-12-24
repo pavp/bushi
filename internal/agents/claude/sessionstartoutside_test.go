@@ -17,8 +17,9 @@ func folderOfRepos(t *testing.T) (parent, app, web string) {
 	if err := os.Rename(repoOnBranch(t, "feat/y"), web); err != nil {
 		t.Fatal(err)
 	}
-	putDoc(t, app, "x", strings.NewReplacer("task: demo", "task: x", "branch: feat/demo", "branch: feat/x").Replace(hookDoc))
-	putDoc(t, web, "y", strings.NewReplacer("task: demo", "task: y", "branch: feat/demo", "branch: feat/y").Replace(hookDoc))
+	base := "base-commit: " + shortRef(t, app, "main")
+	putDoc(t, app, "x", strings.NewReplacer("task: demo", "task: x", "branch: feat/demo", "branch: feat/x", "base-commit: b850a76", base).Replace(hookDoc))
+	putDoc(t, web, "y", strings.NewReplacer("task: demo", "task: y", "branch: feat/demo", "branch: feat/y", "base-commit: b850a76", base).Replace(hookDoc))
 	return parent, app, web
 }
 

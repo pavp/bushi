@@ -214,9 +214,12 @@ func scratchRepository(cwd, dir string) bool {
 	if cwd == "" || err != nil {
 		return false
 	}
-	if repo, err := commonDir(dir); err != nil || repo == session {
-		return false
-	}
+	repo, err := commonDir(dir)
+	return err == nil && repo != session && throwaway(dir)
+}
+
+// throwaway reports whether dir's repository is under a temporary root and has no remote.
+func throwaway(dir string) bool {
 	top, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return false

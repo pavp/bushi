@@ -46,13 +46,16 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 // because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
 // since most delegated turns end with one.
 func checkWork(input agents.Event) (agents.Decision, error) {
+	if !inRepository(input.Cwd) {
+		return checkFolderWork(input)
+	}
 	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return agents.Decision{}, nil
 	}
 	warning := settleWarning(root)
 	// A Risk line that comes in a later reply, or in the one Stop asked for, still declares the commits.
-	declareReply(root, input)
+	declareReply([]string{root}, input)
 	if input.StopActive {
 		return agents.Decision{}, nil
 	}
@@ -89,6 +92,43 @@ func checkWork(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{UserMessage: msg}, nil
 	}
 	return agents.Decision{}, nil
+}
+
+// checkFolderWork checks the Risk line for a session in no repository, against its own work in each one it worked in,
+// throwaway ones aside. What cannot be read of one repository does not cost the others their check.
+func checkFolderWork(input agents.Event) (agents.Decision, error) {
+	roots := slices.DeleteFunc(sessionRoots(input), throwaway)
+	var told []string
+	for _, root := range roots {
+		told = append(told, settleWarning(root))
+	}
+	declareReply(roots, input)
+	if input.StopActive {
+		return agents.Decision{}, nil
+	}
+	var problems []problem
+	for _, root := range roots {
+		gitMemo.askAgain()
+		block, notice, err := riskLine(root, input)
+		if err != nil {
+			logGate("stop", err)
+		}
+		if block != "" {
+			problems = append(problems, problem{ruleStopRisk, placed(root, block)})
+		}
+		told = append(told, placed(root, notice))
+	}
+	problems, notices := byLevel(input.StateDir, problems)
+	msg := joinNotices(append(told, notify(input, "stop", notices))...)
+	if len(problems) > 0 {
+		return deny(input, "stop", []rule{ruleStopRisk}, agents.Decision{Block: true, BlockReason: limit(joinProblems(problems, "\n")), UserMessage: msg})
+	}
+	return agents.Decision{UserMessage: msg}, nil
+}
+
+// placed is a stamped message with the repository it is about named first.
+func placed(root, msg string) string {
+	return strings.Replace(msg, stamp(""), stamp("in %s, ", root), 1)
 }
 
 func joinNotices(notices ...string) string {
@@ -182,7 +222,7 @@ func planNotice(root, dir, session string) (string, error) {
 // uncommitted paths answer to the reply's Risk line alone.
 func riskLine(root string, input agents.Event) (block, notice string, err error) {
 	base := taskBase(root)
-	changed, err := workChanged(root, base, input.StateDir, input.SessionID)
+	changed, err := workChanged(root, base, input)
 	if err != nil || !changed {
 		return "", "", err
 	}
@@ -236,10 +276,14 @@ func undeclaredRisk(root, base string, input agents.Event) (block, notice string
 	}
 	trailerItems, trailerFound := branchDeclarations(root, base, loadStored(root))
 	reminded := sessionLines(input.StateDir, sessionReminded, input.SessionID)
+	key := "risk "
+	if !inRepository(input.Cwd) {
+		key += root + " "
+	}
 	remind := func(items ...int) bool {
 		fresh := false
 		for _, item := range items {
-			if line := fmt.Sprint("risk ", item); !slices.Contains(reminded, line) {
+			if line := fmt.Sprint(key, item); !slices.Contains(reminded, line) {
 				told, fresh = append(told, line), true
 			}
 		}
@@ -339,14 +383,24 @@ func substackTold(dir, session, doc string, sub taskdoc.Substack) (bool, error) 
 }
 
 // workChanged stores the work's fingerprint and reports whether it differs from the stored one; a
-// session with none stored (no SessionStart seed) records it and stays silent.
-func workChanged(root, base, dir, session string) (bool, error) {
+// session with none stored (no SessionStart seed) records it and stays silent. A session in no repository keeps one
+// for each it worked in, and its first one counts as a change, since no SessionStart could seed it.
+func workChanged(root, base string, input agents.Event) (bool, error) {
+	dir, session := input.StateDir, input.SessionID
 	if dir == "" {
 		return false, errNoStateDir
 	}
 	fp, err := risk.Fingerprint(root, base)
 	if err != nil {
 		return false, err
+	}
+	if !inRepository(input.Cwd) {
+		lines := sessionLines(dir, sessionPrints, session)
+		if slices.Contains(lines, root+"\t"+fp) {
+			return false, nil
+		}
+		lines = slices.DeleteFunc(lines, func(l string) bool { return l == "" || strings.HasPrefix(l, root+"\t") })
+		return true, sessionstate.Put(dir, sessionPrints, session, strings.Join(append(lines, root+"\t"+fp), "\n"), time.Now())
 	}
 	prev, ok, err := sessionstate.Get(dir, "stop", session)
 	if err != nil || prev == fp {
