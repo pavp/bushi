@@ -965,7 +965,8 @@ func inBranchLog(root, branch, head string) bool {
 // reach the bound, or at once when one names item 1 or 2, once per session and branch until its next pass. With
 // background tasks pending it waits for a verifier started on HEAD, without spending that reminder, so a blocked
 // verdict still asks at the next Stop.
-func verifierReason(root, dir, session string, background bool) string {
+func verifierReason(root string, input agents.Event) string {
+	dir, session := input.StateDir, input.SessionID
 	file, ok := verifierFile(root)
 	if !ok {
 		return ""
@@ -975,9 +976,13 @@ func verifierReason(root, dir, session string, background bool) string {
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	// One reminder covers the stretch up to the branch's next pass, whatever a rebase does to its commits.
 	stretch := "verifier " + branch
-	for _, v := range st.Verdicts {
+	if !inRepository(input.Cwd) {
+		stretch = "verifier " + root + " " + branch
+	}
+	for _, v := range slices.Backward(st.Verdicts) {
 		if v.Pass && v.Branch == branch {
-			stretch = "verifier " + branch + " " + v.Head
+			stretch += " " + v.Head
+			break
 		}
 	}
 	own, reminded := sessionLines(dir, sessionCommits, session), sessionLines(dir, sessionReminded, session)
@@ -996,20 +1001,43 @@ func verifierReason(root, dir, session string, background bool) string {
 	if !due() {
 		return ""
 	}
-	if head, err := gitOutput(root, "rev-parse", "HEAD"); background && err == nil &&
-		slices.ContainsFunc(st.Started, func(s startedVerifier) bool { return slices.Contains(s.heads(), head) }) {
+	started, timingLine := st.Started, "Before launching, "+verifierTiming
+	if !inRepository(input.Cwd) {
+		started = append(started, launchedFor(root, input)...)
+		timingLine = "Name " + root + " in its prompt, or its verdict is not recorded. " + timingLine
+	}
+	if head, err := gitOutput(root, "rev-parse", "HEAD"); len(input.BackgroundTasks) > 0 && err == nil &&
+		slices.ContainsFunc(started, func(s startedVerifier) bool { return slices.Contains(s.heads(), head) }) {
 		return ""
 	}
 	changed, cure := askOrigin(root)
 	if changed && !due() || !addSessionLines(dir, sessionReminded, session, keys...) {
 		return ""
 	}
-	timingLine := "Before launching, " + verifierTiming + cure + "\n"
+	timingLine += cure + "\n"
 	if len(commits) < verifierBound {
 		plural := map[bool]string{true: "s", false: ""}[len(commits) > 1]
 		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
 	}
 	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
+}
+
+// launchedFor are the running verifiers a session in no repository launched on root's.
+func launchedFor(root string, input agents.Event) []startedVerifier {
+	file, ok := sessionVerifierFile(input.StateDir, input.SessionID)
+	common, err := commonDir(root)
+	if !ok || err != nil {
+		return nil
+	}
+	var started []startedVerifier
+	for _, s := range loadVerifier(file).Started {
+		for _, f := range s.Foreign {
+			if at, err := commonDir(f.Root); err == nil && at == common {
+				started = append(started, startedVerifier{ID: s.ID, Heads: f.Heads})
+			}
+		}
+	}
+	return started
 }
 
 // verifierDue says, when HEAD is an unverified commit naming item 1 or 2, that a bushi-verifier is due at
