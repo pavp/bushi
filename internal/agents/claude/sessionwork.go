@@ -17,9 +17,11 @@ import (
 // rebase keep, the files it edited, the worktrees it did either in, what Stop already reminded it of and where each
 // running git command started.
 const (
-	sessionCommits  = "commits"
-	sessionEdits    = "edits"
-	sessionTrees    = "worktrees"
+	sessionCommits = "commits"
+	sessionEdits   = "edits"
+	sessionTrees   = "worktrees"
+	// sessionPrints is the fingerprint of the work Stop last checked in each repository, for a session in none.
+	sessionPrints   = "fingerprints"
 	sessionReminded = "reminded"
 	sessionStarted  = "started"
 	// sessionLinesKept bounds each kind.
@@ -147,23 +149,51 @@ func addSessionCommits(input agents.Event) {
 
 func commitKey(email string, at int64) string { return fmt.Sprintf("%s %d", email, at) }
 
-// declareReply stores the items of the reply's Risk line for the session's commits that hold no declaration. What
-// the paths raise is known for each commit, and which commit any other item is about is not, so the newest one
-// carries those: a verifier's range up to it holds the rest. An unreadable store is its readers' to report.
-func declareReply(root string, input agents.Event) {
+// declareReply stores the items of the reply's Risk line for the session's commits in roots that hold no declaration.
+// What the paths raise is known for each commit, and which commit any other item is about is not, so the newest one of
+// them all carries those: a verifier's range up to it holds the rest. An unreadable store is its readers' to report.
+func declareReply(roots []string, input agents.Event) {
 	items, found := risk.Declared(input.LastMessage)
-	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
-	common, err := commonDir(root)
-	if !found || len(own) == 0 || err != nil {
+	if !found || len(sessionLines(input.StateDir, sessionCommits, input.SessionID)) == 0 {
 		return
 	}
+	var files []string
+	found = false
+	undeclared := make([][]risk.Declaration, len(roots))
+	newest := 0
+	for i, root := range roots {
+		ds, names := undeclaredCommits(root, input)
+		files = append(files, names...)
+		undeclared[i] = ds
+		if len(ds) > 0 && (!found || ds[0].Time > undeclared[newest][0].Time) {
+			newest, found = i, true
+		}
+	}
+	if !found {
+		return
+	}
+	for _, item := range items {
+		if !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool { return f.Item == item }) {
+			undeclared[newest][0].Items = append(undeclared[newest][0].Items, item)
+		}
+	}
+	for i, root := range roots {
+		if common, err := commonDir(root); err == nil && len(undeclared[i]) > 0 {
+			_ = risk.RecordAll(risk.StorePath(common), undeclared[i])
+		}
+	}
+}
+
+// undeclaredCommits are the session's commits in root that hold no declaration, the newest first and without items,
+// and the files they and the session's uncommitted edits there change.
+func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, files []string) {
+	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
 	args := slices.DeleteFunc(ownCommits(root, taskBase(root), "HEAD"), func(arg string) bool { return arg == "--no-merges" })
 	out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=%x00%H %at %ae", "--cc"}, args...)...)
 	if err != nil {
-		return
+		return nil, nil
 	}
 	// An edit already committed is about that commit, which may be verified or on the default branch by now.
-	var files []string
 	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
 	uncommitted, _ := risk.ChangedPaths(root, "HEAD")
 	for _, p := range uncommitted {
@@ -172,7 +202,6 @@ func declareReply(root string, input agents.Event) {
 		}
 	}
 	stored := loadStored(root)
-	var ds []risk.Declaration
 	for _, commit := range strings.Split(out, "\x00")[1:] {
 		head, names, _ := strings.Cut(commit, "\n")
 		f := strings.SplitN(head, " ", 3)
@@ -183,13 +212,5 @@ func declareReply(root string, input agents.Event) {
 		files = append(files, strings.Fields(names)...)
 		ds = append(ds, risk.Declaration{SHA: f[0], Email: f[2], Time: at, Items: []int{}})
 	}
-	if len(ds) == 0 {
-		return
-	}
-	for _, item := range items {
-		if !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool { return f.Item == item }) {
-			ds[0].Items = append(ds[0].Items, item)
-		}
-	}
-	_ = risk.RecordAll(risk.StorePath(common), ds)
+	return ds, files
 }

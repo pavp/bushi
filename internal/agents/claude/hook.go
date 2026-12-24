@@ -664,6 +664,13 @@ func (m *memo) ask() bool {
 	return ok
 }
 
+// askAgain gives a hook call that goes on to another repository a question to its origin too; left bounds them all.
+func (m *memo) askAgain() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.asked = false
+}
+
 func (m *memo) left() time.Duration {
 	m.mu.Lock()
 	defer m.mu.Unlock()
