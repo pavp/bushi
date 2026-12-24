@@ -1,0 +1,138 @@
+package opencode
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/manifest"
+	"github.com/pavp/bushi/internal/plan"
+)
+
+func desiredState(t *testing.T, f content.Features) content.DesiredState {
+	t.Helper()
+	state, err := content.Desired(content.DefaultThresholds, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func render(t *testing.T, state content.DesiredState) []plan.Desired {
+	t.Helper()
+	got, err := Adapter{Dir: "/cfg"}.Render(state, "/opt/bin/bushi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("Render returned no files")
+	}
+	return got
+}
+
+func instructions(t *testing.T, got []plan.Desired) string {
+	t.Helper()
+	path := filepath.Join("/cfg", "bushi", "instructions.md")
+	i := slices.IndexFunc(got, func(d plan.Desired) bool { return d.File == path })
+	if i < 0 {
+		t.Fatalf("Render returned no %s", path)
+	}
+	return string(got[i].Content)
+}
+
+func TestRenderWritesTheInstructionsAndEverySkillFile(t *testing.T) {
+	state := desiredState(t, Adapter{}.Features())
+	want := map[string]string{filepath.Join("/cfg", "bushi", "instructions.md"): "instructions"}
+	for _, s := range state.Skills {
+		for _, f := range s.Files {
+			want[filepath.Join("/cfg", "skills", s.Name, filepath.FromSlash(f.Path))] = "skill." + s.Name + "/" + f.Path
+		}
+	}
+	got := map[string]string{}
+	for _, d := range render(t, state) {
+		got[d.File] = d.ID
+		if d.Kind != manifest.KindFile || len(d.JSONPath) != 0 {
+			t.Errorf("%s is not a whole file: %+v", d.ID, d.Entry)
+		}
+		if d.Hash != manifest.HashBytes(d.Content) {
+			t.Errorf("%s records a hash that is not its content's", d.ID)
+		}
+	}
+	for path, id := range want {
+		if got[path] != id {
+			t.Errorf("%s has id %q, want %q", path, got[path], id)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("rendered %d files, want %d", len(got), len(want))
+	}
+}
+
+func TestRenderKeepsSkillContentUnchanged(t *testing.T) {
+	state := desiredState(t, Adapter{}.Features())
+	content := map[string]string{}
+	for _, d := range render(t, state) {
+		content[d.ID] = string(d.Content)
+	}
+	for _, s := range state.Skills {
+		for _, f := range s.Files {
+			if content["skill."+s.Name+"/"+f.Path] != f.Content {
+				t.Errorf("%s/%s differs from the desired content", s.Name, f.Path)
+			}
+		}
+	}
+}
+
+func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
+	state := desiredState(t, Adapter{}.Features())
+	block, ok := strings.CutPrefix(instructions(t, render(t, state)), state.OutputStyle)
+	if !ok {
+		t.Fatal("the instructions do not start with the shared ones")
+	}
+	if !strings.HasPrefix(block, "\n## On OpenCode\n") {
+		t.Errorf("the added block starts with %q", block[:min(len(block), 40)])
+	}
+	for _, want := range []string{
+		"do not run on OpenCode yet",
+		"`bushi task check` after every write to a task document",
+		"wait for the user's typed approval yourself",
+		"no context zone notices arrive",
+		"at each unit boundary",
+		"read every rule for zone high as not reached",
+		"verdict is not recorded and no hook asks for one",
+		"report its verdict to the user",
+		"`OPENCODE_CONFIG_DIR`",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the block does not say %q", want)
+		}
+	}
+}
+
+func TestRenderNamesNoClaudeCodeTool(t *testing.T) {
+	for _, d := range render(t, desiredState(t, Adapter{}.Features())) {
+		for _, claude := range []string{"Claude Code", "Agent tool", "Skill tool", "Bash", "AskUserQuestion", "Edit, Write", "general-purpose"} {
+			if strings.Contains(string(d.Content), claude) {
+				t.Errorf("%s names %q", d.ID, claude)
+			}
+		}
+	}
+}
+
+func TestRenderWithoutContext7NamesItNowhere(t *testing.T) {
+	names := func(f content.Features) bool {
+		return slices.ContainsFunc(render(t, desiredState(t, f)), func(d plan.Desired) bool {
+			return strings.Contains(strings.ToLower(string(d.Content)), "context7")
+		})
+	}
+	f := Adapter{}.Features()
+	if !names(f) {
+		t.Error("with Context7 on, no file names it")
+	}
+	f.NoDocsLookup = true
+	if names(f) {
+		t.Error("with Context7 off, a file still names it")
+	}
+}
