@@ -52,14 +52,7 @@ func isStateAnywhere(areas []stateArea, path string) bool {
 	if !slices.Contains(strings.Split(path, string(filepath.Separator)), "bushi") {
 		return false
 	}
-	dir := filepath.Dir(path)
-	for dir != filepath.Dir(dir) {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			break
-		}
-		dir = filepath.Dir(dir)
-	}
-	return isState(stateAreas(dir, ""), path)
+	return isState(stateAreas(nearestDir(path), ""), path)
 }
 
 func within(dir, path string) bool {

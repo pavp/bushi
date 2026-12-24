@@ -321,22 +321,28 @@ func recordPlan(cwd, doc, session, event string) error {
 
 // settleShellWrite records the current branch's task document after a Bash call, which may have written it
 // (a heredoc, sed -i, a script) without the Write or Edit event that records it otherwise; documents of other
-// branches are left alone, since a write cannot be told apart from an untouched file.
-func settleShellWrite(cwd, session string) {
+// branches are left alone, since a write cannot be told apart from an untouched file. It reports whether session is the
+// last to have written that document.
+func settleShellWrite(cwd, session string) bool {
 	file, ok := planGateFile(cwd)
 	if cwd == "" || !ok {
-		return
+		return false
 	}
 	st, err := loadPlanGate(file)
 	if err != nil {
 		logGate("post-tool-use-bash", err)
-		return
+		return false
 	}
-	if doc, _, _ := resolvePlan(cwd, st); doc != "" {
-		if err := recordPlan(cwd, doc, session, "post-tool-use-bash"); err != nil {
-			logGate("post-tool-use-bash", err)
-		}
+	doc, _, _ := resolvePlan(cwd, st)
+	if doc == "" {
+		return false
 	}
+	if err := recordPlan(cwd, doc, session, "post-tool-use-bash"); err != nil {
+		logGate("post-tool-use-bash", err)
+		return false
+	}
+	st, err = loadPlanGate(file)
+	return err == nil && session != "" && st[realPath(doc)].Session == session
 }
 
 // planState is the gate state of doc's plan. A document the state does not know, such as a linked
@@ -724,12 +730,13 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 	if path == "" {
 		path = input.Tool.NotebookPath
 	}
+	home := planDir(input.Cwd, path)
 	var notices []problem
 	for _, check := range []func() problem{
 		func() problem { return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)} },
 		func() problem { return problem{ruleWriterSurfaces, surfaceRefusal(input, path)} },
 		func() problem {
-			p, err := planRefusal(input.Cwd, input.StateDir, input.SessionID, path)
+			p, err := planRefusal(home, input.StateDir, input.SessionID, joinDir(input.Cwd, path))
 			if err != nil {
 				logGate("pre-tool-use-edit", err)
 				return problem{}
@@ -743,7 +750,7 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 		}
 		problems, noted := byLevel(input.StateDir, []problem{p})
 		// The plan is the last check, so a notice of it means the edit runs.
-		notePlanChange("pre-tool-use-edit", problems, noted, input.Cwd)
+		notePlanChange("pre-tool-use-edit", problems, noted, home)
 		if len(problems) > 0 {
 			return deny(input, "pre-tool-use-edit", rulesOf(problems), refusal(stamp("%s", p.text)))
 		}
