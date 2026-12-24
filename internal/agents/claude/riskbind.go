@@ -117,7 +117,7 @@ func onceWarned(msgs []string) string {
 // declarations of every worktree it may have committed in: the one it ran in, those its commits name, and the
 // one enclosing each of their repositories, where the pre hook keeps the entry of a commit in a repository the
 // command creates, since that directory did not exist yet. It returns the warning for a close or settle that
-// failed.
+// failed, and names the secrets those commits hold.
 func closeCommand(command, cwd, id string) string {
 	var warnings []string
 	warn := func(err error) {
@@ -148,6 +148,9 @@ func closeCommand(command, cwd, id string) string {
 			warn(closeRisk(dir, gitDir, id))
 		}
 		warn(settleRisk(dir))
+		if secrets := landedSecrets(dir); secrets != "" && !scratchRepository(cwd, dir) {
+			warnings = append(warnings, secrets)
+		}
 	}
 	return strings.Join(warnings, "\n")
 }

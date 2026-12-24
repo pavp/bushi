@@ -74,7 +74,7 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // its code unstaged or skips or deletes tests without an item 6 risk declaration, that has no echo risk
 // declaration or puts a Risk line in its message, whose -m subject is not a Conventional Commit, that lands
 // on the default branch while a task document owns open work, or that the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
-// (stateProblems). It runs in every agent, subagents included, since a subagent's commit lands on the same
+// (stateProblems). The staging and declaration rules are off by default (offByDefault). It runs in every agent, subagents included, since a subagent's commit lands on the same
 // branch. It never asks.
 func GuardBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
@@ -96,10 +96,14 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		p, s := commitProblems(c, input.StateDir, input.SessionID, markers, marked)
 		problems, secrets = append(problems, p...), append(secrets, s...)
 	}
+	var landing []int
 	if len(calls) > 0 {
 		problems = append(problems, markerProblems...)
-		if len(markers) > 0 && pushesIn(input.Tool.Command, input.Cwd) {
-			problems = addProblem(problems, "a git push in the same command as a commit whose risk declaration names an item would publish it unverified, since the push check reads only commits that already landed: run the commit with its echo declaration alone, then the push as its own command")
+		if pushesIn(input.Tool.Command, input.Cwd) {
+			landing = landingItems(calls, markers)
+			if slices.ContainsFunc(calls, commitCall.unread) {
+				problems = append(problems, problem{ruleCommitSecrets, "a git push in the same command as a commit this check cannot read before it runs would publish a secret nobody saw: run the staging and the commit first, then the push as its own command"})
+			}
 		}
 		if input.Tool.RunInBackground || slices.ContainsFunc(calls, func(c commitCall) bool { return c.background }) {
 			problems = addProblem(problems, "a commit run in the background cannot be bound to its risk declaration, since the hook cannot tell when it finishes: run it in the foreground, without "+backgroundWays(hostOf(input)))
@@ -113,7 +117,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 			}
 		}
 	}
-	published, warnings := publishProblems(input.Tool.Command, input.Cwd)
+	published, warnings := publishProblems(input.Tool.Command, input.Cwd, landing)
 	if note := hostOf(input).NoVerifier; note != "" {
 		for i := range published {
 			if r := published[i].rule; r == rulePublishUnverified || r == ruleMergeUnverified {
@@ -144,7 +148,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 	defer func() {
 		if decision != "deny" {
 			for _, c := range calls {
-				recordPreCheck(c.dir, !c.known)
+				recordPreCheck(c.dir, !c.known || c.unread())
 			}
 		}
 	}()
@@ -218,7 +222,6 @@ func commitProblems(c commitCall, dir, session string, markers []int, marked boo
 	if err != nil {
 		return problems, nil
 	}
-	var secrets []string
 	blind := stagesFirst(root, c)
 	if blind {
 		problems = append(problems, problem{ruleCommitStagedFirst, commitmsg.StagedFirst + ", so this check cannot see what the commit would hold: run the git add (or other staging command) as its own Bash command, then run only the echo declaration and git commit, as in echo \"Risk: none\" && git commit -m \"feat: x\""})
@@ -239,7 +242,14 @@ func commitProblems(c commitCall, dir, session string, markers []int, marked boo
 				problems = append(problems, problem{ruleCommitTestWeakened, p})
 			}
 		}
-		secrets = secretFindings(root, c, added)
+	}
+	secrets := secretFindings(committedFiles(root, c), addedLines(root, c))
+	if blind {
+		// The staging may replace what the index holds now, so only what the files still hold counts.
+		now := c
+		now.all = true
+		kept := secretFindings(committedFiles(root, now), addedLines(root, now))
+		secrets = slices.DeleteFunc(secrets, func(s string) bool { return !slices.Contains(kept, s) })
 	}
 	if c.known && !commitmsg.Conventional(c.subject) {
 		problems = append(problems, problem{ruleCommitSubject, fmt.Sprintf("the subject %q is not a Conventional Commit: write it as type(scope): description, for example \"fix(hooks): keep the session id\"", c.subject)})
@@ -397,7 +407,7 @@ var secretPatterns = []struct {
 	{"Stripe live key", regexp.MustCompile(`\b[rs]k_live_[0-9A-Za-z]{20,}`)},
 }
 
-func secretFindings(root string, c commitCall, added []addedLine) []string {
+func secretFindings(files []string, added []addedLine) []string {
 	var found []string
 	for _, a := range added {
 		for _, p := range secretPatterns {
@@ -407,7 +417,7 @@ func secretFindings(root string, c commitCall, added []addedLine) []string {
 			}
 		}
 	}
-	for _, f := range committedFiles(root, c) {
+	for _, f := range files {
 		if base := filepath.Base(f); base == ".env" || strings.HasPrefix(base, ".env.") && !envTemplate(base) {
 			found = append(found, "environment file "+f)
 		}
@@ -466,6 +476,28 @@ func stagesFirst(root string, c commitCall) bool {
 		}
 	}
 	return false
+}
+
+// unread reports whether a staging command before the commit keeps the hook from reading what it will hold.
+func (c commitCall) unread() bool {
+	root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
+	return err == nil && stagesFirst(root, c)
+}
+
+// landingItems returns the risk items of the commits a command makes, as far as the hook can read them: the
+// declared ones and those the paths raise in a commit that is neither an exempt root nor a merge's.
+func landingItems(calls []commitCall, declared []int) []int {
+	items := declared
+	for _, c := range calls {
+		root, err := gitOutput(c.dir, "rev-parse", "--show-toplevel")
+		if err != nil || stagesFirst(root, c) || concludesMerge(root) {
+			continue
+		}
+		if files := committedPaths(root, c); !rootExempt(root, c, files) {
+			items = mergeItems(items, risk.Missing(risk.Classify(files), items))
+		}
+	}
+	return items
 }
 
 type addedLine struct {
@@ -851,8 +883,9 @@ func shellScript(args []string) (string, bool) {
 
 // publishProblems returns the problems of each git push, git clean, gh pr create and gh pr merge in a Bash
 // command, and of each git reset, checkout, switch or restore that would discard uncommitted changes, and the warnings for the risk declarations it could not settle before the publish check read the
-// commits' risk.
-func publishProblems(command, cwd string) (out []problem, warnings []string) {
+// commits' risk. landing holds the risk items of the commits the same command makes, which no push check can
+// read yet.
+func publishProblems(command, cwd string, landing []int) (out []problem, warnings []string) {
 	settle := func(dir string) {
 		if w := settleWarning(dir); w != "" && !slices.Contains(warnings, w) {
 			warnings = append(warnings, w)
@@ -866,11 +899,21 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 		}
 	}
 	commands := shellCommands(command, cwd)
+	gits := slices.DeleteFunc(slices.Clone(commands), func(sc shellCommand) bool {
+		if w := withoutKeywords(sc.words); len(w) > 1 && w[0] == "git" {
+			switch sub, _, _ := gitSubcommand(w[1:], sc.dir); sub {
+			case "status", "log", "diff", "show", "fetch", "rev-parse":
+				return true
+			}
+		}
+		return !namesGit.MatchString(strings.Join(sc.words, " "))
+	})
 	for _, sc := range commands {
-		if len(sc.words) == 0 {
+		w := withoutKeywords(sc.words)
+		if len(w) == 0 {
 			continue
 		}
-		switch w := sc.words; w[0] {
+		switch path.Base(w[0]) {
 		case "git":
 			switch sub, args, d := gitSubcommand(w[1:], sc.dir); sub {
 			case "push":
@@ -888,7 +931,11 @@ func publishProblems(command, cwd string) (out []problem, warnings []string) {
 				if plain {
 					args = named
 				}
-				add(levelPush(pushProblems(d, args), plain)...)
+				problems := pushProblems(d, args, len(gits) == 1)
+				if len(landing) > 0 {
+					problems = append(problems, problem{rulePublishUnverified, "a git push in the same command as a high-risk commit would publish it unverified, since the push check reads only commits that already landed: run the commit alone, then the push as its own command"})
+				}
+				add(levelPush(problems, plain)...)
 			case "clean":
 				add(problem{ruleGitClean, cleanProblem(d, args)})
 			case "reset", "checkout", "switch", "restore":
@@ -1034,8 +1081,10 @@ func movesPush(words []string, fromHead bool) bool {
 }
 
 // pushProblems checks a git push: a branch it deletes must be merged into the default branch, it must
-// not force the default branch, and anything else it pushes waits for the verifier like gh pr create.
-func pushProblems(dir string, args []string) []problem {
+// not force the default branch, no commit it carries may hold a secret found once the commit landed, and
+// anything else it pushes waits for the verifier like gh pr create. alone says that no other git command of
+// the call may change what it carries.
+func pushProblems(dir string, args []string, alone bool) []problem {
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil
@@ -1136,7 +1185,10 @@ func pushProblems(dir string, args []string) []problem {
 	if pushes {
 		problems = append(problems, pushedProblems(dir, root, sources)...)
 	}
-	return problems
+	if pushes && !alone || slices.Contains(rulesOf(problems), rulePushScope) {
+		sources = append(sources, "--all")
+	}
+	return append(problems, carriedSecrets(root, sources)...)
 }
 
 // maxPushedRefs bounds the sources besides HEAD one push may name, and pushBudget the time their scans may take:

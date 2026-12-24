@@ -14,13 +14,13 @@ import (
 	"github.com/pavp/bushi/internal/hooklog"
 )
 
-var shippedNotices = noticeByDefault
+var shippedNotices, shippedOff = noticeByDefault, offByDefault
 
 // withDefaultLevels gives the test the levels an install without `controls` has.
 func withDefaultLevels(t *testing.T) {
 	t.Helper()
-	noticeByDefault = shippedNotices
-	t.Cleanup(func() { noticeByDefault = nil })
+	noticeByDefault, offByDefault = shippedNotices, shippedOff
+	t.Cleanup(func() { noticeByDefault, offByDefault = nil, nil })
 }
 
 // setLevel sets every rule in rules to level in the config file of dir.
@@ -155,13 +155,54 @@ func TestAnInvalidTaskDocumentIsNamedAgainUntilItIsFixed(t *testing.T) {
 func TestProtectionsStayRefusedByDefault(t *testing.T) {
 	withDefaultLevels(t)
 	want := []rule{
-		ruleCommitStagedFirst, ruleCommitRiskTrailer, ruleCommitIdentity, ruleCommitSecrets, rulePlanGate, rulePushScope,
+		ruleCommitIdentity, ruleCommitSecrets, rulePlanGate, rulePushScope,
 		ruleMergeUnverified, ruleGitClean, ruleGitDiscard, ruleBushiState, ruleWriterSurfaces, ruleVerifierRecheckLimit,
 		ruleStopRisk, ruleStopVerifier, ruleStopSubstack,
 	}
 	for _, r := range want {
 		if refused, _ := byLevel(t.TempDir(), []problem{{r, "x"}}); len(refused) != 1 {
 			t.Errorf("%s no longer refuses by default", r)
+		}
+	}
+}
+
+func TestACommitNeedsNoDeclarationNorItsOwnStagingCommandByDefault(t *testing.T) {
+	withDefaultLevels(t)
+	dir := withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	stage(t, repo, "go.mod", "module x\n")
+	stagedToo := "git add go.mod && " + markedCommit
+	for _, cmd := range []string{markedCommit, stagedToo} {
+		if out, got := pushRules(t, repo, dir, cmd); out != "" || got != "" {
+			t.Errorf("%s: logged %q; want silence\n%s", cmd, got, out)
+		}
+	}
+	runPreToolUseBash(t, repo, `echo "Risk: item 2 (guard)" && `+markedCommit, "")
+	if p := pendingIn(t, repo); len(p) == 0 || !slices.Equal(p[len(p)-1].Items, []int{2}) {
+		t.Errorf("pending = %+v; want the declared item 2 recorded", p)
+	}
+	setLevel(t, dir, "block", ruleCommitStagedFirst, ruleCommitRiskTrailer)
+	for cmd, want := range map[string]string{markedCommit: "refused commit-risk-trailer", stagedToo: "refused commit-staged-first, refused commit-risk-trailer"} {
+		if out, got := pushRules(t, repo, dir, cmd); got != want {
+			t.Errorf("%s at block: logged %q; want %q\n%s", cmd, got, want, out)
+		}
+	}
+}
+
+func TestAHighRiskCommitWithoutADeclarationStaysUnverified(t *testing.T) {
+	repo := pushDeleteRepo(t)
+	withDefaultLevels(t)
+	dir := withBushiConfig(t)
+	writeFile(t, repo, "db/migrations/1.sql", "create table a (b int);\n")
+	gitIn(t, repo, "add", "-A")
+	for _, before := range []string{markedCommit + " && ", ""} {
+		for cmd, want := range map[string]string{"git push": "notice publish-unverified", "git push origin feat/x:main": "refused merge-unverified"} {
+			if out, got := pushRules(t, repo, dir, before+cmd); got != want {
+				t.Errorf("%s%s: logged %q; want %q\n%s", before, cmd, got, want, out)
+			}
+		}
+		if before != "" {
+			runBash(t, repo, repo, "git add -A && "+markedCommit)
 		}
 	}
 }

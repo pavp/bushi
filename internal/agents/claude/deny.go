@@ -91,6 +91,10 @@ var noticeByDefault = []rule{
 	ruleLaunchSurfaces, ruleTaskDocument, rulePublishUnverified, rulePushDeleteBranch,
 }
 
+// offByDefault are the rules that say nothing unless the config sets a level: they ask for a form that no longer
+// decides whether a commit runs.
+var offByDefault = []rule{ruleCommitStagedFirst, ruleCommitRiskTrailer}
+
 // byLevel sorts problems by the level of their rule, the config's or else the default: those that refuse the
 // call and those that only give a notice; one that is off is dropped. A config that cannot be read sets none.
 func byLevel(stateDir string, ps []problem) (refused, notices []problem) {
@@ -107,6 +111,9 @@ func byLevel(stateDir string, ps []problem) (refused, notices []problem) {
 		level := cfg.Controls[string(p.rule)]
 		if level == "" && slices.Contains(noticeByDefault, p.rule) {
 			level = "notice"
+		}
+		if level == "" && slices.Contains(offByDefault, p.rule) {
+			level = "off"
 		}
 		switch level {
 		case "off":
