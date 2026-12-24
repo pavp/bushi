@@ -642,7 +642,7 @@ func TestRoutingMapsByJudgmentNotTrigger(t *testing.T) {
 	for _, want := range []string{
 		"- Inline lookups use parallel batches of bounded searches and line ranges, not whole large files.",
 		"- Mapping is a judgment, not a trigger. A `bushi-explorer` starts from an empty context and costs about as much as a small task: launch one only when the answer means sweeping many files or directories and you need the conclusion, not the contents. Spot-check one item of its handoff without rereading the mapped evidence, then size the task again.",
-		"A trigger below is mandatory only when its condition holds; none holds by default; when in doubt, work inline. When the delegated step resolves, size the task again.",
+		"A trigger below is mandatory when its condition holds, so check it; when the check leaves a doubt, work inline. When the delegated step resolves, size the task again.",
 	} {
 		if !strings.Contains(routing, want) {
 			t.Errorf("routing lacks %q", want)
