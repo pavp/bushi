@@ -976,9 +976,13 @@ func verifierReason(root string, input agents.Event) string {
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	// One reminder covers the stretch up to the branch's next pass, whatever a rebase does to its commits.
 	stretch := "verifier " + branch
-	for _, v := range st.Verdicts {
+	if !inRepository(input.Cwd) {
+		stretch = "verifier " + root + " " + branch
+	}
+	for _, v := range slices.Backward(st.Verdicts) {
 		if v.Pass && v.Branch == branch {
-			stretch = "verifier " + branch + " " + v.Head
+			stretch += " " + v.Head
+			break
 		}
 	}
 	own, reminded := sessionLines(dir, sessionCommits, session), sessionLines(dir, sessionReminded, session)

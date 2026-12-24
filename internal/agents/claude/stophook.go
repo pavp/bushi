@@ -101,10 +101,18 @@ func remindersOf(root string, input agents.Event) (problems []problem, waiting, 
 }
 
 // checkFolderWork is checkWork for a session in no repository: it checks each one the session worked in, throwaway ones
-// aside, and names it in every message. What cannot be read of one repository does not cost the others their check.
+// aside, and names it in every message. Reading them all could outlast the hook, so it takes the ones worked in last,
+// which each turn's work is in, and tells the user which it never checked; one the time does not reach waits for the
+// next turn. What cannot be read of one repository does not cost the others their check.
 func checkFolderWork(input agents.Event) (agents.Decision, error) {
 	roots := slices.DeleteFunc(sessionRoots(input), throwaway)
 	var told []string
+	if len(roots) > folderReposChecked {
+		if !input.StopActive {
+			told = append(told, uncheckedNotice(roots[folderReposChecked:], input))
+		}
+		roots = roots[:folderReposChecked]
+	}
 	for _, root := range roots {
 		told = append(told, settleWarning(root))
 	}
@@ -113,7 +121,10 @@ func checkFolderWork(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, nil
 	}
 	var problems []problem
-	for _, root := range roots {
+	for i, root := range roots {
+		if i > 0 && gitMemo.left() < recheckTime {
+			break
+		}
 		gitMemo.askAgain()
 		block, notice, err := riskLine(root, input)
 		if err != nil {
@@ -128,12 +139,37 @@ func checkFolderWork(input agents.Event) (agents.Decision, error) {
 		}
 		told = append(told, placed(root, notice), placed(root, waiting), placed(root, blocked))
 	}
+	// Each was recorded as told, so none may fall past the limit of the joined text.
+	for i, p := range problems {
+		if share := fieldLimit/len(problems) - 100; len(p.text) > share {
+			problems[i].text = strings.ToValidUTF8(p.text[:share], "") + "\n... (more in this repository, not shown)"
+		}
+	}
 	problems, notices := byLevel(input.StateDir, problems)
 	msg := joinNotices(append(told, notify(input, "stop", notices))...)
 	if len(problems) > 0 {
 		return deny(input, "stop", rulesOf(problems), agents.Decision{Block: true, BlockReason: limit(joinProblems(problems, "\n")), UserMessage: msg})
 	}
 	return agents.Decision{UserMessage: msg}, nil
+}
+
+// folderReposChecked bounds the repositories one Stop reads, at up to a second each.
+const folderReposChecked = 5
+
+// uncheckedNotice names, once each, the repositories left out that no earlier Stop of the session checked.
+func uncheckedNotice(roots []string, input agents.Event) string {
+	prints := sessionLines(input.StateDir, sessionPrints, input.SessionID)
+	var left []string
+	for _, root := range roots {
+		checked := slices.ContainsFunc(prints, func(l string) bool { return strings.HasPrefix(l, root+"\t") })
+		if !checked && addSessionLines(input.StateDir, sessionReminded, input.SessionID, "unchecked "+root) {
+			left = append(left, root)
+		}
+	}
+	if len(left) == 0 {
+		return ""
+	}
+	return stamp("this turn worked in more repositories than one check reads (%d); not checked for risk, verifier or plan: %s.", folderReposChecked, strings.Join(left, ", "))
 }
 
 // placed is a stamped message with the repository it is about named first.

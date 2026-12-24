@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -179,5 +180,105 @@ func TestStopInAFolderAsksAboutAFinishedSubstackOnce(t *testing.T) {
 	}
 	if got := endTurn(t, parent, "s1", "Done."); got.Decision != "" {
 		t.Errorf("the next turn: %+v", got)
+	}
+}
+
+func TestAnItemDeclaredInOneRepositoryIsNotGivenToAnother(t *testing.T) {
+	for name, line := range map[string]string{"raised by its paths": "Risk: security [R2] (auth)", "raised by none": "Risk: shared contract [R3] (flag)"} {
+		t.Run(name, func(t *testing.T) {
+			parent, app, web := folderSession(t)
+			commitOutside(t, parent, app, map[bool]string{true: "internal/auth/a.go", false: "a.go"}[strings.Contains(line, "R2")])
+			endTurn(t, parent, "s1", line)
+			before, _ := declaredAtHead(t, app)
+			commitOutside(t, parent, web, "docs/b.txt")
+			endTurn(t, parent, "s1", line)
+			if items, ok := declaredAtHead(t, web); !ok || len(items) != 0 {
+				t.Errorf("web: %v, %v; want it declared without app's item", items, ok)
+			}
+			if after, _ := declaredAtHead(t, app); !slices.Equal(before, after) {
+				t.Errorf("app: %v, then %v", before, after)
+			}
+		})
+	}
+}
+
+func TestStopInAFolderRemindsOfVerifiersOnTheSameBranchAndSecond(t *testing.T) {
+	parent, app, web := folderSession(t)
+	gitIn(t, web, "branch", "-m", "feat/x")
+	t.Setenv("GIT_AUTHOR_DATE", "2026-12-24T10:00:00Z")
+	commitOutside(t, parent, app, "internal/auth/a.go")
+	commitOutside(t, parent, web, "internal/auth/a.go")
+	if got := endTurn(t, parent, "s1", riskLineOf); !strings.Contains(got.Reason, "in "+app+", 1 high-risk") || !strings.Contains(got.Reason, "in "+web+", 1 high-risk") {
+		t.Errorf("%+v, want both repositories", got)
+	}
+}
+
+// moreRepos adds n repositories to parent and returns them in name order.
+func moreRepos(t *testing.T, parent string, n int) []string {
+	t.Helper()
+	var repos []string
+	for i := range n {
+		repo := filepath.Join(parent, "r"+string(rune('0'+i)))
+		if err := os.Rename(repoOnBranch(t, "feat/x"), repo); err != nil {
+			t.Fatal(err)
+		}
+		repos = append(repos, repo)
+	}
+	return repos
+}
+
+func TestStopInAFolderChecksTheRepositoriesWorkedInLast(t *testing.T) {
+	parent, _, _ := folderSession(t)
+	repos := moreRepos(t, parent, folderReposChecked+1)
+	for _, repo := range repos {
+		editOutside(t, parent, repo, "internal/auth/a.go")
+	}
+	got := endTurn(t, parent, "s1", "Done.")
+	for i, repo := range repos {
+		if strings.Contains(got.Reason, "in "+repo+", ") != (i > 0) || strings.Contains(got.SystemMessage, repo) != (i == 0) {
+			t.Errorf("%s: %+v, want only the first left out and named to the user", repo, got)
+		}
+	}
+	if got := endTurn(t, parent, "s1", "Done."); got.Decision != "" || got.SystemMessage != "" {
+		t.Errorf("the next turn: %+v", got)
+	}
+	editOutside(t, parent, repos[0], "internal/auth/a.go")
+	if got := endTurn(t, parent, "s1", "Done."); !strings.Contains(got.Reason, "in "+repos[0]+", ") {
+		t.Errorf("once worked in again: %+v", got)
+	}
+}
+
+func TestStopInAFolderLeavesForTheNextTurnWhatTheTimeDoesNotReach(t *testing.T) {
+	parent, app, web := folderSession(t)
+	editOutside(t, parent, app, "internal/auth/a.go")
+	editOutside(t, parent, web, "internal/auth/a.go")
+	budget := hookBudget
+	t.Cleanup(func() { hookBudget = budget })
+	hookBudget = 0
+	if got := endTurn(t, parent, "s1", "Done."); !strings.Contains(got.Reason, web) || strings.Contains(got.Reason, app) {
+		t.Errorf("without time: %+v, want only the last one worked in", got)
+	}
+	hookBudget = budget
+	if got := endTurn(t, parent, "s1", "Done."); !strings.Contains(got.Reason, app) || strings.Contains(got.Reason, web) {
+		t.Errorf("the next turn: %+v, want the one left", got)
+	}
+}
+
+func TestStopInAFolderNamesEveryRepositoryInALongMessage(t *testing.T) {
+	parent, _, _ := folderSession(t)
+	repos := moreRepos(t, parent, folderReposChecked)
+	for _, repo := range repos {
+		for i := range 40 {
+			editOutside(t, parent, repo, "internal/auth/"+strings.Repeat("long", 20)+string(rune('a'+i%26))+strings.Repeat("x", i/26)+".go")
+		}
+	}
+	got := endTurn(t, parent, "s1", "Done.")
+	for _, repo := range repos {
+		if !strings.Contains(got.Reason, "in "+repo+", ") {
+			t.Errorf("%s is missing from %d characters", repo, len(got.Reason))
+		}
+	}
+	if len(got.Reason) > fieldLimit || strings.Contains(got.Reason, "bushi task check") {
+		t.Errorf("%d characters: %s", len(got.Reason), got.Reason)
 	}
 }

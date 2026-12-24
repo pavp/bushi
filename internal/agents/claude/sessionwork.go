@@ -58,8 +58,24 @@ func addSessionLines(dir, kind, session string, lines ...string) bool {
 func addSessionEdit(dir, session, path string) {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		addSessionLines(dir, sessionEdits, session, real)
-		addSessionLines(dir, sessionTrees, session, repositoryAbove(filepath.Dir(real)))
+		reachTrees(dir, session, repositoryAbove(filepath.Dir(real)))
 	}
+}
+
+// reachTrees makes trees the worktrees the session worked in last.
+func reachTrees(dir, session string, trees ...string) {
+	trees = slices.DeleteFunc(trees, func(t string) bool { return t == "" })
+	if dir == "" || session == "" || len(trees) == 0 {
+		return
+	}
+	defer lockState(filepath.Join(dir, "bushi", "session-work"))()
+	kept := sessionLines(dir, sessionTrees, session)
+	if kept[len(kept)-1] == trees[len(trees)-1] && len(trees) == 1 {
+		return
+	}
+	kept = slices.DeleteFunc(kept, func(t string) bool { return t == "" || slices.Contains(trees, t) })
+	// A line lost here only makes Stop say less.
+	_ = sessionstate.Put(dir, sessionTrees, session, strings.Join(lastN(append(kept, trees...), sessionLinesKept), "\n"), time.Now())
 }
 
 // unquoted is path as the file system has it: git quotes a name with characters outside ASCII.
@@ -142,7 +158,7 @@ func addSessionCommits(input agents.Event) {
 			if dirs == nil {
 				dirs = gitDirs(input.Tool.Command, input.Cwd)
 			}
-			addSessionLines(input.StateDir, sessionTrees, input.SessionID, worktrees([]string{dirs[f[1]]})...)
+			reachTrees(input.StateDir, input.SessionID, worktrees([]string{dirs[f[1]]})...)
 		}
 	}
 }
@@ -151,7 +167,8 @@ func commitKey(email string, at int64) string { return fmt.Sprintf("%s %d", emai
 
 // declareReply stores the items of the reply's Risk line for the session's commits in roots that hold no declaration.
 // What the paths raise is known for each commit, and which commit any other item is about is not, so the newest one of
-// them all carries those: a verifier's range up to it holds the rest. An unreadable store is its readers' to report.
+// them all carries those: a verifier's range up to it holds the rest. An item another repository's declared commits
+// explain is about that one. An unreadable store is its readers' to report.
 func declareReply(roots []string, input agents.Event) {
 	items, found := risk.Declared(input.LastMessage)
 	if !found || len(sessionLines(input.StateDir, sessionCommits, input.SessionID)) == 0 {
@@ -159,12 +176,12 @@ func declareReply(roots []string, input agents.Event) {
 	}
 	var files []string
 	found = false
-	undeclared := make([][]risk.Declaration, len(roots))
+	undeclared, settled := make([][]risk.Declaration, len(roots)), make([][]int, len(roots))
 	newest := 0
 	for i, root := range roots {
-		ds, names := undeclaredCommits(root, input)
+		ds, names, items := undeclaredCommits(root, input)
 		files = append(files, names...)
-		undeclared[i] = ds
+		undeclared[i], settled[i] = ds, items
 		if len(ds) > 0 && (!found || ds[0].Time > undeclared[newest][0].Time) {
 			newest, found = i, true
 		}
@@ -172,8 +189,10 @@ func declareReply(roots []string, input agents.Event) {
 	if !found {
 		return
 	}
+	settled[newest] = nil
+	elsewhere := slices.Concat(settled...)
 	for _, item := range items {
-		if !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool { return f.Item == item }) {
+		if !slices.Contains(elsewhere, item) && !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool { return f.Item == item }) {
 			undeclared[newest][0].Items = append(undeclared[newest][0].Items, item)
 		}
 	}
@@ -185,13 +204,13 @@ func declareReply(roots []string, input agents.Event) {
 }
 
 // undeclaredCommits are the session's commits in root that hold no declaration, the newest first and without items,
-// and the files they and the session's uncommitted edits there change.
-func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, files []string) {
+// the files they and the session's uncommitted edits there change, and the items its declared commits there hold.
+func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, files []string, settled []int) {
 	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
 	args := slices.DeleteFunc(ownCommits(root, taskBase(root), "HEAD"), func(arg string) bool { return arg == "--no-merges" })
 	out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=%x00%H %at %ae", "--cc"}, args...)...)
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// An edit already committed is about that commit, which may be verified or on the default branch by now.
 	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
@@ -206,11 +225,18 @@ func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, 
 		head, names, _ := strings.Cut(commit, "\n")
 		f := strings.SplitN(head, " ", 3)
 		at, _ := strconv.ParseInt(f[1], 10, 64)
-		if _, declared := stored.of(f[0], f[2], at); declared || !slices.Contains(own, commitKey(f[2], at)) {
+		if !slices.Contains(own, commitKey(f[2], at)) {
+			continue
+		}
+		if items, declared := stored.of(f[0], f[2], at); declared {
+			settled = append(settled, items...)
+			for _, f := range risk.Classify(strings.Fields(names)) {
+				settled = append(settled, f.Item)
+			}
 			continue
 		}
 		files = append(files, strings.Fields(names)...)
 		ds = append(ds, risk.Declaration{SHA: f[0], Email: f[2], Time: at, Items: []int{}})
 	}
-	return ds, files
+	return ds, files, settled
 }
