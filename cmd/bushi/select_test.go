@@ -35,14 +35,14 @@ func selectHome(t *testing.T, shell string) (def, other string) {
 
 func TestSelectSetsTheConfigDirAndUnsetsItForTheDefault(t *testing.T) {
 	def, other := selectHome(t, "")
-	if err := operations.Select(other); err != nil || os.Getenv("CLAUDE_CONFIG_DIR") != other {
+	if err := operations.Select(ops.Candidate{Dir: other}); err != nil || os.Getenv("CLAUDE_CONFIG_DIR") != other {
 		t.Fatalf("Select(%s): err %v, CLAUDE_CONFIG_DIR=%q", other, err, os.Getenv("CLAUDE_CONFIG_DIR"))
 	}
 	s, err := operations.Status()
 	if err != nil || s.ConfigDir != other || s.ShellDir != def || s.ShellNamesDir {
 		t.Errorf("after Select: %+v, %v; want the target %s and the shell's %s, not named", s, err, other, def)
 	}
-	if err := operations.Select(def); err != nil {
+	if err := operations.Select(ops.Candidate{Dir: def}); err != nil {
 		t.Fatal(err)
 	}
 	if v, set := os.LookupEnv("CLAUDE_CONFIG_DIR"); set {
@@ -62,7 +62,7 @@ func TestStatusSaysWhenTheShellNamesTheConfigDir(t *testing.T) {
 
 func TestTheShellsConfigDirIsBackBeforeTheHandoffRuns(t *testing.T) {
 	_, other := selectHome(t, "")
-	if err := operations.Select(other); err != nil {
+	if err := operations.Select(ops.Candidate{Dir: other}); err != nil {
 		t.Fatal(err)
 	}
 	seen, set := "", true

@@ -23,14 +23,19 @@ func ForeignHooks(configDir, self string) string {
 		if e.Kind != manifest.KindJSONElement || bin == e.Match || !strings.HasPrefix(filepath.Base(bin), "bushi") {
 			continue
 		}
-		theirs, err := os.Stat(bin)
-		if err != nil {
-			return ""
-		}
-		if mine, err := os.Stat(self); err == nil && os.SameFile(theirs, mine) {
-			return ""
-		}
-		return bin
+		return AnotherBinary(bin, self)
 	}
 	return ""
+}
+
+// AnotherBinary is bin when it exists and is another file than self, and "" otherwise.
+func AnotherBinary(bin, self string) string {
+	theirs, err := os.Stat(bin)
+	if err != nil {
+		return ""
+	}
+	if mine, err := os.Stat(self); err == nil && os.SameFile(theirs, mine) {
+		return ""
+	}
+	return bin
 }

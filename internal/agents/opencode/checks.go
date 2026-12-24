@@ -54,19 +54,30 @@ func (a Adapter) pluginFinding() check.Finding {
 // binaryFinding checks the bushi the plugin runs, since without it commands run with no guard.
 func (a Adapter) binaryFinding() check.Finding {
 	const id = "opencode-bushi-binary"
-	path := filepath.Join(a.pluginDir(), "settings.json")
+	bin, path, err := a.pluginBinary()
+	if err == nil {
+		_, err = exec.LookPath(bin)
+	}
+	if err != nil {
+		return finding(id, check.Fail, fmt.Sprintf("OpenCode cannot run the bushi that %s names, so commands run there without Bushi's guards: %v", path, err), reinstall)
+	}
+	return finding(id, check.OK, "OpenCode runs "+bin, "")
+}
+
+// PluginBinary is the bushi the plugin in dir runs, empty when its settings cannot be read.
+func PluginBinary(dir string) string {
+	bin, _, _ := Adapter{Dir: dir}.pluginBinary()
+	return bin
+}
+
+func (a Adapter) pluginBinary() (bin, path string, err error) {
+	path = filepath.Join(a.pluginDir(), "settings.json")
 	var settings pluginSettings
 	data, err := os.ReadFile(path)
 	if err == nil {
 		err = json.Unmarshal(data, &settings)
 	}
-	if err == nil {
-		_, err = exec.LookPath(settings.Bin)
-	}
-	if err != nil {
-		return finding(id, check.Fail, fmt.Sprintf("OpenCode cannot run the bushi that %s names, so commands run there without Bushi's guards: %v", path, err), reinstall)
-	}
-	return finding(id, check.OK, "OpenCode runs "+settings.Bin, "")
+	return settings.Bin, path, err
 }
 
 // startedFinding never fails: right after an install no plugin has started yet.

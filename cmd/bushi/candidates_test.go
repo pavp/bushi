@@ -47,7 +47,7 @@ func TestStatusListsEveryRecordedInstallThenTheShellsTarget(t *testing.T) {
 	}
 }
 
-func TestTheSelectorOffersOnlyClaudeCodeInstalls(t *testing.T) {
+func TestTheSelectorLeavesOutARuntimeItDoesNotKnow(t *testing.T) {
 	home, def, other := installHome(t)
 	installInto(t, other)
 	recordDir := filepath.Join(home, ".bushi")

@@ -159,22 +159,30 @@ func (m *Model) open() {
 // directory and its default has no Bushi; a recorded install that is gone leaves the shell's directory.
 func (m *Model) openOnlyRecorded() {
 	s := m.status
-	if m.statusErr != nil || s.Installed || s.ShellNamesDir || len(s.Recorded) != 1 || m.ops.Select(s.Recorded[0]) != nil {
+	if m.statusErr != nil || s.Installed || s.ShellNamesDir || len(s.Recorded) != 1 || m.ops.Select(m.recordedInstall(s.Recorded[0])) != nil {
 		return
 	}
 	m.refresh()
 	if m.statusErr != nil || !m.status.Installed {
-		_ = m.ops.Select(s.ConfigDir)
+		_ = m.ops.Select(ops.Candidate{Dir: s.ConfigDir, Runtime: s.Runtime})
 		m.refresh()
 	}
+}
+
+// recordedInstall is the candidate for a recorded directory.
+func (m Model) recordedInstall(dir string) ops.Candidate {
+	if i := slices.IndexFunc(m.status.Candidates, func(c ops.Candidate) bool { return c.Recorded && c.Dir == dir }); i >= 0 {
+		return m.status.Candidates[i]
+	}
+	return ops.Candidate{Dir: dir}
 }
 
 // refresh re-reads what the home screen shows about the install.
 func (m *Model) refresh() {
 	m.status, m.statusErr = m.ops.Status()
 	m.agents = nil
-	if models, err := m.ops.Models(); err == nil {
-		m.agents = models.Agents
+	if agents, err := m.ops.Agents(); err == nil {
+		m.agents = agents
 	}
 }
 

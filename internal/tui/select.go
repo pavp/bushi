@@ -120,7 +120,7 @@ func (m Model) selectKey(k string) (tea.Model, tea.Cmd) {
 		if m.pick >= len(cands) || !opens(cands[m.pick]) {
 			return m, nil
 		}
-		m.statusErr = m.ops.Select(cands[m.pick].Dir)
+		m.statusErr = m.ops.Select(cands[m.pick])
 		if m.statusErr == nil {
 			m.refresh()
 		}
