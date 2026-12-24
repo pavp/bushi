@@ -67,7 +67,7 @@ func AfterEdit(input agents.Event) (agents.Decision, error) {
 	if err := recordPlan(planDir(input.Cwd, path), path, input.SessionID, "post-tool-use"); err != nil {
 		logGate("post-tool-use", err)
 	}
-	rememberPlan(input.StateDir, input.SessionID, dir)
+	rememberPlan(input.StateDir, input.SessionID, dir, path, "")
 	results, err := risk.CheckDir(dir, docLimits(input.StateDir))
 	if err != nil {
 		return agents.Decision{}, err
@@ -269,9 +269,7 @@ func announce(input agents.Event, reserve int) (string, error) {
 func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
 	for _, dir := range shellPlanDirs(input.Tool.Command, input.Cwd) {
-		if settleShellWrite(dir, input.SessionID) {
-			rememberPlan(input.StateDir, input.SessionID, dir)
-		}
+		settleBash(dir, input.StateDir, input.SessionID)
 	}
 	if !strings.Contains(input.Tool.Command, "git") {
 		return agents.Decision{}, nil

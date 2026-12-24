@@ -95,6 +95,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		markers, marked, markerProblems = riskMarkers(input.Tool.Command, input.Cwd)
 	}
 	for _, c := range calls {
+		settleOutside(input.Cwd, c.dir, input.StateDir, input.SessionID)
 		p, s := commitProblems(c, input.StateDir, input.SessionID, markers, marked)
 		for _, q := range mainThread(input, p) {
 			if q.text != "" && !slices.Contains(problems, q) {

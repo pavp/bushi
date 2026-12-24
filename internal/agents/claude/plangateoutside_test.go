@@ -147,3 +147,152 @@ func TestASessionInARepositoryStillEditsAnotherOneWhosePlanWaits(t *testing.T) {
 	repo, _ := gateRepo(t, "")
 	wantRuns(t, "edit", editRefusal(t, repoOnBranch(t, "feat/y"), "Edit", filepath.Join(repo, "a.go")))
 }
+
+func postBashFrom(t *testing.T, cwd, session, command string) {
+	t.Helper()
+	hookText(t, PostToolUseBash, map[string]any{"cwd": cwd, "session_id": session, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+}
+
+// devRepo returns a repository at ~/dev/app on feat/x and its parent directory, under a scratch home.
+func devRepo(t *testing.T) (parent, repo string) {
+	t.Helper()
+	withBushiConfig(t)
+	home := realPath(t.TempDir())
+	t.Setenv("HOME", home)
+	parent, repo = filepath.Join(home, "dev"), filepath.Join(home, "dev", "app")
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(repoOnBranch(t, "feat/x"), repo); err != nil {
+		t.Fatal(err)
+	}
+	return parent, repo
+}
+
+func TestAPlanWrittenByAnyShellFormOutsideWaits(t *testing.T) {
+	for name, command := range map[string]string{
+		"tilde":    "cat > ~/dev/app/.bushi/tasks/x.md <<'EOF'\nx\nEOF",
+		"home":     "cat > \"$HOME/dev/app/.bushi/tasks/x.md\" <<'EOF'\nx\nEOF",
+		"variable": "R=/x; cat > $R/.bushi/tasks/x.md <<'EOF'\nx\nEOF",
+		"cd tilde": "cd ~/dev/app && python3 gen.py",
+		"pushd":    "pushd app && cat > .bushi/tasks/x.md <<'EOF'\nx\nEOF",
+		"python":   "python3 - <<'EOF'\nopen('x','w')\nEOF",
+	} {
+		for action, try := range map[string]func(t *testing.T, parent, repo string) string{
+			"edit": func(t *testing.T, parent, repo string) string {
+				return editRefusal(t, parent, "Edit", filepath.Join(repo, "a.go"))
+			},
+			"commit": func(t *testing.T, parent, repo string) string {
+				return runPreToolUseBashAs(t, parent, "s1", "git -C "+repo+" commit --allow-empty -m 'feat: x'")
+			},
+			"launch": writerLaunch,
+		} {
+			t.Run(name+" "+action, func(t *testing.T) {
+				parent, repo := devRepo(t)
+				putPlan(t, repo, filepath.Join(repo, ".bushi", "tasks", "x.md"))
+				postBashFrom(t, parent, "s1", command)
+				wantWaits(t, action, try(t, parent, repo))
+				userSays(t, parent, "ok")
+				if got := try(t, parent, repo); strings.Contains(got, planWaitsText) {
+					t.Errorf("%s after the reply: %q", action, got)
+				}
+			})
+		}
+	}
+}
+
+func TestAReplyBeforeTheFirstEditReleasesAPlanWrittenThroughTheHomeDirectory(t *testing.T) {
+	for _, path := range []string{"~/dev/app/.bushi/tasks/x.md", "\"$HOME/dev/app/.bushi/tasks/x.md\"", "${HOME}/dev/app/.bushi/tasks/x.md"} {
+		parent, repo := devRepo(t)
+		putPlan(t, repo, filepath.Join(repo, ".bushi", "tasks", "x.md"))
+		postBashFrom(t, parent, "s1", "cat > "+path+" <<'EOF'\nx\nEOF")
+		userSays(t, parent, "ok")
+		wantRuns(t, "edit after a reply to "+path, editRefusal(t, parent, "Edit", filepath.Join(repo, "a.go")))
+	}
+}
+
+func TestAPlanWaitsOutsideOnceItsBranchIsCheckedOut(t *testing.T) {
+	parent, repo := devRepo(t)
+	mustGit(t, repo, "switch", "-q", "main")
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	putPlan(t, repo, doc)
+	postBashFrom(t, parent, "s1", "cat > "+doc+" <<'EOF'\nx\nEOF")
+	mustGit(t, repo, "switch", "-q", "feat/x")
+	wantWaits(t, "edit", editRefusal(t, parent, "Edit", filepath.Join(repo, "a.go")))
+}
+
+func TestAWriterLaunchOutsideAnswersToEveryWorktreeItNames(t *testing.T) {
+	parent, app := devRepo(t)
+	mustGit(t, app, "switch", "-q", "main")
+	wt := filepath.Join(parent, "app-wt")
+	mustGit(t, app, "worktree", "add", "-q", wt, "feat/x")
+	writePlanFrom(t, parent, wt, filepath.Join(wt, ".bushi", "tasks", "x.md"))
+	for _, named := range []string{app + ". Worktree: " + wt, wt + ", not " + app, "~/dev/app-wt", "`app-wt/`"} {
+		wantWaits(t, "launch naming "+named, writerLaunch(t, parent, named))
+	}
+	wantRuns(t, "launch naming only the main checkout", writerLaunch(t, parent, app))
+}
+
+func TestAReplyReleasesThePlanOfOneRepositoryAtATime(t *testing.T) {
+	withBushiConfig(t)
+	parent, first, _ := outsidePlan(t)
+	second := repoOnBranch(t, "feat/x")
+	writePlanFrom(t, parent, second, filepath.Join(second, ".bushi", "tasks", "x.md"))
+	userSays(t, parent, "ok")
+	wantRuns(t, "the latest plan", editRefusal(t, parent, "Edit", filepath.Join(second, "a.go")))
+	wantWaits(t, "the other plan", editRefusal(t, parent, "Edit", filepath.Join(first, "a.go")))
+	userSays(t, parent, "ok")
+	wantRuns(t, "the other plan after its own reply", editRefusal(t, parent, "Edit", filepath.Join(first, "a.go")))
+}
+
+func TestABashCallInItsOwnRepositoryDoesNotTakeTheReplyFromThePlanThatStoppedLast(t *testing.T) {
+	own, _ := gateRepo(t, "")
+	parent, other, _ := outsidePlan(t)
+	wantWaits(t, "other", editRefusal(t, parent, "Edit", filepath.Join(other, "a.go")))
+	postBashFrom(t, own, "s1", "ls")
+	userSays(t, own, "ok")
+	wantRuns(t, "the plan that stopped last", editRefusal(t, parent, "Edit", filepath.Join(other, "a.go")))
+	wantWaits(t, "its own repository's plan", editRefusal(t, own, "Edit", filepath.Join(own, "a.go")))
+}
+
+func TestAReplyLeavesAnotherSessionsPlanThisOneNeverSaw(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// before is what this session did in the repository.
+		before func(t *testing.T, parent, repo string)
+	}{
+		{"after its own plan was approved", func(t *testing.T, parent, repo string) {
+			writePlanFrom(t, parent, repo, filepath.Join(repo, ".bushi", "tasks", "x.md"))
+			userSays(t, parent, "ok")
+		}},
+		{"after its own plan was never answered", func(t *testing.T, parent, repo string) {
+			writePlanFrom(t, parent, repo, filepath.Join(repo, ".bushi", "tasks", "x.md"))
+		}},
+	} {
+		for _, inside := range []bool{false, true} {
+			t.Run(tc.name, func(t *testing.T) {
+				withBushiConfig(t)
+				parent, repo := t.TempDir(), repoOnBranch(t, "feat/x")
+				cwd := parent
+				if inside {
+					cwd = repoOnBranch(t, "feat/mine")
+				}
+				tc.before(t, parent, repo)
+				mustGit(t, repo, "switch", "-q", "-c", "feat/n", "main")
+				doc := filepath.Join(repo, ".bushi", "tasks", "n.md")
+				putPlan(t, repo, doc)
+				src, err := os.ReadFile(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(doc, []byte(strings.NewReplacer("task: x", "task: n", "branch: feat/x", "branch: feat/n").Replace(string(src))), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				hookText(t, PostToolUse, map[string]any{"cwd": repo, "session_id": "s2", "tool_name": "Write", "tool_input": map[string]any{"file_path": doc}})
+				userSays(t, cwd, "run the tests here please")
+				userSays(t, cwd, "and what time is it?")
+				wantWaits(t, "the other session's edit", editRefusalFor(t, repo, "s2", "Edit", filepath.Join(repo, "a.go")))
+			})
+		}
+	}
+}

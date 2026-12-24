@@ -321,28 +321,31 @@ func recordPlan(cwd, doc, session, event string) error {
 
 // settleShellWrite records the current branch's task document after a Bash call, which may have written it
 // (a heredoc, sed -i, a script) without the Write or Edit event that records it otherwise; documents of other
-// branches are left alone, since a write cannot be told apart from an untouched file. It reports whether session is the
-// last to have written that document.
-func settleShellWrite(cwd, session string) bool {
+// branches are left alone, since a write cannot be told apart from an untouched file. It returns that document
+// when the call left it with another plan, session's by then.
+func settleShellWrite(cwd, session string) string {
 	file, ok := planGateFile(cwd)
 	if cwd == "" || !ok {
-		return false
+		return ""
 	}
 	st, err := loadPlanGate(file)
 	if err != nil {
 		logGate("post-tool-use-bash", err)
-		return false
+		return ""
 	}
 	doc, _, _ := resolvePlan(cwd, st)
 	if doc == "" {
-		return false
+		return ""
 	}
+	was := st[realPath(doc)].Fingerprint
 	if err := recordPlan(cwd, doc, session, "post-tool-use-bash"); err != nil {
 		logGate("post-tool-use-bash", err)
-		return false
+		return ""
 	}
-	st, err = loadPlanGate(file)
-	return err == nil && session != "" && st[realPath(doc)].Session == session
+	if st, err = loadPlanGate(file); err != nil || st[realPath(doc)].Fingerprint == was {
+		return ""
+	}
+	return doc
 }
 
 // planState is the gate state of doc's plan. A document the state does not know, such as a linked
@@ -555,12 +558,18 @@ func answerPlan(cwd, session, prompt string) error {
 		}
 		return nil
 	}
-	// A task document written by other means than an Edit or Write is settled first, so that a substack it
-	// finished keeps this reply.
+	keepReply(st, doc, a, src, prompt)
+	return savePlanGate(file, "user-prompt-submit", st)
+}
+
+// keepReply releases the plan of doc, whose state is a, when it waits, and keeps prompt for a substack that waits for
+// its answer. A task document written by other means than an Edit or Write is settled first, so that a substack it
+// finished keeps this reply.
+func keepReply(st map[string]planApproval, doc string, a planApproval, src []byte, prompt string) {
 	a, keep := settle(a, true, src)
 	if !keep {
 		delete(st, doc)
-		return savePlanGate(file, "user-prompt-submit", st)
+		return
 	}
 	if r := []rune(prompt); len(r) > keptPromptSize {
 		prompt = string(r[:keptPromptSize])
@@ -570,7 +579,6 @@ func answerPlan(cwd, session, prompt string) error {
 	}
 	st[doc] = a
 	releasePlan(st, doc)
-	return savePlanGate(file, "user-prompt-submit", st)
 }
 
 // releasePlan lets the plan of doc, a key of st, through for good when it waits for the user, and reports
@@ -707,9 +715,11 @@ func planWaits(cwd, dir, session, again, event string) (string, error) {
 		// The last substack of a finished plan has nothing left to refuse.
 		return "", nil
 	case planWaiting(a, src):
+		rememberPlan(dir, session, root, doc, a.Fingerprint)
 		return fmt.Sprintf("the plan in %s waits for the user's approval: show them the plan and ask them in plain text, not the question tool, to approve it and pick Stacked or Chain: only a reply the user types counts, and any reply they type releases it; after it, write delivery: stacked or delivery: chain in its frontmatter, the one you recommended when the reply approves without naming one, then %s again.%s", name, again, release), nil
 	}
 	if sub, waits := substackWaits(a); waits {
+		rememberPlan(dir, session, root, doc, a.Fingerprint)
 		if told, err := substackTold(dir, session, doc, sub); err != nil {
 			logGate(event, err)
 		} else if told {
@@ -731,6 +741,7 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 		path = input.Tool.NotebookPath
 	}
 	home := planDir(input.Cwd, path)
+	settleOutside(input.Cwd, home, input.StateDir, input.SessionID)
 	var notices []problem
 	for _, check := range []func() problem{
 		func() problem { return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)} },

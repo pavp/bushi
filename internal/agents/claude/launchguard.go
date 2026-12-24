@@ -89,6 +89,7 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 		}
 		planDirs = launchPlanDirs(input.Cwd, input.Tool.Prompt)
 		for _, d := range planDirs {
+			settleOutside(input.Cwd, d, dir, input.SessionID)
 			if p, err := planCheck(d, dir, input.SessionID, "launch", "pre-tool-use-agent"); err != nil {
 				logGate("pre-tool-use-agent", err)
 			} else if p.text != "" {

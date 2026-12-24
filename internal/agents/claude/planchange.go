@@ -43,9 +43,6 @@ func planOutline(src []byte) []string {
 // planCheck is planWaits, and once nothing waits the change of an approved plan the user was not told about.
 func planCheck(cwd, dir, session, again, event string) (problem, error) {
 	reason, err := planWaits(cwd, dir, session, again, event)
-	if reason != "" {
-		rememberPlan(dir, session, cwd)
-	}
 	if err != nil || reason != "" {
 		return problem{rulePlanGate, reason}, err
 	}
