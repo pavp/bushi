@@ -327,7 +327,7 @@ func (m Model) viewPicker() string {
 		case o.kind == otherOption:
 			label, note, tone = "Other model ID…", "checked against the catalog as you type", s.dim
 		case o.model == "":
-			label, note, tone = "Session model", "what you run Claude Code with (default)", s.ink
+			label, note, tone = "Session model", "what you run "+product(m.status.Runtime)+" with (default)", s.ink
 		case m.alias(o.model):
 			tone = s.accent
 			if !aliasHead {

@@ -28,7 +28,7 @@ func TestTheRunScreenSpinsAndCountsTheTime(t *testing.T) {
 	m, release := running(t)
 	defer close(release)
 	first := plain(m)
-	if !regexp.MustCompile(`Install  /c\s+00:0\d`).MatchString(first) || !strings.Contains(first, "⠋ Installing") {
+	if !regexp.MustCompile(`Install  Claude Code · /c\s+00:0\d`).MatchString(first) || !strings.Contains(first, "⠋ Installing") {
 		t.Fatalf("run screen lacks the title, elapsed time or spinner:\n%s", first)
 	}
 	m, cmd := m.Update(tickMsg{})
