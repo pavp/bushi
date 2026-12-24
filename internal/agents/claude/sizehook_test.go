@@ -221,6 +221,16 @@ func TestSizeHookWithoutSliceRowsReportsTheTaskLines(t *testing.T) {
 	}
 }
 
+func TestSizeHookSaysAStartOutsideTheBranchIsNotMeasured(t *testing.T) {
+	f := newSizeFixture(t, func(string) string { return "budget: 400\nslices:\n" })
+	putDoc(t, f.repo, "x", "---\ntask: x\nbranch: feat/x\nbase: main\nbase-commit: "+f.base+"\nbudget: 400\nslices:\n  - 1 first T1 abc1234\n---\n")
+	f.commit(20, 10)
+	got := f.hook("git commit -m a", "")
+	if !strings.Contains(got, "abc1234") || !strings.Contains(got, "not in this branch's history") || strings.Contains(got, "measures") {
+		t.Errorf("line = %q", got)
+	}
+}
+
 func TestSizeHookOnAChainTrackerMeasuresAsSliceDoes(t *testing.T) {
 	f := newSizeFixture(t, func(base string) string {
 		return "budget: 400\ndelivery: chain\nslices:\n  - 1 first T1 " + base + "\n"

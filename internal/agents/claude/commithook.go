@@ -405,6 +405,9 @@ func sizeProblem(root, dir string, c commitCall) string {
 		if nan != nil || lines <= size.Ceiling(src, row, budget) {
 			return ""
 		}
+		if feature := taskdoc.FrontmatterValue(src, "branch"); taskdoc.FrontmatterValue(src, "delivery") == "chain" && branch == feature {
+			return fmt.Sprintf("with this commit the work committed directly on %s, the tracker of task document %s, measures %d changed lines since %s, over the document's budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped); a slice row's budget does not apply here: commit the slice on its own branch, %s-<n>-<name>, and merge it, or, if the user accepts the overrun, write budget: with the number they accept in the frontmatter and record their words in its Log", feature, path, lines, row.Start, budget, feature)
+		}
 		return fmt.Sprintf("with this commit the current slice of task document %s measures %d changed lines since %s, over its budget of %d (binaries, lockfiles, snapshots, generated files and .bushi/ skipped): split it with bushi-slice-diff, or, if the user accepts the overrun, end this slice's row in slices with budget=<n> for the number they accept or budget=exception, rather than budget: exception for every slice, and record the user's words in its Log", path, lines, row.Start, budget)
 	}
 	return ""

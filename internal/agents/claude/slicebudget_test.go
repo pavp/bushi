@@ -39,6 +39,17 @@ func TestTheCommitHookMeasuresTheSliceAgainstItsRowBudget(t *testing.T) {
 	}
 }
 
+func TestTheTrackerNoticeNeverAsksForARowBudget(t *testing.T) {
+	repo := repoOnBranch(t, "feat/x")
+	base := shortHead(t, repo)
+	putDoc(t, repo, "x", "---\ntask: x\nbranch: feat/x\nbase: main\nbase-commit: "+base+"\nbudget: 5\ndelivery: chain\nslices:\n  - 1 a T1 "+base+" budget=exception\n---\n")
+	stage(t, repo, "a.txt", "1\n2\n3\n4\n5\n6\n7\n")
+	got := runPreToolUseBash(t, repo, `echo "Risk: none" && git commit -m "feat: a"`, "")
+	if strings.Contains(got, "end this slice's row") || !strings.Contains(got, "7 changed lines") || !strings.Contains(got, "a slice row's budget does not apply here") || !strings.Contains(got, "feat/x-<n>-<name>") {
+		t.Errorf("reason on the tracker = %q", got)
+	}
+}
+
 func TestTheCommitHookUsesTheDocumentBudgetForARowWithout(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	rowBudgetDoc(t, repo, "")

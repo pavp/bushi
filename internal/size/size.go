@@ -34,7 +34,8 @@ type Report struct {
 	Exception bool
 	Forecast  string // the row's own <low>-<high>, empty when it has none
 	Landed    bool   // a commit landed on the branch since the last observation
-	New       bool   // over the budget, and not reported yet for this slice start and budget
+	New       bool   // over the budget or Outside, and not reported yet for this slice start and budget
+	Outside   bool   // the start is not in HEAD's history, so nothing was measured
 }
 
 // Lines is the changed lines of a measurement: the total, how many of them are tests, and how many
@@ -105,8 +106,11 @@ func Current(repo string, doc []byte, branch string) (taskdoc.SliceRow, bool) {
 	return taskdoc.SliceRow{}, false
 }
 
-// Measure is the total of MeasureLines.
+// Measure is the total of MeasureLines, or errOutside.
 func Measure(repo, start string) (int, error) {
+	if !holds(repo, start) {
+		return 0, errOutside
+	}
 	l, err := MeasureLines(repo, start)
 	return l.Total, err
 }
@@ -128,12 +132,16 @@ func Slice(repo string, doc []byte, branch string, next *Next) (taskdoc.SliceRow
 // SliceLines returns the current slice's row, its Start where the slice starts, and its changed lines,
 // adding what next would commit when it is given. On the tracker of a delivery: chain the slices
 // arrive through merges, each measured on its own branch, so its slice is only the work committed on
-// it directly since base-commit, under a row holding only that start.
+// it directly since base-commit, under a row holding only that start. A start outside HEAD's history is
+// errOutside: a diff from it would count another branch's work.
 func SliceLines(repo string, doc []byte, branch string, next *Next) (taskdoc.SliceRow, Lines, error) {
 	if taskdoc.FrontmatterValue(doc, "delivery") != "chain" || branch != taskdoc.FrontmatterValue(doc, "branch") {
 		row := startRow(repo, doc, branch)
 		if row.Start == "" {
 			return row, Lines{}, nil
+		}
+		if !holds(repo, row.Start) {
+			return row, Lines{}, errOutside
 		}
 		if next == nil {
 			lines, err := MeasureLines(repo, row.Start)
@@ -145,6 +153,9 @@ func SliceLines(repo string, doc []byte, branch string, next *Next) (taskdoc.Sli
 	row := taskdoc.SliceRow{Start: taskdoc.FrontmatterValue(doc, "base-commit")}
 	if row.Start == "" {
 		return row, Lines{}, nil
+	}
+	if !holds(repo, row.Start) {
+		return row, Lines{}, errOutside
 	}
 	commits, err := git(repo, "rev-list", "--first-parent", "--no-merges", row.Start+"..HEAD")
 	if err != nil {
@@ -166,6 +177,14 @@ func SliceLines(repo string, doc []byte, branch string, next *Next) (taskdoc.Sli
 		total = total.add(n)
 	}
 	return row, total, nil
+}
+
+var errOutside = errors.New("the slice starts outside this branch's history")
+
+// holds reports whether sha is in HEAD's history.
+func holds(repo, sha string) bool {
+	_, err := git(repo, "merge-base", "--is-ancestor", sha, "HEAD")
+	return err == nil
 }
 
 // Next is what the next commit takes: the index, the tracked working tree (commit -a), or HEAD with the
@@ -330,7 +349,7 @@ func Observe(repo string, doc []byte, branch string) (Report, bool, error) {
 		return Report{}, false, err
 	}
 	r.Landed = landed
-	report := ok && (landed || r.New)
+	report := ok && (landed && !r.Outside || r.New)
 	if r.New {
 		st.Warned = append(st.Warned, warned{r.Start, r.Budget})
 	}
@@ -376,6 +395,9 @@ func measureReport(repo string, doc []byte, branch string, done []warned) (Repor
 	exception := b == "exception"
 	if !exception && (nan != nil || budget < 1) {
 		return Report{}, false, nil
+	}
+	if errors.Is(err, errOutside) {
+		return Report{Start: row.Start, Budget: budget, Outside: true, New: !slices.Contains(done, warned{row.Start, budget})}, true, nil
 	}
 	if err != nil || row.Start == "" {
 		return Report{}, false, err
