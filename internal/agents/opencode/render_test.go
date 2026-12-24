@@ -42,9 +42,12 @@ func instructions(t *testing.T, got []plan.Desired) string {
 	return string(got[i].Content)
 }
 
-func TestRenderWritesTheInstructionsAndEverySkillFile(t *testing.T) {
+func TestRenderWritesTheInstructionsEveryAgentAndEverySkillFile(t *testing.T) {
 	state := desiredState(t, Adapter{}.Features())
 	want := map[string]string{filepath.Join("/cfg", "bushi", "instructions.md"): "instructions"}
+	for _, a := range state.Agents {
+		want[filepath.Join("/cfg", "agents", a.Name+".md")] = "agent." + a.Name
+	}
 	for _, s := range state.Skills {
 		for _, f := range s.Files {
 			want[filepath.Join("/cfg", "skills", s.Name, filepath.FromSlash(f.Path))] = "skill." + s.Name + "/" + f.Path

@@ -24,6 +24,9 @@ These Bushi checks do not run on OpenCode yet, so do their part yourself:
 // Render describes whole files only; OpenCode's own config file is never edited.
 func (a Adapter) Render(state content.DesiredState, _ string) ([]plan.Desired, error) {
 	out := []plan.Desired{file("instructions", filepath.Join(a.Dir, "bushi", "instructions.md"), state.OutputStyle+missingChecks)}
+	for _, agent := range state.Agents {
+		out = append(out, file("agent."+agent.Name, filepath.Join(a.Dir, "agents", agent.Name+".md"), agentFile(agent)))
+	}
 	for _, s := range state.Skills {
 		for _, f := range s.Files {
 			out = append(out, file("skill."+s.Name+"/"+f.Path, filepath.Join(a.Dir, "skills", s.Name, filepath.FromSlash(f.Path)), f.Content))
