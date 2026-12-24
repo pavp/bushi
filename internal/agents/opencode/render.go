@@ -1,12 +1,27 @@
 package opencode
 
 import (
+	_ "embed"
+	"encoding/json"
 	"path/filepath"
 
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
 	"github.com/pavp/bushi/internal/plan"
 )
+
+//go:embed plugin/index.js
+var plugin string
+
+// pluginSettings is what the plugin reads from the settings.json beside it.
+type pluginSettings struct {
+	Docs *docsServer `json:"docs,omitempty"`
+}
+
+type docsServer struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
 
 // missingChecks closes the instructions: the shared text counts on checks that have no hook on OpenCode.
 const missingChecks = `
@@ -23,7 +38,21 @@ These Bushi checks do not run on OpenCode yet, so do their part yourself:
 
 // Render describes whole files only; OpenCode's own config file is never edited.
 func (a Adapter) Render(state content.DesiredState, _ string) ([]plan.Desired, error) {
-	out := []plan.Desired{file("instructions", filepath.Join(a.Dir, "bushi", "instructions.md"), state.OutputStyle+missingChecks)}
+	var settings pluginSettings
+	if docs := state.DocsLookup; docs != nil {
+		settings.Docs = &docsServer{Name: docs.Name, URL: docs.URL}
+	}
+	settingsJSON, err := json.Marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	// The plugin comes after the files it reads: a running OpenCode loads it as soon as it appears.
+	dir := filepath.Join(a.Dir, "plugins", "bushi")
+	out := []plan.Desired{
+		file("instructions", filepath.Join(dir, "instructions.md"), state.OutputStyle+missingChecks),
+		file("plugin.settings", filepath.Join(dir, "settings.json"), string(settingsJSON)+"\n"),
+		file("plugin", filepath.Join(dir, "index.js"), plugin),
+	}
 	for _, agent := range state.Agents {
 		out = append(out, file("agent."+agent.Name, filepath.Join(a.Dir, "agents", agent.Name+".md"), agentFile(agent)))
 	}

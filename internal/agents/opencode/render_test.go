@@ -34,7 +34,7 @@ func render(t *testing.T, state content.DesiredState) []plan.Desired {
 
 func instructions(t *testing.T, got []plan.Desired) string {
 	t.Helper()
-	path := filepath.Join("/cfg", "bushi", "instructions.md")
+	path := filepath.Join("/cfg", "plugins", "bushi", "instructions.md")
 	i := slices.IndexFunc(got, func(d plan.Desired) bool { return d.File == path })
 	if i < 0 {
 		t.Fatalf("Render returned no %s", path)
@@ -42,9 +42,13 @@ func instructions(t *testing.T, got []plan.Desired) string {
 	return string(got[i].Content)
 }
 
-func TestRenderWritesTheInstructionsEveryAgentAndEverySkillFile(t *testing.T) {
+func TestRenderWritesThePluginEveryAgentAndEverySkillFile(t *testing.T) {
 	state := desiredState(t, Adapter{}.Features())
-	want := map[string]string{filepath.Join("/cfg", "bushi", "instructions.md"): "instructions"}
+	want := map[string]string{
+		filepath.Join("/cfg", "plugins", "bushi", "instructions.md"): "instructions",
+		filepath.Join("/cfg", "plugins", "bushi", "settings.json"):   "plugin.settings",
+		filepath.Join("/cfg", "plugins", "bushi", "index.js"):        "plugin",
+	}
 	for _, a := range state.Agents {
 		want[filepath.Join("/cfg", "agents", a.Name+".md")] = "agent." + a.Name
 	}
