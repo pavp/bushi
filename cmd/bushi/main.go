@@ -1012,7 +1012,7 @@ func bushiConfig(stderr io.Writer) *config.Config {
 	if err != nil {
 		return &config.Config{}
 	}
-	cfg, err := config.Load(adapter.ConfigDir())
+	cfg, err := config.LoadFor(adapter.ConfigDir(), adapter.Features().OwnEfforts)
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi: %v; using the default limits\n", err)
 		return &config.Config{}

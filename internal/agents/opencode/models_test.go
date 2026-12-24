@@ -3,6 +3,7 @@ package opencode
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,6 +22,7 @@ echo "$*" >> "`+asked+`"
 echo '{"location":{},"data":[
 {"id":"b","providerID":"zed","type":"chat","enabled":true,"variants":[{"id":"none"},{"id":"high"}]},
 {"id":"x/y","providerID":"acme","type":"chat","enabled":true},
+{"id":"own","providerID":"loop","enabled":true,"variants":[{"id":"turbo"}]},
 {"id":"off","providerID":"acme","type":"chat","enabled":false},
 {"id":"draw","providerID":"acme","type":"image","enabled":true},
 {"id":"a","providerID":"zed","type":"chat","enabled":true,"variants":[]}]}'
@@ -30,7 +32,7 @@ echo '{"location":{},"data":[
 	}
 	t.Setenv("PATH", bin)
 	got, err := ReadModels(context.Background(), dir+"/a b")
-	want := []content.Model{{ID: "acme/x/y", EffortOptional: true}, {ID: "zed/a", EffortOptional: true}, {ID: "zed/b", Efforts: []string{"none", "high"}, EffortOptional: true}}
+	want := []content.Model{{ID: "acme/x/y", EffortOptional: true}, {ID: "loop/own", Efforts: []string{"turbo"}, EffortOptional: true}, {ID: "zed/a", EffortOptional: true}, {ID: "zed/b", Efforts: []string{"none", "high"}, EffortOptional: true}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadModels = %+v, %v; want %+v", got, err, want)
 	}
@@ -38,6 +40,32 @@ echo '{"location":{},"data":[
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(lines) != 2 || lines[0] != "models" || !strings.HasPrefix(lines[1], "api get /api/model?location%5Bdirectory%5D=") || !strings.HasSuffix(lines[1], "a+b") {
 		t.Errorf("opencode was asked %q; want models, which waits for the providers, then the list of the directory", lines)
+	}
+}
+
+func TestReadModelsNamesTheRealDirectoryOfALink(t *testing.T) {
+	bin, dir := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(bin, "opencode"), `#!/bin/sh
+echo "$*" >> "`+filepath.Join(bin, "asked")+`"
+echo '{"data":[{"id":"x","providerID":"acme","enabled":true}]}'
+`)
+	if err := os.Chmod(filepath.Join(bin, "opencode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	link := filepath.Join(bin, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadModels(context.Background(), link); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked, _ := os.ReadFile(filepath.Join(bin, "asked")); !strings.HasSuffix(strings.TrimSpace(string(asked)), url.QueryEscape(real)) {
+		t.Errorf("opencode was asked %q; want the list of %s", asked, real)
 	}
 }
 

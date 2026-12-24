@@ -97,22 +97,27 @@ type Config struct {
 	PermissionMode string `json:"permissionMode,omitempty"`
 	// Controls sets the level of a hook control by its rule id; one left out keeps its default.
 	Controls map[string]string `json:"controls,omitempty"`
+	// ownEfforts accepts effort levels outside EffortLevels on a provider/model.
+	ownEfforts bool
 }
 
 // modelID keeps a free-text ID from breaking out of its frontmatter line.
 var modelID = regexp.MustCompile(`^[A-Za-z0-9._:/\[\]-]+$`)
 
-// effortID is the shape of a level outside EffortLevels: a provider/model names its own, and its adapter checks them.
+// effortID is the shape of a level outside EffortLevels, which a runtime whose models name their own efforts accepts.
 var effortID = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 func Path(configDir string) string { return filepath.Join(configDir, "bushi", "config.json") }
 
 // Load returns an empty config when none exists. Anything it cannot fully understand is an
 // error, so install fails before writing instead of silently dropping a mistyped setting.
-func Load(configDir string) (*Config, error) {
+func Load(configDir string) (*Config, error) { return LoadFor(configDir, false) }
+
+// LoadFor is Load for a runtime; ownEfforts is its content.Features.OwnEfforts, and what is saved later keeps it.
+func LoadFor(configDir string, ownEfforts bool) (*Config, error) {
 	data, err := os.ReadFile(Path(configDir))
 	if errors.Is(err, fs.ErrNotExist) {
-		return &Config{Schema: SchemaVersion}, nil
+		return &Config{Schema: SchemaVersion, ownEfforts: ownEfforts}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -128,7 +133,7 @@ func Load(configDir string) (*Config, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	var c Config
+	c := Config{ownEfforts: ownEfforts}
 	if err := dec.Decode(&c); err != nil {
 		if strings.HasPrefix(err.Error(), "json: unknown field") {
 			return nil, fmt.Errorf("%w: %s: %v (a typo, or a key from a newer bushi: then upgrade bushi)", ErrInvalid, Path(configDir), err)
@@ -165,7 +170,7 @@ func (c *Config) validate() error {
 		}
 	}
 	for name, o := range c.Agents {
-		if err := validateAgent(name, o); err != nil {
+		if err := c.validateAgent(name, o); err != nil {
 			return err
 		}
 	}
@@ -210,7 +215,7 @@ func (c *Config) newestKey() (string, int) {
 }
 
 // validateAgent checks shape only; whether the runtime knows the model is the adapter catalog's call.
-func validateAgent(name string, o AgentOverride) error {
+func (c *Config) validateAgent(name string, o AgentOverride) error {
 	if !slices.Contains(OverridableAgents(), name) {
 		return fmt.Errorf("unknown agent %q (known: %v)", name, OverridableAgents())
 	}
@@ -223,7 +228,7 @@ func validateAgent(name string, o AgentOverride) error {
 	if o.Model != "" && !modelID.MatchString(o.Model) {
 		return fmt.Errorf("agents.%s: model %q may hold only letters, digits and . _ : / [ ] -", name, o.Model)
 	}
-	if o.Effort != "" && !slices.Contains(content.EffortLevels, o.Effort) && !(strings.Contains(o.Model, "/") && effortID.MatchString(o.Effort)) {
+	if o.Effort != "" && !slices.Contains(content.EffortLevels, o.Effort) && !(c.ownEfforts && strings.Contains(o.Model, "/") && effortID.MatchString(o.Effort)) {
 		return fmt.Errorf("agents.%s: unknown effort %q (known: %v)", name, o.Effort, content.EffortLevels)
 	}
 	return nil
@@ -231,7 +236,7 @@ func validateAgent(name string, o AgentOverride) error {
 
 // SetAgent replaces an agent's whole override.
 func (c *Config) SetAgent(name string, o AgentOverride) error {
-	if err := validateAgent(name, o); err != nil {
+	if err := c.validateAgent(name, o); err != nil {
 		return err
 	}
 	if c.Agents == nil {

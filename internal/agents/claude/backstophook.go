@@ -207,7 +207,7 @@ func docLimits(dir string) taskdoc.Limits {
 // hookConfig is the Bushi config, or an empty one when it cannot be read. Hooks run on every tool
 // call, so they stay quiet about it: configWarning tells the user once, when the session starts.
 func hookConfig(dir string) *config.Config {
-	cfg, err := config.Load(dir)
+	cfg, err := loadConfig(dir)
 	if err != nil {
 		return &config.Config{}
 	}
@@ -218,7 +218,7 @@ func configWarning(dir string) string {
 	if dir == "" {
 		return ""
 	}
-	if _, err := config.Load(dir); err != nil {
+	if _, err := loadConfig(dir); err != nil {
 		return fmt.Sprintf("Bushi: %v; using the default limits", err)
 	}
 	return ""

@@ -105,7 +105,7 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(opts.Adapter.ConfigDir())
+	cfg, err := config.LoadFor(opts.Adapter.ConfigDir(), opts.Adapter.Features().OwnEfforts)
 	if err != nil {
 		return err
 	}

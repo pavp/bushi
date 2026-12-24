@@ -104,7 +104,7 @@ func byLevel(stateDir string, ps []problem) (refused, notices []problem) {
 	}
 	cfg := &config.Config{}
 	if stateDir != "" {
-		if c, err := config.Load(stateDir); err == nil {
+		if c, err := loadConfig(stateDir); err == nil {
 			cfg = c
 		}
 	}

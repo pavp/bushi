@@ -49,7 +49,7 @@ func Check(a Adapter, bushiPath string) []check.Finding {
 		out = append(out, finding("install-skew", check.OK, "installed by this bushi version", ""))
 	}
 
-	cfg, err := config.Load(dir)
+	cfg, err := config.LoadFor(dir, a.Features().OwnEfforts)
 	if err != nil {
 		remedy := "fix or remove " + config.Path(dir)
 		if errors.Is(err, config.ErrNewerSchema) {
