@@ -194,8 +194,8 @@ func TestSwitchInstallMovesEveryActionToTheChosenInstall(t *testing.T) {
 func TestUpgradeFromTheSelectorNamesTheInstallsItRefreshes(t *testing.T) {
 	threeRecorded(t)
 	m, _ := pressKeys(tui.New(operations), "enter")
-	if v := wideView(m); strings.Contains(v, "Upgrade         ") {
-		t.Fatalf("the menu offers Upgrade while this bushi owns two installs:\n%s", v)
+	if v := wideView(m); !strings.Contains(v, "Upgrade         Update the binary, then this bushi's 2 installs") {
+		t.Fatalf("the menu does not offer Upgrade for this bushi's two installs:\n%s", v)
 	}
 	m = cursorTo(t, m, "Switch install")
 	m, _ = pressKeys(m, "enter", "u")

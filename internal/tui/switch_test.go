@@ -13,9 +13,8 @@ import (
 	"github.com/pavp/bushi/internal/ops"
 )
 
-// switchMenu is the home screen's items when the selector has another install to offer and this bushi
-// owns two of them, so Upgrade moves to the selector's u.
-var switchMenu = []string{"Install", "Models", "Doctor", "Uninstall", "Switch install", "Quit"}
+// switchMenu is the home screen's items when the selector has another install to offer.
+var switchMenu = []string{"Install", "Upgrade", "Models", "Doctor", "Uninstall", "Switch install", "Quit"}
 
 // openedFromSeveral is the menu on ~/.claude-bushi after the startup selector opened it.
 func openedFromSeveral(t *testing.T) (*fakeOps, string, tea.Model) {
@@ -47,6 +46,7 @@ func TestTheMenuOffersSwitchInstallInTheDesignsOrder(t *testing.T) {
 		"Target        ~/.claude-bushi  ● installed, current",
 		"this shell uses ~/.claude; Claude Code started here does not load this install",
 		"Install         Repair or re-render Bushi in ~/.claude-bushi",
+		"Upgrade         Update the binary, then this bushi's 2 installs",
 		"Models          Model and effort for each agent, general-purpose included",
 		"Doctor          Check this install; a toggle checks all installs",
 		"Uninstall       Remove Bushi from ~/.claude-bushi (shows the plan first)",
