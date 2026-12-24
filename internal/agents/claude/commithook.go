@@ -816,6 +816,9 @@ func exportsWithDeclare(words []string) bool {
 
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
 
+// envDirectory is env's -C with its directory in the same word, alone or after options that take no value.
+var envDirectory = regexp.MustCompile(`^-[0iv]*C(.+)$`)
+
 // unwrapCommand drops leading variable assignments and env and command wrappers, returning the command
 // they run, the directory env -C runs it in and the assignments it dropped; command -v and -V only look a
 // name up, so they run nothing.
@@ -831,7 +834,12 @@ func unwrapCommand(words []string, dir string) ([]string, string, []string) {
 			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
 				opt := words[0]
 				if !strings.HasPrefix(opt, "--") && len(opt) > 2 {
-					opt = "-" + opt[len(opt)-1:]
+					// -C/dir, alone or after other letters, names the directory in the same word.
+					if m := envDirectory.FindStringSubmatch(opt); m != nil {
+						opt = "--chdir=" + m[1]
+					} else {
+						opt = "-" + opt[len(opt)-1:]
+					}
 				}
 				switch opt {
 				case "-u", "--unset", "-C", "--chdir":
@@ -909,6 +917,7 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 		}
 		return !namesGit.MatchString(strings.Join(sc.words, " "))
 	})
+	branches := callBranches{}
 	for _, sc := range commands {
 		w := withoutKeywords(sc.words)
 		if len(w) == 0 {
@@ -916,7 +925,13 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 		}
 		switch path.Base(w[0]) {
 		case "git":
-			switch sub, args, d := gitSubcommand(w[1:], sc.dir); sub {
+			sub, args, d := gitSubcommand(w[1:], sc.dir)
+			if slices.Contains([]string{"merge", "rebase", "reset", "switch", "checkout"}, sub) {
+				if b := branches.in(d); b != nil {
+					b.run(sub, args)
+				}
+			}
+			switch sub {
 			case "push":
 				settle(d)
 				add(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env)...)
@@ -933,6 +948,11 @@ func publishProblems(command, cwd string, landing []int) (out []problem, warning
 					args = named
 				}
 				problems := pushProblems(d, args, len(gits) == 1)
+				if b := branches.in(d); b != nil {
+					for _, rev := range b.landed(args) {
+						problems = append(problems, problem{rulePublishUnverified, unverifiedProblem(d, rev)})
+					}
+				}
 				if len(landing) > 0 {
 					problems = append(problems, problem{rulePublishUnverified, "a git push in the same command as a high-risk commit would publish it unverified, since the push check reads only commits that already landed: run the commit alone, then the push as its own command"})
 				}
