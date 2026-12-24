@@ -184,21 +184,28 @@ func TestStopInAFolderAsksAboutAFinishedSubstackOnce(t *testing.T) {
 }
 
 func TestAnItemDeclaredInOneRepositoryIsNotGivenToAnother(t *testing.T) {
-	for name, line := range map[string]string{"raised by its paths": "Risk: security [R2] (auth)", "raised by none": "Risk: shared contract [R3] (flag)"} {
-		t.Run(name, func(t *testing.T) {
-			parent, app, web := folderSession(t)
-			commitOutside(t, parent, app, map[bool]string{true: "internal/auth/a.go", false: "a.go"}[strings.Contains(line, "R2")])
-			endTurn(t, parent, "s1", line)
-			before, _ := declaredAtHead(t, app)
-			commitOutside(t, parent, web, "docs/b.txt")
-			endTurn(t, parent, "s1", line)
-			if items, ok := declaredAtHead(t, web); !ok || len(items) != 0 {
-				t.Errorf("web: %v, %v; want it declared without app's item", items, ok)
-			}
-			if after, _ := declaredAtHead(t, app); !slices.Equal(before, after) {
-				t.Errorf("app: %v, then %v", before, after)
-			}
-		})
+	parent, app, _ := folderSession(t)
+	commitOutside(t, parent, app, "internal/auth/a.go")
+	endTurn(t, parent, "s1", riskLineOf)
+	for _, repo := range moreRepos(t, parent, folderReposChecked) {
+		commitOutside(t, parent, repo, "docs/"+filepath.Base(repo)+".txt")
+		if got := endTurn(t, parent, "s1", riskLineOf); got.Decision != "" {
+			t.Errorf("%s: %+v", repo, got)
+		}
+		if items, ok := declaredAtHead(t, repo); !ok || len(items) != 0 {
+			t.Errorf("%s: %v, %v; want it declared without app's item", repo, items, ok)
+		}
+	}
+}
+
+func TestAnItemNoPathRaisesIsDeclaredAgainForAnotherRepository(t *testing.T) {
+	parent, app, web := folderSession(t)
+	for _, repo := range []string{app, web} {
+		commitOutside(t, parent, repo, filepath.Base(repo)+".go")
+		endTurn(t, parent, "s1", "Done.\n\nRisk: data [R1] (schema)")
+		if items, ok := declaredAtHead(t, repo); !ok || !slices.Equal(items, []int{1}) {
+			t.Errorf("%s: %v, %v; want [1]", repo, items, ok)
+		}
 	}
 }
 
@@ -227,24 +234,41 @@ func moreRepos(t *testing.T, parent string, n int) []string {
 	return repos
 }
 
-func TestStopInAFolderChecksTheRepositoriesWorkedInLast(t *testing.T) {
+func TestStopInAFolderChecksTheRestOfALongTurnInTheNextOne(t *testing.T) {
 	parent, _, _ := folderSession(t)
-	repos := moreRepos(t, parent, folderReposChecked+1)
+	repos := moreRepos(t, parent, folderReposChecked+2)
 	for _, repo := range repos {
-		editOutside(t, parent, repo, "internal/auth/a.go")
+		commitOutside(t, parent, repo, "docs/"+filepath.Base(repo)+".txt")
 	}
-	got := endTurn(t, parent, "s1", "Done.")
+	for range 2 {
+		endTurn(t, parent, "s1", "Risk: none")
+	}
+	// The first two were checked before, and their new work is the oldest of the turn.
 	for i, repo := range repos {
-		if strings.Contains(got.Reason, "in "+repo+", ") != (i > 0) || strings.Contains(got.SystemMessage, repo) != (i == 0) {
-			t.Errorf("%s: %+v, want only the first left out and named to the user", repo, got)
+		editOutside(t, parent, repo, map[bool]string{true: "internal/auth/a.go", false: "docs/b.txt"}[i < 2])
+	}
+	if got := endTurn(t, parent, "s1", "Risk: none"); got.Decision != "" {
+		t.Fatalf("the first five: %+v", got)
+	}
+	got := endTurn(t, parent, "s1", "Risk: none")
+	for _, repo := range repos[:2] {
+		if !strings.Contains(got.Reason, "in "+repo+", ") {
+			t.Errorf("the next turn: %+v, want %s", got, repo)
 		}
 	}
-	if got := endTurn(t, parent, "s1", "Done."); got.Decision != "" || got.SystemMessage != "" {
-		t.Errorf("the next turn: %+v", got)
+	for _, repo := range repos[:2] {
+		runBash(t, parent, parent, "cd "+filepath.Base(repo)+" && git add -A && git commit -qm 'feat: auth'")
 	}
-	editOutside(t, parent, repos[0], "internal/auth/a.go")
-	if got := endTurn(t, parent, "s1", "Done."); !strings.Contains(got.Reason, "in "+repos[0]+", ") {
-		t.Errorf("once worked in again: %+v", got)
+	for _, repo := range repos[2:] {
+		editOutside(t, parent, repo, "docs/c.txt")
+	}
+	endTurn(t, parent, "s1", "Risk: none")
+	endTurn(t, parent, "s1", "Done.")
+	runStopAlone(t, map[string]any{"session_id": "s1", "cwd": parent, "stop_hook_active": true, "last_assistant_message": riskLineOf})
+	for _, repo := range repos[:2] {
+		if _, ok := declaredAtHead(t, repo); !ok {
+			t.Errorf("%s: the reply Stop asked for did not declare its commit", repo)
+		}
 	}
 }
 

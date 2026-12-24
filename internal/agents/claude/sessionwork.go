@@ -20,8 +20,13 @@ const (
 	sessionCommits = "commits"
 	sessionEdits   = "edits"
 	sessionTrees   = "worktrees"
+	// sessionQueue is the worktrees reached since a Stop last checked them, and sessionBatch those the last one did.
+	sessionQueue = "unchecked"
+	sessionBatch = "checked"
 	// sessionPrints is the fingerprint of the work Stop last checked in each repository, for a session in none.
-	sessionPrints   = "fingerprints"
+	sessionPrints = "fingerprints"
+	// sessionRaised is each item the paths of the session's work raised, with its repository, for a session in none.
+	sessionRaised   = "raised"
 	sessionReminded = "reminded"
 	sessionStarted  = "started"
 	// sessionLinesKept bounds each kind.
@@ -68,6 +73,7 @@ func reachTrees(dir, session string, trees ...string) {
 	if dir == "" || session == "" || len(trees) == 0 {
 		return
 	}
+	addSessionLines(dir, sessionQueue, session, trees...)
 	defer lockState(filepath.Join(dir, "bushi", "session-work"))()
 	kept := sessionLines(dir, sessionTrees, session)
 	if kept[len(kept)-1] == trees[len(trees)-1] && len(trees) == 1 {
@@ -76,6 +82,17 @@ func reachTrees(dir, session string, trees ...string) {
 	kept = slices.DeleteFunc(kept, func(t string) bool { return t == "" || slices.Contains(trees, t) })
 	// A line lost here only makes Stop say less.
 	_ = sessionstate.Put(dir, sessionTrees, session, strings.Join(lastN(append(kept, trees...), sessionLinesKept), "\n"), time.Now())
+}
+
+// leaveQueue takes trees, just checked, out of the queue.
+func leaveQueue(dir, session string, trees []string) {
+	if dir == "" || session == "" {
+		return
+	}
+	defer lockState(filepath.Join(dir, "bushi", "session-work"))()
+	kept := slices.DeleteFunc(sessionLines(dir, sessionQueue, session), func(t string) bool { return t == "" || slices.Contains(trees, t) })
+	_ = sessionstate.Put(dir, sessionQueue, session, strings.Join(kept, "\n"), time.Now())
+	_ = sessionstate.Put(dir, sessionBatch, session, strings.Join(trees, "\n"), time.Now())
 }
 
 // unquoted is path as the file system has it: git quotes a name with characters outside ASCII.
@@ -167,8 +184,9 @@ func commitKey(email string, at int64) string { return fmt.Sprintf("%s %d", emai
 
 // declareReply stores the items of the reply's Risk line for the session's commits in roots that hold no declaration.
 // What the paths raise is known for each commit, and which commit any other item is about is not, so the newest one of
-// them all carries those: a verifier's range up to it holds the rest. An item another repository's declared commits
-// explain is about that one. An unreadable store is its readers' to report.
+// them all carries those: a verifier's range up to it holds the rest. An item the paths of
+// the session's work in another repository raised, in this turn or before, is about that one. An unreadable store is its
+// readers' to report.
 func declareReply(roots []string, input agents.Event) {
 	items, found := risk.Declared(input.LastMessage)
 	if !found || len(sessionLines(input.StateDir, sessionCommits, input.SessionID)) == 0 {
@@ -176,12 +194,18 @@ func declareReply(roots []string, input agents.Event) {
 	}
 	var files []string
 	found = false
-	undeclared, settled := make([][]risk.Declaration, len(roots)), make([][]int, len(roots))
+	undeclared := make([][]risk.Declaration, len(roots))
+	folder := !inRepository(input.Cwd)
 	newest := 0
 	for i, root := range roots {
-		ds, names, items := undeclaredCommits(root, input)
+		ds, names, declared := undeclaredCommits(root, input)
 		files = append(files, names...)
-		undeclared[i], settled[i] = ds, items
+		undeclared[i] = ds
+		if folder {
+			for _, f := range risk.Classify(append(declared, names...)) {
+				addSessionLines(input.StateDir, sessionRaised, input.SessionID, fmt.Sprint(f.Item, " ", root))
+			}
+		}
 		if len(ds) > 0 && (!found || ds[0].Time > undeclared[newest][0].Time) {
 			newest, found = i, true
 		}
@@ -189,10 +213,14 @@ func declareReply(roots []string, input agents.Event) {
 	if !found {
 		return
 	}
-	settled[newest] = nil
-	elsewhere := slices.Concat(settled...)
+	raised := sessionLines(input.StateDir, sessionRaised, input.SessionID)
 	for _, item := range items {
-		if !slices.Contains(elsewhere, item) && !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool { return f.Item == item }) {
+		if folder && slices.ContainsFunc(raised, func(l string) bool {
+			return strings.HasPrefix(l, fmt.Sprint(item, " ")) && l != fmt.Sprint(item, " ", roots[newest])
+		}) {
+			continue
+		}
+		if !slices.ContainsFunc(risk.Classify(files), func(f risk.Finding) bool { return f.Item == item }) {
 			undeclared[newest][0].Items = append(undeclared[newest][0].Items, item)
 		}
 	}
@@ -204,8 +232,8 @@ func declareReply(roots []string, input agents.Event) {
 }
 
 // undeclaredCommits are the session's commits in root that hold no declaration, the newest first and without items,
-// the files they and the session's uncommitted edits there change, and the items its declared commits there hold.
-func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, files []string, settled []int) {
+// the files they and the session's uncommitted edits there change, and those its declared commits there do.
+func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, files, declared []string) {
 	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
 	args := slices.DeleteFunc(ownCommits(root, taskBase(root), "HEAD"), func(arg string) bool { return arg == "--no-merges" })
 	out, err := gitOutput(root, append([]string{"log", "--name-only", "--format=%x00%H %at %ae", "--cc"}, args...)...)
@@ -228,15 +256,12 @@ func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, 
 		if !slices.Contains(own, commitKey(f[2], at)) {
 			continue
 		}
-		if items, declared := stored.of(f[0], f[2], at); declared {
-			settled = append(settled, items...)
-			for _, f := range risk.Classify(strings.Fields(names)) {
-				settled = append(settled, f.Item)
-			}
+		if _, ok := stored.of(f[0], f[2], at); ok {
+			declared = append(declared, strings.Fields(names)...)
 			continue
 		}
 		files = append(files, strings.Fields(names)...)
 		ds = append(ds, risk.Declaration{SHA: f[0], Email: f[2], Time: at, Items: []int{}})
 	}
-	return ds, files, settled
+	return ds, files, declared
 }
