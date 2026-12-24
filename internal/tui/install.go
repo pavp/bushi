@@ -161,9 +161,9 @@ func (m Model) installNotes(done, changed bool) []styledLine {
 	case done && changed && m.status.Runtime == opencode.RuntimeID:
 		return []styledLine{
 			{},
-			{s.ink, "Restart OpenCode: a running one does not load Bushi until then."},
+			{s.ink, opencode.RestartNote},
 			{},
-			warning("Bushi on OpenCode is experimental: the plan, publish and risk checks do not run there yet."),
+			warning(opencode.ExperimentalNote),
 			{s.dim, "After the restart, Doctor says whether the plugin has started."},
 		}
 	}

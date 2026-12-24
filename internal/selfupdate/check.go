@@ -148,7 +148,7 @@ func WriteDryRun(w io.Writer, r Report, err error, installs []string, skipped []
 		fmt.Fprintf(w, "would converge %s\n", dir)
 	}
 	for _, s := range skipped {
-		fmt.Fprintf(w, "would skip %s: hooks run %s\n", s.Dir, s.Binary)
+		fmt.Fprintf(w, "would skip %s: %s %s\n", s.Dir, s.Runs(), s.Binary)
 	}
 	fmt.Fprintln(w, "dry run: nothing changed")
 	return finalCode(r)

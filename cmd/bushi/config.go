@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	configSetUsage   = "bushi config: use config set <agent> [--model <model>] [--effort <level>] [--dry-run]"
-	configResetUsage = "bushi config: use config reset <agent> [--dry-run]"
+	configSetUsage   = "bushi config: use config set <agent> [--model <model>] [--effort <level>] [--dry-run] [--runtime <runtime>]"
+	configResetUsage = "bushi config: use config reset <agent> [--dry-run] [--runtime <runtime>]"
 )
 
 func runConfig(args []string, stdout, stderr io.Writer) int {

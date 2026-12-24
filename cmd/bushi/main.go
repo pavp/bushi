@@ -71,7 +71,7 @@ Run bushi with no command in a terminal to open the menu.
 
 Commands:
   install [--dry-run] [--no-context7] [--no-engram] [--permission-mode <mode>]
-          [--no-plan-gate]
+          [--no-plan-gate] [--runtime <runtime>]
                                 Install or converge Bushi in the Claude Code config directory;
                                 --no-context7 skips the Context7 docs server, --no-engram
                                 skips Engram memory and --no-plan-gate lets edits, writer
@@ -81,13 +81,16 @@ Commands:
                                 permissions.defaultMode to bypassPermissions, writing it again over a
                                 change made by hand, or to the mode --permission-mode chose (default,
                                 acceptEdits, plan, auto, dontAsk or bypassPermissions), which later
-                                installs keep; uninstall restores the value from before the first install
-  uninstall [--dry-run] [--yes] [--remove-engram]
+                                installs keep; uninstall restores the value from before the first install;
+                                --runtime is claude-code (the default) or opencode, which is
+                                experimental, needs OpenCode 2.6 or later and takes only --dry-run and
+                                --no-context7; the same flag points the commands below at that runtime
+  uninstall [--dry-run] [--yes] [--remove-engram] [--runtime <runtime>]
                                 Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given;
                                 --remove-engram also removes an engram binary Bushi installed,
                                 when this is the last Bushi install (never implied by --yes)
-  doctor [--json] [--offline] [--all]
+  doctor [--json] [--offline] [--all] [--runtime <runtime>]
                                 Report, without changing anything, whether Bushi works as installed;
                                 exits 1 when a check fails; --json prints a versioned report;
                                 --offline skips the Context7 reachability check and the question
@@ -139,13 +142,16 @@ Commands:
                                 is required) archives an abandoned task without a merge and appends
                                 one decision line to its Log
   config set <agent> [--model <model>] [--effort <level>] [--dry-run]
+          [--runtime <runtime>]
                                 Pin an agent's model, effort or both (agent: writer, explorer,
                                 verifier, or general-purpose, Claude Code's built-in, whose launches
                                 get the override when they name no model or effort; its model must
                                 be an alias such as sonnet), replacing its
                                 previous override, and apply it like install; a model that supports
-                                effort needs --effort
-  config reset <agent> [--dry-run]
+                                effort needs --effort; on OpenCode a model is provider/model, as
+                                opencode models lists it, its effort is optional and may follow a #,
+                                and general-purpose is not there
+  config reset <agent> [--dry-run] [--runtime <runtime>]
                                 Remove an agent's override so it inherits the session model again.
                                 What a hook control does is set by hand in bushi/config.json of the
                                 config directory: "controls": {"<rule>": "block", "notice" or "off"},
@@ -466,6 +472,18 @@ func logHookError(event, msg string) {
 }
 
 func runInstall(args []string, stdout, stderr io.Writer) int {
+	args, runtimeID, ok := takeRuntime("install", args, stderr)
+	if !ok {
+		return 2
+	}
+	if runtimeID == opencode.RuntimeID {
+		for _, f := range []string{"--no-engram", "--no-plan-gate", "--permission-mode"} {
+			if slices.Contains(args, f) {
+				fmt.Fprintf(stderr, "bushi install: %s does nothing on OpenCode; run it again without it\n", f)
+				return 2
+			}
+		}
+	}
 	var mode string
 	var rest []string
 	for i := 0; i < len(args); i++ {
@@ -484,15 +502,36 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	return runOperation("install", operations.Install, install.Options{DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, stdout, stderr)
+	code := runOperation("install", operations.Install, install.Options{RuntimeID: runtimeID, DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, stdout, stderr)
+	if code == 0 && runtimeID == opencode.RuntimeID && !flags["--dry-run"] {
+		fmt.Fprintf(stdout, "%s\n%s\nAfter the restart, bushi doctor --runtime opencode says whether the plugin has started.\n", opencode.RestartNote, opencode.ExperimentalNote)
+	}
+	return code
+}
+
+// takeRuntime takes --runtime and its value out of args; without the flag the runtime is Claude Code.
+func takeRuntime(cmd string, args []string, stderr io.Writer) (rest []string, runtimeID string, ok bool) {
+	i := slices.Index(args, "--runtime")
+	if i < 0 {
+		return args, claude.RuntimeID, true
+	}
+	if i+1 == len(args) || args[i+1] != claude.RuntimeID && args[i+1] != opencode.RuntimeID {
+		fmt.Fprintf(stderr, "bushi %s: --runtime takes %s or %s\n", cmd, claude.RuntimeID, opencode.RuntimeID)
+		return nil, "", false
+	}
+	return slices.Concat(args[:i], args[i+2:]), args[i+1], true
 }
 
 func runUninstall(args []string, stdout, stderr io.Writer) int {
+	args, runtimeID, ok := takeRuntime("uninstall", args, stderr)
+	if !ok {
+		return 2
+	}
 	flags, ok := parseFlags("uninstall", args, stderr, "--dry-run", "--yes", "--remove-engram")
 	if !ok {
 		return 2
 	}
-	opts := install.Options{DryRun: flags["--dry-run"], RemoveEngram: flags["--remove-engram"]}
+	opts := install.Options{RuntimeID: runtimeID, DryRun: flags["--dry-run"], RemoveEngram: flags["--remove-engram"]}
 	if !opts.DryRun && !flags["--yes"] {
 		if !stdinIsTerminal() {
 			fmt.Fprintln(stderr, "bushi uninstall: no terminal to ask on; review the plan with --dry-run, then confirm with --yes")
@@ -559,13 +598,25 @@ func parseFlags(cmd string, args []string, stderr io.Writer, allowed ...string) 
 }
 
 func runDoctor(args []string, stdout, stderr io.Writer) int {
-	flags, ok := parseFlags("doctor", args, stderr, "--json", "--offline", "--all")
+	rest, runtimeID, ok := takeRuntime("doctor", args, stderr)
 	if !ok {
+		return 2
+	}
+	named := len(rest) != len(args)
+	flags, ok := parseFlags("doctor", rest, stderr, "--json", "--offline", "--all")
+	if !ok {
+		return 2
+	}
+	if flags["--all"] && named {
+		fmt.Fprintln(stderr, "bushi doctor: --all already checks the installs of every runtime; run it without --runtime")
 		return 2
 	}
 	if flags["--all"] {
 		return runDoctorAll(flags, stdout, stderr)
 	}
+	was := selectedRuntime
+	selectedRuntime = runtimeID
+	defer func() { selectedRuntime = was }()
 	report, err := operations.Doctor(flags["--offline"])
 	if err == nil && flags["--json"] {
 		err = report.WriteJSON(stdout)
@@ -1410,7 +1461,7 @@ func dryRunInstalls(record *globalrecord.Record) ([]string, []selfupdate.Skipped
 func ownInstalls(record *globalrecord.Record, self string) (own []string, skipped []selfupdate.Skipped) {
 	for _, i := range record.Installs {
 		if bin := foreignBinary(i.Runtime, i.ConfigDir, self); bin != "" {
-			skipped = append(skipped, selfupdate.Skipped{Dir: i.ConfigDir, Binary: bin})
+			skipped = append(skipped, selfupdate.Skipped{Dir: i.ConfigDir, Binary: bin, Plugin: i.Runtime == opencode.RuntimeID})
 		} else {
 			own = append(own, i.ConfigDir)
 		}
@@ -1444,7 +1495,7 @@ func convergeRecorded(recordDir string, stdout io.Writer) (converged []string, s
 		runtimes[i.ConfigDir] = i.Runtime
 	}
 	for _, s := range skipped {
-		fmt.Fprintf(stdout, "skipped %s: hooks run %s\n", s.Dir, s.Binary)
+		fmt.Fprintf(stdout, "skipped %s: %s %s\n", s.Dir, s.Runs(), s.Binary)
 	}
 	selfupdate.ConvergeAll(stdout, dirs, func(dir string) error {
 		a, err := adapterFor(base, globalrecord.Install{ConfigDir: dir, Runtime: runtimes[dir]}, home, false)
@@ -1600,7 +1651,7 @@ func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
 		return selfupdate.ExitFailed
 	}
 	if from != "" {
-		fmt.Fprintln(stdout, "\nRestart your Claude Code sessions: running ones keep the old hooks and engram.")
+		fmt.Fprintf(stdout, "\nRestart your %s sessions: running ones keep the old hooks and engram.\n", tui.Products(u.Runtimes))
 	}
 	if len(u.Failed) > 0 {
 		return selfupdate.ExitFailed

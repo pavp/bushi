@@ -1,6 +1,6 @@
 # Bushi
 
-An engineering harness for AI coding agents. Targets Claude Code first, with a runtime adapter model so other agents can be added later.
+An engineering harness for AI coding agents. Targets Claude Code first; OpenCode support is experimental.
 
 ## Install
 
@@ -21,6 +21,16 @@ The script installs to `~/.local/bin` (`BUSHI_INSTALL_DIR` changes it), verifies
 ```sh
 bushi install
 ```
+
+### OpenCode (experimental)
+
+```sh
+bushi install --runtime opencode
+```
+
+It needs OpenCode 2.6 or later and adds to its config directory Bushi's instructions for the build and plan agents, the skills, the writer, explorer and verifier agents, Context7 and the shell guards: a commit that holds secrets, a command that discards uncommitted work, a force push or a deletion of the default branch, and writes to Bushi's own state are refused. Restart OpenCode afterwards. The plan approval, publish and risk checks, the edit guards and Engram memory do not run there yet. Your `opencode.json` is not changed.
+
+`--runtime opencode` also points `bushi doctor`, `bushi uninstall` and `bushi config` at OpenCode; without it they act on Claude Code. Each keeps its own agent models: `bushi config set verifier --runtime opencode --model provider/model#variant`.
 
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 

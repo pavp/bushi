@@ -162,7 +162,7 @@ func upgradeSummary(u ops.Upgraded, took time.Duration) string {
 	if n := len(u.Skipped); n > 0 {
 		dirs := make([]string, n)
 		for i, s := range u.Skipped {
-			dirs[i] = fmt.Sprintf("%s (hooks run %s)", home(s.Dir), home(s.Binary))
+			dirs[i] = fmt.Sprintf("%s (%s %s)", home(s.Dir), s.Runs(), home(s.Binary))
 		}
 		noun := "installs"
 		if n == 1 {
@@ -177,7 +177,7 @@ func upgradeSummary(u ops.Upgraded, took time.Duration) string {
 		lines = append(lines, "● "+n)
 	}
 	if u.From != "" {
-		lines = append(lines, "Restart your "+products(u.Runtimes)+" sessions: running ones keep the old hooks and engram.")
+		lines = append(lines, "Restart your "+Products(u.Runtimes)+" sessions: running ones keep the old hooks and engram.")
 	}
 	return strings.Join(lines, "\n")
 }
