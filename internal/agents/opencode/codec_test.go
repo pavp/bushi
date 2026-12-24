@@ -10,6 +10,7 @@ import (
 )
 
 func TestDecodeEventReadsAShellCall(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
 	event := func(change func(*agents.Event)) agents.Event {
 		e := agents.Event{Name: agents.PreToolUse, Cwd: "/repo", SessionID: "main", ToolUseID: "c1", StateDir: "/cfg", Host: &Host, Tool: agents.ToolInput{Command: "git push"}}
 		change(&e)
@@ -24,6 +25,9 @@ func TestDecodeEventReadsAShellCall(t *testing.T) {
 			e.AgentID, e.AgentType, e.Tool.RunInBackground = "child", "bushi-writer", true
 		})},
 		{"absolute workdir", `"sessionID":"main"`, `"workdir":"/other"`, event(func(e *agents.Event) { e.Cwd = "/other" })},
+		{"home workdir", `"sessionID":"main"`, `"workdir":"~"`, event(func(e *agents.Event) { e.Cwd = "/home/me" })},
+		{"workdir under home", `"sessionID":"main"`, `"workdir":"~/repo"`, event(func(e *agents.Event) { e.Cwd = "/home/me/repo" })},
+		{"workdir with a tilde in its name", `"sessionID":"main"`, `"workdir":"~other"`, event(func(e *agents.Event) { e.Cwd = "/repo/~other" })},
 		{"relative workdir", `"sessionID":"main"`, `"workdir":"sub"`, event(func(e *agents.Event) { e.Cwd = "/repo/sub" })},
 	} {
 		t.Run(c.name, func(t *testing.T) {

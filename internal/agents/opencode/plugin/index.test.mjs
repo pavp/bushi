@@ -102,6 +102,13 @@ function fakeBushi(body) {
   return { bin, configDir: tempDir(), asked: () => JSON.parse(fs.readFileSync(path.join(dir, 'asked'), 'utf8')), args: () => fs.readFileSync(path.join(dir, 'args'), 'utf8').trim(), ran: () => fs.existsSync(path.join(dir, 'asked')) }
 }
 
+// unrunnable is a bushi the system refuses to start, as one an upgrade left half written: spawning it throws at once.
+function unrunnable() {
+  const bin = path.join(tempDir(), 'bushi')
+  fs.writeFileSync(bin, Buffer.from([0, 1, 2, 3]), { mode: 0o755 })
+  return { bin, configDir: tempDir() }
+}
+
 const shellCall = (change = {}) => ({ tool: 'shell', codemode: false, sessionID: 's1', agent: 'build', id: 'c1', input: { command: 'git push', workdir: 'sub' }, ...change })
 
 async function started({ bin, configDir }, parts) {
@@ -137,6 +144,17 @@ test('a refusal stops the call with the reason bushi gives', async () => {
   assert.deepEqual(h.told, [])
 })
 
+test('a session OpenCode cannot look up does not stop the call', async () => {
+  for (const get of [() => { throw new Error('gone') }, async () => { throw new Error('gone') }]) {
+    const bushi = fakeBushi('echo {}')
+    const h = host()
+    h.ctx.session.get = get
+    await (await load(bushi)).setup(h.ctx)
+    await h.hooks['execute.before'](shellCall())
+    assert.equal(bushi.asked().parentID, undefined)
+  }
+})
+
 test('only the shell tool is put to bushi', async () => {
   const bushi = fakeBushi('echo {}')
   const h = await started(bushi)
@@ -166,7 +184,8 @@ test("a notice follows the call's result once, and reaches the session when the 
 test('a bushi that is missing, silent, broken or too slow lets the call run and is reported once a session', async () => {
   for (const [bushi, why] of [
     [{ bin: '/no/bushi', configDir: tempDir() }, 'missing'], [fakeBushi(':'), 'silent'], [fakeBushi('echo nonsense'), 'broken'],
-    [fakeBushi('echo {}; exit 3'), 'failing'], [fakeBushi('exec sleep 30'), 'slow'],
+    [fakeBushi('echo {}; exit 3'), 'failing'], [fakeBushi('exec sleep 30'), 'slow'], [unrunnable(), 'cut short'],
+    [{ bin: path.join(unrunnable().bin, 'bushi'), configDir: tempDir() }, 'under a file'],
   ]) {
     const h = await started(bushi)
     const start = Date.now()

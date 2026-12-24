@@ -33,21 +33,29 @@ function addDocs(servers, docs) {
 const answerTimeout = 5000
 
 // ask resolves to bushi's answer about one shell call, or to nothing when it gave none.
-function ask(bin, call) {
-  return new Promise((resolve) => {
-    const args = ['hook', '--runtime', 'opencode', 'pre-tool-use-bash']
-    const child = execFile(bin, args, { timeout: answerTimeout, killSignal: 'SIGKILL' }, (error, out) => {
-      if (error) return resolve()
-      try {
-        resolve(JSON.parse(out))
-      } catch {
-        resolve()
-      }
+async function ask(bin, call) {
+  const args = ['hook', '--runtime', 'opencode', 'pre-tool-use-bash']
+  try {
+    // execFile reports a missing bushi to its callback, but throws at once for one the system cannot start.
+    const out = await new Promise((resolve, reject) => {
+      const child = execFile(bin, args, { timeout: answerTimeout, killSignal: 'SIGKILL' }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
+      // A bushi that ends before it reads its input breaks the pipe; the callback above already covers it.
+      child.stdin?.on('error', () => {})
+      child.stdin?.end(JSON.stringify(call))
     })
-    // A bushi that ends before it reads its input breaks the pipe; the callback above already covers it.
-    child.stdin?.on('error', () => {})
-    child.stdin?.end(JSON.stringify(call))
-  })
+    return JSON.parse(out)
+  } catch {
+    return undefined
+  }
+}
+
+// parentOf is the session that launched sessionID; without an answer the call is judged as a main session's.
+async function parentOf(ctx, sessionID) {
+  try {
+    return (await ctx.session.get({ sessionID }))?.parentID
+  } catch {
+    return undefined
+  }
 }
 
 async function guardShell(ctx, { bin, configDir }) {
@@ -59,8 +67,8 @@ async function guardShell(ctx, { bin, configDir }) {
   await ctx.tool.hook('execute.before', async (event) => {
     if (event.tool !== 'shell') return
     const { sessionID, agent, id: callID, input } = event
-    const session = await ctx.session.get({ sessionID }).catch(() => undefined)
-    const answer = await ask(bin, { configDir, sessionID, parentID: session?.parentID, agent, callID, cwd: ctx.location.directory, tool: 'shell', input })
+    const parentID = await parentOf(ctx, sessionID)
+    const answer = await ask(bin, { configDir, sessionID, parentID, agent, callID, cwd: ctx.location.directory, tool: 'shell', input })
     if (!answer) {
       if (warned.has(sessionID)) return
       warned.add(sessionID)

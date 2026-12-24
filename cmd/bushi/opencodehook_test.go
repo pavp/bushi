@@ -142,6 +142,16 @@ func TestOpenCodeGuardsItsOwnStateDirectory(t *testing.T) {
 	}
 }
 
+func TestOpenCodeGuardsAWorkdirUnderHome(t *testing.T) {
+	repo, dir := hookRepo(t, nil)
+	t.Setenv("HOME", filepath.Dir(repo))
+	writeFile(t, filepath.Join(repo, "a.txt"), "changed\n")
+	in := map[string]any{"sessionID": "s1", "callID": "c1", "cwd": t.TempDir(), "configDir": dir, "tool": "shell", "input": map[string]any{"command": "git reset --hard", "workdir": "~/" + filepath.Base(repo)}}
+	if out := hookOut(t, jsonOf(t, in), "--runtime", "opencode", "pre-tool-use-bash"); !strings.Contains(out, `"deny":true`) || !strings.Contains(out, "a.txt") {
+		t.Errorf("got %s, want a refusal that names a.txt", out)
+	}
+}
+
 const twoSlices = `---
 task: x
 branch: feat/x
