@@ -40,6 +40,7 @@ type engramMsg struct{ plan engram.Plan }
 type updateMsg struct {
 	report selfupdate.Report
 	err    error
+	check  context.Context
 }
 
 var menu = []string{"Install", "Upgrade", "Models", "Doctor", "Uninstall", "Quit"}
@@ -141,7 +142,7 @@ type Model struct {
 
 func New(o ops.Ops) Model {
 	m := Model{ops: o, st: newStyles(true)}
-	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
+	m.startCheck()
 	m.open()
 	return m
 }
@@ -177,15 +178,32 @@ func (m *Model) refresh() {
 	}
 }
 
-func (m Model) Init() tea.Cmd {
-	check := func() tea.Msg {
+// startCheck puts the menu back to checking for updates; checkUpdate then runs the check.
+func (m *Model) startCheck() {
+	m.check, m.cancelCheck = context.WithTimeout(context.Background(), checkTimeout)
+	m.update, m.report = updateChecking, selfupdate.Report{}
+}
+
+func (m Model) checkUpdate() tea.Cmd {
+	return func() tea.Msg {
 		r, err := m.ops.CheckUpdate(m.check)
-		return updateMsg{r, err}
+		return updateMsg{r, err, m.check}
 	}
+}
+
+// recheck asks again for what an upgrade can change: the releases left to install and the Engram server's version.
+func (m *Model) recheck() tea.Cmd {
+	m.cancelCheck()
+	m.startCheck()
+	m.moved = false
+	return tea.Batch(m.checkUpdate(), m.probeEngram())
+}
+
+func (m Model) Init() tea.Cmd {
 	if m.op != nil {
-		return tea.Batch(check, m.probeEngram(), tea.RequestBackgroundColor, m.op.next(), tick())
+		return tea.Batch(m.checkUpdate(), m.probeEngram(), tea.RequestBackgroundColor, m.op.next(), tick())
 	}
-	return tea.Batch(check, m.probeEngram(), tea.RequestBackgroundColor)
+	return tea.Batch(m.checkUpdate(), m.probeEngram(), tea.RequestBackgroundColor)
 }
 
 // Handoff is set when an upgrade replaced the binary: the caller runs it once the terminal is restored,
@@ -210,6 +228,10 @@ func (m Model) quit() (tea.Model, tea.Cmd) {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case updateMsg:
+		// A check that an upgrade outran still names the releases it installed.
+		if msg.check != m.check {
+			return m, nil
+		}
 		m.cancelCheck()
 		m.report = msg.report
 		switch {
@@ -305,7 +327,8 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.afterUpgrade {
 				m.afterUpgrade = false
 				m.open()
-				return m, nil
+				cmd := m.recheck()
+				return m, cmd
 			}
 			m.refresh()
 			if m.running == "upgrade" && m.upgradeFrom == selectScreen {
@@ -315,8 +338,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m = m.backToModels()
 			}
 			m.leaveAfter = false
-			// An upgrade can install a new engram and a restart replaces the server: probe again.
-			if m.running == "upgrade" || m.running == "restart engram" {
+			if m.running == "upgrade" {
+				cmd := m.recheck()
+				return m, cmd
+			}
+			if m.running == "restart engram" {
 				m.moved = false
 				return m, m.probeEngram()
 			}
