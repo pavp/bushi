@@ -442,24 +442,6 @@ func TestAReplyInsideReleasesItsOwnPlanBeforeTheOneOfAnotherWorktree(t *testing.
 	}
 }
 
-func TestAWriterLaunchOutsideReadsPathsInProse(t *testing.T) {
-	parent, _ := devRepo(t)
-	spaced := filepath.Join(parent, "My App")
-	if err := os.Rename(repoOnBranch(t, "feat/x"), spaced); err != nil {
-		t.Fatal(err)
-	}
-	writePlanFrom(t, parent, spaced, putPlanIn(t, spaced))
-	for _, named := range []string{
-		"Don't touch other folders: work in `" + spaced + "`, the user's repository.",
-		"Don't push. Work in \"" + spaced + "\"; it's on feat/x.",
-		"“" + spaced + "”", "‘" + spaced + "’", "«" + spaced + "»", spaced + "…", spaced + "\\nThen stop", "_" + spaced + "_",
-		spaced + " on feat/x", strings.ReplaceAll(spaced, " ", "\\ ") + " now", "~/dev/My App/pkg/new.go:12", "./My App/", "${HOME}/dev/My App.",
-	} {
-		wantWaits(t, "launch naming "+named, writerLaunch(t, parent, named))
-	}
-	wantRuns(t, "launch naming a folder that only starts alike", writerLaunch(t, parent, parent+"/app-new"))
-}
-
 func TestAWriterLaunchOutsideReadsPathsNotCreatedYet(t *testing.T) {
 	parent, repo := devRepo(t)
 	writePlanFrom(t, parent, repo, putPlanIn(t, repo))
@@ -470,18 +452,22 @@ func TestAWriterLaunchOutsideReadsPathsNotCreatedYet(t *testing.T) {
 	wantRuns(t, "launch naming another app", writerLaunch(t, parent, "/elsewhere/app/x.go and and/or"))
 }
 
-func TestAWriterLaunchOutsideReadsRelativeFoldersOfAnyName(t *testing.T) {
-	for _, name := range []string{"Client Work", "bob's app", "_priv", "@acme", ".dot"} {
-		parent, app := devRepo(t)
-		repo := filepath.Join(parent, name)
-		if err := os.Rename(app, repo); err != nil {
-			t.Fatal(err)
-		}
-		writePlanFrom(t, parent, repo, putPlanIn(t, repo))
-		for _, named := range []string{"`" + name + "/a.go`", "\"" + name + "/new/a.go\"", "the file " + name + "/a.go", "`" + name + "/`"} {
-			wantWaits(t, "launch naming "+named, writerLaunch(t, parent, named))
-		}
+func TestAWriterLaunchOutsideIsNotHeldForAFolderThatEndsAlike(t *testing.T) {
+	parent, repo := devRepo(t)
+	writePlanFrom(t, parent, repo, putPlanIn(t, repo))
+	for _, named := range []string{"web-app/x.go", "my.app/x.go", "web_app/x.go", "/elsewhere/app/x.go", parent + "/app-new"} {
+		wantRuns(t, "launch naming "+named, writerLaunch(t, parent, named))
 	}
+}
+
+func TestAnEditOutsideWaitsWhereALaunchCannotReadThePath(t *testing.T) {
+	parent, app := devRepo(t)
+	repo := filepath.Join(parent, "api (copy)")
+	if err := os.Rename(app, repo); err != nil {
+		t.Fatal(err)
+	}
+	writePlanFrom(t, parent, repo, putPlanIn(t, repo))
+	wantWaits(t, "the writer's edit", editRefusal(t, parent, "Edit", filepath.Join(repo, "a.go")))
 }
 
 func TestAPlanReleasedByWordsOutsideIsNotApprovedByTheNextMessage(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/sessionstate"
@@ -20,10 +19,6 @@ const (
 	sessionPlansKept = 20
 	// namedPathsKept bounds the paths of a prompt looked up.
 	namedPathsKept = 400
-	// folderWordsKept bounds the words of a folder name looked back for.
-	folderWordsKept = 10
-	// longestFileName is what file systems allow.
-	longestFileName = 255
 )
 
 // concernedPlan is a plan the user's reply may be about: its document, the worktree it was met in and, when it
@@ -72,109 +67,38 @@ func settleOutside(cwd, dir string) {
 }
 
 var (
-	// slashWord is a word with a slash; its group is what stands before the first.
-	slashWord = regexp.MustCompile("([^\\s\"'`()<>\\[\\]{}=:;,|&*“”‘’«»…/]*)/[^\\s\"'`()<>\\[\\]{}=:;,|&*“”‘’«»…]*")
-	// escapes are the forms a space, a quote and a line end take in a prompt or a command.
-	escapes = strings.NewReplacer("\\ ", " ", "\\\"", "\"", "\\n", "\n", "${HOME}/", "$HOME/")
+	quotedText = regexp.MustCompile("\"[^\"\\n]+\"|'[^'\\n]+'|`[^`\\n]+`")
+	pathBreaks = regexp.MustCompile("[\\s\"'`()<>\\[\\]{}=:;,|&*]+")
 )
 
 // namedRoots are the top directories of the repositories holding the paths text names, relative ones from cwd; a word
-// without a slash is none.
+// without a slash is none. Prose does not mark where a path with spaces or signs ends, so some are missed; the edits of a
+// writer launched past this are still held.
 func namedRoots(text, cwd string) []string {
+	// A home variable loses its braces, which end a path elsewhere.
+	text = strings.ReplaceAll(text, "${HOME}/", "$HOME/")
+	var names []string
+	for _, q := range quotedText.FindAllString(text, -1) {
+		names = append(names, q[1:len(q)-1])
+	}
+	names = append(names, pathBreaks.Split(text, -1)...)
+	seen := map[string]bool{}
 	var roots []string
-	seen, folders := map[string]bool{}, map[string]bool{}
-	for _, line := range strings.Split(escapes.Replace(text), "\n") {
-		for _, at := range slashWord.FindAllStringSubmatchIndex(line, -1) {
-			slash := at[3]
-			dir, rest := namedStart(cwd, line[:slash], line[at[2]:slash], folders), line[slash+1:]
-			if dir == "" || seen[dir+"\x00"+rest] {
-				continue
-			}
-			if seen[dir+"\x00"+rest] = true; len(seen) > namedPathsKept {
-				return roots
-			}
-			root := repositoryAbove(realPath(nearestDir(filepath.Join(descend(dir, rest), "x"))))
-			if root != "" && !slices.Contains(roots, root) {
-				roots = append(roots, root)
-			}
+	for _, name := range names {
+		name = strings.TrimRight(name, ".!?")
+		if name == "" || seen[name] || !strings.Contains(name, "/") {
+			continue
+		}
+		if seen[name] = true; len(seen) > namedPathsKept {
+			break
+		}
+		// The child of the path makes the path itself the nearest directory when it is one.
+		root := repositoryAbove(realPath(nearestDir(filepath.Join(joinDir(cwd, expandHome(name)), "x"))))
+		if root != "" && !slices.Contains(roots, root) {
+			roots = append(roots, root)
 		}
 	}
 	return roots
-}
-
-// namedStart is the directory a path begins in, empty when there is none: before is the line up to the path's first
-// slash and word its last word. A folder of cwd may hold spaces or quotes, so it is the longest end of before that
-// names one; folders remembers those looked up.
-func namedStart(cwd, before, word string, folders map[string]bool) string {
-	isFolder := func(dir string) bool {
-		is, known := folders[dir]
-		if !known {
-			info, err := os.Stat(dir)
-			is = err == nil && info.IsDir()
-			folders[dir] = is
-		}
-		return is
-	}
-	if word == "~" || word == "$HOME" {
-		return expandHome(word + "/")
-	}
-	if word != "" {
-		runes := []rune(before[strings.LastIndex(before, "/")+1:])
-		found, words := "", 0
-		for i := len(runes) - 1; i >= 0 && words < folderWordsKept; i-- {
-			// Right after a slash is the middle of another path.
-			if i == 0 && len(string(runes)) < len(before) {
-				break
-			}
-			if unicode.IsSpace(runes[i]) || i > 0 && (unicode.IsLetter(runes[i-1]) || unicode.IsDigit(runes[i-1])) {
-				continue
-			}
-			words++
-			if dir := filepath.Join(cwd, string(runes[i:])); isFolder(dir) {
-				found = dir
-			}
-		}
-		if found != "" {
-			return found
-		}
-	}
-	// Markers such as an underscore may stand right before an absolute path.
-	if strings.Trim(word, "_-#@!") == "" {
-		return "/"
-	}
-	return ""
-}
-
-// descend follows rest, a path the text after it runs into, from dir as far as it exists: nothing marks where a path
-// with spaces ends in prose, so each name is the longest one there is.
-func descend(dir, rest string) string {
-	for _, name := range strings.Split(rest, "/") {
-		found := longestName(dir, name)
-		if found == "" && name != "" {
-			break
-		}
-		dir = filepath.Join(dir, found)
-		if found != name {
-			break
-		}
-	}
-	return dir
-}
-
-// longestName is the longest start of text, cut at the end of a word, that names an entry of dir.
-func longestName(dir, text string) string {
-	runes := []rune(text)
-	word := func(i int) bool { return i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i])) }
-	for end := min(len(runes), longestFileName); end > 0; end-- {
-		if word(end) || end < len(runes) && strings.ContainsRune("-_.", runes[end]) && word(end+1) {
-			continue
-		}
-		name := string(runes[:end])
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return name
-		}
-	}
-	return ""
 }
 
 // repositoryAbove is the closest directory from dir up that holds a .git, found without running git; empty when none.
