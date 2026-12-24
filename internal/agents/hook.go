@@ -51,6 +51,8 @@ type Host struct {
 	BackgroundOption string
 	// NoVerifier says how high-risk commits get checked on a runtime that cannot launch a bushi-verifier.
 	NoVerifier string
+	// Unserved are the ids of the rules that need a hook the runtime's adapter lacks; the shell guard treats them as off.
+	Unserved []string
 	// RenderVersion is the version of what the runtime's adapter renders.
 	RenderVersion int
 	// SessionWarnings reports, for the project at cwd, settings that keep Bushi from loading; nil has none.

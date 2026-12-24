@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"slices"
+
 	"github.com/pavp/bushi/internal/agents"
 )
 
@@ -23,10 +25,16 @@ func hostOf(input agents.Event) agents.Host {
 // logDir is where the running handler's logs go: the event's state directory, or Claude Code's outside a handler.
 var logDir = configDir
 
+// unserved are the rules the running handler's runtime cannot serve, see agents.Host.
+var unserved []string
+
+func isUnserved(r rule) bool { return slices.Contains(unserved, string(r)) }
+
 // begin starts one handler call: it memoizes git and sends the logs to the event's state directory. The
 // returned function ends it; a hook process answers one event, so calls never overlap.
 func begin(input agents.Event) func() {
 	end, was := memoGit(), logDir
+	unserved = hostOf(input).Unserved
 	logDir = func() (string, error) {
 		if input.StateDir == "" {
 			return "", errNoStateDir
@@ -34,7 +42,7 @@ func begin(input agents.Event) func() {
 		return input.StateDir, nil
 	}
 	return func() {
-		logDir = was
+		logDir, unserved = was, nil
 		end()
 	}
 }
