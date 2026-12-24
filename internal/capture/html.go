@@ -55,7 +55,7 @@ func RenderHTML(b Block, dir string) ([]byte, error) {
 			hc.CaptionLabel, hc.CaptionText = label+":", text
 		}
 		for _, p := range c.Panels {
-			hp := htmlPanel{Label: p.Label, Class: strings.ToLower(p.Label), Alt: p.Alt, NotRun: p.NotRun}
+			hp := htmlPanel{Label: p.Label, Class: panelClass(p.Label), Alt: p.Alt, NotRun: p.NotRun}
 			if p.Path != "" && c.Layout != LayoutVideo {
 				var err error
 				images++
@@ -143,4 +143,10 @@ func commentSafe(s string) string {
 		s = strings.ReplaceAll(s, "--", "-\u2010")
 	}
 	return s
+}
+
+// panelClass is the side a label names, without where it was observed.
+func panelClass(label string) string {
+	side, _, _ := strings.Cut(label, " ")
+	return strings.ToLower(side)
 }

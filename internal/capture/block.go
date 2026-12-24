@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -55,7 +56,9 @@ var (
 	tableHeaders    = map[string]bool{"Before|After": true, "Reference|Before|After": true, "Reference|After": true}
 	videoLine       = regexp.MustCompile(`^\./(\S+\.mp4)$`)
 	evidenceIn      = regexp.MustCompile(`^Evidence in #[1-9]\d*\.$`)
-	tableRule       = regexp.MustCompile(`^:?-{3,}:?$`)
+	// beforeLabel is Before, or Before with where it was observed when that was not the target branch.
+	beforeLabel = regexp.MustCompile(`^Before( \([^()|*]+\))?$`)
+	tableRule   = regexp.MustCompile(`^:?-{3,}:?$`)
 	// ImageRef matches the end of an image written `![<alt>](./<file>.png)`; its alt is found by ImageAlt.
 	ImageRef    = regexp.MustCompile(`\]\(\./([^)\s]+\.png)\)`)
 	wholeImage  = regexp.MustCompile(ImageRef.String() + "$")
@@ -215,7 +218,7 @@ func (p *parser) card() (EvidenceCard, error) {
 		if err := p.table(&c); err != nil {
 			return c, err
 		}
-	} else if p.line() == "**Before**" {
+	} else if _, ok := p.boldBefore(); ok {
 		if err := p.stacked(&c); err != nil {
 			return c, err
 		}
@@ -260,7 +263,13 @@ func (p *parser) table(c *EvidenceCard) error {
 	if !ok || len(header) < 2 {
 		return p.fail("expected a table header of column labels, got %q", p.line())
 	}
-	if !tableHeaders[strings.Join(header, "|")] {
+	columns := slices.Clone(header)
+	for i, h := range columns {
+		if beforeLabel.MatchString(h) {
+			columns[i] = "Before"
+		}
+	}
+	if !tableHeaders[strings.Join(columns, "|")] {
 		return p.fail("columns %q: a table is | Before | After |, | Reference | Before | After | or | Reference | After |", strings.Join(header, " | "))
 	}
 	p.i++
@@ -318,11 +327,19 @@ func cells(line string) ([]string, bool) {
 	return out, true
 }
 
+// boldBefore returns the label of a **Before** heading, which may say where it was observed.
+func (p *parser) boldBefore() (string, bool) {
+	l := p.line()
+	label := strings.TrimSuffix(strings.TrimPrefix(l, "**"), "**")
+	return label, l == "**"+label+"**" && beforeLabel.MatchString(label)
+}
+
 // stacked reads a pair written as a **Before** heading and its image, then an **After** heading and its image.
 func (p *parser) stacked(c *EvidenceCard) error {
 	open := p.i
 	c.Layout = LayoutStacked
-	for _, label := range []string{"Before", "After"} {
+	before, _ := p.boldBefore()
+	for _, label := range []string{before, "After"} {
 		p.skipBlank()
 		if p.i == p.end || p.line() != "**"+label+"**" {
 			p.i = open

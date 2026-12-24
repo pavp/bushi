@@ -22,6 +22,26 @@ func TestParseBlockReadsAStackedPair(t *testing.T) {
 	}
 }
 
+func TestABeforeLabelMaySayWhereItWasObserved(t *testing.T) {
+	got, err := ParseBlock(block(
+		"### Stacked", "", "**Before (main branch)**", "", "![b](./b.png)", "", "**After**", "", "![a](./a.png)",
+		"", "### Row", "", "| Before (main branch) | After |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |",
+		"", "### Three", "", "| Reference | Before (release 1.2) | After |", "|---|---|---|", "| ![r](./r.png) | ![b](./b.png) | ![a](./a.png) |"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := func(where string) Panel { return Panel{Label: "Before (" + where + ")", Alt: "b", Path: "b.png"} }
+	after := Panel{Label: "After", Alt: "a", Path: "a.png"}
+	want := []EvidenceCard{
+		{Title: "Stacked", Layout: LayoutStacked, Panels: []Panel{before("main branch"), after}},
+		{Title: "Row", Layout: LayoutRow, Panels: []Panel{before("main branch"), after}},
+		{Title: "Three", Layout: LayoutRow, Panels: []Panel{{Label: "Reference", Alt: "r", Path: "r.png"}, before("release 1.2"), after}},
+	}
+	if !reflect.DeepEqual(got.Cards, want) {
+		t.Fatalf("got %+v", got.Cards)
+	}
+}
+
 func TestParseBlockReadsReferenceTablesAndNotRunCells(t *testing.T) {
 	got, err := ParseBlock(block(
 		"### Three", "", "| Reference | Before | After |", "|---|---|---|", "| ![r](./r.png) | not run on main | ![a](./a.png) |",
@@ -60,6 +80,8 @@ func TestParseBlockRefusesOtherShapesNamingTheLine(t *testing.T) {
 		"reference alone":      {block("### T", "", "| Reference | Reference |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
 		"stacked after first":  {block("### T", "", "**After**", "", "![a](./a.png)", "", "**Before**", "", "![b](./b.png)"), "line 4:"},
 		"stacked half":         {block("### T", "", "**Before**", "", "![a](./a.png)"), "line 4:"},
+		"before nowhere":       {block("### T", "", "**Before ()**", "", "![b](./b.png)", "", "**After**", "", "![a](./a.png)"), "line 4:"},
+		"after with a place":   {block("### T", "", "| Before | After (main branch) |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |"), "line 4:"},
 		"two images":           {block("### T", "", "![a](./a.png)", "![b](./b.png)"), "line 5:"},
 		"not run alone":        {block("### T", "", "| Before | After |", "|---|---|", "| not run on main | not run on main |"), "line 6:"},
 		"video with image":     {block("### T", "", "./v.mp4", "![a](./a.png)"), "line 5:"},
