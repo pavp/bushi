@@ -20,6 +20,8 @@ const (
 	sessionPlansKept = 20
 	// namedPathsKept bounds the paths of a prompt looked up.
 	namedPathsKept = 400
+	// folderWordsKept bounds the words of a folder name looked back for.
+	folderWordsKept = 10
 	// longestFileName is what file systems allow.
 	longestFileName = 255
 )
@@ -70,8 +72,8 @@ func settleOutside(cwd, dir string) {
 }
 
 var (
-	// pathStart is a word up to its first slash.
-	pathStart = regexp.MustCompile("[^\\s\"'`()<>\\[\\]{}=:;,|&*“”‘’«»…]*/")
+	// slashWord is a word with a slash; its group is what stands before the first.
+	slashWord = regexp.MustCompile("([^\\s\"'`()<>\\[\\]{}=:;,|&*“”‘’«»…/]*)/[^\\s\"'`()<>\\[\\]{}=:;,|&*“”‘’«»…]*")
 	// escapes are the forms a space, a quote and a line end take in a prompt or a command.
 	escapes = strings.NewReplacer("\\ ", " ", "\\\"", "\"", "\\n", "\n", "${HOME}/", "$HOME/")
 )
@@ -80,11 +82,11 @@ var (
 // without a slash is none.
 func namedRoots(text, cwd string) []string {
 	var roots []string
-	seen := map[string]bool{}
+	seen, folders := map[string]bool{}, map[string]bool{}
 	for _, line := range strings.Split(escapes.Replace(text), "\n") {
-		for _, at := range pathStart.FindAllStringIndex(line, -1) {
-			start := strings.TrimLeft(line[at[0]:at[1]], "_-#@!")
-			dir, rest := namedStart(cwd, start), line[at[1]:]
+		for _, at := range slashWord.FindAllStringSubmatchIndex(line, -1) {
+			slash := at[3]
+			dir, rest := namedStart(cwd, line[:slash], line[at[2]:slash], folders), line[slash+1:]
 			if dir == "" || seen[dir+"\x00"+rest] {
 				continue
 			}
@@ -100,14 +102,47 @@ func namedRoots(text, cwd string) []string {
 	return roots
 }
 
-// namedStart is the directory a path starting with start, which ends in its first slash, begins in; empty when there
-// is none.
-func namedStart(cwd, start string) string {
-	dir := joinDir(cwd, expandHome(start))
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return ""
+// namedStart is the directory a path begins in, empty when there is none: before is the line up to the path's first
+// slash and word its last word. A folder of cwd may hold spaces or quotes, so it is the longest end of before that
+// names one; folders remembers those looked up.
+func namedStart(cwd, before, word string, folders map[string]bool) string {
+	isFolder := func(dir string) bool {
+		is, known := folders[dir]
+		if !known {
+			info, err := os.Stat(dir)
+			is = err == nil && info.IsDir()
+			folders[dir] = is
+		}
+		return is
 	}
-	return dir
+	if word == "~" || word == "$HOME" {
+		return expandHome(word + "/")
+	}
+	if word != "" {
+		runes := []rune(before[strings.LastIndex(before, "/")+1:])
+		found, words := "", 0
+		for i := len(runes) - 1; i >= 0 && words < folderWordsKept; i-- {
+			// Right after a slash is the middle of another path.
+			if i == 0 && len(string(runes)) < len(before) {
+				break
+			}
+			if unicode.IsSpace(runes[i]) || i > 0 && (unicode.IsLetter(runes[i-1]) || unicode.IsDigit(runes[i-1])) {
+				continue
+			}
+			words++
+			if dir := filepath.Join(cwd, string(runes[i:])); isFolder(dir) {
+				found = dir
+			}
+		}
+		if found != "" {
+			return found
+		}
+	}
+	// Markers such as an underscore may stand right before an absolute path.
+	if strings.Trim(word, "_-#@!") == "" {
+		return "/"
+	}
+	return ""
 }
 
 // descend follows rest, a path the text after it runs into, from dir as far as it exists: nothing marks where a path
@@ -301,6 +336,9 @@ func answerPlans(input agents.Event) {
 	}
 	if err != nil {
 		logGate("user-prompt-submit", err)
+	}
+	if control {
+		answered = concernedPlan{}
 	}
 	// The reply was not about the other plans, so each must stop the session again before a later one approves it. The
 	// one answered stays while a substack of it waits for its answer.

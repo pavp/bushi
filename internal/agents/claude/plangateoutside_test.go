@@ -459,3 +459,38 @@ func TestAWriterLaunchOutsideReadsPathsInProse(t *testing.T) {
 	}
 	wantRuns(t, "launch naming a folder that only starts alike", writerLaunch(t, parent, parent+"/app-new"))
 }
+
+func TestAWriterLaunchOutsideReadsPathsNotCreatedYet(t *testing.T) {
+	parent, repo := devRepo(t)
+	writePlanFrom(t, parent, repo, putPlanIn(t, repo))
+	for _, named := range []string{repo + "/newpkg/x.go", repo + "/newpkg/", "app/newpkg/x.go", "~/dev/app/internal/foo/bar.go", repo + "/missing/../a.go"} {
+		wantWaits(t, "launch naming "+named, writerLaunch(t, parent, named))
+	}
+	// The last folders of a path elsewhere are not folders of the session's directory.
+	wantRuns(t, "launch naming another app", writerLaunch(t, parent, "/elsewhere/app/x.go and and/or"))
+}
+
+func TestAWriterLaunchOutsideReadsRelativeFoldersOfAnyName(t *testing.T) {
+	for _, name := range []string{"Client Work", "bob's app", "_priv", "@acme", ".dot"} {
+		parent, app := devRepo(t)
+		repo := filepath.Join(parent, name)
+		if err := os.Rename(app, repo); err != nil {
+			t.Fatal(err)
+		}
+		writePlanFrom(t, parent, repo, putPlanIn(t, repo))
+		for _, named := range []string{"`" + name + "/a.go`", "\"" + name + "/new/a.go\"", "the file " + name + "/a.go", "`" + name + "/`"} {
+			wantWaits(t, "launch naming "+named, writerLaunch(t, parent, named))
+		}
+	}
+}
+
+func TestAPlanReleasedByWordsOutsideIsNotApprovedByTheNextMessage(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	writesAs(t, repo, "s2", putPlanIn(t, repo))
+	parent := t.TempDir()
+	wantWaits(t, "this session's edit", editRefusal(t, parent, "Edit", filepath.Join(repo, "a.go")))
+	userSays(t, parent, "bushi release")
+	userSays(t, parent, "thanks, what time is it?")
+	wantWaits(t, "the other session's edit", editRefusalFor(t, repo, "s2", "Edit", filepath.Join(repo, "a.go")))
+}
