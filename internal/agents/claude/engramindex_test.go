@@ -25,7 +25,7 @@ var startConfigDir string
 func TestMain(m *testing.M) {
 	testgit.PreferReal()
 	// Most tests check what a rule finds, which its refusal shows best; withDefaultLevels brings the notices back.
-	noticeByDefault, offByDefault = nil, nil
+	noticeByDefault, offByDefault = nil, testsOff
 	startConfigDir, _ = configDir()
 	config, err := os.MkdirTemp("", "bushi-claude-config-")
 	if err != nil {
