@@ -67,6 +67,14 @@ test('instructions another plugin gave build are kept', async () => {
   assert.equal(h.agents.plan.instructions, 'PLAIN\n\nBUSHI RULES')
 })
 
+test('build and plan say in the agent list that they work with Bushi', async () => {
+  const h = host({ agents: { build: { description: 'The default agent.' }, plan: {}, general: { description: 'Helper.' } } })
+  await (await load()).setup(h.ctx)
+  assert.equal(h.agents.build.description, '(with Bushi) The default agent.')
+  assert.equal(h.agents.plan.description, '(with Bushi)')
+  assert.deepEqual(h.agents.general, { description: 'Helper.' })
+})
+
 test('an agent the user removed is not brought back', async () => {
   const h = host({ agents: { build: {} } })
   await (await load()).setup(h.ctx)
