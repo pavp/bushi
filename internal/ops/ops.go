@@ -67,6 +67,8 @@ type Models struct {
 	Agents  []Agent
 	Catalog []content.Model
 	Warning string
+	// CatalogErr is why the runtime's own model list could not be read.
+	CatalogErr error
 }
 
 // Upgraded is what Upgrade did. Handoff is set when the binary was replaced: it starts the new binary,

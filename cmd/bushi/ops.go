@@ -245,6 +245,10 @@ func (o cliOps) Models() (ops.Models, error) {
 	if err != nil {
 		return ops.Models{}, err
 	}
+	if a, ok := adapter.(opencode.Adapter); ok {
+		catalog, err := a.Catalog()
+		return ops.Models{Agents: agents, Catalog: catalog, CatalogErr: err}, nil
+	}
 	m := ops.Models{Agents: agents, Catalog: adapter.Models()}
 	for _, f := range adapter.RuntimeChecks(self) {
 		if f.ID == "model-override" && f.Level == check.Warn {
