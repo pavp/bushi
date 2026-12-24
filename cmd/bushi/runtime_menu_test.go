@@ -46,6 +46,15 @@ func TestTheMenuReachesAnInstallOfEachRuntime(t *testing.T) {
 	if err != nil || len(agents) != 3 {
 		t.Errorf("agents on OpenCode %+v, %v; want Bushi's three", agents, err)
 	}
+	if m, err := operations.Models(); err != nil || m.CatalogErr != nil || len(m.Agents) != 3 || len(m.Catalog) != 1 || m.Catalog[0].ID != "acme/x" {
+		t.Errorf("models on OpenCode %+v, %v; want its own list", m, err)
+	}
+	path := os.Getenv("PATH")
+	os.Setenv("PATH", t.TempDir())
+	if m, err := operations.Models(); err != nil || m.CatalogErr == nil || len(m.Agents) != 3 {
+		t.Errorf("models without OpenCode %+v, %v; want the agents and why the list is missing", m, err)
+	}
+	os.Setenv("PATH", path)
 	var stderr bytes.Buffer
 	afterTUI(tea.Model(tui.Model{}), &stderr)
 	if v, set := os.LookupEnv("OPENCODE_CONFIG_DIR"); set {

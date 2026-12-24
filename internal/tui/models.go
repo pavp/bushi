@@ -114,7 +114,11 @@ func (m Model) stage(i int, o config.AgentOverride) Model {
 func (m Model) backToModels() Model {
 	if m.result.err == nil {
 		m.staged = nil
-		m.models, m.modelsErr = m.ops.Models()
+		if m.byProvider() {
+			m.models.Agents, m.modelsErr = m.ops.Agents()
+		} else {
+			m.models, m.modelsErr = m.ops.Models()
+		}
 	}
 	m.screen, m.notice = agentsScreen, ""
 	return m
@@ -122,6 +126,9 @@ func (m Model) backToModels() Model {
 
 // cycle moves the selected agent's effort through the levels its model supports, starting at high.
 func (m Model) cycle(step int) Model {
+	if m.byProvider() {
+		return m.cycleVariant(step)
+	}
 	o := m.current(m.agent)
 	ls := m.levels(o.Model)
 	if len(ls) == 0 {
@@ -143,6 +150,10 @@ func (m Model) chooseModel(model string) Model {
 	o := config.AgentOverride{Model: model, Effort: m.current(m.agent).Effort}
 	ls := m.levels(model)
 	switch {
+	case m.byProvider():
+		if model == "" || !slices.Contains(ls, o.Effort) {
+			o.Effort = ""
+		}
 	case model == "":
 		// The session model takes every level, and none: the effort stays as it was.
 	case len(ls) == 0:
@@ -168,6 +179,8 @@ func (m Model) modelsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case k == "backspace" && m.typed != "":
 			_, size := utf8.DecodeLastRuneInString(m.typed)
 			m.typed = m.typed[:len(m.typed)-size]
+		case k == "enter" && m.byProvider():
+			return m.chooseTyped(), nil
 		case k == "enter" && m.typed != "":
 			return m.chooseModel(m.typed), nil
 		case msg.Text != "" && k != "enter":
@@ -385,6 +398,9 @@ func (m Model) viewPicker() string {
 
 // viewTyped is the text field for a model ID the picker does not list, checked against the catalog per key.
 func (m Model) viewTyped() string {
+	if m.byProvider() {
+		return m.viewTypedModel()
+	}
 	s, w := m.st, m.contentWidth()
 	check := s.dim.Render("type a model ID")
 	if m.typed != "" {
@@ -416,10 +432,24 @@ func (m Model) compact() bool {
 	return m.width > 0 && m.width < compactWidth || m.height > 0 && m.height < compactHeight
 }
 
-// header is every Models screen's first line: the title, the config dir and the count of staged changes.
+// effortText is an override's effort in the table.
+func (m Model) effortText(o config.AgentOverride) string {
+	switch {
+	case !m.byProvider() && o.Model != "" && len(m.levels(o.Model)) == 0:
+		return "n/a"
+	case o.Effort == "":
+		return "—"
+	}
+	return "‹ " + o.Effort + " ›"
+}
+
+// header is every Models screen's first line: the title, the runtime, the config dir and the count of staged changes.
 func (m Model) header() string {
 	s := m.st
-	left := s.bold.Render("Models") + "  " + s.dim.Render(home(m.status.ConfigDir))
+	where := product(m.status.Runtime) + " · " + home(m.status.ConfigDir)
+	if m.compact() && !m.byProvider() {
+		where = home(m.status.ConfigDir)
+	}
 	badge := ""
 	n := len(m.changes())
 	switch {
@@ -432,6 +462,10 @@ func (m Model) header() string {
 		badge = s.accent.Render(fmt.Sprintf("%d changes staged", n))
 	}
 	w := m.contentWidth()
+	if !m.byProvider() && lipgloss.Width("Models  "+where)+2+lipgloss.Width(badge) > w {
+		where = home(m.status.ConfigDir)
+	}
+	left := s.bold.Render("Models") + "  " + s.dim.Render(where)
 	if m.compact() {
 		// The badge follows the directory, which is cut only when the line does not fit.
 		room := w - lipgloss.Width("Models  ")
@@ -439,11 +473,11 @@ func (m Model) header() string {
 			room -= 2 + lipgloss.Width(badge)
 			badge = "  " + badge
 		}
-		dir := ansi.Truncate(home(m.status.ConfigDir), max(room, 1), "…")
+		dir := ansi.Truncate(where, max(room, 1), "…")
 		return ansi.Truncate(s.bold.Render("Models")+"  "+s.dim.Render(dir)+badge, w, "…")
 	}
 	if lipgloss.Width(left)+2+lipgloss.Width(badge) > w {
-		dir := ansi.Truncate(home(m.status.ConfigDir), max(w-lipgloss.Width(badge)-10, 1), "…")
+		dir := ansi.Truncate(where, max(w-lipgloss.Width(badge)-10, 1), "…")
 		left = s.bold.Render("Models") + "  " + s.dim.Render(dir)
 	}
 	return ansi.Truncate(spread(w, left, badge), w, "…")
@@ -481,18 +515,13 @@ func (m Model) viewTable() string {
 			model, kind, tone = "session model", "default", s.dim
 		case m.alias(o.Model):
 			kind, tone = "tracks latest", s.accent
+		case m.byProvider():
+			kind = ""
 		}
 		modelText := ansi.Truncate(model, max(modelColumn-len(kind)-3, 4), "…")
-		effort := "‹ " + o.Effort + " ›"
-		switch {
-		case o.Model != "" && len(m.levels(o.Model)) == 0:
-			effort = "n/a"
-		case o.Effort == "":
-			effort = "—"
-		}
 		row := on(s.accent).Render(mark) + on(s.ink).Width(agentColumn).Render(a.Name) +
 			on(tone.Bold(true)).Render(modelText) + on(s.dim).Width(modelColumn-lipgloss.Width(modelText)).Render("  "+kind) +
-			on(s.ink).Render(effort)
+			on(s.ink).Render(m.effortText(o))
 		if sel {
 			row += lipgloss.NewStyle().Background(s.p.selected).Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
 		}
@@ -503,6 +532,9 @@ func (m Model) viewTable() string {
 		if o != a.Override {
 			lines = append(lines, s.warn.Render("    ● was "+describeOverride(a.Override)))
 		}
+	}
+	if m.byProvider() {
+		lines = append(lines, "", s.dim.Render(ansi.Wordwrap("Saved for this OpenCode install only. Claude Code installs keep their own models.", w, "")))
 	}
 	if m.notice != "" {
 		lines = append(lines, "", s.warn.Render(ansi.Wordwrap(m.notice, w, "")))
@@ -555,16 +587,11 @@ func (m Model) compactTable(footer string) string {
 			model, tone = "session", s.dim
 		case m.alias(o.Model):
 			tone = s.accent
-		}
-		effort := "‹ " + o.Effort + " ›"
-		switch {
-		case o.Model != "" && len(m.levels(o.Model)) == 0:
-			effort = "n/a"
-		case o.Effort == "":
-			effort = "—"
+		case m.byProvider():
+			_, model, _ = strings.Cut(o.Model, "/")
 		}
 		row := on(s.accent).Render(mark) + label +
-			on(tone.Bold(true)).Render(pad(ansi.Truncate(model, compactModelColumn-1, "…"), compactModelColumn)) + on(s.ink).Render(effort)
+			on(tone.Bold(true)).Render(pad(ansi.Truncate(model, compactModelColumn-1, "…"), compactModelColumn)) + on(s.ink).Render(m.effortText(o))
 		if sel {
 			row += lipgloss.NewStyle().Background(s.p.selected).Render(strings.Repeat(" ", max(w-lipgloss.Width(row), 0)))
 		}

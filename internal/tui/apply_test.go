@@ -48,7 +48,7 @@ func TestSaveRunsOneDryRunThenOneInstallWithEveryStagedChange(t *testing.T) {
 	}
 	view := plain(m)
 	for _, want := range []string{
-		"Models  /c", "2 changes staged",
+		"Models  Claude Code · /c", "2 changes staged",
 		"\n   Save changes\n   ╭",
 		"│ bushi-writer    session model  →  opus · high",
 		"│ bushi-verifier  opus · high  →  session model",
@@ -112,7 +112,7 @@ func TestLeavingWithStagedChangesAsksToSaveDiscardOrStay(t *testing.T) {
 		m, cmd := wideStagedTwo(t, f).Update(key(leave))
 		view := plain(m)
 		for _, want := range []string{
-			"Models  /c", "2 changes staged",
+			"Models  Claude Code · /c", "2 changes staged",
 			"\n   Save 2 changes before leaving?\n   ╭",
 			"│ bushi-writer    session model  →  opus · high",
 			"│ bushi-verifier  opus · high  →  session model",
@@ -251,8 +251,8 @@ func TestTheLeavePromptAndTheSaveConfirmationKeepTheirLayoutOnWideAndMediumTermi
 		width, height int
 		key, want     string
 	}{
-		{110, 40, "esc", "\n   Models  /home/user/.claude-bushi                                                    2 changes staged\n   \n   Save 2 changes before leaving?\n   ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high                                                    │\n   │ bushi-verifier  opus · high  →  session model                                                    │\n   ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯\n   \n   ────────────────────────────────────────────────────────────────────────────────────────────────────\n   s save • d discard and leave • esc stay"},
-		{110, 40, "s", "\n   Models  /home/user/.claude-bushi                                                    2 changes staged\n   \n   Save changes\n   ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high                                                    │\n   │ bushi-verifier  opus · high  →  session model                                                    │\n   ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯\n   Dry run: 0 files to update, 0 to remove in /home/user/.claude-bushi.\n   Save these changes? [y/N]\n   \n   ────────────────────────────────────────────────────────────────────────────────────────────────────\n   y save • any other key goes back to the table"},
+		{110, 40, "esc", "\n   Models  Claude Code · /home/user/.claude-bushi                                      2 changes staged\n   \n   Save 2 changes before leaving?\n   ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high                                                    │\n   │ bushi-verifier  opus · high  →  session model                                                    │\n   ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯\n   \n   ────────────────────────────────────────────────────────────────────────────────────────────────────\n   s save • d discard and leave • esc stay"},
+		{110, 40, "s", "\n   Models  Claude Code · /home/user/.claude-bushi                                      2 changes staged\n   \n   Save changes\n   ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high                                                    │\n   │ bushi-verifier  opus · high  →  session model                                                    │\n   ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯\n   Dry run: 0 files to update, 0 to remove in /home/user/.claude-bushi.\n   Save these changes? [y/N]\n   \n   ────────────────────────────────────────────────────────────────────────────────────────────────────\n   y save • any other key goes back to the table"},
 		{60, 20, "esc", "\n   Models  /home/user/.claude-bushi      2 changes staged\n   \n   Save 2 changes before leaving?\n   ╭────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high      │\n   │ bushi-verifier  opus · high  →  session model      │\n   ╰────────────────────────────────────────────────────╯\n   \n   ──────────────────────────────────────────────────────\n   s save • d discard and leave • esc stay"},
 		{60, 20, "s", "\n   Models  /home/user/.claude-bushi      2 changes staged\n   \n   Save changes\n   ╭────────────────────────────────────────────────────╮\n   │ bushi-writer    session model  →  opus · high      │\n   │ bushi-verifier  opus · high  →  session model      │\n   ╰────────────────────────────────────────────────────╯\n   Dry run: 0 files to update, 0 to remove in\n   /home/user/.claude-bushi.                 \n   Save these changes? [y/N]\n   \n   ──────────────────────────────────────────────────────\n   y save • any other key goes back to the table"},
 	} {

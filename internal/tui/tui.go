@@ -121,6 +121,8 @@ type Model struct {
 	typed  string
 	// leaveAfter is set by a save chosen on the way out of Models, so its result leads to the menu.
 	leaveAfter bool
+	// reading marks a provider list still being read.
+	reading bool
 	// pinnedOpen unfolds the picker's pinned versions.
 	pinnedOpen bool
 	// question and onYes describe the confirmation that follows a successful dry-run plan.
@@ -274,6 +276,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.cursor = min(m.cursor, len(m.items())-1)
 		}
+	case catalogMsg:
+		return m.catalogDone(msg), nil
 	case doctorMsg:
 		return m.doctorDone(msg), nil
 	case tickMsg:
@@ -401,8 +405,7 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 		return m.quit()
 	case "Models":
 		m.screen, m.agent, m.staged, m.notice = agentsScreen, 0, nil, ""
-		m.models, m.modelsErr = m.ops.Models()
-		return m, nil
+		return m.readModels()
 	case "Upgrade":
 		m.screen, m.upgradeCancel, m.upgradeFrom = upgradeScreen, m.update == updateCurrent && !m.engramOnly(), menuScreen
 		return m, nil
@@ -416,8 +419,9 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	case "Doctor":
 		return m.openDoctor()
 	case "Switch install":
-		// A check reads the install it started on, even one since replaced; Select would move it mid-run.
-		if m.doc.pending > 0 {
+		// A check or a model list reads the install it started on, even one since replaced; Select would move
+		// it mid-run.
+		if m.doc.pending > 0 || m.reading {
 			return m, nil
 		}
 		m.screen, m.switching, m.staged = selectScreen, true, nil
