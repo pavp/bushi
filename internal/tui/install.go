@@ -13,12 +13,26 @@ import (
 	"github.com/pavp/bushi/internal/ops"
 )
 
-// openInstall asks which runtime to install for when both can take Bushi, else shows the plan, which says why the
-// menu's own runtime cannot.
+// openInstall asks which runtime to install for when both can take Bushi, else shows the plan of the one that can,
+// with why the other is not offered.
 func (m Model) openInstall() (tea.Model, tea.Cmd) {
-	m.other, m.installFrom = m.ops.OtherRuntime(), nil
-	if m.other.Dir == "" || m.other.Problem != "" || m.status.RuntimeProblem != "" {
+	if m.status.Runtime == opencode.RuntimeID {
+		// OpenCode may have been updated or removed since the menu read it.
+		m.refresh()
+	}
+	m.other, m.installFrom, m.notOffered = m.ops.OtherRuntime(), nil, ops.InstallTarget{}
+	switch {
+	case m.other.Problem != "":
+		m.notOffered = m.other
 		return m.install(true)
+	case m.other.Dir == "":
+		return m.install(true)
+	case m.status.RuntimeProblem != "":
+		if m.doc.pending > 0 || m.reading {
+			return m.install(true)
+		}
+		m.notOffered = ops.InstallTarget{Candidate: ops.Candidate{Runtime: m.status.Runtime}, Problem: m.status.RuntimeProblem, Command: opencode.InstallCommand}
+		return m.installOther()
 	}
 	targets := m.installTargets()
 	m.screen = installScreen
@@ -54,17 +68,23 @@ func (m Model) installKey(k string) (tea.Model, tea.Cmd) {
 			if m.doc.pending > 0 || m.reading {
 				return m, nil
 			}
-			from := ops.Candidate{Dir: m.status.ConfigDir, Runtime: m.status.Runtime}
-			if m.statusErr = m.ops.Select(m.other.Candidate); m.statusErr != nil {
-				m.screen = menuScreen
-				return m, nil
-			}
-			m.installFrom = &from
-			m.refresh()
+			return m.installOther()
 		}
 		return m.install(true)
 	}
 	return m, nil
+}
+
+// installOther moves the menu to the other runtime's install and shows its plan.
+func (m Model) installOther() (tea.Model, tea.Cmd) {
+	from := ops.Candidate{Dir: m.status.ConfigDir, Runtime: m.status.Runtime}
+	if m.statusErr = m.ops.Select(m.other.Candidate); m.statusErr != nil {
+		m.screen = menuScreen
+		return m, nil
+	}
+	m.installFrom = &from
+	m.refresh()
+	return m.install(true)
 }
 
 // leaveInstall points the menu back at the install it was on when the other runtime's was not made.
@@ -150,13 +170,13 @@ func (m Model) installNotes(done, changed bool) []styledLine {
 		return styledLine{s.warn, "● " + strings.ReplaceAll(fitWords(text, m.contentWidth()-2), "\n", "\n  ")}
 	}
 	switch {
-	case !done && m.other.Problem != "":
-		name := product(m.other.Runtime)
+	case !done && m.notOffered.Problem != "":
+		name := product(m.notOffered.Runtime)
 		return []styledLine{
 			{},
-			warning(name + " is not offered: " + strings.TrimPrefix(m.other.Problem, name+" ") + "."),
+			warning(name + " is not offered: " + strings.TrimPrefix(m.notOffered.Problem, name+" ") + "."),
 			{s.dim, "  To add it, run this, then Install again:"},
-			{s.ink, "  " + m.other.Command},
+			{s.ink, "  " + m.notOffered.Command},
 			{},
 		}
 	case done && changed && m.status.Runtime == opencode.RuntimeID:

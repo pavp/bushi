@@ -143,7 +143,9 @@ type Model struct {
 	doc       doctorState
 	// other is the runtime Install offers besides the menu's own, installTo the choice between them, and
 	// installFrom the install to go back to unless the other runtime's is made.
-	other       ops.InstallTarget
+	other ops.InstallTarget
+	// notOffered is the runtime Install leaves out because it cannot take Bushi.
+	notOffered  ops.InstallTarget
 	installTo   int
 	installFrom *ops.Candidate
 	// pick is the install selector's highlighted candidate; switching marks a selector opened from the menu.
@@ -691,6 +693,9 @@ func (m Model) describe(item string) string {
 	dir := home(m.status.ConfigDir)
 	switch item {
 	case "Install":
+		if m.status.RuntimeProblem != "" {
+			return "Install Bushi for Claude Code; this OpenCode cannot take it"
+		}
 		if m.status.Installed && m.status.Runtime == opencode.RuntimeID {
 			return "Repair Bushi in " + dir + ", or install it for Claude Code"
 		}

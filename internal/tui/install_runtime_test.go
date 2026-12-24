@@ -102,18 +102,27 @@ func TestInstallSaysWhyOpenCodeIsNotOffered(t *testing.T) {
 		"To add it, run this, then Install again:", "npm install -g @opencode/cli@latest", "Proceed with this install? [y/N]")
 }
 
-func TestInstallOnAnUnusableOpenCodeSaysWhyWithoutAsking(t *testing.T) {
-	const why = "OpenCode 2.5.9 is older than 2.6.0, the oldest version Bushi supports; run npm install -g @opencode/cli@latest"
-	f := &fakeOps{status: ops.Status{ConfigDir: "/u/opencode", ShellDir: "/u/opencode", Runtime: "opencode", RuntimeVersion: "2.5.9", RuntimeProblem: "OpenCode 2.5.9 is older than 2.6.0", Installed: true, Current: true}}
-	f.other = ops.InstallTarget{Candidate: ops.Candidate{Dir: "/u/.claude", Runtime: "claude-code", Shell: true}}
-	f.planErr = errors.New(why)
-	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 160, Height: 40})
-	m, cmd := choose(t, m, "Install")
-	view := plain(settle(t, m, cmd))
-	hasAll(t, "unusable OpenCode", view, "Install OpenCode · /u/opencode", why)
-	if strings.Contains(view, "Install Bushi for") || len(f.selected) != 0 {
-		t.Errorf("Install asks for a runtime with only one possible, selected %v:\n%s", f.selected, view)
+func TestInstallOnAnUnusableOpenCodeOffersClaudeCodeAlone(t *testing.T) {
+	usable := ops.Status{ConfigDir: "/u/opencode", ShellDir: "/u/opencode", Runtime: "opencode", RuntimeVersion: "2.6.7", Installed: true, Current: true}
+	old := usable
+	old.RuntimeVersion, old.RuntimeProblem = "2.5.9", "OpenCode 2.5.9 is older than 2.6.0, the oldest version Bushi supports"
+	f := &fakeOps{status: old, other: ops.InstallTarget{Candidate: ops.Candidate{Dir: "/u/.claude", Runtime: "claude-code", Shell: true}}}
+	f.selectStatus = map[string]ops.Status{"/u/opencode": old, "/u/.claude": {ConfigDir: "/u/.claude", ShellDir: "/u/.claude", Runtime: "claude-code"}}
+	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	hasAll(t, "home", plain(m), "Install Bushi for Claude Code; this OpenCode cannot take it")
+	plan, cmd := choose(t, m, "Install")
+	plan = settle(t, plan, cmd)
+	hasAll(t, "plan", plain(plan), "Install Claude Code · /u/.claude", "● OpenCode is not offered: 2.5.9 is older than 2.6.0, the oldest version Bushi supports.",
+		"To add it, run this, then Install again:", "npm install -g @opencode/cli@latest", "Proceed with this install? [y/N]")
+	back, _ := press(t, plan, "n")
+	hasAll(t, "declined", plain(back), "Target /u/opencode")
+
+	f.status = usable
+	again, cmd := choose(t, back, "Install")
+	if cmd != nil {
+		t.Error("Install planned before the runtime was chosen")
 	}
+	hasAll(t, "OpenCode updated with the menu open", plain(again), "Install Bushi for", "OpenCode /u/opencode ● installed, current · repairs it")
 }
 
 func TestTheInstallQuestionFitsShortTerminals(t *testing.T) {
