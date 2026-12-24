@@ -18,8 +18,11 @@ const (
 	// them from any directory.
 	sessionPlans     = "plans"
 	sessionPlansKept = 20
-	// launchPathsKept bounds the paths of a writer launch looked up, since each costs a git call.
-	launchPathsKept = 40
+	// namedPathsKept bounds the paths looked up in a prompt or a command.
+	namedPathsKept = 400
+	// freshPlan is how recent a task document found near a Bash call must be to count as written by it; no call in the
+	// foreground runs longer.
+	freshPlan = 10 * time.Minute
 )
 
 // concernedPlan is a plan the user's reply may be about: its document, the worktree it was met in and, when it
@@ -74,7 +77,53 @@ func settleBash(dir, stateDir, session string) {
 	}
 }
 
-var launchPath = regexp.MustCompile("[^\\s\"'`()<>\\[\\]=]*/[^\\s\"'`()<>\\[\\]]*")
+var (
+	quotedText = regexp.MustCompile("\"[^\"\\n]+\"|'[^'\\n]+'|`[^`\\n]+`")
+	pathBreaks = regexp.MustCompile("[\\s\"'`()<>\\[\\]{}=:;,|&*]+")
+)
+
+// namedRoots are the top directories of the repositories holding the paths text names, relative ones from cwd; a word
+// without a slash counts as one only when words is set.
+func namedRoots(text, cwd string, words bool) []string {
+	// A home variable loses its braces, which end a path elsewhere.
+	text = strings.ReplaceAll(text, "${HOME}/", "$HOME/")
+	var names []string
+	for _, q := range quotedText.FindAllString(text, -1) {
+		names = append(names, q[1:len(q)-1])
+	}
+	names = append(names, pathBreaks.Split(text, -1)...)
+	seen := map[string]bool{}
+	var roots []string
+	for _, name := range names {
+		name = strings.TrimRight(name, ".!?")
+		if name == "" || seen[name] || !words && !strings.Contains(name, "/") {
+			continue
+		}
+		if seen[name] = true; len(seen) > namedPathsKept {
+			break
+		}
+		// The child of the path makes the path itself the nearest directory when it is one.
+		root := repositoryAbove(nearestDir(filepath.Join(joinDir(cwd, expandHome(name)), "x")))
+		if root != "" && !slices.Contains(roots, root) {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
+// repositoryAbove is the closest directory from dir up that holds a .git, found without running git; empty when none.
+func repositoryAbove(dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return ""
+		}
+		dir = up
+	}
+}
 
 // launchPlanDirs are the directories whose plan a writer launch answers to: cwd, or every worktree the prompt names
 // when cwd is in no repository.
@@ -82,17 +131,36 @@ func launchPlanDirs(cwd, prompt string) []string {
 	if cwd == "" || inRepository(cwd) {
 		return []string{cwd}
 	}
-	var dirs []string
-	for _, p := range launchPath.FindAllString(prompt, -1) {
-		p = joinDir(cwd, expandHome(strings.TrimRight(p, ".,;:")))
-		if len(dirs) == launchPathsKept || slices.Contains(dirs, p) {
-			continue
-		}
-		if _, err := os.Stat(p); err == nil {
-			dirs = append(dirs, p)
+	return worktrees(namedRoots(prompt, cwd, false))
+}
+
+// freshPlanRoots are the repositories command names or that lie up to two levels below cwd, a session's directory in
+// none, with a task document written just now, the latest last: a script or a variable hides where a command wrote.
+func freshPlanRoots(command, cwd string) []string {
+	roots := namedRoots(command, cwd, true)
+	// The home directory's folders are left alone, since macOS asks the user before a program reads some of them.
+	if home, err := os.UserHomeDir(); err != nil || realPath(home) != realPath(cwd) {
+		for _, below := range []string{"*", filepath.Join("*", "*")} {
+			dirs, _ := filepath.Glob(filepath.Join(cwd, below, taskdoc.Dir))
+			for _, dir := range dirs {
+				if root := repositoryAbove(dir); root != "" && !slices.Contains(roots, root) {
+					roots = append(roots, root)
+				}
+			}
 		}
 	}
-	return worktrees(dirs)
+	written := map[string]time.Time{}
+	for _, root := range roots {
+		docs, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
+		for _, doc := range docs {
+			if info, err := os.Stat(doc); err == nil && time.Since(info.ModTime()) < freshPlan && info.ModTime().After(written[root]) {
+				written[root] = info.ModTime()
+			}
+		}
+	}
+	roots = slices.DeleteFunc(roots, func(r string) bool { return written[r].IsZero() })
+	slices.SortStableFunc(roots, func(a, b string) int { return written[a].Compare(written[b]) })
+	return roots
 }
 
 // expandHome is path with a leading ~ or HOME variable resolved, as the shell would.
@@ -110,7 +178,7 @@ func expandHome(path string) string {
 }
 
 // shellPlanDirs are the directories whose plan a Bash call may have written: cwd, or, when cwd is in no repository,
-// those its commands ran in and those of the task documents it wrote.
+// those its commands ran in, those of the task documents it wrote and those with a plan written just now.
 func shellPlanDirs(command, cwd string) []string {
 	if cwd == "" || inRepository(cwd) {
 		return []string{cwd}
@@ -126,7 +194,7 @@ func shellPlanDirs(command, cwd string) []string {
 			}
 		}
 	}
-	return worktrees(dirs)
+	return worktrees(append(dirs, freshPlanRoots(command, cwd)...))
 }
 
 // worktrees are the top directories of the repositories dirs, files included, are in, each once.
