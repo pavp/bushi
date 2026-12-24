@@ -56,9 +56,10 @@ func (f *fakeOps) CheckUpdate(context.Context) (selfupdate.Report, error) {
 	f.calls = append(f.calls, call{op: "check-update"})
 	return selfupdate.Report{}, errors.New("offline")
 }
-func (f *fakeOps) Models() (ops.Models, error)  { return ops.Models{}, nil }
-func (f *fakeOps) Agents() ([]ops.Agent, error) { return nil, nil }
-func (f *fakeOps) Select(ops.Candidate) error   { return nil }
+func (f *fakeOps) Models() (ops.Models, error)     { return ops.Models{}, nil }
+func (f *fakeOps) Agents() ([]ops.Agent, error)    { return nil, nil }
+func (f *fakeOps) OtherRuntime() ops.InstallTarget { return ops.InstallTarget{} }
+func (f *fakeOps) Select(ops.Candidate) error      { return nil }
 func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	f.calls = append(f.calls, call{op: "doctor-all", offline: offline})
 	return ops.DoctorAll{}, nil

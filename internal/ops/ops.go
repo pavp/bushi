@@ -50,6 +50,14 @@ type Candidate struct {
 	Foreign            string
 }
 
+// InstallTarget is where the menu's Install can put Bushi for the runtime it is not on: the shell's directory
+// for it. Version is that runtime's release when known; Problem says why it cannot take Bushi, and Command
+// is what to run to fix it. An empty Dir offers nothing.
+type InstallTarget struct {
+	Candidate
+	Version, Problem, Command string
+}
+
 type DoctorAll struct {
 	RecordPath string
 	Reports    []doctor.InstallReport
@@ -111,6 +119,8 @@ type Ops interface {
 	Models() (Models, error)
 	// Agents is what Models lists without the catalog, which a runtime may take seconds to answer.
 	Agents() ([]Agent, error)
+	// OtherRuntime is the install target for the runtime later calls are not pointed at.
+	OtherRuntime() InstallTarget
 	// EngramRestartPlan checks, read-only, whether the running Engram server can be restarted;
 	// RestartEngram restarts it per p, writing its progress to out.
 	EngramRestartPlan(ctx context.Context) engram.Plan

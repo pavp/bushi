@@ -121,7 +121,8 @@ func TestOpeningAnInstallSelectsItsRuntime(t *testing.T) {
 	if s := m.(Model).st; !strings.Contains(m.View().Content, s.pinned.Render("claude-agent/sonnet")) || !strings.Contains(m.View().Content, s.warn.Render("experimental")) {
 		t.Error("home does not use the board's colours for the model and the experimental mark")
 	}
-	if strings.Contains(view, "Claude Code") || strings.Contains(view, "general-purpose") {
+	rest := strings.Replace(view, "Repair Bushi in ~/.config/opencode, or install it for Claude Code", "", 1)
+	if rest == view || strings.Contains(rest, "Claude Code") || strings.Contains(view, "general-purpose") {
 		t.Errorf("home on OpenCode speaks of Claude Code:\n%s", view)
 	}
 	m, _ = pickItem(t, m, "Uninstall")

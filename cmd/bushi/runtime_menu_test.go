@@ -66,6 +66,30 @@ func TestTheMenuReachesAnInstallOfEachRuntime(t *testing.T) {
 	}
 }
 
+func TestInstallOffersTheOtherRuntime(t *testing.T) {
+	openCodeOffered = true
+	defer func() { openCodeOffered = false }()
+	claudeDir, dir, _ := bothInstalled(t)
+	shellOpenCodeDir = dir
+	defer func() { shellOpenCodeDir = "" }()
+	got := operations.OtherRuntime()
+	if got.Runtime != "opencode" || !globalrecord.SameDir(got.Dir, dir) || got.Version != "2.6.7" || got.Problem != "" || !got.Installed || !got.Current {
+		t.Errorf("from Claude Code: %+v; want the OpenCode install in %s", got, dir)
+	}
+	defer restoreShellConfigDir()
+	if err := operations.Select(got.Candidate); err != nil {
+		t.Fatal(err)
+	}
+	if back := operations.OtherRuntime(); back.Runtime != "claude-code" || back.Problem != "" || back.Installed || back.Dir == claudeDir {
+		t.Errorf("from OpenCode: %+v; want the shell's Claude Code directory", back)
+	}
+	restoreShellConfigDir()
+	t.Setenv("PATH", t.TempDir())
+	if got := operations.OtherRuntime(); got.Problem == "" || got.Command != "npm install -g @opencode/cli@latest" {
+		t.Errorf("without OpenCode: %+v; want the reason and the command", got)
+	}
+}
+
 func TestSelectUnsetsTheVariableForOpenCodesDefaultDirectory(t *testing.T) {
 	home, _, _ := installHome(t)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
