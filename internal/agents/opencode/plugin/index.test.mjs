@@ -1,23 +1,30 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-'))
+
 const source = new URL('./index.js', import.meta.url)
 
 // load installs the plugin as Bushi does, with its files beside it, and imports it from there.
 async function load(settings = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-'))
-  fs.copyFileSync(source, path.join(dir, 'index.mjs'))
+  const dir = settings.configDir ?? tempDir()
+  fs.copyFileSync(source, path.join(dir, 'index.js'))
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}')
   fs.writeFileSync(path.join(dir, 'instructions.md'), 'BUSHI RULES')
-  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(settings))
-  return (await import(pathToFileURL(path.join(dir, 'index.mjs')))).default
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ bin: '/no/bushi', configDir: dir, ...settings }))
+  // The query keeps two loads from one directory apart in the module cache.
+  return (await import(pathToFileURL(path.join(dir, 'index.js')).href + '?' + Math.random())).default
 }
 
 // host is the part of OpenCode's plugin context the plugin uses, over plain maps.
-function host({ agents = {}, servers = {} } = {}) {
+function host({ agents = {}, servers = {}, parents = {} } = {}) {
+  const hooks = {}
+  const told = []
   const editor = (items) => ({
     get: (id) => items[id],
     list: () => Object.entries(items),
@@ -27,7 +34,16 @@ function host({ agents = {}, servers = {} } = {}) {
   return {
     agents,
     servers,
+    hooks,
+    told,
     ctx: {
+      app: { version: '2.6.7' },
+      location: { directory: '/repo' },
+      session: {
+        get: async ({ sessionID }) => ({ id: sessionID, parentID: parents[sessionID] }),
+        synthetic: async (message) => { told.push(message) },
+      },
+      tool: { hook: async (name, run) => { hooks[name] = run } },
       agent: { transform: async (change) => change(editor(agents)) },
       mcp: { transform: async (change) => change(editor(servers)) },
     },
@@ -76,4 +92,137 @@ test('no documentation server is added when the install left it out', async () =
   const h = host()
   await (await load()).setup(h.ctx)
   assert.deepEqual(h.servers, {})
+})
+
+// fakeBushi is a bushi that saves what it is asked beside it and then runs body.
+function fakeBushi(body) {
+  const dir = tempDir()
+  const bin = path.join(dir, 'bushi')
+  fs.writeFileSync(bin, `#!/bin/sh\ncat > "${dir}/asked"\necho "$*" > "${dir}/args"\n${body}\n`, { mode: 0o755 })
+  return { bin, configDir: tempDir(), asked: () => JSON.parse(fs.readFileSync(path.join(dir, 'asked'), 'utf8')), args: () => fs.readFileSync(path.join(dir, 'args'), 'utf8').trim(), ran: () => fs.existsSync(path.join(dir, 'asked')) }
+}
+
+// unrunnable is a bushi the system refuses to start, as one an upgrade left half written: spawning it throws at once.
+function unrunnable() {
+  const bin = path.join(tempDir(), 'bushi')
+  fs.writeFileSync(bin, Buffer.from([0, 1, 2, 3]), { mode: 0o755 })
+  return { bin, configDir: tempDir() }
+}
+
+const shellCall = (change = {}) => ({ tool: 'shell', codemode: false, sessionID: 's1', agent: 'build', id: 'c1', input: { command: 'git push', workdir: 'sub' }, ...change })
+
+async function started({ bin, configDir }, parts) {
+  const h = host(parts)
+  await (await load({ bin, configDir })).setup(h.ctx)
+  return h
+}
+
+test('a shell call is put to bushi with its session, and runs when bushi has nothing to say', async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi)
+  await h.hooks['execute.before'](shellCall())
+  assert.equal(bushi.args(), 'hook --runtime opencode pre-tool-use-bash')
+  assert.deepEqual(bushi.asked(), {
+    configDir: bushi.configDir, sessionID: 's1', agent: 'build', callID: 'c1', cwd: '/repo', tool: 'shell', input: { command: 'git push', workdir: 'sub' },
+  })
+  const after = { ...shellCall(), status: 'completed', result: { content: [{ type: 'text', text: 'done' }] } }
+  await h.hooks['execute.after'](after)
+  assert.deepEqual(after.result.content, [{ type: 'text', text: 'done' }])
+  assert.deepEqual(h.told, [])
+})
+
+test("a child session's call names its parent", async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi, { parents: { s2: 's1' } })
+  await h.hooks['execute.before'](shellCall({ sessionID: 's2', agent: 'bushi-writer' }))
+  assert.equal(bushi.asked().parentID, 's1')
+})
+
+test('a refusal stops the call with the reason bushi gives', async () => {
+  const h = await started(fakeBushi(`echo '{"deny":true,"reason":"it force-pushes main"}'`))
+  await assert.rejects(h.hooks['execute.before'](shellCall()), { message: 'it force-pushes main' })
+  assert.deepEqual(h.told, [])
+})
+
+test('a session OpenCode cannot look up does not stop the call', async () => {
+  for (const get of [() => { throw new Error('gone') }, async () => { throw new Error('gone') }]) {
+    const bushi = fakeBushi('echo {}')
+    const h = host()
+    h.ctx.session.get = get
+    await (await load(bushi)).setup(h.ctx)
+    await h.hooks['execute.before'](shellCall())
+    assert.equal(bushi.asked().parentID, undefined)
+  }
+})
+
+test('only the shell tool is put to bushi', async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi)
+  await h.hooks['execute.before'](shellCall({ tool: 'read', input: { path: 'a' } }))
+  assert.equal(bushi.ran(), false)
+})
+
+test("a notice follows the call's result once, and reaches the session when the result cannot carry it", async () => {
+  const h = await started(fakeBushi(`echo '{"notice":"seen","context":"told"}'`))
+  await h.hooks['execute.before'](shellCall())
+  const first = { ...shellCall(), status: 'completed', result: { content: [{ type: 'text', text: 'done' }] } }
+  await h.hooks['execute.after'](first)
+  assert.deepEqual(first.result.content, [{ type: 'text', text: 'done' }, { type: 'text', text: 'seen\n\ntold' }])
+  const again = { ...shellCall(), status: 'completed', result: { content: [] } }
+  await h.hooks['execute.after'](again)
+  assert.deepEqual(again.result.content, [])
+  for (const change of [{ status: 'error', error: { message: 'stopped' } }, { status: 'completed', codemode: true, result: { content: [] } }]) {
+    h.told.length = 0
+    await h.hooks['execute.before'](shellCall())
+    await h.hooks['execute.after']({ ...shellCall(), ...change })
+    assert.equal(h.told.length, 1)
+    assert.equal(h.told[0].text, 'seen\n\ntold')
+    assert.equal(h.told[0].resume, false)
+  }
+})
+
+test('a bushi that is missing, silent, broken or too slow lets the call run and is reported once a session', async () => {
+  for (const [bushi, why] of [
+    [{ bin: '/no/bushi', configDir: tempDir() }, 'missing'], [fakeBushi(':'), 'silent'], [fakeBushi('echo nonsense'), 'broken'],
+    [fakeBushi('echo {}; exit 3'), 'failing'], [fakeBushi('exec sleep 30'), 'slow'], [unrunnable(), 'cut short'],
+    [{ bin: path.join(unrunnable().bin, 'bushi'), configDir: tempDir() }, 'under a file'],
+  ]) {
+    const h = await started(bushi)
+    const start = Date.now()
+    await h.hooks['execute.before'](shellCall())
+    assert.ok(Date.now() - start < 10000, why)
+    if (why !== 'slow') await h.hooks['execute.before'](shellCall({ id: 'c2' }))
+    assert.equal(h.told.length, 1, why)
+    assert.equal(h.told[0].sessionID, 's1')
+    assert.equal(h.told[0].resume, false)
+    assert.match(h.told[0].text, /Bushi did not check/)
+    assert.match(h.told[0].text, /bushi doctor --runtime opencode/)
+    assert.ok(h.told[0].description, why)
+  }
+})
+
+test('a complete start is recorded with what was started', async () => {
+  const configDir = tempDir()
+  const marker = path.join(configDir, 'bushi', 'plugin-started.json')
+  await (await load({ configDir })).setup(host().ctx)
+  const digest = createHash('sha256').update(fs.readFileSync(source)).digest('hex')
+  assert.deepEqual(JSON.parse(fs.readFileSync(marker, 'utf8')), { plugin: digest, opencode: '2.6.7' })
+  assert.deepEqual(fs.readdirSync(path.dirname(marker)), ['plugin-started.json'])
+})
+
+test('when the rest of the plugin fails the guard stays and the start is not on record', async () => {
+  const fails = () => { throw new Error('changed API') }
+  for (const broken of [
+    { agent: { transform: async () => fails() } },
+    { agent: { transform: async (change) => change({ get: fails }) } },
+    { mcp: { transform: async (change) => change({ list: fails }) } },
+  ]) {
+    const configDir = tempDir()
+    const plugin = await load({ configDir, docs })
+    await plugin.setup(host().ctx)
+    const h = host()
+    await plugin.setup({ ...h.ctx, ...broken })
+    assert.ok(h.hooks['execute.before'])
+    assert.equal(fs.existsSync(path.join(configDir, 'bushi', 'plugin-started.json')), false)
+  }
 })

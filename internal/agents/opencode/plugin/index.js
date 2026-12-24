@@ -1,6 +1,12 @@
-import { readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 
 const beside = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
+
+// source is read with the module, so it is the code that runs even if an upgrade replaces the file later.
+const source = beside('index.js')
 
 const joined = (current, added) => (current ? current + '\n\n' + added : added)
 
@@ -23,12 +29,98 @@ function addDocs(servers, docs) {
   servers.set(docs.name, { type: 'remote', url: docs.url, oauth: false, codemode: false })
 }
 
+// answerTimeout bounds how long a bushi that hangs holds a command, in milliseconds.
+const answerTimeout = 5000
+
+// ask resolves to bushi's answer about one shell call, or to nothing when it gave none.
+async function ask(bin, call) {
+  const args = ['hook', '--runtime', 'opencode', 'pre-tool-use-bash']
+  try {
+    // execFile reports a missing bushi to its callback, but throws at once for one the system cannot start.
+    const out = await new Promise((resolve, reject) => {
+      const child = execFile(bin, args, { timeout: answerTimeout, killSignal: 'SIGKILL' }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
+      // A bushi that ends before it reads its input breaks the pipe; the callback above already covers it.
+      child.stdin?.on('error', () => {})
+      child.stdin?.end(JSON.stringify(call))
+    })
+    return JSON.parse(out)
+  } catch {
+    return undefined
+  }
+}
+
+// parentOf is the session that launched sessionID; without an answer the call is judged as a main session's.
+async function parentOf(ctx, sessionID) {
+  try {
+    return (await ctx.session.get({ sessionID }))?.parentID
+  } catch {
+    return undefined
+  }
+}
+
+async function guardShell(ctx, { bin, configDir }) {
+  const notices = new Map()
+  const warned = new Set()
+  // With resume false the message waits for the session's next step instead of starting one.
+  const tell = (sessionID, description, text) => ctx.session.synthetic({ sessionID, description, text, resume: false }).catch(() => {})
+
+  await ctx.tool.hook('execute.before', async (event) => {
+    if (event.tool !== 'shell') return
+    const { sessionID, agent, id: callID, input } = event
+    const parentID = await parentOf(ctx, sessionID)
+    const answer = await ask(bin, { configDir, sessionID, parentID, agent, callID, cwd: ctx.location.directory, tool: 'shell', input })
+    if (!answer) {
+      if (warned.has(sessionID)) return
+      warned.add(sessionID)
+      return tell(sessionID, 'Bushi did not check a command', 'Bushi did not check a shell command, so it ran without its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
+    }
+    if (answer.deny) throw new Error(answer.reason)
+    const notice = [answer.notice, answer.context].filter(Boolean).join('\n\n')
+    if (notice) notices.set(callID, notice)
+  })
+
+  await ctx.tool.hook('execute.after', async (event) => {
+    const notice = notices.get(event.id)
+    if (!notice) return
+    notices.delete(event.id)
+    // Code Mode reads a call's output and not its content, and a failed call has neither.
+    if (event.status !== 'completed' || event.codemode) return tell(event.sessionID, 'Bushi has a notice', notice)
+    event.result = { ...event.result, content: [...event.result.content, { type: 'text', text: notice }] }
+  })
+}
+
+// recordStart leaves what doctor reads to tell a plugin that runs from one OpenCode could not load, which it does
+// not report. It stays out of plugins/, where a write makes OpenCode load the plugins again.
+function recordStart(configDir, opencode, complete) {
+  const dir = path.join(configDir, 'bushi')
+  const target = path.join(dir, 'plugin-started.json')
+  if (!complete) return rmSync(target, { force: true })
+  const partial = target + '.' + process.pid
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(partial, JSON.stringify({ plugin: createHash('sha256').update(source).digest('hex'), opencode }))
+  renameSync(partial, target)
+}
+
 export default {
   id: 'bushi',
   setup: async (ctx) => {
-    const instructions = beside('instructions.md')
-    const { docs } = JSON.parse(beside('settings.json'))
-    await ctx.agent.transform((agents) => addInstructions(agents, instructions))
-    if (docs) await ctx.mcp.transform((servers) => addDocs(servers, docs))
+    const settings = JSON.parse(beside('settings.json'))
+    await guardShell(ctx, settings)
+    // An error in setup or in a change makes OpenCode unload the whole plugin, guard included, so none may leave here.
+    let complete = true
+    const attempt = async (step) => {
+      try {
+        await step()
+      } catch (error) {
+        complete = false
+        console.error('bushi:', error)
+      }
+    }
+    await attempt(async () => {
+      const instructions = beside('instructions.md')
+      await ctx.agent.transform((agents) => attempt(() => addInstructions(agents, instructions)))
+    })
+    if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
+    await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))
   },
 }

@@ -52,12 +52,15 @@ func renderedSettings(t *testing.T, f content.Features) map[string]any {
 	return settings
 }
 
-func TestRenderTellsThePluginWhichDocumentationServerToAdd(t *testing.T) {
+func TestRenderTellsThePluginWhatItCannotFindOut(t *testing.T) {
 	f := Adapter{}.Features()
 	server := content.DocsServer()
 	docs, _ := renderedSettings(t, f)["docs"].(map[string]any)
 	if docs["name"] != server.Name || docs["url"] != server.URL {
 		t.Errorf("docs = %v, want %+v", docs, server)
+	}
+	if settings := renderedSettings(t, f); settings["bin"] != "/opt/bin/bushi" || settings["configDir"] != "/cfg" {
+		t.Errorf("settings = %v, want the installed bushi and the config directory", settings)
 	}
 	f.NoDocsLookup = true
 	if docs, ok := renderedSettings(t, f)["docs"]; ok {

@@ -3,7 +3,9 @@ package opencode
 import (
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/pavp/bushi/internal/agents"
 )
@@ -44,12 +46,24 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 	if w.ParentID != "" {
 		e.SessionID, e.AgentID, e.AgentType = w.ParentID, w.SessionID, w.Agent
 	}
-	if dir := w.Input.Workdir; filepath.IsAbs(dir) {
-		e.Cwd = dir
-	} else {
-		e.Cwd = filepath.Join(w.Cwd, dir)
+	dir, err := expandHome(w.Input.Workdir)
+	if err != nil {
+		return e, err
 	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(w.Cwd, dir)
+	}
+	e.Cwd = dir
 	return e, nil
+}
+
+// expandHome reads a leading ~ as OpenCode does in a call's workdir; another user's ~name stays a plain name.
+func expandHome(dir string) (string, error) {
+	if dir != "~" && !strings.HasPrefix(dir, "~/") {
+		return dir, nil
+	}
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, dir[1:]), err
 }
 
 // EncodeDecision writes d as the plugin reads it. The zero decision writes an empty object, so the plugin can tell
