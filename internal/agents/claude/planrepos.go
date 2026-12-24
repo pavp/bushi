@@ -134,7 +134,7 @@ func sessionRoots(input agents.Event) []string {
 	return roots
 }
 
-// folderReposRead bounds the repositories folderTasks reads, at some 50 milliseconds of git each.
+// folderReposRead bounds the repositories folderTasks reads, at some 100 milliseconds of git each.
 const folderReposRead = 30
 
 // folderTasks names the task documents of the branches checked out in the repositories directly inside cwd.
