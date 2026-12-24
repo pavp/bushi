@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,6 +25,10 @@ func ReadModels(ctx context.Context, dir string) ([]content.Model, error) {
 	if _, err := execrun.Exec(ctx, []string{"opencode", "models"}, modelsTimeout); err != nil {
 		return nil, err
 	}
+	// OpenCode loads providers by the real directory; asked for a link to it, it answers before they are ready.
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
 	query := url.Values{"location[directory]": {dir}}
 	res, err := execrun.Exec(ctx, []string{"opencode", "api", "get", "/api/model?" + query.Encode()}, modelsTimeout)
 	if err != nil {
@@ -40,8 +45,9 @@ func ReadModels(ctx context.Context, dir string) ([]content.Model, error) {
 		return nil, fmt.Errorf("could not read OpenCode's model list: %w", err)
 	}
 	var models []content.Model
+	// A model of a provider the user configured carries no type.
 	for _, m := range list.Data {
-		if !m.Enabled || m.Type != "chat" {
+		if !m.Enabled || (m.Type != "" && m.Type != "chat") {
 			continue
 		}
 		model := content.Model{ID: m.ProviderID + "/" + m.ID, EffortOptional: true}

@@ -1,11 +1,6 @@
 package claude
 
-import (
-	"fmt"
-	"slices"
-
-	"github.com/pavp/bushi/internal/content"
-)
+import "github.com/pavp/bushi/internal/content"
 
 var (
 	allEfforts = content.EffortLevels
@@ -36,13 +31,8 @@ var models = []content.Model{
 	{ID: "claude-opus-4-1"},
 }
 
-// CheckOverride refuses an effort level Claude Code does not know, which the shared config accepts for other runtimes.
-func (a Adapter) CheckOverride(agent, _, effort string) error {
-	if effort != "" && !slices.Contains(allEfforts, effort) {
-		return fmt.Errorf("agents.%s: unknown effort %q (known: %v)", agent, effort, allEfforts)
-	}
-	return nil
-}
+// CheckOverride refuses nothing: the config already refuses what Claude Code cannot take.
+func (a Adapter) CheckOverride(_, _, _ string) error { return nil }
 
 // Models returns the model catalog the override is checked against.
 func (a Adapter) Models() []content.Model { return models }

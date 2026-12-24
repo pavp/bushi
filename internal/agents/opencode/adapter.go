@@ -53,7 +53,7 @@ func (a Adapter) RenderVersion() int { return RenderVersion }
 
 // Features leaves Engram out: its plugin is not proven on OpenCode v2.
 func (a Adapter) Features() content.Features {
-	return content.Features{NoMemory: true, Vocabulary: vocabulary}
+	return content.Features{NoMemory: true, OwnEfforts: true, Vocabulary: vocabulary}
 }
 
 // PermissionMode is zero: OpenCode allows every tool by default and has no permission mode setting.

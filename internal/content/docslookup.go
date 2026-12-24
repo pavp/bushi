@@ -17,6 +17,8 @@ type Features struct {
 	NoMemory     bool
 	// NoMemorySection leaves the Memory section out of the instructions while Engram stays installed.
 	NoMemorySection bool
+	// OwnEfforts means the runtime's models name their own effort levels.
+	OwnEfforts bool
 	// Vocabulary is the runtime's wording for its tools and product.
 	Vocabulary Vocabulary
 }

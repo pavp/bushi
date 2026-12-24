@@ -216,7 +216,7 @@ func (cliOps) Agents() ([]ops.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(adapter.ConfigDir())
+	cfg, err := config.LoadFor(adapter.ConfigDir(), adapter.Features().OwnEfforts)
 	if err != nil {
 		return nil, err
 	}
