@@ -115,3 +115,69 @@ func TestStopInARepositoryLeavesTheOtherOnesTheSessionEditedAlone(t *testing.T) 
 		t.Errorf("%+v", got)
 	}
 }
+
+const riskLineOf = "Done.\n\nRisk: security [R2] (auth)"
+
+func TestStopInAFolderRemindsOfAVerifierOnceInEachRepository(t *testing.T) {
+	parent, app, web := folderSession(t)
+	commitOutside(t, parent, app, "internal/auth/a.go")
+	commitOutside(t, parent, web, "internal/auth/b.go")
+	got := endTurn(t, parent, "s1", riskLineOf)
+	for _, repo := range []string{app, web} {
+		if got.Decision != "block" || !strings.Contains(got.Reason, "in "+repo+", 1 high-risk work-unit commit") || !strings.Contains(got.Reason, "Name "+repo+" in its prompt") {
+			t.Errorf("%s: %+v", repo, got)
+		}
+	}
+	if got := endTurn(t, parent, "s1", riskLineOf); got.Decision != "" {
+		t.Errorf("the next turn: %+v", got)
+	}
+}
+
+func TestStopInAFolderWaitsForTheVerifierRunningOnThatRepository(t *testing.T) {
+	parent, app, web := folderSession(t)
+	commitOutside(t, parent, app, "internal/auth/a.go")
+	commitOutside(t, parent, web, "internal/auth/b.go")
+	verifierLaunchedIn(t, parent, "Verify the change in "+app+" from baseline main.")
+	verifierStartedInSession(t, parent, "agent_1")
+	got := runStopAlone(t, map[string]any{"session_id": "s1", "cwd": parent, "last_assistant_message": riskLineOf, "background_tasks": []any{map[string]any{"id": "agent_1"}}})
+	if got.Decision != "block" || strings.Contains(got.Reason, app) || !strings.Contains(got.Reason, web) {
+		t.Errorf("while app's runs: %+v, want only web's reminder", got)
+	}
+	verifierStoppedIn(t, parent, "agent_1", "Verified: "+shortHead(t, app)+"\nVerdict: pass")
+	if got := endTurn(t, parent, "s1", riskLineOf); got.Decision != "" {
+		t.Errorf("after it passed: %+v", got)
+	}
+}
+
+func TestStopInAFolderTellsOfEachWaitingPlanOnce(t *testing.T) {
+	parent, app, web := folderSession(t)
+	writePlanFrom(t, parent, app, filepath.Join(app, ".bushi", "tasks", "x.md"))
+	doc := filepath.Join(web, ".bushi", "tasks", "y.md")
+	src := strings.NewReplacer("task: x", "task: y", "feat/x", "feat/y", "DELIVERY", "", "BASE", shortRef(t, web, "main")).Replace(gateDoc)
+	putDoc(t, web, "y", src)
+	postToolUse(t, parent, doc)
+	got := endTurn(t, parent, "s1", "Done.")
+	for repo, name := range map[string]string{app: "x", web: "y"} {
+		if want := "in " + repo + ", the plan in .bushi/tasks/" + name + ".md waits for your approval"; got.Decision != "" || !strings.Contains(got.SystemMessage, want) {
+			t.Errorf("%+v, want it to hold %q", got, want)
+		}
+	}
+	for range 2 {
+		if got := endTurn(t, parent, "s1", "Done."); strings.Contains(got.SystemMessage, "waits for your approval") {
+			t.Errorf("a later turn: %+v", got)
+		}
+	}
+}
+
+func TestStopInAFolderAsksAboutAFinishedSubstackOnce(t *testing.T) {
+	parent, app, _ := folderSession(t)
+	doc := filepath.Join(app, ".bushi", "tasks", "x.md")
+	writePlanFrom(t, parent, app, doc)
+	finishSubstack(t, app, doc)
+	if got := endTurn(t, parent, "s1", "Done."); got.Decision != "block" || !strings.Contains(got.Reason, "in "+app+", Substack 1-1 is finished") {
+		t.Errorf("first turn: %+v", got)
+	}
+	if got := endTurn(t, parent, "s1", "Done."); got.Decision != "" {
+		t.Errorf("the next turn: %+v", got)
+	}
+}

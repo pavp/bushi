@@ -3,6 +3,8 @@ package claude
 import (
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/agents"
 )
 
 func TestACommitLandingWhileAVerifierRunsSaysItsPassWillNotCreditIt(t *testing.T) {
@@ -58,7 +60,7 @@ func TestTheVerifierMessagesSayWhenToResumeAndWhenToStartFresh(t *testing.T) {
 	due := verifierDueNow(repo)
 	ownWork(t, repo, "s1")
 	dir, _ := configDir()
-	stop := verifierReason(repo, dir, "s1", false)
+	stop := verifierReason(repo, agents.Event{Cwd: repo, StateDir: dir, SessionID: "s1"})
 	for name, got := range map[string]string{"due notice": due, "Stop": stop} {
 		for _, want := range []string{"commit before starting or resuming a bushi-verifier and name that commit in its prompt", "resume the same verifier only to recheck its own blockers after a fix", "a fresh one for new commits after a pass, a new base or a new scope"} {
 			if !strings.Contains(got, want) {

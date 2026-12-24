@@ -67,23 +67,8 @@ func checkWork(input agents.Event) (agents.Decision, error) {
 	if block != "" {
 		problems = append(problems, problem{ruleStopRisk, block})
 	}
-	if v := verifierReason(root, input.StateDir, input.SessionID, len(input.BackgroundTasks) > 0); v != "" {
-		problems = append(problems, problem{ruleStopVerifier, v})
-	}
-	// A broken gate state must not cost the blocks already built above.
-	ask, err := substackAsk(root, input.StateDir, input.SessionID)
-	if err != nil {
-		logGate("stop", err)
-	}
-	if ask != "" {
-		problems = append(problems, problem{ruleStopSubstack, stamp("%s", ask)})
-	}
-	problems, notices := byLevel(input.StateDir, problems)
-	waiting, err := planNotice(root, input.StateDir, input.SessionID)
-	if err != nil {
-		logGate("stop", err)
-	}
-	told := blockedNotice(root)
+	reminders, waiting, told := remindersOf(root, input)
+	problems, notices := byLevel(input.StateDir, append(problems, reminders...))
 	told = joinNotices(told, notify(input, "stop", notices))
 	if len(problems) > 0 {
 		return deny(input, "stop", rulesOf(problems), agents.Decision{Block: true, BlockReason: limit(joinProblems(problems, "\n")), UserMessage: joinNotices(warning, waiting, told)})
@@ -94,8 +79,29 @@ func checkWork(input agents.Event) (agents.Decision, error) {
 	return agents.Decision{}, nil
 }
 
-// checkFolderWork checks the Risk line for a session in no repository, against its own work in each one it worked in,
-// throwaway ones aside. What cannot be read of one repository does not cost the others their check.
+// remindersOf is what waits in root besides the Risk line: a due verifier and a finished substack for the model, and
+// for the user a waiting plan and a run of blocked verdicts.
+func remindersOf(root string, input agents.Event) (problems []problem, waiting, blocked string) {
+	if v := verifierReason(root, input); v != "" {
+		problems = append(problems, problem{ruleStopVerifier, v})
+	}
+	// A broken gate state must not cost the blocks already built.
+	ask, err := substackAsk(root, input.StateDir, input.SessionID)
+	if err != nil {
+		logGate("stop", err)
+	}
+	if ask != "" {
+		problems = append(problems, problem{ruleStopSubstack, stamp("%s", ask)})
+	}
+	waiting, err = planNotice(root, input)
+	if err != nil {
+		logGate("stop", err)
+	}
+	return problems, waiting, blockedNotice(root)
+}
+
+// checkFolderWork is checkWork for a session in no repository: it checks each one the session worked in, throwaway ones
+// aside, and names it in every message. What cannot be read of one repository does not cost the others their check.
 func checkFolderWork(input agents.Event) (agents.Decision, error) {
 	roots := slices.DeleteFunc(sessionRoots(input), throwaway)
 	var told []string
@@ -116,12 +122,16 @@ func checkFolderWork(input agents.Event) (agents.Decision, error) {
 		if block != "" {
 			problems = append(problems, problem{ruleStopRisk, placed(root, block)})
 		}
-		told = append(told, placed(root, notice))
+		reminders, waiting, blocked := remindersOf(root, input)
+		for _, p := range reminders {
+			problems = append(problems, problem{p.rule, placed(root, p.text)})
+		}
+		told = append(told, placed(root, notice), placed(root, waiting), placed(root, blocked))
 	}
 	problems, notices := byLevel(input.StateDir, problems)
 	msg := joinNotices(append(told, notify(input, "stop", notices))...)
 	if len(problems) > 0 {
-		return deny(input, "stop", []rule{ruleStopRisk}, agents.Decision{Block: true, BlockReason: limit(joinProblems(problems, "\n")), UserMessage: msg})
+		return deny(input, "stop", rulesOf(problems), agents.Decision{Block: true, BlockReason: limit(joinProblems(problems, "\n")), UserMessage: msg})
 	}
 	return agents.Decision{UserMessage: msg}, nil
 }
@@ -174,7 +184,8 @@ func blockedNotice(root string) string {
 // planNotice tells the user, once per session and plan fingerprint, that the current branch's plan waits for
 // their approval, since the gate's refusal reaches only the model and only at its next edit; Stop never blocks
 // for it, so a plan the reply already asked about is not asked again.
-func planNotice(root, dir, session string) (string, error) {
+func planNotice(root string, input agents.Event) (string, error) {
+	dir, session := input.StateDir, input.SessionID
 	file, found := planGateFile(root)
 	if optedOut(dir, config.OptOutPlanGate) || !found {
 		return "", nil
@@ -203,10 +214,14 @@ func planNotice(root, dir, session string) (string, error) {
 		return "", errNoStateDir
 	}
 	told := doc + " " + a.Fingerprint
-	if prev, _, err := sessionstate.Get(dir, "plan", session); err != nil || prev == told {
+	if !inRepository(input.Cwd) {
+		// Several plans may wait, so each keeps its own line.
+		if !addSessionLines(dir, sessionReminded, session, "plan "+told) {
+			return "", nil
+		}
+	} else if prev, _, err := sessionstate.Get(dir, "plan", session); err != nil || prev == told {
 		return "", err
-	}
-	if err := sessionstate.Put(dir, "plan", session, told, time.Now()); err != nil {
+	} else if err := sessionstate.Put(dir, "plan", session, told, time.Now()); err != nil {
 		return "", err
 	}
 	name, err := filepath.Rel(root, doc)
