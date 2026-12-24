@@ -177,7 +177,7 @@ func upgradeSummary(u ops.Upgraded, took time.Duration) string {
 		lines = append(lines, "● "+n)
 	}
 	if u.From != "" {
-		lines = append(lines, "Restart your "+Products(u.Runtimes)+" sessions: running ones keep the old hooks and engram.")
+		lines = append(lines, RestartLine(u.Runtimes))
 	}
 	return strings.Join(lines, "\n")
 }

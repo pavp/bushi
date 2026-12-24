@@ -148,12 +148,12 @@ func TestClaudeCodesHomeNamesItAndShowsNoRuntimeRow(t *testing.T) {
 
 func TestTheUpgradesRestartLineNamesTheRuntimesItRefreshed(t *testing.T) {
 	for want, runtimes := range map[string][]string{
-		"Restart your Claude Code sessions:":              nil,
-		"Restart your OpenCode sessions:":                 {"opencode"},
-		"Restart your Claude Code and OpenCode sessions:": {"claude-code", "opencode"},
+		"Restart your Claude Code sessions: running ones keep the old hooks and engram.":                      nil,
+		"Restart your OpenCode sessions: running ones keep the old plugin and agents.":                        {"opencode"},
+		"Restart your Claude Code and OpenCode sessions: running ones keep the old hooks, plugin and engram.": {"claude-code", "opencode"},
 	} {
 		s := upgradeSummary(ops.Upgraded{From: "1", To: "2", Runtimes: runtimes}, time.Second)
-		if !slices.ContainsFunc(strings.Split(s, "\n"), func(l string) bool { return strings.HasPrefix(l, want) }) {
+		if !slices.ContainsFunc(strings.Split(s, "\n"), func(l string) bool { return l == want }) {
 			t.Errorf("runtimes %v: the result lacks %q:\n%s", runtimes, want, s)
 		}
 	}

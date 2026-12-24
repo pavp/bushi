@@ -115,6 +115,52 @@ func TestTheRuntimeFlagRefusesWhatItCannotDo(t *testing.T) {
 	}
 }
 
+func TestAnInstallThatChangedNothingAsksForNoRestart(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := fakeOpenCode(t)
+	if out, code := bushi("install", "--runtime", "opencode"); code != 0 || strings.Contains(out, "Restart OpenCode") || strings.Contains(out, "experimental") {
+		t.Errorf("exit %d; an install that changed nothing asks for a restart:\n%s", code, out)
+	}
+	if err := os.Remove(filepath.Join(dir, "plugins", "bushi", "instructions.md")); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := bushi("install", "--runtime", "opencode"); code != 0 || !strings.Contains(out, "Restart OpenCode: ") {
+		t.Errorf("exit %d; an install that wrote a file asks for no restart:\n%s", code, out)
+	}
+}
+
+func TestOpenCodesRemediesInstallForOpenCode(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := fakeOpenCode(t)
+	const command = "bushi install --runtime opencode"
+	check := func(state string, args ...string) {
+		t.Helper()
+		out, _ := bushi(args...)
+		// Any runtime's install drops the stale records.
+		out = strings.ReplaceAll(out, "run bushi install or bushi uninstall in any config directory", "")
+		if n := strings.Count(out, "bushi install"); n == 0 || n != strings.Count(out, command) {
+			t.Errorf("%s: a remedy does not say %q:\n%s", state, command, out)
+		}
+	}
+	doctor := []string{"doctor", "--runtime", "opencode", "--offline"}
+	writer := filepath.Join(dir, "agents", "bushi-writer.md")
+	writeFile(t, writer, "mine\n")
+	check("changed by hand", doctor...)
+	check("override not applied", "config", "set", "writer", "--runtime", "opencode", "--model", "acme/x")
+	if err := os.Remove(writer); err != nil {
+		t.Fatal(err)
+	}
+	check("missing", doctor...)
+	if err := os.RemoveAll(filepath.Join(dir, "bushi")); err != nil {
+		t.Fatal(err)
+	}
+	check("unrecorded", doctor...)
+	check("config set without an install", "config", "set", "writer", "--runtime", "opencode", "--model", "acme/x")
+	if out, _ := bushi("doctor", "--offline"); !strings.Contains(out, "fix: run bushi install\n") {
+		t.Errorf("Claude Code's remedy changed:\n%s", out)
+	}
+}
+
 func TestHelpNamesTheRuntimeFlagOfEveryCommandThatTakesIt(t *testing.T) {
 	out, _ := bushi("help")
 	for _, cmd := range []string{"install", "uninstall", "doctor", "config set", "config reset"} {

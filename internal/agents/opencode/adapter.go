@@ -58,6 +58,8 @@ func (a Adapter) RuntimeID() string  { return RuntimeID }
 func (a Adapter) ConfigDir() string  { return a.Dir }
 func (a Adapter) RenderVersion() int { return RenderVersion }
 
+func (a Adapter) InstallCommand() string { return Host.Install }
+
 // Features leaves Engram out: its plugin is not proven on OpenCode v2.
 func (a Adapter) Features() content.Features {
 	return content.Features{NoMemory: true, OwnEfforts: true, Vocabulary: vocabulary}

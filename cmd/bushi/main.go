@@ -502,8 +502,13 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	code := runOperation("install", operations.Install, install.Options{RuntimeID: runtimeID, DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, stdout, stderr)
-	if code == 0 && runtimeID == opencode.RuntimeID && !flags["--dry-run"] {
+	var output strings.Builder
+	out := stdout
+	if runtimeID == opencode.RuntimeID {
+		out = io.MultiWriter(stdout, &output)
+	}
+	code := runOperation("install", operations.Install, install.Options{RuntimeID: runtimeID, DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, out, stderr)
+	if code == 0 && !flags["--dry-run"] && tui.Changed(output.String()) {
 		fmt.Fprintf(stdout, "%s\n%s\nAfter the restart, bushi doctor --runtime opencode says whether the plugin has started.\n", opencode.RestartNote, opencode.ExperimentalNote)
 	}
 	return code
@@ -1651,7 +1656,7 @@ func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
 		return selfupdate.ExitFailed
 	}
 	if from != "" {
-		fmt.Fprintf(stdout, "\nRestart your %s sessions: running ones keep the old hooks and engram.\n", tui.Products(u.Runtimes))
+		fmt.Fprintf(stdout, "\n%s\n", tui.RestartLine(u.Runtimes))
 	}
 	if len(u.Failed) > 0 {
 		return selfupdate.ExitFailed

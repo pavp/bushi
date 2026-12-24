@@ -119,18 +119,19 @@ func TestDoctorReportsAPluginThatCannotDoItsPart(t *testing.T) {
 		breakIt  func(t *testing.T, plugin string)
 		level    check.Level
 		want     string
+		edited   bool
 	}{
-		{"missing", "opencode-plugin", func(t *testing.T, dir string) { remove(t, filepath.Join(dir, "index.js")) }, check.Fail, "missing"},
-		{"without a file it reads", "opencode-plugin", func(t *testing.T, dir string) { remove(t, filepath.Join(dir, "instructions.md")) }, check.Fail, "instructions.md"},
-		{"changed", "opencode-plugin", func(t *testing.T, dir string) { put(t, filepath.Join(dir, "index.js"), "export default {}") }, check.Warn, "differs"},
-		{"unreadable settings", "opencode-bushi-binary", func(t *testing.T, dir string) { put(t, filepath.Join(dir, "settings.json"), "{") }, check.Fail, "settings.json"},
-		{"a bushi that is gone", "opencode-bushi-binary", func(t *testing.T, dir string) { put(t, filepath.Join(dir, "settings.json"), `{"bin":"/no/bushi"}`) }, check.Fail, "/no/bushi"},
+		{"missing", "opencode-plugin", func(t *testing.T, dir string) { remove(t, filepath.Join(dir, "index.js")) }, check.Fail, "missing", false},
+		{"without a file it reads", "opencode-plugin", func(t *testing.T, dir string) { remove(t, filepath.Join(dir, "instructions.md")) }, check.Fail, "instructions.md", false},
+		{"changed", "opencode-plugin", func(t *testing.T, dir string) { put(t, filepath.Join(dir, "index.js"), "export default {}") }, check.Warn, "differs", true},
+		{"unreadable settings", "opencode-bushi-binary", func(t *testing.T, dir string) { put(t, filepath.Join(dir, "settings.json"), "{") }, check.Fail, "settings.json", true},
+		{"a bushi that is gone", "opencode-bushi-binary", func(t *testing.T, dir string) { put(t, filepath.Join(dir, "settings.json"), `{"bin":"/no/bushi"}`) }, check.Fail, "/no/bushi", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a := installed(t)
 			tt.breakIt(t, filepath.Join(a.Dir, "plugins", "bushi"))
 			f, _ := findingOf(t, a, tt.id, check.Doctor)
-			if f.Level != tt.level || !strings.Contains(f.Message, tt.want) || !strings.Contains(f.Remedy, "bushi install --runtime opencode") {
+			if f.Level != tt.level || !strings.Contains(f.Message, tt.want) || !strings.Contains(f.Remedy, "bushi install --runtime opencode") || strings.Contains(f.Remedy, "if you changed that file, delete it first") != tt.edited {
 				t.Errorf("finding = %+v, want %s naming %q", f, tt.level, tt.want)
 			}
 		})

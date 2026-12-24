@@ -41,6 +41,8 @@ func (a Adapter) RuntimeID() string  { return RuntimeID }
 func (a Adapter) ConfigDir() string  { return a.Root.Dir }
 func (a Adapter) RenderVersion() int { return RenderVersion }
 
+func (a Adapter) InstallCommand() string { return claudeHost.Install }
+
 // Preflight refuses nothing: Claude Code's runtime checks only warn.
 func (a Adapter) Preflight() error { return nil }
 

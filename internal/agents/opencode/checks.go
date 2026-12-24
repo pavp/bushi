@@ -11,7 +11,11 @@ import (
 	"github.com/pavp/bushi/internal/manifest"
 )
 
-const reinstall = "run bushi install --runtime " + RuntimeID
+var (
+	reinstall = "run " + Host.Install
+	// Install leaves a file changed by hand as it is.
+	reinstallChanged = reinstall + "; if you changed that file, delete it first"
+)
 
 // RuntimeChecks reports what keeps OpenCode from running Bushi as installed. OpenCode says nothing of a plugin it
 // could not load, so doctor looks for each cause and for the record a started plugin leaves.
@@ -46,7 +50,7 @@ func (a Adapter) pluginFinding() check.Finding {
 		}
 	}
 	if a.pluginDigest() != manifest.HashBytes([]byte(plugin)) {
-		return finding(id, check.Warn, filepath.Join(a.pluginDir(), "index.js")+" differs from the plugin this bushi installs", reinstall)
+		return finding(id, check.Warn, filepath.Join(a.pluginDir(), "index.js")+" differs from the plugin this bushi installs", reinstallChanged)
 	}
 	return finding(id, check.OK, "Bushi's plugin is in "+a.pluginDir(), "")
 }
@@ -59,7 +63,7 @@ func (a Adapter) binaryFinding() check.Finding {
 		_, err = exec.LookPath(bin)
 	}
 	if err != nil {
-		return finding(id, check.Fail, fmt.Sprintf("OpenCode cannot run the bushi that %s names, so commands run there without Bushi's guards: %v", path, err), reinstall)
+		return finding(id, check.Fail, fmt.Sprintf("OpenCode cannot run the bushi that %s names, so commands run there without Bushi's guards: %v", path, err), reinstallChanged)
 	}
 	return finding(id, check.OK, "OpenCode runs "+bin, "")
 }

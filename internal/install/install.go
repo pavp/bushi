@@ -30,6 +30,8 @@ type Adapter interface {
 	// CheckOverride refuses an agent's override the runtime could not take at all, whatever its catalog says.
 	CheckOverride(agent, model, effort string) error
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
+	// InstallCommand is the command that installs Bushi for this runtime, as remedies name it.
+	InstallCommand() string
 	// Preflight refuses an install before anything is written, when the runtime cannot take one.
 	Preflight() error
 	// Features are the runtime's parts of the desired state; core adds the user's opt-outs to them.
@@ -121,7 +123,7 @@ func Install(opts Options) (err error) {
 	}
 	if len(opts.Agents) > 0 {
 		if len(m.Artifacts) == 0 {
-			return errors.New("bushi is not installed in this config directory: run bushi install first")
+			return fmt.Errorf("bushi is not installed in this config directory: run %s first", opts.Adapter.InstallCommand())
 		}
 		for _, c := range opts.Agents {
 			if err := changeAgent(cfg, c); err != nil {
@@ -157,7 +159,7 @@ func Install(opts Options) (err error) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", w)
 	}
 	printPlan(opts.Out, decisions)
-	for _, w := range overridesNotApplied(decisions, cfg, opts.Agents) {
+	for _, w := range overridesNotApplied(opts.Adapter, decisions, cfg, opts.Agents) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", w)
 	}
 	memory := !cfg.OptedOut(config.OptOutEngram) && !opts.Adapter.Features().NoMemory
@@ -309,7 +311,7 @@ func builtinModel(catalog []content.Model, name, model string) error {
 	return nil
 }
 
-func overridesNotApplied(decisions []plan.Decision, cfg *config.Config, changes []AgentChange) []string {
+func overridesNotApplied(a Adapter, decisions []plan.Decision, cfg *config.Config, changes []AgentChange) []string {
 	var out []string
 	for _, d := range decisions {
 		name, ok := strings.CutPrefix(d.ID(), "agent.")
@@ -317,7 +319,7 @@ func overridesNotApplied(decisions []plan.Decision, cfg *config.Config, changes 
 			continue
 		}
 		if _, set := cfg.Agents[name]; set || slices.ContainsFunc(changes, func(c AgentChange) bool { return c.Name == name }) {
-			out = append(out, fmt.Sprintf("%s override not applied: %s was changed by hand; delete it and run bushi install to apply", name, d.Desired.File))
+			out = append(out, fmt.Sprintf("%s override not applied: %s was changed by hand; delete it and run %s to apply", name, d.Desired.File, a.InstallCommand()))
 		}
 	}
 	return out

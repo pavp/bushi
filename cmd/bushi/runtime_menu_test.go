@@ -82,6 +82,15 @@ func TestInstallOffersTheOtherRuntime(t *testing.T) {
 	if back := operations.OtherRuntime(); back.Runtime != "claude-code" || back.Problem != "" || back.Installed || back.Dir == claudeDir {
 		t.Errorf("from OpenCode: %+v; want the shell's Claude Code directory", back)
 	}
+	if s, err := operations.Status(); err != nil || s.RuntimeProblem != "" {
+		t.Errorf("status on a usable OpenCode: %+v, %v", s, err)
+	}
+	path := os.Getenv("PATH")
+	os.Setenv("PATH", t.TempDir())
+	if s, err := operations.Status(); err != nil || s.Runtime != "opencode" || s.RuntimeProblem == "" {
+		t.Errorf("status on OpenCode without it: %+v, %v; want the reason", s, err)
+	}
+	os.Setenv("PATH", path)
 	restoreShellConfigDir()
 	t.Setenv("PATH", t.TempDir())
 	if got := operations.OtherRuntime(); got.Problem == "" || got.Command != "npm install -g @opencode/cli@latest" {
@@ -113,7 +122,7 @@ func TestAnUpgradeConvergesEachInstallWithItsOwnRuntime(t *testing.T) {
 		t.Errorf("refresh %+v, %v; want both installs converged", u, err)
 	}
 	var out bytes.Buffer
-	if code := convergeAndReport(record, "0.1.0", &out, &out); code != 0 || !strings.Contains(out.String(), "Restart your Claude Code and OpenCode sessions:") {
+	if code := convergeAndReport(record, "0.1.0", &out, &out); code != 0 || !strings.Contains(out.String(), "Restart your Claude Code and OpenCode sessions: running ones keep the old hooks, plugin and engram.\n") {
 		t.Errorf("exit %d; the upgrade does not name both runtimes to restart:\n%s", code, out.String())
 	}
 	if _, err := os.Stat(instructions); err != nil {
