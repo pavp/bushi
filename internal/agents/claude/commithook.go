@@ -142,6 +142,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 			problems = append(problems, p)
 		}
 	}
+	problems = slices.DeleteFunc(problems, func(p problem) bool { return isUnserved(p.rule) })
 	problems, notices := byLevel(input.StateDir, problems)
 	if len(secrets) > 0 {
 		blocked, noted := byLevel(input.StateDir, []problem{{ruleCommitSecrets, "the commit may hold secrets: " + strings.Join(secrets, ", ") + "; take them out before it is pushed unless the user confirms they are not secrets"}})
@@ -156,8 +157,9 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		}
 		notePlanChange("pre-tool-use-bash", problems, notices, dirs...)
 	}
-	// Only a command the hook lets through leaves a pending entry: a denied one never runs, so nothing would close it.
-	if len(problems) == 0 && len(secrets) == 0 {
+	// Only a command the hook lets through leaves a pending entry: a denied one never runs, so nothing would close it,
+	// nor would anything on a runtime without the hook that settles it.
+	if len(problems) == 0 && len(secrets) == 0 && !isUnserved(ruleCommitRiskTrailer) {
 		if err := recordPending(input.ToolUseID, calls, markers, marked); err != nil {
 			unbound, noted := byLevel(input.StateDir, []problem{{ruleCommitRiskTrailer, fmt.Sprintf("the commit's risk declaration could not be recorded (%v), so it would not be bound to the commit: repair or remove the file it names, then run the commit again", err)}})
 			problems, notices = append(problems, unbound...), append(notices, noted...)
@@ -648,7 +650,7 @@ func hunkStart(header string) int {
 // the call rewrites or deletes a branch, which an outdated name would let through.
 func rejudge(root, stateDir string, rewrites bool, judge func() []problem) []problem {
 	found := func() []problem {
-		return slices.DeleteFunc(judge(), func(p problem) bool { return p.text == "" })
+		return slices.DeleteFunc(judge(), func(p problem) bool { return p.text == "" || isUnserved(p.rule) })
 	}
 	ps := found()
 	refused, notices := byLevel(stateDir, ps)
@@ -671,6 +673,9 @@ func rejudge(root, stateDir string, rewrites bool, judge func() []problem) []pro
 func unknownDefaultBranch(input agents.Event, calls []commitCall) []problem {
 	var out []problem
 	tell := func(r rule, dir string) {
+		if isUnserved(r) {
+			return
+		}
 		root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 		if err != nil || taskdoc.DefaultBranch(root) != "" {
 			return

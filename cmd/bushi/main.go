@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +22,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/doctor"
 	"github.com/pavp/bushi/internal/engram"
@@ -404,23 +407,53 @@ func afterTUI(final tea.Model, stderr io.Writer) int {
 // runHook fails open: an unknown event (one retired after an upgrade), an error or a panic exits 0
 // with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
 // Errors and panics go to the hook log instead.
-func runHook(args []string, stdout io.Writer) (code int) {
+func runHook(args []string, stdout io.Writer) int {
+	if len(args) == 3 && args[0] == "--runtime" && args[1] == opencode.RuntimeID && args[2] == "pre-tool-use-bash" {
+		return runOpenCodeBashHook(args[2], stdout)
+	}
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0
 	}
+	return answerHook(args[0], hooks[args[0]], logHookError, stdout)
+}
+
+func answerHook(event string, hook func(io.Reader, io.Writer) error, logError func(event, msg string), stdout io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
-			logHookError(args[0], fmt.Sprintf("panic: %v", r))
+			logError(event, fmt.Sprintf("panic: %v", r))
 			code = 0
 		}
 	}()
 	var out bytes.Buffer
-	if err := hooks[args[0]](stdin, &out); err != nil {
-		logHookError(args[0], err.Error())
+	if err := hook(stdin, &out); err != nil {
+		logError(event, err.Error())
 		return 0
 	}
 	stdout.Write(out.Bytes())
 	return 0
+}
+
+// runOpenCodeBashHook logs an error in the config directory the payload names, or the environment's when it cannot be read.
+func runOpenCodeBashHook(event string, stdout io.Writer) int {
+	home, _ := os.UserHomeDir()
+	dir, _ := opencode.ResolveDir(os.Getenv, home)
+	hook := func(in io.Reader, out io.Writer) error {
+		e, err := opencode.DecodeEvent(agents.PreToolUse, in)
+		dir = cmp.Or(e.StateDir, dir)
+		if err != nil {
+			return err
+		}
+		d, err := claude.GuardBash(e)
+		if err != nil {
+			return err
+		}
+		return opencode.EncodeDecision(d, out)
+	}
+	return answerHook(event, hook, func(event, msg string) {
+		if dir != "" {
+			_ = hooklog.Append(dir, time.Now(), event, msg)
+		}
+	}, stdout)
 }
 
 func logHookError(event, msg string) {
