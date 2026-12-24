@@ -9,6 +9,7 @@ var testCatalog = []Model{
 	{ID: "opus", Efforts: EffortLevels},
 	{ID: "claude-opus-4-6", Efforts: []string{"low", "medium", "high", "max"}},
 	{ID: "claude-haiku-4-5"},
+	{ID: "acme/x", Efforts: []string{"minimal", "high"}, EffortOptional: true},
 }
 
 func TestCheckOverride(t *testing.T) {
@@ -23,6 +24,9 @@ func TestCheckOverride(t *testing.T) {
 		{name: "unsupported level falls back with a warning", model: "claude-opus-4-6", effort: "xhigh", wantWarn: "runs as high"},
 		{name: "model without effort support ignores effort", model: "claude-haiku-4-5", effort: "low", wantWarn: "does not support effort"},
 		{name: "model without effort support needs none", model: "claude-haiku-4-5"},
+		{name: "optional effort may be left out", model: "acme/x"},
+		{name: "a runtime's own effort level", model: "acme/x", effort: "minimal"},
+		{name: "a level an optional effort lacks", model: "acme/x", effort: "turbo", wantWarn: `no "turbo" effort; it has minimal, high`},
 		{name: "unknown ID accepts any effort with a warning", model: "gateway-model", effort: "xhigh", wantWarn: "not in the catalog"},
 		{name: "unknown ID needs no effort", model: "gateway-model", wantWarn: "not in the catalog"},
 	}

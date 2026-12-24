@@ -27,6 +27,8 @@ type Adapter interface {
 	RuntimeChecks(bushiPath string) []check.Finding
 	// Models is the catalog an agent model override is checked against.
 	Models() []content.Model
+	// CheckOverride refuses an agent's override the runtime could not take at all, whatever its catalog says.
+	CheckOverride(agent, model, effort string) error
 	Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error)
 	// Preflight refuses an install before anything is written, when the runtime cannot take one.
 	Preflight() error
@@ -54,7 +56,9 @@ type AgentChange struct {
 }
 
 type Options struct {
-	Adapter   Adapter
+	Adapter Adapter
+	// RuntimeID is the runtime a command names, for whoever builds Adapter from it; empty is Claude Code.
+	RuntimeID string
 	BushiPath string
 	DryRun    bool
 	// NoContext7 opts out of the Context7 server and persists the opt-out in the Bushi config.
@@ -156,7 +160,7 @@ func Install(opts Options) (err error) {
 	for _, w := range overridesNotApplied(decisions, cfg, opts.Agents) {
 		fmt.Fprintf(opts.Out, "warning: %s\n", w)
 	}
-	memory := !cfg.OptedOut(config.OptOutEngram)
+	memory := !cfg.OptedOut(config.OptOutEngram) && !opts.Adapter.Features().NoMemory
 	if opts.DryRun {
 		planEngram(opts, memory, m)
 		planRetire(opts, memory, m, record)
@@ -269,6 +273,9 @@ func checkOverrides(a Adapter, cfg *config.Config) ([]string, error) {
 		o, ok := cfg.Agents[name]
 		if !ok {
 			continue
+		}
+		if err := a.CheckOverride(name, o.Model, o.Effort); err != nil {
+			return nil, err
 		}
 		ws, err := content.CheckOverride(a.Models(), o.Model, o.Effort)
 		if err != nil {

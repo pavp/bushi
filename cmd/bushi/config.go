@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/install"
 )
@@ -21,12 +22,12 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	sub, rest := args[0], args[1:]
-	change, dryRun, ok := parseAgentChange(rest, sub == "set")
+	change, runtimeID, dryRun, ok := parseAgentChange(rest, sub == "set")
 	if !ok {
 		fmt.Fprintln(stderr, map[string]string{"set": configSetUsage, "reset": configResetUsage}[sub])
 		return 2
 	}
-	if code := runOperation("config "+sub, operations.Install, install.Options{DryRun: dryRun, Agents: []install.AgentChange{change}}, stdout, stderr); code != 0 || dryRun {
+	if code := runOperation("config "+sub, operations.Install, install.Options{RuntimeID: runtimeID, DryRun: dryRun, Agents: []install.AgentChange{change}}, stdout, stderr); code != 0 || dryRun {
 		return code
 	}
 	fmt.Fprintln(stdout, change.Name+": "+change.Override.Describe())
@@ -34,11 +35,14 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 }
 
 // parseAgentChange accepts an agent's short name (verifier), its full name (bushi-verifier) or a built-in's name (general-purpose).
-func parseAgentChange(args []string, set bool) (change install.AgentChange, dryRun, ok bool) {
+func parseAgentChange(args []string, set bool) (change install.AgentChange, runtimeID string, dryRun, ok bool) {
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--dry-run":
 			dryRun = true
+		case args[i] == "--runtime" && i+1 < len(args):
+			i++
+			runtimeID = args[i]
 		case set && args[i] == "--model" && i+1 < len(args):
 			i++
 			change.Override.Model = args[i]
@@ -51,11 +55,18 @@ func parseAgentChange(args []string, set bool) (change install.AgentChange, dryR
 				change.Name = "bushi-" + change.Name
 			}
 		default:
-			return change, false, false
+			return change, runtimeID, false, false
 		}
 	}
-	if change.Name == "" || (set && change.Override == (config.AgentOverride{})) {
-		return change, false, false
+	// OpenCode names a model's variant after a #; Bushi keeps it as the effort.
+	if model, variant, found := strings.Cut(change.Override.Model, "#"); found && runtimeID == opencode.RuntimeID {
+		if change.Override.Effort != "" {
+			return change, runtimeID, false, false
+		}
+		change.Override = config.AgentOverride{Model: model, Effort: variant}
 	}
-	return change, dryRun, true
+	if change.Name == "" || (set && change.Override == (config.AgentOverride{})) {
+		return change, runtimeID, false, false
+	}
+	return change, runtimeID, dryRun, true
 }

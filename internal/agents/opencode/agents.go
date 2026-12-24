@@ -21,6 +21,13 @@ func agentFile(a content.Agent) string {
 	if a.MaxTurns > 0 {
 		b.WriteString("steps: " + strconv.Itoa(a.MaxTurns) + "\n")
 	}
+	if a.Model != "" {
+		b.WriteString("model: " + a.Model)
+		if a.Effort != "" {
+			b.WriteString("#" + a.Effort)
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("permissions:\n")
 	for _, action := range deniedActions[a.Access] {
 		b.WriteString("  - { action: " + action + `, resource: "*", effect: deny }` + "\n")

@@ -230,6 +230,8 @@ func TestSetAgentRejectsWhatLoadWouldReject(t *testing.T) {
 		"inherit":           {"bushi-writer", AgentOverride{Model: "inherit"}},
 		"unsafe model":      {"bushi-writer", AgentOverride{Model: "op us"}},
 		"unknown level":     {"bushi-writer", AgentOverride{Effort: "ultra"}},
+		"unsafe level":      {"bushi-writer", AgentOverride{Model: "acme/x", Effort: "a b"}},
+		"level of no model": {"bushi-writer", AgentOverride{Model: "opus", Effort: "minimal"}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -102,6 +102,9 @@ type Config struct {
 // modelID keeps a free-text ID from breaking out of its frontmatter line.
 var modelID = regexp.MustCompile(`^[A-Za-z0-9._:/\[\]-]+$`)
 
+// effortID is the shape of a level outside EffortLevels: a provider/model names its own, and its adapter checks them.
+var effortID = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
 func Path(configDir string) string { return filepath.Join(configDir, "bushi", "config.json") }
 
 // Load returns an empty config when none exists. Anything it cannot fully understand is an
@@ -220,7 +223,7 @@ func validateAgent(name string, o AgentOverride) error {
 	if o.Model != "" && !modelID.MatchString(o.Model) {
 		return fmt.Errorf("agents.%s: model %q may hold only letters, digits and . _ : / [ ] -", name, o.Model)
 	}
-	if o.Effort != "" && !slices.Contains(content.EffortLevels, o.Effort) {
+	if o.Effort != "" && !slices.Contains(content.EffortLevels, o.Effort) && !(strings.Contains(o.Model, "/") && effortID.MatchString(o.Effort)) {
 		return fmt.Errorf("agents.%s: unknown effort %q (known: %v)", name, o.Effort, content.EffortLevels)
 	}
 	return nil
