@@ -191,7 +191,9 @@ func (m Model) viewSummary() string {
 	return m.fitSummary(m.title(m.running, ""), head, p.listed(m.status.ConfigDir, done, m.running != "uninstall"), warns, footer)
 }
 
-const restartLine = "Restart open Claude Code sessions so they load the new agent models."
+func (m Model) restartLine() string {
+	return "Restart open " + product(m.status.Runtime) + " sessions so they load the new agent models."
+}
 
 // restartNeeded is whether a saved change reaches an agent file, which Claude Code reads at start; a
 // built-in agent's override is read on each launch instead.
@@ -216,14 +218,14 @@ func (m Model) modelsSummary(p planFiles, warns []styledLine, footer string) str
 	if m.compact() {
 		// The compact layout cuts each line to one, but the restart line wraps between words.
 		if m.restartNeeded() {
-			for _, l := range strings.Split(fitWords(restartLine, m.contentWidth()), "\n") {
+			for _, l := range strings.Split(fitWords(m.restartLine(), m.contentWidth()), "\n") {
 				body = append(body, styledLine{s.dim, l})
 			}
 		}
 		return m.compactChanges(styledLine{s.ok, status}, body, footer)
 	}
 	if m.restartNeeded() {
-		body = append(body, styledLine{s.dim, restartLine})
+		body = append(body, styledLine{s.dim, m.restartLine()})
 	}
 	return m.fitChanges(s.ok.Render(status), body, footer)
 }

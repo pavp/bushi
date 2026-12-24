@@ -101,7 +101,7 @@ func TestTheSelectorShowsTheArtboardsTextsForRealInstalls(t *testing.T) {
 	v := wideView(tui.New(operations))
 	at := 0
 	for _, want := range []string{"Choose an install",
-		"3 installs recorded in ~/.bushi/installs.json. This shell has CLAUDE_CONFIG_DIR unset (~/.claude).",
+		"3 installs recorded in ~/.bushi/installs.json. This shell uses ~/.claude for Claude Code.",
 		"this bushi",
 		"▸ ~/.claude-bushi", "● installed, current",
 		"~/.claude-work", "● installed, current",

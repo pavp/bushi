@@ -52,7 +52,7 @@ func TestDoctorListsFailuresFirstAndFoldsThePassedChecks(t *testing.T) {
 		t.Errorf("calls %v, want one online doctor", f.calls)
 	}
 	order := []string{
-		"Doctor  /c", "1 fail  1 warn  2 ok", "[x] online checks   [ ] all installs",
+		"Doctor  Claude Code · /c", "1 fail  1 warn  2 ok", "[x] online checks   [ ] all installs",
 		"FAIL  engram-tools     engram MCP tools are not reachable",
 		"WARN  model-override   bushi-writer override not applied: file changed by hand",
 		"OK    2 checks passed  bushi-on-path, hook-log",

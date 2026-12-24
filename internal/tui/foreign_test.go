@@ -41,7 +41,7 @@ func TestInstallOnAnotherBushisInstallAsksToSwitchIt(t *testing.T) {
 	m := installPlan(t, f, 120, 40)
 	v := plain(m)
 	want := []string{
-		"Install  ~/.claude-bushi-dev",
+		"Install  Claude Code · ~/.claude-bushi-dev",
 		"│ Hooks run       ~/.bushi-dev/bin/bushi",
 		"│ After install   /opt/homebrew/bin/bushi  this bushi, 0.16.0",
 		"│ Changes         12 files to update",

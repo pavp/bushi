@@ -70,7 +70,7 @@ func (m Model) viewUpgrade() string {
 		case c.Foreign == "":
 			refreshes = append(refreshes, home(c.Dir))
 		default:
-			skips = append(skips, s.ink.Render(home(c.Dir))+"  "+s.dim.Render("hooks run "+home(c.Foreign)))
+			skips = append(skips, s.ink.Render(home(c.Dir))+"  "+s.dim.Render(runs(c.Runtime)+" "+home(c.Foreign)))
 		}
 	}
 	refreshed := s.ink.Render(strings.Join(refreshes, ", "))
@@ -177,7 +177,7 @@ func upgradeSummary(u ops.Upgraded, took time.Duration) string {
 		lines = append(lines, "● "+n)
 	}
 	if u.From != "" {
-		lines = append(lines, "Restart your Claude Code sessions: running ones keep the old hooks and engram.")
+		lines = append(lines, "Restart your "+products(u.Runtimes)+" sessions: running ones keep the old hooks and engram.")
 	}
 	return strings.Join(lines, "\n")
 }

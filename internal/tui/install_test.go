@@ -31,7 +31,7 @@ func TestInstallShowsTheDryRunPlanThenInstalls(t *testing.T) {
 	}
 	m = showLog(m)
 	view := plain(m)
-	for _, w := range []string{"Install  /c", "would write agents/bushi-writer.md", "Proceed with this install? [y/N]", "y proceed • l summary • any other key cancels"} {
+	for _, w := range []string{"Install  Claude Code · /c", "would write agents/bushi-writer.md", "Proceed with this install? [y/N]", "y proceed • l summary • any other key cancels"} {
 		if !strings.Contains(view, w) {
 			t.Errorf("plan lacks %q:\n%s", w, view)
 		}
@@ -49,7 +49,7 @@ func TestInstallShowsTheDryRunPlanThenInstalls(t *testing.T) {
 func TestTheInstallConfirmScreenReadsAsBefore(t *testing.T) {
 	m, _ := New(&fakeOps{status: ops.Status{ConfigDir: "/c"}}).Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	m, cmd := choose(t, m, "Install")
-	want := "\n   Install  /c                                                               \n   \n   Proceed with this install? [y/N]\n   ╭────────────────────────────────────────────────────────────────────────╮\n   │ would write agents/bushi-writer.md                                     │\n   ╰────────────────────────────────────────────────────────────────────────╯\n   \n   ──────────────────────────────────────────────────────────────────────────\n   y proceed • l summary • any other key cancels"
+	want := "\n   Install  Claude Code · /c                                                 \n   \n   Proceed with this install? [y/N]\n   ╭────────────────────────────────────────────────────────────────────────╮\n   │ would write agents/bushi-writer.md                                     │\n   ╰────────────────────────────────────────────────────────────────────────╯\n   \n   ──────────────────────────────────────────────────────────────────────────\n   y proceed • l summary • any other key cancels"
 	if got := plain(showLog(settle(t, m, cmd))); got != want {
 		t.Errorf("the Install confirm screen changed:\n%q\nwant\n%q", got, want)
 	}

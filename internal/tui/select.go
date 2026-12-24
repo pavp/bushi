@@ -139,19 +139,17 @@ func (m Model) upgradeKeyLabel() string {
 
 func (m Model) viewSelect() string {
 	s, w, st := m.st, m.contentWidth(), m.status
-	// The artboard's directory column is 220px, 26 cells at its 14px monospace. SelectByBinary draws 240px,
-	// but 28 cells would cut its longest state at the 100-column content width.
-	dirWidth := 26
+	cols := m.selectColumns(w)
+	var targets []string
 	for _, c := range st.Candidates {
-		dirWidth = max(dirWidth, lipgloss.Width(home(c.Dir))+2)
+		if c.Shell {
+			targets = append(targets, home(c.Dir)+" for "+product(c.Runtime))
+		}
 	}
-	// The directory column leaves the status at least half the row.
-	dirWidth = min(dirWidth, max((w-2)/2, 4))
-	shell := "This shell has CLAUDE_CONFIG_DIR unset (" + home(st.ShellDir) + ")."
-	if st.ShellNamesDir {
-		shell = "This shell has CLAUDE_CONFIG_DIR=" + home(st.ShellDir) + "."
-	}
-	intro := installsRecorded(m.recorded()) + " in " + home(st.RecordPath) + ". " + shell
+	slices.SortStableFunc(targets, func(a, b string) int {
+		return strings.Compare(a[strings.LastIndex(a, " for "):], b[strings.LastIndex(b, " for "):])
+	})
+	intro := installsRecorded(m.recorded()) + " in " + home(st.RecordPath) + ". This shell uses " + strings.Join(targets, " and ") + "."
 	leave := [2]string{"q", "quit"}
 	if m.switching {
 		leave = [2]string{"esc", "back"}
@@ -169,7 +167,7 @@ func (m Model) viewSelect() string {
 				if i == m.pick {
 					pick = len(lines)
 				}
-				lines = append(lines, m.candidateRow(st.Candidates[i], i == m.pick, w, dirWidth))
+				lines = append(lines, m.candidateRow(st.Candidates[i], i == m.pick, w, cols))
 			}
 		}
 		return lines, pick
@@ -208,32 +206,87 @@ func (m Model) viewSelect() string {
 	return view
 }
 
-// candidateRow is one install: cursor, directory and its state in the home screen's colours. Every
-// segment carries the highlight itself, as styles.row does.
-func (m Model) candidateRow(c ops.Candidate, selected bool, w, dirWidth int) string {
+// selectColumns are the selector's column widths; short picks the states' short texts.
+type selectColumns struct {
+	dir, runtime int
+	short        bool
+	// narrow writes Claude Code as Claude, so the directory stays readable.
+	narrow bool
+}
+
+// selectColumns fits the artboard's columns, 220px and 120px or 26 and 14 cells at its 14px monospace, and
+// falls back to the longest values and the short states where a full state would be cut.
+func (m Model) selectColumns(w int) selectColumns {
+	longDir, longName, longState := 0, 0, 0
+	for _, c := range m.status.Candidates {
+		longDir, longName = max(longDir, lipgloss.Width(home(c.Dir))+2), max(longName, lipgloss.Width(product(c.Runtime))+2)
+	}
+	cols := selectColumns{dir: max(longDir, 26), runtime: 14}
+	for _, c := range m.status.Candidates {
+		state, _ := m.candidateState(c, false)
+		cols.short = cols.short || 2+cols.dir+cols.runtime+lipgloss.Width(state) > w
+		brief, _ := m.candidateState(c, true)
+		longState = max(longState, lipgloss.Width(brief))
+	}
+	if cols.short {
+		// A directory too long for the row takes what the states leave, and never less than half of it.
+		cols.runtime = longName
+		if cols.narrow = (w-2-longName)/2 < 12; cols.narrow {
+			cols.runtime = lipgloss.Width("OpenCode") + 2
+		}
+		cols.dir = min(longDir, max(w-2-cols.runtime-longState, (w-2-cols.runtime)/2, 12))
+	}
+	return cols
+}
+
+// candidateState is an install's state and its colour, those of the home screen.
+func (m Model) candidateState(c ops.Candidate, short bool) (string, lipgloss.Style) {
 	s := m.st
-	state, look := "○ directory missing; doctor can prune it", s.dim
+	pick := func(full, brief string) string {
+		if short {
+			return brief
+		}
+		return full
+	}
 	switch {
 	case c.Installed && c.Foreign != "":
-		state, look = "● installed · hooks run another bushi", s.other
+		return "● " + pick("installed · ", "") + runs(c.Runtime) + " another bushi", s.other
 	case c.Installed && c.Current:
-		state, look = "● installed, current", s.ok
+		return "● installed, current", s.ok
 	case c.Installed:
-		state, look = "● installed · written by an older bushi; upgrade or install refreshes it", s.warn
+		return "● " + pick("installed · written by an older bushi", "older bushi") + "; u refreshes it", s.warn
 	case c.Shell:
-		state = "not installed · this shell · install here"
+		return "not installed · " + pick("this shell · ", "") + "install here", s.dim
 	}
-	dir, dirLook := ansi.Truncate(home(c.Dir), dirWidth-2, "…"), s.ink
+	return "○ " + pick("directory missing", "missing") + "; doctor can prune it", s.dim
+}
+
+// candidateRow is one install: cursor, directory, runtime and its state in the home screen's colours. Every
+// segment carries the highlight itself, as styles.row does.
+func (m Model) candidateRow(c ops.Candidate, selected bool, w int, cols selectColumns) string {
+	s := m.st
+	state, look := m.candidateState(c, cols.short)
+	dir, dirLook := home(c.Dir), s.ink
+	if over := lipgloss.Width(dir) - (cols.dir - 2); over > 0 && cols.narrow {
+		// Installs tend to differ at the end of their path, all that a narrow column has room for.
+		dir = ansi.TruncateLeft(dir, over+1, "…")
+	}
+	dir = ansi.Truncate(dir, cols.dir-2, "…")
 	if !opens(c) {
 		dirLook = s.dim
 	}
-	state = ansi.Truncate(state, max(w-2-dirWidth, 0), "…")
+	name, nameLook := product(c.Runtime), dirLook
+	if cols.narrow {
+		name = strings.TrimSuffix(name, " Code")
+	}
+	state = ansi.Truncate(state, max(w-2-cols.dir-cols.runtime, 0), "…")
 	if !selected {
-		return "  " + dirLook.Width(dirWidth).Render(dir) + look.Render(state)
+		return "  " + dirLook.Width(cols.dir).Render(dir) + nameLook.Width(cols.runtime).Render(name) + look.Render(state)
 	}
 	bg := s.p.selected
 	line := s.accent.Background(bg).Render("▸ ") +
-		s.accent.Bold(true).Background(bg).Width(dirWidth).Render(dir) +
+		s.accent.Bold(true).Background(bg).Width(cols.dir).Render(dir) +
+		nameLook.Background(bg).Width(cols.runtime).Render(name) +
 		look.Background(bg).Render(state)
 	return line + lipgloss.NewStyle().Background(bg).Render(strings.Repeat(" ", max(w-lipgloss.Width(line), 0)))
 }

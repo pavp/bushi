@@ -14,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/install"
@@ -420,7 +421,9 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.screen, m.switching, m.staged = selectScreen, true, nil
-		m.pick = max(slices.IndexFunc(m.status.Candidates, func(c ops.Candidate) bool { return c.Dir == m.status.ConfigDir }), 0)
+		m.pick = max(slices.IndexFunc(m.status.Candidates, func(c ops.Candidate) bool {
+			return c.Dir == m.status.ConfigDir && product(c.Runtime) == product(m.status.Runtime)
+		}), 0)
 	}
 	return m, nil
 }
@@ -501,7 +504,7 @@ func (m Model) contentWidth() int {
 
 func (m Model) viewMenu(b *strings.Builder) {
 	s, w := m.st, m.contentWidth()
-	name := s.bold.Render("bushi") + " " + s.dim.Render(m.status.Version)
+	name := s.bold.Render("bushi") + " " + s.dim.Render(m.status.Version+" · "+product(m.status.Runtime))
 	header := spread(w, name, ansi.Truncate(m.updateBadge(), max(w-lipgloss.Width(name)-2, 0), "…"))
 	items, width := m.items(), labelWidth
 	for _, item := range items {
@@ -585,16 +588,32 @@ func (m Model) statusPanel(w int, oneLine, agents bool) string {
 		}
 		return lipgloss.JoinHorizontal(lipgloss.Top, field.Render(label), value.Render(v))
 	}
-	lines := []string{line("Target", state)}
+	onOpenCode := m.status.Runtime == opencode.RuntimeID
+	var lines []string
+	if onOpenCode && agents {
+		name := strings.TrimSpace(product(m.status.Runtime) + " " + m.status.RuntimeVersion)
+		lines = append(lines, line("Runtime", s.ink.Render(name)+"  "+s.warn.Render("experimental")))
+	}
+	lines = append(lines, line("Target", state))
 	if sh := m.status.ShellDir; m.statusErr == nil && sh != "" && sh != m.status.ConfigDir {
-		lines = append(lines, line("", s.warn.Render("this shell uses "+home(sh)+"; Claude Code started here does not load this install")))
+		lines = append(lines, line("", s.warn.Render("this shell uses "+home(sh)+"; "+product(m.status.Runtime)+" started here does not load this install")))
 	}
 	if agents && len(m.agents) > 0 {
+		// OpenCode's model names are too long to share a line.
+		perLine, nameWidth := onOpenCode && !oneLine, 0
+		if perLine {
+			nameWidth = 10
+		}
 		parts := make([]string, len(m.agents))
 		for i, a := range m.agents {
-			parts[i] = s.ink.Render(strings.TrimPrefix(a.Name, "bushi-")) + " " + m.overrideText(a.Override)
+			name := strings.TrimPrefix(a.Name, "bushi-")
+			parts[i] = s.ink.Width(max(nameWidth, len(name)+1)).Render(name) + m.overrideText(a.Override)
 		}
-		lines = append(lines, line("Agents", strings.Join(parts, "   ")))
+		if perLine {
+			lines = append(lines, line("Agents", strings.Join(parts, "\n")))
+		} else {
+			lines = append(lines, line("Agents", strings.Join(parts, "   ")))
+		}
 	}
 	return s.panel.Width(w).Render(strings.Join(lines, "\n"))
 }
@@ -612,6 +631,9 @@ func (m Model) overrideText(o config.AgentOverride) string {
 	text := o.Model
 	if o.Effort != "" {
 		text += "·" + o.Effort
+	}
+	if m.status.Runtime == opencode.RuntimeID {
+		return m.st.pinned.Render(text)
 	}
 	return m.st.accent.Render(text)
 }
@@ -665,6 +687,9 @@ func (m Model) describe(item string) string {
 		}
 		return fmt.Sprintf("%s → %s%s; the menu reopens on the new version", m.report.Version, m.report.Latest, via)
 	case "Models":
+		if m.status.Runtime == opencode.RuntimeID {
+			return "Model and effort for writer, explorer and verifier on OpenCode"
+		}
 		return "Model and effort for each agent, general-purpose included"
 	case "Doctor":
 		return "Check this install; a toggle checks all installs"
@@ -773,10 +798,10 @@ func (m Model) title(name, right string) string {
 	return spread(m.contentWidth(), m.heading(name), m.st.dim.Render(right))
 }
 
-// heading is a screen's name and the config dir, or this bushi for Upgrade, which converges each of
+// heading is a screen's name, the runtime and the config dir, or this bushi for Upgrade, which converges each of
 // its installs.
 func (m Model) heading(name string) string {
-	where := home(m.status.ConfigDir)
+	where := product(m.status.Runtime) + " · " + home(m.status.ConfigDir)
 	if name == "upgrade" {
 		where = "this bushi"
 	}
@@ -852,7 +877,7 @@ func (m Model) runStatus() string {
 		if !m.restartNeeded() {
 			return done
 		}
-		return done + "\n" + s.dim.Render(fitWords(restartLine, w))
+		return done + "\n" + s.dim.Render(fitWords(m.restartLine(), w))
 	}
 	return s.ok.Render(fitWords(fmt.Sprintf("✓ %s finished in %d s", name, int(m.elapsed.Seconds())), w))
 }

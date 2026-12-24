@@ -59,15 +59,15 @@ func TestTheSelectorGroupsInstallsByTheBushiTheirHooksRun(t *testing.T) {
 	want := []string{
 		"bushi 0.16.0",
 		"Choose an install",
-		"4 installs recorded in ~/.bushi/installs.json. This shell has CLAUDE_CONFIG_DIR unset (~/.claude).",
+		"4 installs recorded in ~/.bushi/installs.json. This shell uses ~/.claude for Claude Code.",
 		"this bushi 0.16.0 · /opt/homebrew/bin/bushi",
-		"▸ ~/.claude-bushi ● installed, current",
-		"~/.claude-bushi-1 ● installed · written by an older bushi; upgrade or install refreshes it",
+		"▸ ~/.claude-bushi Claude Code ● installed, current",
+		"~/.claude-bushi-1 Claude Code ● installed · written by an older bushi; u refreshes it",
 		"other bushi ~/.bushi-dev/bin/bushi",
-		"~/.claude-bushi-dev ● installed · hooks run another bushi",
+		"~/.claude-bushi-dev Claude Code ● installed · hooks run another bushi",
 		"without Bushi",
-		"~/.claude not installed · this shell · install here",
-		"~/.claude-old ○ directory missing; doctor can prune it",
+		"~/.claude Claude Code not installed · this shell · install here",
+		"~/.claude-old Claude Code ○ directory missing; doctor can prune it",
 		"u upgrades this bushi and refreshes its installs. Installs of another bushi are never changed.",
 		"↑/↓ move • enter open • u upgrade to 0.17.0 • q quit",
 	}
@@ -90,7 +90,7 @@ func TestTheSelectorGroupsInstallsByTheBushiTheirHooksRun(t *testing.T) {
 			t.Errorf("no blank line before %q:\n%s", head, view)
 		}
 	}
-	if !strings.Contains(view, "▸ ~/.claude-bushi"+strings.Repeat(" ", 26-len("~/.claude-bushi"))+"● installed, current") {
+	if !strings.Contains(view, "▸ ~/.claude-bushi"+strings.Repeat(" ", 26-len("~/.claude-bushi"))+"Claude Code   ● installed, current") {
 		t.Errorf("the status does not follow the directory column:\n%s", view)
 	}
 }
@@ -103,7 +103,7 @@ func TestTheSelectorsGroupsUseTheBoardsColours(t *testing.T) {
 		s.bold.Render("this bushi") + s.dim.Render("  0.16.0 · /opt/homebrew/bin/bushi"),
 		s.dim.Bold(true).Render("other bushi") + s.dim.Render("  ~/.bushi-dev/bin/bushi"),
 		s.dim.Bold(true).Render("without Bushi"),
-		s.warn.Render("● installed · written by an older bushi; upgrade or install refreshes it"),
+		s.warn.Render("● installed · written by an older bushi; u refreshes it"),
 		s.other.Render("● installed · hooks run another bushi"),
 		s.dim.Render("○ directory missing; doctor can prune it"),
 	} {

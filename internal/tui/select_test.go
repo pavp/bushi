@@ -51,13 +51,13 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 	want := []string{
 		"bushi 0.12.1",
 		"Choose an install",
-		"3 installs recorded in ~/.bushi/installs.json. This shell has CLAUDE_CONFIG_DIR unset (~/.claude).",
+		"3 installs recorded in ~/.bushi/installs.json. This shell uses ~/.claude for Claude Code.",
 		"this bushi 0.12.1",
-		"▸ ~/.claude-bushi ● installed, current",
-		"~/.claude2 ● installed · written by an older bushi; upgrade or install refreshes it",
+		"▸ ~/.claude-bushi Claude Code ● installed, current",
+		"~/.claude2 Claude Code ● installed · written by an older bushi; u refreshes it",
 		"without Bushi",
-		"~/.claude not installed · this shell · install here",
-		"~/.claude3 ○ directory missing; doctor can prune it",
+		"~/.claude Claude Code not installed · this shell · install here",
+		"~/.claude3 Claude Code ○ directory missing; doctor can prune it",
 		"u upgrades this bushi and refreshes its installs. Installs of another bushi are never changed.",
 		"↑/↓ move • enter open • u refresh installs • q quit",
 	}
@@ -69,7 +69,7 @@ func TestTheSelectorShowsEveryCandidateInTheDesignsOrder(t *testing.T) {
 		}
 		at += i + len(w)
 	}
-	if !strings.Contains(view, "▸ ~/.claude-bushi"+strings.Repeat(" ", 26-len("~/.claude-bushi"))+"● installed, current") {
+	if !strings.Contains(view, "▸ ~/.claude-bushi"+strings.Repeat(" ", 26-len("~/.claude-bushi"))+"Claude Code   ● installed, current") {
 		t.Errorf("the status does not follow the directory column:\n%s", view)
 	}
 	for _, gone := range []string{"Install", "Suggested", "Quit"} {
@@ -89,7 +89,7 @@ func TestTheSelectorColoursEachStateWithTheHomeStyles(t *testing.T) {
 	s, view := m.st, m.View().Content
 	for _, want := range []string{
 		s.ok.Background(s.p.selected).Render("● installed, current"),
-		s.warn.Render("● installed · written by an older bushi; upgrade or install refreshes it"),
+		s.warn.Render("● installed · written by an older bushi; u refreshes it"),
 		s.dim.Render("○ directory missing; doctor can prune it"),
 		s.dim.Render("not installed · this shell · install here"),
 		s.accent.Background(s.p.selected).Render("▸ ") + s.accent.Bold(true).Background(s.p.selected).Render("~/.claude-bushi"),
@@ -120,19 +120,19 @@ func statusColumns(view string, states ...string) []int {
 }
 
 func TestTheDirectoryColumnIsTheArtboardsWidthOrTheLongestPath(t *testing.T) {
-	states := []string{"● installed", "○ directory missing", "not installed"}
+	states := []string{"● installed", "○ ", "● older", "not installed"}
 	f, h := severalRecorded(t)
 	m, _ := New(f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	if got := statusColumns(plain(m), states...); !slices.Equal(got, []int{28, 28, 28, 28}) {
-		t.Errorf("state columns %v, want the cursor and a 26-cell directory column:\n%s", got, plain(m))
+	if got := statusColumns(plain(m), states...); !slices.Equal(got, []int{42, 42, 42, 42}) {
+		t.Errorf("state columns %v, want the cursor and the 26-cell directory and 14-cell runtime columns:\n%s", got, plain(m))
 	}
 	long := h + "/.claude-a-directory-name-past-the-column"
 	f, _ = severalRecorded(t)
 	f.status.Candidates[1].Dir = long
 	m, _ = New(f).Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	want := 2 + lipgloss.Width(home(long)) + 2
+	want := 2 + lipgloss.Width(home(long)) + 2 + len("Claude Code") + 2
 	if got := statusColumns(plain(m), states...); !slices.Equal(got, []int{want, want, want, want}) {
-		t.Errorf("state columns %v, want %d, the longest path and two cells:\n%s", got, want, plain(m))
+		t.Errorf("state columns %v, want %d, the longest path and name, each with two cells:\n%s", got, want, plain(m))
 	}
 }
 
