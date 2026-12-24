@@ -1320,13 +1320,16 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 			problems = append(problems, problem{rulePushDeleteBranch, fmt.Sprintf("the push deletes branch %s%s, which is not merged into %s: merge it first, or leave the deletion to the user", name, last, cmp.Or(def, "the default branch, which is unknown"))})
 		}
 	}
+	read := sources
+	if pushes && !alone || slices.Contains(rulesOf(problems), rulePushScope) {
+		read = append(slices.Clone(sources), "--all")
+	}
+	// Read before the branches are checked, which can take the rest of the hook's time.
+	secrets := carriedSecrets(root, read)
 	if pushes {
 		problems = append(problems, pushedProblems(dir, root, sources)...)
 	}
-	if pushes && !alone || slices.Contains(rulesOf(problems), rulePushScope) {
-		sources = append(sources, "--all")
-	}
-	return append(problems, carriedSecrets(root, sources)...)
+	return append(problems, secrets...)
 }
 
 // maxPushedRefs bounds the sources besides HEAD one push may name, and pushBudget the time their scans may take:

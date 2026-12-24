@@ -590,11 +590,7 @@ func askOrigin(root string) (changed bool, cure string) {
 	def := taskdoc.DefaultBranch(root)
 	name, err := "", context.DeadlineExceeded
 	if left := gitMemo.left() - recheckTime; left > 0 {
-		start := time.Now()
 		name, err = taskdoc.RemoteDefaultBranch(root, min(askTimeout, left))
-		gitMemo.mu.Lock()
-		gitMemo.asking += time.Since(start)
-		gitMemo.mu.Unlock()
 	}
 	switch {
 	case err == nil && name == def, err != nil && def == "":
@@ -624,8 +620,8 @@ type memo struct {
 	started time.Time
 	// read keeps what each push's commits hold, so judging again after origin answers does not read them twice.
 	read map[string][]problem
-	// asking is the time spent waiting for origin.
-	asking time.Duration
+	// reading is the time spent reading commits for secrets.
+	reading time.Duration
 	// asked is set once origin was asked for its default branch, and head is its answer for the repository repo.
 	asked      bool
 	repo, head string
@@ -633,13 +629,18 @@ type memo struct {
 	unfetched string
 }
 
-// readingLeft is what is left of budget for reading, the wait for origin not counted, leaving the call
-// time for its other checks.
+// readingLeft is what is left of budget for reading, leaving the call time for its other checks.
 func (m *memo) readingLeft(budget time.Duration) time.Duration {
 	m.mu.Lock()
-	spent := time.Since(m.started) - m.asking
+	spent := m.reading
 	m.mu.Unlock()
 	return min(budget-spent, m.left()-recheckTime)
+}
+
+func (m *memo) spendReading(start time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reading += time.Since(start)
 }
 
 func (m *memo) setUnfetched(branch string) {
@@ -723,7 +724,7 @@ func (m *memo) entry(key string) *memoEntry {
 func memoGit() func() {
 	gitMemo.mu.Lock()
 	gitMemo.out, gitMemo.started, gitMemo.asked, gitMemo.head, gitMemo.unfetched = map[string]*memoEntry{}, time.Now(), false, "", ""
-	gitMemo.asking, gitMemo.read = 0, map[string][]problem{}
+	gitMemo.reading, gitMemo.read = 0, map[string][]problem{}
 	gitMemo.mu.Unlock()
 	return func() {
 		gitMemo.mu.Lock()
