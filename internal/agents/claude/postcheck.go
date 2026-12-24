@@ -175,7 +175,7 @@ func diffSecrets(root string, revs ...string) []string {
 }
 
 // secretBudget is the time the pushes of one command may take together to read their commits, counted from the start
-// of the hook and inside its own timeout.
+// of the hook without its wait for origin, and inside its own timeout.
 var secretBudget = 2500 * time.Millisecond
 
 // carriedSecrets refuses a push that would publish a commit with a possible secret. It reads every commit no remote
@@ -192,6 +192,13 @@ func carriedSecrets(root string, revs []string) []problem {
 		} else {
 			args = append(args, "--branches", "--tags")
 		}
+	}
+	key := root + "\x00" + strings.Join(args, "\x00")
+	gitMemo.mu.Lock()
+	known, ok := gitMemo.read[key]
+	gitMemo.mu.Unlock()
+	if ok {
+		return slices.Clone(known)
 	}
 	done := make(chan []problem, 1)
 	go func() {
@@ -223,8 +230,13 @@ func carriedSecrets(root string, revs []string) []problem {
 	}()
 	select {
 	case problems := <-done:
-		return problems
-	case <-time.After(time.Until(gitMemo.started.Add(secretBudget))):
+		gitMemo.mu.Lock()
+		if gitMemo.out != nil {
+			gitMemo.read[key] = problems
+		}
+		gitMemo.mu.Unlock()
+		return slices.Clone(problems)
+	case <-time.After(gitMemo.readingLeft(secretBudget)):
 		return []problem{{ruleCommitSecrets, "the push publishes more commits than the hook can read for secrets in time: leave it to the user"}}
 	}
 }

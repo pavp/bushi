@@ -19,6 +19,8 @@ func TestDeclared(t *testing.T) {
 	}{
 		{"Done.\n\nRisk: none", nil, true},
 		{"Riesgo: ninguno", nil, true},
+		{"- `Riesgo: ninguno`", nil, true},
+		{"1. `Riesgo: seguridad [R2] (toca auth)`", []int{2}, true},
 		{"Riesgo: seguridad [R2], instalación [R5] (escribe permissions.defaultMode)", []int{2, 5}, true},
 		{"**Risk:** security [R2] (guard)", []int{2}, true},
 		{"- **Risque :** sécurité [R2] (modifie le guard)", []int{2}, true},

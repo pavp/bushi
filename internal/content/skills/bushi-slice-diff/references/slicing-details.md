@@ -67,7 +67,7 @@ A grouping call that fails, or a missing client, is not one of those failures: t
 
 ## Choosing the Strategy
 
-Never auto-select. Always present both and let the user choose; the skill's job is to recommend, not decide — the pick is often a team convention (speed-first vs. coordinated release), not a purely technical call.
+Always present both with one recommended; a reply that approves and names neither takes that one. The user can pick the other — it is often a team convention (speed-first vs. coordinated release), not a purely technical call.
 
 Judge the cut by the landing test: a slice lands safely when, merged alone, the base still builds, passes its suite and exposes no reachable behavior that does not work; complete code that nothing calls yet lands safely. Every slice already builds on its own (Hard Rules), so building proves nothing here. First order the slices so each entry point (command, flag, route, registration) arrives in the last slice of what it exposes: types, logic and wiring land as complete code nothing calls yet, and the entry point lands last.
 

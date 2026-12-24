@@ -169,3 +169,74 @@ func TestStopIsJudgedByTheDefaultBranchOriginNamesNow(t *testing.T) {
 		})
 	}
 }
+
+func TestAReminderIsNotSpentOnAnAnswerUnderTheOldDefaultBranch(t *testing.T) {
+	withBushiConfig(t)
+	repo := staleHeadRepo(t)
+	originAnswers(t, "trunk", nil)
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": repo, "source": "startup"})
+	stop := func() hookOutput {
+		return runStopAlone(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."})
+	}
+	ownWork(t, repo, "s1")
+	if got := stop(); got.Decision != "" {
+		t.Fatalf("work trunk already holds: %+v", got)
+	}
+	writeFile(t, repo, "internal/auth/b.go", "package auth\n")
+	ownWork(t, repo, "s1")
+	if got := stop(); got.Decision != "block" || !strings.Contains(got.Reason, "internal/auth/b.go") {
+		t.Errorf("new work: %+v", got)
+	}
+	if got := stop(); got.Decision != "" {
+		t.Errorf("a second time: %+v", got)
+	}
+}
+
+func TestWaitingForOriginDoesNotSpendTheTimeToReadSecrets(t *testing.T) {
+	withBushiConfig(t)
+	withDefaultLevels(t)
+	repo := staleHeadRepo(t)
+	commitFile(t, repo, "auth/b.go", "package auth\n", "feat(auth): b")
+	saved := taskdoc.RemoteDefaultBranch
+	t.Cleanup(func() { taskdoc.RemoteDefaultBranch = saved })
+	taskdoc.RemoteDefaultBranch = func(string, time.Duration) (string, error) {
+		time.Sleep(secretBudget)
+		return "", errors.New("no answer")
+	}
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); refusedCall(out) || !strings.Contains(out, "feat(auth): b") {
+		t.Errorf("a plain push while origin is slow: %s; want a notice", out)
+	}
+}
+
+func TestAPushTheHookHasNoTimeToCheckIsRefusedUnread(t *testing.T) {
+	withBushiConfig(t)
+	withDefaultLevels(t)
+	repo := staleHeadRepo(t)
+	calls := originAnswers(t, "main", nil)
+	defer func(b time.Duration) { hookBudget = b }(hookBudget)
+	hookBudget = recheckTime / 2
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); !refusedCall(out) || !strings.Contains(out, "run each git push as its own command") || *calls != 0 {
+		t.Errorf("%d questions, %s", *calls, out)
+	}
+}
+
+func TestAPushIsReadForSecretsOnceWhenOriginIsAsked(t *testing.T) {
+	withBushiConfig(t)
+	withDefaultLevels(t)
+	repo := staleHeadRepo(t)
+	commitFile(t, repo, "auth/b.go", "package auth\n", "feat(auth): b")
+	saved, budget := taskdoc.RemoteDefaultBranch, secretBudget
+	t.Cleanup(func() { taskdoc.RemoteDefaultBranch, secretBudget = saved, budget })
+	taskdoc.RemoteDefaultBranch = func(string, time.Duration) (string, error) {
+		secretBudget = 0 // a second reading would find no time left
+		return "main", nil
+	}
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); refusedCall(out) || !strings.Contains(out, "feat(auth): b") {
+		t.Errorf("a plain push: %s; want a notice", out)
+	}
+	secretBudget = budget
+	commitFile(t, repo, "creds.txt", secretValue+"\n", "feat: creds")
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); !refusedCall(out) || !strings.Contains(out, "may hold secrets") {
+		t.Errorf("a push with a secret: %s; want a refusal", out)
+	}
+}
