@@ -268,9 +268,7 @@ func announce(input agents.Event, reserve int) (string, error) {
 // a commit landed.
 func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	for _, dir := range shellPlanDirs(input.Tool.Command, input.Cwd) {
-		settleBash(dir, input.StateDir, input.SessionID)
-	}
+	settleShellWrite(input.Cwd, input.SessionID)
 	if !strings.Contains(input.Tool.Command, "git") {
 		return agents.Decision{}, nil
 	}

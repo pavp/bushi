@@ -10,7 +10,6 @@ import (
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/sessionstate"
-	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 const (
@@ -18,11 +17,8 @@ const (
 	// them from any directory.
 	sessionPlans     = "plans"
 	sessionPlansKept = 20
-	// namedPathsKept bounds the paths looked up in a prompt or a command.
+	// namedPathsKept bounds the paths of a prompt looked up.
 	namedPathsKept = 400
-	// freshPlan is how recent a task document found near a Bash call must be to count as written by it; no call in the
-	// foreground runs longer.
-	freshPlan = 10 * time.Minute
 )
 
 // concernedPlan is a plan the user's reply may be about: its document, the worktree it was met in and, when it
@@ -62,18 +58,11 @@ func nearestDir(path string) string {
 }
 
 // settleOutside records the plan of dir's branch before a gate reads it for a session in no repository, since no
-// hook reads every form a shell command can write a document or switch a branch in. A session in a repository has it
-// recorded after each Bash call.
-func settleOutside(cwd, dir, stateDir, session string) {
+// hook reads every form a shell command can write a document or switch a branch in. The plan gets no session, as
+// nothing tells who wrote it. A session in a repository has it recorded after each Bash call.
+func settleOutside(cwd, dir string) {
 	if cwd != "" && !inRepository(cwd) {
-		settleBash(dir, stateDir, session)
-	}
-}
-
-// settleBash is settleShellWrite that keeps a plan the session wrote for the user's reply.
-func settleBash(dir, stateDir, session string) {
-	if doc := settleShellWrite(dir, session); doc != "" {
-		rememberPlan(stateDir, session, dir, doc, "")
+		settleShellWrite(dir, "")
 	}
 }
 
@@ -83,8 +72,8 @@ var (
 )
 
 // namedRoots are the top directories of the repositories holding the paths text names, relative ones from cwd; a word
-// without a slash counts as one only when words is set.
-func namedRoots(text, cwd string, words bool) []string {
+// without a slash is none.
+func namedRoots(text, cwd string) []string {
 	// A home variable loses its braces, which end a path elsewhere.
 	text = strings.ReplaceAll(text, "${HOME}/", "$HOME/")
 	var names []string
@@ -96,14 +85,14 @@ func namedRoots(text, cwd string, words bool) []string {
 	var roots []string
 	for _, name := range names {
 		name = strings.TrimRight(name, ".!?")
-		if name == "" || seen[name] || !words && !strings.Contains(name, "/") {
+		if name == "" || seen[name] || !strings.Contains(name, "/") {
 			continue
 		}
 		if seen[name] = true; len(seen) > namedPathsKept {
 			break
 		}
 		// The child of the path makes the path itself the nearest directory when it is one.
-		root := repositoryAbove(nearestDir(filepath.Join(joinDir(cwd, expandHome(name)), "x")))
+		root := repositoryAbove(realPath(nearestDir(filepath.Join(joinDir(cwd, expandHome(name)), "x"))))
 		if root != "" && !slices.Contains(roots, root) {
 			roots = append(roots, root)
 		}
@@ -131,36 +120,7 @@ func launchPlanDirs(cwd, prompt string) []string {
 	if cwd == "" || inRepository(cwd) {
 		return []string{cwd}
 	}
-	return worktrees(namedRoots(prompt, cwd, false))
-}
-
-// freshPlanRoots are the repositories command names or that lie up to two levels below cwd, a session's directory in
-// none, with a task document written just now, the latest last: a script or a variable hides where a command wrote.
-func freshPlanRoots(command, cwd string) []string {
-	roots := namedRoots(command, cwd, true)
-	// The home directory's folders are left alone, since macOS asks the user before a program reads some of them.
-	if home, err := os.UserHomeDir(); err != nil || realPath(home) != realPath(cwd) {
-		for _, below := range []string{"*", filepath.Join("*", "*")} {
-			dirs, _ := filepath.Glob(filepath.Join(cwd, below, taskdoc.Dir))
-			for _, dir := range dirs {
-				if root := repositoryAbove(dir); root != "" && !slices.Contains(roots, root) {
-					roots = append(roots, root)
-				}
-			}
-		}
-	}
-	written := map[string]time.Time{}
-	for _, root := range roots {
-		docs, _ := filepath.Glob(filepath.Join(root, taskdoc.Dir, "*.md"))
-		for _, doc := range docs {
-			if info, err := os.Stat(doc); err == nil && time.Since(info.ModTime()) < freshPlan && info.ModTime().After(written[root]) {
-				written[root] = info.ModTime()
-			}
-		}
-	}
-	roots = slices.DeleteFunc(roots, func(r string) bool { return written[r].IsZero() })
-	slices.SortStableFunc(roots, func(a, b string) int { return written[a].Compare(written[b]) })
-	return roots
+	return worktrees(namedRoots(prompt, cwd))
 }
 
 // expandHome is path with a leading ~ or HOME variable resolved, as the shell would.
@@ -175,26 +135,6 @@ func expandHome(path string) string {
 		}
 	}
 	return path
-}
-
-// shellPlanDirs are the directories whose plan a Bash call may have written: cwd, or, when cwd is in no repository,
-// those its commands ran in, those of the task documents it wrote and those with a plan written just now.
-func shellPlanDirs(command, cwd string) []string {
-	if cwd == "" || inRepository(cwd) {
-		return []string{cwd}
-	}
-	var dirs []string
-	for _, sc := range shellCommands(command, cwd) {
-		if rel, err := filepath.Rel(cwd, sc.dir); err == nil {
-			dirs = append(dirs, joinDir(cwd, expandHome(rel)))
-		}
-		for _, target := range append(slices.Clone(sc.writes), writtenFiles(sc.words)...) {
-			if strings.Contains(target, taskdoc.Dir+"/") {
-				dirs = append(dirs, nearestDir(resolveMissing(joinDir(sc.dir, expandHome(target)))))
-			}
-		}
-	}
-	return worktrees(append(dirs, freshPlanRoots(command, cwd)...))
 }
 
 // worktrees are the top directories of the repositories dirs, files included, are in, each once.
@@ -296,8 +236,10 @@ func answerPlans(input agents.Event) {
 	own, _ := planGateFile(input.Cwd)
 	inside := inRepository(input.Cwd)
 	var err error
+	var answered concernedPlan
 	if last := len(waiting) - 1; last >= 0 && (!inside || !control) {
 		p := waiting[last]
+		answered = p
 		file, _ := planGateFile(p.root)
 		switch {
 		case control:
@@ -316,9 +258,10 @@ func answerPlans(input agents.Event) {
 	if err != nil {
 		logGate("user-prompt-submit", err)
 	}
-	// A plan answered here or elsewhere no longer concerns the session, so a later one in its place is not released.
+	// The reply was not about the other plans, so each must stop the session again before a later one approves it. The
+	// one answered stays while a substack of it waits for its answer.
 	changePlans(input.StateDir, input.SessionID, func(ps []concernedPlan) []concernedPlan {
-		return slices.DeleteFunc(ps, func(p concernedPlan) bool { return !p.waitsFor(input.SessionID) })
+		return slices.DeleteFunc(ps, func(p concernedPlan) bool { return p.doc != answered.doc || !p.waitsFor(input.SessionID) })
 	})
 }
 
