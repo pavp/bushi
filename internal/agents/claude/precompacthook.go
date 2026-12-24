@@ -8,20 +8,26 @@ import (
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
-// OnPreCompact prints summary instructions that keep the branch's task document, its current task and
-// an open checkpoint through compaction; its stdout reaches the summary. It never blocks.
+// OnPreCompact prints summary instructions that keep the task document of each of the session's worktrees (see
+// sessionRoots), its current task and an open checkpoint through compaction; its stdout reaches the summary. It never
+// blocks.
 func OnPreCompact(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
 	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}
-	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return agents.Decision{}, nil
+	text := ""
+	for _, root := range sessionRoots(input) {
+		text += summaryNote(root)
 	}
+	return agents.Decision{Text: text}, nil
+}
+
+// summaryNote names what a summary keeps of the task document of the branch checked out in root.
+func summaryNote(root string) string {
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		return agents.Decision{}, nil
+		return ""
 	}
 	for _, path := range branchDocuments(root, branch) {
 		src, err := os.ReadFile(path)
@@ -41,7 +47,7 @@ func OnPreCompact(input agents.Event) (agents.Decision, error) {
 		if id, text, open := taskdoc.OpenCheckpoint(src); open {
 			checkpoint = fmt.Sprintf("the open checkpoint %s: %s (the user asked to stop there: wait for the user's next message before continuing)", id, text)
 		}
-		return agents.Decision{Text: fmt.Sprintf("Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)}, nil
+		return fmt.Sprintf("Bushi: when summarizing, keep: the task document %s; the current task: %s; its next step: %s; %s.\n", path, current, next, checkpoint)
 	}
-	return agents.Decision{}, nil
+	return ""
 }

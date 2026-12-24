@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/sessionstate"
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 const (
@@ -113,6 +115,62 @@ func repositoryAbove(dir string) string {
 		}
 		dir = up
 	}
+}
+
+// sessionRoots are the worktrees a session's hooks answer for: the one of its directory or, when that is in no
+// repository, those the session edited or committed in, the last one it reached first.
+func sessionRoots(input agents.Event) []string {
+	if input.Cwd == "" {
+		return nil
+	}
+	if root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel"); err == nil {
+		return []string{root}
+	}
+	if inRepository(input.Cwd) {
+		return nil
+	}
+	roots := worktrees(slices.DeleteFunc(sessionLines(input.StateDir, sessionTrees, input.SessionID), func(dir string) bool { return dir == "" }))
+	slices.Reverse(roots)
+	return roots
+}
+
+// folderReposRead bounds the repositories folderTasks reads, at some 100 milliseconds of git each.
+const folderReposRead = 30
+
+// folderTasks names the task documents of the branches checked out in the repositories directly inside cwd.
+func folderTasks(cwd string) string {
+	entries, _ := os.ReadDir(cwd)
+	var b strings.Builder
+	read, unread := 0, 0
+	for _, e := range entries {
+		dir := filepath.Join(cwd, e.Name())
+		git, err := os.Stat(filepath.Join(dir, ".git"))
+		if err != nil {
+			continue
+		}
+		// A linked worktree, whose .git is a file, may have its document in the main checkout.
+		if _, err := os.Stat(filepath.Join(dir, taskdoc.Dir)); err != nil && git.IsDir() {
+			continue
+		}
+		if read++; read > folderReposRead {
+			unread++
+			continue
+		}
+		branch, err := gitOutput(dir, "rev-parse", "--abbrev-ref", "HEAD")
+		if err != nil {
+			continue
+		}
+		for _, doc := range branchDocuments(realPath(dir), branch) {
+			fmt.Fprintf(&b, "- %s, branch %s: %s\n", e.Name(), branch, doc)
+		}
+	}
+	if unread > 0 {
+		fmt.Fprintf(&b, "%d more repositories here were not read.\n", unread)
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Task documents of the repositories in this directory; before working in one of them, read its document up to ## Log and reconcile it with the code:\n" + b.String()
 }
 
 // launchPlanDirs are the directories whose plan a writer launch answers to: cwd, or every worktree the prompt names

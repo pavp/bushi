@@ -203,12 +203,42 @@ func sessionWarnings(cwd string) string {
 	return limit(strings.TrimSuffix(b.String(), "\n"))
 }
 
-// announce reports the branch's task documents within the field limit less reserve bytes.
+// announce reports the task documents of the session's branch within the field limit less reserve bytes; for a session
+// in no repository, those of the repositories it worked in, or, when it starts anew or worked in none, a list of
+// those in its directory.
 func announce(input agents.Event, reserve int) (string, error) {
-	root, err := gitOutput(input.Cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
+	if input.Cwd == "" {
 		return "", nil
 	}
+	if inRepository(input.Cwd) {
+		text := ""
+		for _, root := range sessionRoots(input) {
+			var err error
+			if text, err = announceRoot(input, root); err != nil {
+				return "", err
+			}
+		}
+		return limitTo(text, fieldLimit-reserve), nil
+	}
+	var b strings.Builder
+	if input.Source == "resume" || input.Source == "compact" {
+		for _, root := range sessionRoots(input) {
+			text, err := announceRoot(input, root)
+			if err != nil {
+				logGate("session-start", err)
+			} else if text != "" {
+				fmt.Fprintf(&b, "Repository %s:\n%s", root, text)
+			}
+		}
+	}
+	if b.Len() == 0 {
+		b.WriteString(folderTasks(input.Cwd))
+	}
+	return limitTo(b.String(), fieldLimit-reserve), nil
+}
+
+// announceRoot reports the task documents of the branch checked out in root.
+func announceRoot(input agents.Event, root string) (string, error) {
 	branch, err := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		seedFingerprint(root, input.StateDir, input.SessionID, nil)
@@ -257,7 +287,7 @@ func announce(input agents.Event, reserve int) (string, error) {
 	if b.Len() > 0 {
 		_ = taskdoc.EnsureExcluded(root)
 	}
-	return limitTo(b.String(), fieldLimit-reserve), nil
+	return b.String(), nil
 }
 
 // AfterBash settles the current branch's task document, which the command may have written, reports a

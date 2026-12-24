@@ -14,10 +14,12 @@ import (
 )
 
 // The kinds of lines a session keeps about its own work: the author and time of its commits, which an amend and a
-// rebase keep, the files it edited, what Stop already reminded it of and where each running git command started.
+// rebase keep, the files it edited, the worktrees it did either in, what Stop already reminded it of and where each
+// running git command started.
 const (
 	sessionCommits  = "commits"
 	sessionEdits    = "edits"
+	sessionTrees    = "worktrees"
 	sessionReminded = "reminded"
 	sessionStarted  = "started"
 	// sessionLinesKept bounds each kind.
@@ -54,6 +56,7 @@ func addSessionLines(dir, kind, session string, lines ...string) bool {
 func addSessionEdit(dir, session, path string) {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		addSessionLines(dir, sessionEdits, session, real)
+		addSessionLines(dir, sessionTrees, session, repositoryAbove(filepath.Dir(real)))
 	}
 }
 
@@ -109,6 +112,7 @@ func startSessionCommand(input agents.Event) {
 // addSessionCommits keeps the commits the Bash call made, those the reflogs hold since it started. A clean merge, a
 // rebase or a cherry-pick brings work made elsewhere, so it is not the session's.
 func addSessionCommits(input agents.Event) {
+	var dirs map[string]string
 	for _, line := range sessionLines(input.StateDir, sessionStarted, input.SessionID) {
 		f := strings.SplitN(line, "\t", 4)
 		if len(f) != 4 || f[0] != input.ToolUseID {
@@ -133,6 +137,10 @@ func addSessionCommits(input agents.Event) {
 		}
 		if out, err := gitOutput(input.Cwd, args...); err == nil {
 			addSessionLines(input.StateDir, sessionCommits, input.SessionID, strings.Split(out, "\n")...)
+			if dirs == nil {
+				dirs = gitDirs(input.Tool.Command, input.Cwd)
+			}
+			addSessionLines(input.StateDir, sessionTrees, input.SessionID, worktrees([]string{dirs[f[1]]})...)
 		}
 	}
 }
