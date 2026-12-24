@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -67,8 +68,6 @@ func TestTheMenuReachesAnInstallOfEachRuntime(t *testing.T) {
 }
 
 func TestInstallOffersTheOtherRuntime(t *testing.T) {
-	openCodeOffered = true
-	defer func() { openCodeOffered = false }()
 	claudeDir, dir, _ := bothInstalled(t)
 	shellOpenCodeDir = dir
 	defer func() { shellOpenCodeDir = "" }()
@@ -113,6 +112,10 @@ func TestAnUpgradeConvergesEachInstallWithItsOwnRuntime(t *testing.T) {
 	if err != nil || len(u.Failed) != 0 || len(u.Converged) != 2 || !slices.Equal(u.Runtimes, []string{"claude-code", "opencode"}) {
 		t.Errorf("refresh %+v, %v; want both installs converged", u, err)
 	}
+	var out bytes.Buffer
+	if code := convergeAndReport(record, "0.1.0", &out, &out); code != 0 || !strings.Contains(out.String(), "Restart your Claude Code and OpenCode sessions:") {
+		t.Errorf("exit %d; the upgrade does not name both runtimes to restart:\n%s", code, out.String())
+	}
 	if _, err := os.Stat(instructions); err != nil {
 		t.Errorf("the OpenCode install was not converged: %v", err)
 	}
@@ -137,7 +140,11 @@ func TestAnOpenCodeInstallOfAnotherBushiIsLeftAlone(t *testing.T) {
 	if !slices.ContainsFunc(s.Candidates, func(c ops.Candidate) bool { return c.Runtime == "opencode" && c.Foreign == other }) {
 		t.Errorf("candidates %+v; want the OpenCode install run by %s", s.Candidates, other)
 	}
-	if u, err := refreshInstalls(record, io.Discard); err != nil || len(u.Converged) != 1 || len(u.Skipped) != 1 || u.Skipped[0].Binary != other {
+	var out bytes.Buffer
+	if u, err := refreshInstalls(record, &out); err != nil || len(u.Converged) != 1 || len(u.Skipped) != 1 || u.Skipped[0].Binary != other {
 		t.Errorf("refresh %+v, %v; want the other bushi's install skipped", u, err)
+	}
+	if !strings.Contains(out.String(), ": plugin runs "+other+"\n") {
+		t.Errorf("the upgrade does not say what runs the other bushi:\n%s", out.String())
 	}
 }

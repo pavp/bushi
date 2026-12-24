@@ -27,6 +27,12 @@ type Adapter struct {
 	Catalog func() ([]content.Model, error)
 }
 
+// What an install or its result tells the user about Bushi on OpenCode.
+const (
+	RestartNote      = "Restart OpenCode: a running one does not load Bushi until then."
+	ExperimentalNote = "Bushi on OpenCode is experimental: the plan, publish and risk checks do not run there yet."
+)
+
 // Host is what the hook handlers need to know of OpenCode.
 var Host = agents.Host{
 	OwnEfforts:       true,

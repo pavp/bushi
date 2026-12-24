@@ -14,8 +14,8 @@ func product(runtimeID string) string {
 	return "Claude Code"
 }
 
-// products joins the names of runtimeIDs as a sentence reads them.
-func products(runtimeIDs []string) string {
+// Products joins the names of runtimeIDs as a sentence reads them.
+func Products(runtimeIDs []string) string {
 	if len(runtimeIDs) == 0 {
 		return product("")
 	}

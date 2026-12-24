@@ -9,6 +9,16 @@ import (
 // Skipped is a recorded install an upgrade leaves alone because its hooks run another bushi.
 type Skipped struct {
 	Dir, Binary string
+	// Plugin means a plugin runs that bushi there, as on OpenCode, instead of hooks.
+	Plugin bool
+}
+
+// Runs starts the sentence that names Binary.
+func (s Skipped) Runs() string {
+	if s.Plugin {
+		return "plugin runs"
+	}
+	return "hooks run"
 }
 
 func ConvergeAll(w io.Writer, dirs []string, converge func(dir string) error) (failed int) {

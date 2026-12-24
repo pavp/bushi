@@ -154,13 +154,7 @@ func (cliOps) Select(c ops.Candidate) error {
 	return setOrUnset(dirEnv(runtimeID), dir)
 }
 
-// openCodeOffered lets the menu offer an OpenCode install.
-var openCodeOffered = false
-
 func (cliOps) OtherRuntime() (t ops.InstallTarget) {
-	if !openCodeOffered {
-		return t
-	}
 	id := opencode.RuntimeID
 	if selectedRuntime == id {
 		id = claude.RuntimeID

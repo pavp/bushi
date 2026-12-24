@@ -19,7 +19,7 @@ var doctorOnly = []check.Consumer{check.Doctor}
 
 // engramFindings are warnings at most: Bushi works without memory, so Engram never fails doctor.
 func engramFindings(opts Options) []check.Finding {
-	if opts.Engram.Run == nil {
+	if opts.Engram.Run == nil || opts.Adapter.Features().NoMemory {
 		return nil
 	}
 	cfg, err := config.LoadFor(opts.Adapter.ConfigDir(), opts.Adapter.Features().OwnEfforts)
