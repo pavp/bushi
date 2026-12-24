@@ -101,20 +101,22 @@ func remindersOf(root string, input agents.Event) (problems []problem, waiting, 
 }
 
 // checkFolderWork is checkWork for a session in no repository: it checks each one the session worked in, throwaway ones
-// aside, and names it in every message. Reading them all could outlast the hook, so it takes a batch (see stopBatch),
-// and one it does not reach stays in the queue for the next turn. What cannot be read of one repository does not cost the
+// aside, and names it in every message. The reply's Risk line answers for all of them, since which one an item is
+// about shows only in them all. Checking them all could outlast the hook, so it takes the first ones of sortForStop, and
+// one it does not reach stays in the queue for the next turn. What cannot be read of one repository does not cost the
 // others their check.
 func checkFolderWork(input agents.Event) (agents.Decision, error) {
-	roots := stopBatch(input)
-	var told []string
-	for _, root := range roots {
-		told = append(told, settleWarning(root))
-	}
+	roots := slices.DeleteFunc(sessionRoots(input), throwaway)
+	told := make([]string, len(roots))
+	eachRoot(roots, func(i int, root string) { told[i] = settleWarning(root) })
 	declareReply(roots, input)
 	if input.StopActive {
 		return agents.Decision{}, nil
 	}
+	sortForStop(roots, input)
+	roots = roots[:min(len(roots), folderReposChecked)]
 	var problems []problem
+	var held []string
 	for i, root := range roots {
 		if i > 0 && gitMemo.left() < recheckTime {
 			roots = roots[:i]
@@ -133,8 +135,11 @@ func checkFolderWork(input agents.Event) (agents.Decision, error) {
 			problems = append(problems, problem{p.rule, placed(root, p.text)})
 		}
 		told = append(told, placed(root, notice), placed(root, waiting), placed(root, blocked))
+		if file, ok := verifierFile(root); ok && verifierRunning(root, loadVerifier(file), input) {
+			held = append(held, root)
+		}
 	}
-	leaveQueue(input.StateDir, input.SessionID, roots)
+	leaveQueue(input.StateDir, input.SessionID, roots, held)
 	// Each was recorded as told, so none may fall past the limit of the joined text.
 	for i, p := range problems {
 		if share := fieldLimit/len(problems) - 100; len(p.text) > share {
@@ -149,28 +154,23 @@ func checkFolderWork(input agents.Event) (agents.Decision, error) {
 	return agents.Decision{UserMessage: msg}, nil
 }
 
-// folderReposChecked bounds the repositories one Stop reads, at up to a second each.
+// folderReposChecked bounds the repositories one Stop checks, at up to a second each.
 const folderReposChecked = 5
 
-// stopBatch are the repositories this Stop checks: those in the queue first, then the others, each kind with the one
-// worked in last first. The reply Stop asked for answers for the ones that Stop checked.
-func stopBatch(input agents.Event) []string {
-	roots := slices.DeleteFunc(sessionRoots(input), throwaway)
-	if input.StopActive {
-		batch := sessionLines(input.StateDir, sessionBatch, input.SessionID)
-		return slices.DeleteFunc(roots, func(r string) bool { return !slices.Contains(batch, r) })
-	}
-	queue := sessionLines(input.StateDir, sessionQueue, input.SessionID)
-	slices.SortStableFunc(roots, func(a, b string) int {
-		switch inA, inB := slices.Contains(queue, a), slices.Contains(queue, b); {
-		case inA == inB:
+// sortForStop puts roots, the one worked in last first, in the order Stop takes them: those in the queue, those held for
+// a verifier, then the others.
+func sortForStop(roots []string, input agents.Event) {
+	queue, held := sessionLines(input.StateDir, sessionQueue, input.SessionID), sessionLines(input.StateDir, sessionHeld, input.SessionID)
+	rank := func(root string) int {
+		switch {
+		case slices.Contains(queue, root):
 			return 0
-		case inA:
-			return -1
+		case slices.Contains(held, root):
+			return 1
 		}
-		return 1
-	})
-	return roots[:min(len(roots), folderReposChecked)]
+		return 2
+	}
+	slices.SortStableFunc(roots, func(a, b string) int { return rank(a) - rank(b) })
 }
 
 // placed is a stamped message with the repository it is about named first.
