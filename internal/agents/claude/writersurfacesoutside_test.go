@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,4 +53,29 @@ func TestAWriterOutsideReachesANestedRepositoryByAnyEnclosingOne(t *testing.T) {
 	}
 	tr := writerTranscript(t, "a491d275c31365759", writerPromptText)
 	wantSurfaceRefusal(t, "a nested file no entry lists", writerEdit(t, parent, "bushi-writer", tr, inner), "app/vendor/lib/x.go")
+}
+
+func TestAWriterOutsideReadsNamesThatStartWithTwoDots(t *testing.T) {
+	parent, repo := devRepo(t)
+	tr := writerTranscript(t, "a491d275c31365759", "## Edit surfaces\n- internal/a.go\n- ..listed\n")
+	for _, rel := range []string{"..data", "..d/f"} {
+		wantSurfaceRefusal(t, rel, writerEdit(t, parent, "bushi-writer", tr, filepath.Join(repo, rel)), "app/"+rel)
+	}
+	wantRuns(t, "a listed name", writerEdit(t, parent, "bushi-writer", tr, filepath.Join(repo, "..listed")))
+}
+
+func TestASurfaceThatAlsoMatchesTheRepositorysNameStillListsItsFiles(t *testing.T) {
+	parent, repo := devRepo(t)
+	next := filepath.Join(parent, "next.js")
+	if err := os.Rename(repoOnBranch(t, "feat/x"), next); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ entry, listed, unlisted, rel string }{
+		{"*.js", filepath.Join(next, "src", "i.js"), filepath.Join(next, "src", "i.go"), "next.js/src/i.go"},
+		{"app/", filepath.Join(repo, "app", "models.py"), filepath.Join(repo, "internal", "c.go"), "app/internal/c.go"},
+	} {
+		tr := writerTranscript(t, "a491d275c31365759", "## Edit surfaces\n- "+tc.entry+"\n")
+		wantRuns(t, tc.entry, writerEdit(t, parent, "bushi-writer", tr, tc.listed))
+		wantSurfaceRefusal(t, tc.entry, writerEdit(t, parent, "bushi-writer", tr, tc.unlisted), tc.rel)
+	}
 }
