@@ -49,7 +49,7 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 		return nil, err
 	}
 	// The plugin comes after the files it reads: a running OpenCode loads it as soon as it appears.
-	dir := filepath.Join(a.Dir, "plugins", "bushi")
+	dir := a.pluginDir()
 	out := []plan.Desired{
 		file("instructions", filepath.Join(dir, "instructions.md"), state.OutputStyle+missingChecks),
 		file("plugin.settings", filepath.Join(dir, "settings.json"), string(settingsJSON)+"\n"),

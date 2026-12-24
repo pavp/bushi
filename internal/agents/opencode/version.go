@@ -15,6 +15,9 @@ import (
 // MinVersion is the oldest OpenCode release install accepts: the plugin hooks Bushi uses were proven on 2.6.
 const MinVersion = "2.6.0"
 
+// testedLine is the newest release line Bushi was tried on; doctor and install warn above it.
+const testedLine = "2.6"
+
 const updateRemedy = "run npm install -g @opencode/cli@latest"
 
 // versionTimeout is long because a cold start of opencode is slow; it only bounds a wrapper that never answers.
@@ -28,8 +31,8 @@ func CommandVersion(ctx context.Context) (string, error) {
 
 // Preflight refuses an install when OpenCode is missing, unreadable or older than MinVersion; Bushi never installs it.
 func (a Adapter) Preflight() error {
-	if problem, remedy := a.versionProblem(); problem != "" {
-		return fmt.Errorf("%s; %s, then run this install again", problem, remedy)
+	if v := a.readVersion(); v.problem != "" {
+		return fmt.Errorf("%s; %s, then run this install again", v.problem, v.remedy)
 	}
 	return nil
 }
@@ -37,21 +40,39 @@ func (a Adapter) Preflight() error {
 // versionLine is the whole answer of a release: 1.x prints the number alone and 2.x puts its name before it.
 var versionLine = regexp.MustCompile(`^(?:opencode )?v?(\d+)\.(\d+)\.(\d+)$`)
 
-// versionProblem says why the installed OpenCode cannot take Bushi and what to do, or nothing when it can.
-func (a Adapter) versionProblem() (problem, remedy string) {
+// version is the installed OpenCode release, or why Bushi cannot use it and what to do.
+type version struct {
+	number          []int
+	problem, remedy string
+}
+
+func (v version) String() string {
+	if v.number == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d.%d", v.number[0], v.number[1], v.number[2])
+}
+
+func (v version) newerThanTested() bool {
+	tested, _ := parseVersion(testedLine + ".0")
+	return slices.Compare(v.number[:2], tested[:2]) > 0
+}
+
+func (a Adapter) readVersion() version {
 	out, err := a.Version(context.Background())
 	if err != nil {
-		return fmt.Sprintf("could not run opencode --version (%v)", err), "to install or update OpenCode, " + updateRemedy
+		return version{problem: fmt.Sprintf("could not run opencode --version (%v)", err), remedy: "to install or update OpenCode, " + updateRemedy}
 	}
 	have, ok := parseVersion(out)
 	if !ok {
-		return fmt.Sprintf("could not read an OpenCode release from %q", shorten(strings.TrimSpace(out))),
-			"check that opencode --version prints a release, " + MinVersion + " or later"
+		return version{problem: fmt.Sprintf("could not read an OpenCode release from %q", shorten(strings.TrimSpace(out))),
+			remedy: "check that opencode --version prints a release, " + MinVersion + " or later"}
 	}
+	v := version{number: have}
 	if floor, _ := parseVersion(MinVersion); slices.Compare(have, floor) < 0 {
-		return fmt.Sprintf("OpenCode %d.%d.%d is older than %s, the oldest version Bushi supports", have[0], have[1], have[2], MinVersion), updateRemedy
+		v.problem, v.remedy = fmt.Sprintf("OpenCode %s is older than %s, the oldest version Bushi supports", v, MinVersion), updateRemedy
 	}
-	return "", ""
+	return v
 }
 
 func parseVersion(s string) ([]int, bool) {
