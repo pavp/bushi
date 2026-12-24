@@ -15,7 +15,9 @@ var plugin string
 
 // pluginSettings is what the plugin reads from the settings.json beside it.
 type pluginSettings struct {
-	Docs *docsServer `json:"docs,omitempty"`
+	Bin       string      `json:"bin"`
+	ConfigDir string      `json:"configDir"`
+	Docs      *docsServer `json:"docs,omitempty"`
 }
 
 type docsServer struct {
@@ -37,8 +39,8 @@ These Bushi checks do not run on OpenCode yet, so do their part yourself:
 `
 
 // Render describes whole files only; OpenCode's own config file is never edited.
-func (a Adapter) Render(state content.DesiredState, _ string) ([]plan.Desired, error) {
-	var settings pluginSettings
+func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
+	settings := pluginSettings{Bin: bushiPath, ConfigDir: a.Dir}
 	if docs := state.DocsLookup; docs != nil {
 		settings.Docs = &docsServer{Name: docs.Name, URL: docs.URL}
 	}
