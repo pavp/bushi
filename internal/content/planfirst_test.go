@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSlicePlanWritesThePlanBeforeAskingAndKeepsApprovalOnARename(t *testing.T) {
+func TestSlicePlanWritesThePlanBeforeAskingAndStopsOnce(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
 	if err != nil {
 		t.Fatal(err)
@@ -15,8 +15,7 @@ func TestSlicePlanWritesThePlanBeforeAskingAndKeepsApprovalOnARename(t *testing.
 	text := skillText(s)
 	for _, w := range []string{
 		"Write the plan, or the delta of an approved plan, into the task document before you ask for its approval",
-		"a reply sent before the document held what it approves does not count, and the user is asked again",
-		"Renaming a slice keeps the approval; moving a task between slices takes a new one.",
+		"opens with any reply the user types while the plan waits, and stays open when the plan changes later.",
 	} {
 		if !strings.Contains(text, w) {
 			t.Errorf("bushi-slice-plan lacks %q", w)

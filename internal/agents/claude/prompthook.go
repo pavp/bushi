@@ -23,7 +23,7 @@ func OnPrompt(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
 	// A claude --agent session's main thread carries agent_type but no agent_id; it may answer the plan.
 	if input.AgentID == "" {
-		if err := answerPlan(input.Cwd, input.Prompt); err != nil {
+		if err := answerPlan(input.Cwd, input.SessionID, input.Prompt); err != nil {
 			logGate("user-prompt-submit", err)
 		}
 		if typedByUser(input.Prompt) {

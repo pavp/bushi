@@ -25,10 +25,16 @@ func TestThePlanGateJournalRecordsEveryTransitionBesideTheState(t *testing.T) {
 		t.Errorf("the line does not name the bushi version and the config directory: %q", lines[0])
 	}
 
-	approve(t, repo, doc, "stacked", "si, stacked")
+	userSays(t, repo, "si, stacked")
 	lines = journal(t, repo)
-	if last := lines[len(lines)-1]; !strings.Contains(last, "approved false -> true") || !strings.Contains(last, "delivery \"\" -> \"stacked\"") {
+	if last := lines[len(lines)-1]; !strings.Contains(last, "approved false -> true") {
 		t.Errorf("after the approval: %q", lines)
+	}
+	src := withLog("stacked", approval(2, "si, stacked"))
+	writeGateDoc(t, repo, doc, src)
+	lines = journal(t, repo)
+	if last := lines[len(lines)-1]; !strings.Contains(last, "delivery \"\" -> \"stacked\"") {
+		t.Errorf("after the delivery was written: %q", lines)
 	}
 
 	n := len(lines)
@@ -37,17 +43,13 @@ func TestThePlanGateJournalRecordsEveryTransitionBesideTheState(t *testing.T) {
 		t.Errorf("a write that changed nothing added %q", lines[n:])
 	}
 
-	src := withLog("stacked", approval(2, "si, stacked"))
 	writeGateDoc(t, repo, doc, strings.Replace(src, "  - 1 one T1\n  - 2 two T2\n", "  - 1 one T1,T2\n", 1))
 	lines = journal(t, repo)
-	if last := lines[len(lines)-1]; !strings.Contains(last, "approved true -> false") || !strings.Contains(last, "fingerprint ") || !strings.Contains(last, "core ") {
+	if last := lines[len(lines)-1]; !strings.Contains(last, "fingerprint ") || !strings.Contains(last, "core ") {
 		t.Errorf("after the plan changed: %q", lines)
 	}
 	if strings.Contains(strings.Join(lines, "\n"), "si, stacked") {
 		t.Errorf("the journal holds prompt text: %q", lines)
-	}
-	if log, _ := os.ReadFile(filepath.Join(dir, "bushi", "hook.log")); !strings.Contains(string(log), "approval reset for ") || !strings.Contains(string(log), filepath.Join(".bushi", "tasks", "x.md")) {
-		t.Errorf("hook.log lost the approval reset line: %q", log)
 	}
 }
 

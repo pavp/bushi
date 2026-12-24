@@ -36,12 +36,12 @@ func TestCommitFormsMatchThePlanStateRule(t *testing.T) {
 		{"cwd sub, -C ..", func(r string) (string, string, string) { return r + "/sub", t.TempDir(), "git -C .." + m }, true},
 	}
 	for _, c := range cases {
-		repo, doc := grownApprovedRepo(t)
+		repo, doc := grownWaitingRepo(t)
 		os.MkdirAll(repo+"/sub", 0o755)
 		stage(t, repo, "sub/keep.txt", "k\n")
 		cwd, dir, cmd := c.mk(repo)
 		out, changed := commitHookRun(t, cwd, dir, cmd, repo, doc)
-		refused := strings.Contains(out, "changed since the user approved it")
+		refused := strings.Contains(out, "waits for the user's approval")
 		t.Logf("%-22s refused=%v changed=%v", c.name, refused, changed)
 		if refused != c.refuse {
 			t.Errorf("%s: refused=%v want %v; out=%q", c.name, refused, c.refuse, out)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -30,7 +29,7 @@ func TestACommitWithoutACwdNeverTouchesThePlanState(t *testing.T) {
 	}
 }
 
-// commitWithoutACwd stages a change in repo, grows its approved plan on disk and runs the commit hook from
+// commitWithoutACwd stages a change in repo, grows its waiting plan on disk and runs the commit hook from
 // dir, with cwd as the hook's cwd, returning the output and whether plan-gate.json changed.
 func commitHookRun(t *testing.T, cwd, dir, command string, repo, doc string) (string, bool) {
 	t.Helper()
@@ -49,22 +48,18 @@ func commitHookRun(t *testing.T, cwd, dir, command string, repo, doc string) (st
 	return out.String(), string(mustRead(t, file)) != string(before)
 }
 
-func grownApprovedRepo(t *testing.T) (repo, doc string) {
+func grownWaitingRepo(t *testing.T) (repo, doc string) {
 	t.Helper()
 	repo, doc = gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	grown := strings.Replace(growPlan(withLog("stacked", approval(2, "si, stacked"))), "BASE", shortRef(t, repo, "main"), 1)
-	if err := os.WriteFile(doc, []byte(grown), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeGateDocRaw(t, repo, doc, growPlan(withLog("")))
 	stage(t, repo, "a.txt", "a\n")
 	return repo, doc
 }
 
 func TestACommitHookWithoutACwdNamingARelativeDirNeverTouchesThePlanState(t *testing.T) {
 	for _, command := range []string{`echo "Risk: none" && git -C . commit -m "feat: x"`, `echo "Risk: none" && cd . && git commit -m "feat: x"`} {
-		repo, doc := grownApprovedRepo(t)
-		if out, changed := commitHookRun(t, "", repo, command, repo, doc); changed || strings.Contains(out, "changed since the user approved it") {
+		repo, doc := grownWaitingRepo(t)
+		if out, changed := commitHookRun(t, "", repo, command, repo, doc); changed || strings.Contains(out, "waits for the user's approval") {
 			t.Errorf("%s: state changed %v, output %q", command, changed, out)
 		}
 	}
@@ -84,38 +79,10 @@ func TestACommitWithADirectoryStillGetsThePlanRefusal(t *testing.T) {
 		},
 	}
 	for name, c := range cases {
-		repo, doc := grownApprovedRepo(t)
+		repo, doc := grownWaitingRepo(t)
 		cwd, dir, command := c(repo)
-		if out, _ := commitHookRun(t, cwd, dir, command, repo, doc); !strings.Contains(out, "changed since the user approved it") || !strings.Contains(out, `"permissionDecision":"deny"`) {
+		if out, _ := commitHookRun(t, cwd, dir, command, repo, doc); !strings.Contains(out, "waits for the user's approval") || !strings.Contains(out, `"permissionDecision":"deny"`) {
 			t.Errorf("%s: output %q", name, out)
 		}
-	}
-}
-
-// Approving, re-approving and skipping never log a reset.
-func TestApprovalsAndSkipsLogNoReset(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, "si, stacked"), "- L3 2026-12-02 note: y"))
-	userSays(t, repo, skipWords)
-	dir, _ := configDir()
-	log, _ := os.ReadFile(filepath.Join(dir, "bushi", "hook.log"))
-	if strings.Contains(string(log), "approval reset") {
-		t.Errorf("logged a reset without a revocation: %q", log)
-	}
-}
-
-// An unwritable hook log never blocks the save that revokes.
-func TestAnUnwritableLogNeverBlocksARevocation(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
-	dir, _ := configDir()
-	logDir := filepath.Join(dir, "bushi")
-	os.MkdirAll(logDir, 0o755)
-	os.Chmod(logDir, 0o555)
-	t.Cleanup(func() { os.Chmod(logDir, 0o755) })
-	writeGateDoc(t, repo, doc, growPlan(withLog("stacked", approval(2, "si, stacked"))))
-	if docState(t, repo, doc).Approved {
-		t.Error("the grown plan stayed approved when the hook log could not be written")
 	}
 }

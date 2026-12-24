@@ -135,7 +135,7 @@ func planNotice(root, dir, session string) (string, error) {
 		return "", nil
 	}
 	a, keep := settle(prev, known, src)
-	if !keep || a.Approved || a.Skip == a.Fingerprint || finished(src) && a.Delivery == "" || oneSliceUnapproved(a, src) {
+	if !keep || !planWaiting(a, src) {
 		return "", nil
 	}
 	if dir == "" {

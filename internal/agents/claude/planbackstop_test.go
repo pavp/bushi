@@ -64,7 +64,7 @@ func TestACommitOnABranchWithoutARecordedPlanStillPasses(t *testing.T) {
 	}
 }
 
-func TestBushiSkipPlanLetsThePlanThroughUntilItChanges(t *testing.T) {
+func TestBushiSkipPlanLetsThePlanThrough(t *testing.T) {
 	repo, doc := gateRepo(t, "")
 	src := filepath.Join(repo, "a.go")
 	for _, c := range []struct {
@@ -73,8 +73,6 @@ func TestBushiSkipPlanLetsThePlanThroughUntilItChanges(t *testing.T) {
 	}{
 		{skipPhrase, map[string]any{"agent_id": "a1"}},
 		{"<task-notification>" + skipPhrase, nil},
-		{skipPhrase + " please", nil},
-		{"please " + skipPhrase, nil},
 	} {
 		promptFrom(t, repo, c.prompt, c.extra)
 		if got := refused(t, repo); got == "" {
@@ -95,10 +93,6 @@ func TestBushiSkipPlanLetsThePlanThroughUntilItChanges(t *testing.T) {
 	writeGateDoc(t, repo, doc, withLog("", "- L2 2026-12-02 note: working"))
 	if got := refused(t, repo); got != "" {
 		t.Errorf("a Log entry ended the skip: %q", got)
-	}
-	writeGateDoc(t, repo, doc, addTask3(withLog("")))
-	if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") || !strings.Contains(got, skipPhrase) {
-		t.Errorf("after the plan changed: %q", got)
 	}
 }
 

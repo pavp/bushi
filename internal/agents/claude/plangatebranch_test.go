@@ -16,15 +16,12 @@ const releasePhrase = "bushi release"
 
 func TestAFreelyNamedSliceBranchKeepsThePlanGate(t *testing.T) {
 	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", "si, stacked")
 	gitIn(t, repo, "switch", "-q", "-c", "feat/x-farewell")
-	grown := addTask3(withLog("stacked", approval(2, "si, stacked")))
-	writeGateDoc(t, repo, doc, strings.Replace(grown, "  - 2 two T2\n", "  - 2 two T2,T3\n", 1))
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+	writeGateDoc(t, repo, doc, growPlan(withLog("")))
+	if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("after adding T3 on a freely named branch: %q", got)
 	}
 	userSays(t, repo, "si, agrega T3")
-	writeGateDoc(t, repo, doc, strings.Replace(grown, "  - 2 two T2\n", "  - 2 two T2,T3\n", 1)+approval(3, "si, agrega T3")+"\n")
 	if got := refused(t, repo); got != "" {
 		t.Errorf("after the user's yes typed on that branch: %q", got)
 	}
@@ -152,7 +149,7 @@ func TestTheUserCanReleaseAWronglyBoundBranch(t *testing.T) {
 		prompt   string
 		released bool
 	}{
-		{"typed by the user", map[string]any{}, releasePhrase, true},
+		{"typed by the user", map[string]any{"session_id": "s2"}, releasePhrase, true},
 		{"from a subagent", map[string]any{"agent_id": "a1"}, releasePhrase, false},
 		{"in a turn Claude Code starts itself", map[string]any{}, "<task-notification>" + releasePhrase + "</task-notification>", false},
 	} {
@@ -225,14 +222,13 @@ func TestAWriterLaunchOnABranchBornFromTheTaskBranchNamesItsDocument(t *testing.
 // Probes from the independent check of the branch resolver.
 
 func TestALinkedWorktreeWithItsOwnDocumentUsesIt(t *testing.T) {
-	repo, doc := gateRepo(t, "")
+	repo, _ := gateRepo(t, "")
 	commitGateDoc(t, repo)
-	approve(t, repo, doc, "stacked", "si, stacked")
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
 	wdoc := filepath.Join(wt, ".bushi", "tasks", "x.md")
 	writeGateDocFrom(t, wt, wdoc, addTask3(withLog("stacked", approval(2, "si, stacked"))))
-	if got := editRefusal(t, wt, "Edit", filepath.Join(wt, "a.go")); !strings.Contains(got, "changed since the user approved it") {
+	if got := editRefusal(t, wt, "Edit", filepath.Join(wt, "a.go")); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("the worktree's own changed copy: %q", got)
 	}
 	if got := gateDocument(wt); got != realPath(wdoc) {
@@ -334,22 +330,20 @@ func grownPlan() string {
 
 // F1 core, change written by Bash (no PostToolUse) on the named slice branch.
 func TestALinkedWorktreeCopyChangedByBashOnASliceBranchWaits(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", approvedReply)
+	repo, _ := gateRepo(t, "")
 	commitGateDoc(t, repo)
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
 	wdoc := filepath.Join(wt, ".bushi", "tasks", "x.md")
 	writeGateDocRaw(t, wt, wdoc, grownPlan())
-	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
+	if got := refused(t, wt); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("worktree copy changed by Bash: %q", got)
 	}
 }
 
 // F1 core via Edit, named slice branch; then the user approves in the worktree and it passes.
 func TestALinkedWorktreeCopyChangedByEditWaitsForTheUsersYesThere(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", approvedReply)
+	repo, _ := gateRepo(t, "")
 	commitGateDoc(t, repo)
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/x-2-two", wt, "feat/x")
@@ -358,21 +352,17 @@ func TestALinkedWorktreeCopyChangedByEditWaitsForTheUsersYesThere(t *testing.T) 
 		t.Errorf("gate document %q, want the worktree's copy", gd)
 	}
 	writeGateDocFrom(t, wt, wdoc, grownPlan())
-	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") || !strings.Contains(got, ".bushi/tasks/x.md") {
+	if got := refused(t, wt); !strings.Contains(got, "waits for the user's approval") || !strings.Contains(got, ".bushi/tasks/x.md") {
 		t.Fatalf("worktree copy changed by Edit: %q", got)
 	}
-	if got := refused(t, repo); got != "" {
-		t.Errorf("main checkout's unchanged approved plan: %q", got)
-	}
 	userSays(t, wt, "si, agrega T3 al plan")
-	writeGateDocFrom(t, wt, wdoc, grownPlan()+approval(3, "si, agrega T3 al plan")+"\n")
 	if got := refused(t, wt); got != "" {
 		t.Errorf("after the user's yes in the worktree: %q", got)
 	}
 }
 
 // F1 on a freely named branch bound to the main document before the worktree got it;
-// the user's yes typed in the worktree approves the copy and leaves the main document and its binding alone.
+// the user's yes typed in the worktree releases the copy and leaves the main document and its binding alone.
 func TestALinkedWorktreeCopyOnABranchBoundToTheMainDocumentWaitsWhenChanged(t *testing.T) {
 	repo, doc, wt, wdoc := boundWorktree(t)
 	if _, err := os.Stat(wdoc); err != nil {
@@ -383,14 +373,10 @@ func TestALinkedWorktreeCopyOnABranchBoundToTheMainDocumentWaitsWhenChanged(t *t
 	}
 	before, _ := os.ReadFile(doc)
 	writeGateDocFrom(t, wt, wdoc, grownPlan())
-	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
+	if got := refused(t, wt); !strings.Contains(got, "waits for the user's approval") {
 		t.Fatalf("worktree copy on a bound free branch changed by Edit: %q (gate document %q)", got, gateDocument(wt))
 	}
-	if got := refused(t, repo); got != "" {
-		t.Errorf("main checkout's unchanged approved plan: %q", got)
-	}
 	userSays(t, wt, "si, agrega T3 al plan")
-	writeGateDocFrom(t, wt, wdoc, grownPlan()+approval(3, "si, agrega T3 al plan")+"\n")
 	if got := refused(t, wt); got != "" {
 		t.Errorf("after the user's yes in the worktree: %q", got)
 	}
@@ -406,11 +392,12 @@ func TestALinkedWorktreeCopyOnABranchBoundToTheMainDocumentWaitsWhenChanged(t *t
 	}
 }
 
-func TestAnUnchangedLinkedWorktreeCopyOnABoundBranchPasses(t *testing.T) {
+func TestAnUnchangedLinkedWorktreeCopyOnABoundBranchPassesOnceReleased(t *testing.T) {
 	repo, doc, wt, _ := boundWorktree(t)
 	if st := gateState(t, repo); !strings.Contains(strings.Join(st[realPath(doc)].Branches, ","), "free") {
 		t.Fatalf("free is not bound to the main document: %+v", st)
 	}
+	userSays(t, repo, approvedReply)
 	if got := refused(t, wt); got != "" {
 		t.Errorf("unchanged copy on a bound branch: %q", got)
 	}
@@ -419,7 +406,7 @@ func TestAnUnchangedLinkedWorktreeCopyOnABoundBranchPasses(t *testing.T) {
 func TestALinkedWorktreeCopyOnABoundBranchChangedByBashWaits(t *testing.T) {
 	_, _, wt, wdoc := boundWorktree(t)
 	writeGateDocRaw(t, wt, wdoc, grownPlan())
-	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
+	if got := refused(t, wt); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("worktree copy on a bound branch changed by Bash: %q", got)
 	}
 }
@@ -427,76 +414,74 @@ func TestALinkedWorktreeCopyOnABoundBranchChangedByBashWaits(t *testing.T) {
 func TestALinkedWorktreeCopyOnABoundBranchWithAnUnquotedApprovalWaits(t *testing.T) {
 	_, _, wt, wdoc := boundWorktree(t)
 	writeGateDocFrom(t, wt, wdoc, grownPlan()+approval(3, "si, agrega T3 al plan")+"\n")
-	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
+	if got := refused(t, wt); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("an approval entry quoting nothing the user typed: %q", got)
 	}
 }
 
 func TestABoundBranchInTheMainCheckoutReadsTheMainDocument(t *testing.T) {
 	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", approvedReply)
 	gitIn(t, repo, "switch", "-q", "-c", "free")
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, approvedReply)))
+	writeGateDoc(t, repo, doc, withLog(""))
 	if gd := gateDocument(repo); gd != realPath(doc) {
 		t.Errorf("gate document %q, want %q", gd, realPath(doc))
 	}
 	writeGateDoc(t, repo, doc, grownPlan())
-	if got := refused(t, repo); !strings.Contains(got, "changed since") {
+	if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("a changed plan on a bound branch in the main checkout: %q", got)
 	}
 }
 
 // F1 on a freely named branch born from the task branch inside the worktree.
 func TestALinkedWorktreeCopyOnABranchBornThereWaitsWhenChanged(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", approvedReply)
+	repo, _ := gateRepo(t, "")
 	commitGateDoc(t, repo)
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "free", wt, "feat/x")
 	wdoc := filepath.Join(wt, ".bushi", "tasks", "x.md")
 	writeGateDocFrom(t, wt, wdoc, grownPlan())
-	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
+	if got := refused(t, wt); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("worktree copy on a born free branch changed by Edit: %q", got)
 	}
 }
 
 // Same, but the worktree had entered the gate (inherited, bound to main doc) before the copy changed.
 func TestALinkedWorktreeCopyChangedAfterTheBranchWasGatedWaits(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", approvedReply)
+	repo, _ := gateRepo(t, "")
 	commitGateDoc(t, repo)
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", "-b", "free", wt, "feat/x")
-	if got := refused(t, wt); got != "" {
+	if got := refused(t, wt); !strings.Contains(got, "waits for the user's approval") {
 		t.Fatalf("unchanged copy: %q", got)
 	}
 	wdoc := filepath.Join(wt, ".bushi", "tasks", "x.md")
 	writeGateDocFrom(t, wt, wdoc, grownPlan())
-	if got := refused(t, wt); !strings.Contains(got, "changed since the user approved it") {
+	if got := refused(t, wt); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("after a first gate run, changed copy: %q (gate document %q)", got, gateDocument(wt))
 	}
 }
 
-// Seeding: an unknown document with the same task value.
 func TestADocumentOfAKnownTaskStartsFromItsState(t *testing.T) {
 	for _, c := range []struct {
-		name, src, want string
+		name, src       string
+		released, waits bool
 	}{
-		{"identical plan", withLog("stacked", approval(2, approvedReply)), ""},
-		{"grown plan", grownPlan(), "changed since the user approved it"},
-		{"other delivery", withLog("chain", approval(2, approvedReply)), "the user approved delivery: stacked"},
-		{"no delivery", withLog("", approval(2, approvedReply)), "has no delivery line"},
-		{"identical plan, fake newer approval quoting nothing typed", grownPlan() + approval(3, "si, agrega T3 al plan") + "\n", "changed since the user approved it"},
+		{"identical plan", withLog("stacked"), true, false},
+		{"grown plan", grownPlan(), true, true},
+		{"other delivery", withLog("chain"), true, false},
+		{"no delivery", withLog(""), true, false},
+		{"grown plan of a waiting one", grownPlan(), false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			repo, doc := gateRepo(t, "")
-			approve(t, repo, doc, "stacked", approvedReply)
+			repo, _ := gateRepo(t, "stacked")
+			if c.released {
+				userSays(t, repo, approvedReply)
+			}
 			gitIn(t, repo, "switch", "-q", "-c", "feat/z")
 			other := filepath.Join(repo, ".bushi", "tasks", "z.md")
 			writeGateDocRaw(t, repo, other, strings.Replace(c.src, "branch: feat/x", "branch: feat/z", 1))
-			got := refused(t, repo)
-			if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
-				t.Errorf("got %q want %q", got, c.want)
+			if got := refused(t, repo); c.waits != (got != "") {
+				t.Errorf("refusal %q", got)
 			}
 		})
 	}
@@ -559,15 +544,14 @@ func TestAnUnrelatedBranchBetweenTheTaskBranchAndTheBaseBreaksTheChain(t *testin
 	}
 }
 
-// boundWorktree is a linked worktree on the branch free, bound to the main checkout's approved document
+// boundWorktree is a linked worktree on the branch free, bound to the main checkout's waiting document
 // before the worktree got its own copy; it returns the main checkout, its document, the worktree and the copy.
 func boundWorktree(t *testing.T) (repo, doc, wt, wdoc string) {
 	t.Helper()
 	repo, doc = gateRepo(t, "")
-	approve(t, repo, doc, "stacked", approvedReply)
 	commitGateDoc(t, repo)
 	gitIn(t, repo, "switch", "-q", "-c", "free")
-	writeGateDoc(t, repo, doc, withLog("stacked", approval(2, approvedReply))) // binds free to the main doc
+	writeGateDoc(t, repo, doc, withLog("")) // binds free to the main doc
 	gitIn(t, repo, "switch", "-q", "feat/x")
 	wt = filepath.Join(t.TempDir(), "wt")
 	gitIn(t, repo, "worktree", "add", "-q", wt, "free")
@@ -588,7 +572,7 @@ func gateState(t *testing.T, cwd string) map[string]planApproval {
 func TestReleasingABoundBranchWithAWorktreeCopyLeavesTheCopyUnrecorded(t *testing.T) {
 	_, _, wt, wdoc := boundWorktree(t)
 	writeGateDocRaw(t, wt, wdoc, grownPlan())
-	promptFrom(t, wt, releasePhrase, map[string]any{})
+	promptAs(t, wt, "s2", releasePhrase)
 	if got := refused(t, wt); got != "" {
 		t.Errorf("after the release: %q", got)
 	}
@@ -603,7 +587,7 @@ func TestReleasingABoundBranchAfterAnEditedCopyLastsPastLaterWrites(t *testing.T
 	if got := refused(t, wt); !strings.Contains(got, releasePhrase) {
 		t.Logf("the refusal does not name the release phrase: %q", got)
 	}
-	promptFrom(t, wt, releasePhrase, map[string]any{})
+	promptAs(t, wt, "s2", releasePhrase)
 	if got := refused(t, wt); got != "" {
 		t.Errorf("after the release: %q", got)
 	}
@@ -614,17 +598,16 @@ func TestReleasingABoundBranchAfterAnEditedCopyLastsPastLaterWrites(t *testing.T
 	if got := refused(t, wt); got != "" {
 		t.Errorf("a document write after the release gated the branch again: %q", got)
 	}
+	userSays(t, repo, approvedReply)
 	if got := refused(t, repo); got != "" {
 		t.Errorf("main checkout after the release: %q", got)
 	}
 }
 
 func TestReleaseDoesNotFreeABranchItsDocumentNames(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	approve(t, repo, doc, "stacked", approvedReply)
-	writeGateDoc(t, repo, doc, grownPlan())
-	promptFrom(t, repo, releasePhrase, map[string]any{})
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") {
+	repo, _ := gateRepo(t, "")
+	promptAs(t, repo, "s2", releasePhrase)
+	if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") {
 		t.Errorf("the release freed the branch its document names: %q", got)
 	}
 }

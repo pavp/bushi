@@ -19,7 +19,7 @@ type substackWait struct {
 	// SubstackAnswered is set once an answer entry quoting a prompt kept for it names Substack.
 	SubstackAnswered bool `json:"substackanswered,omitempty"`
 	// SubstackPrompts are the user's prompts since Substack started waiting, the only words its answer may
-	// quote; kept apart from the plan's prompts so that a plan approval never quotes them.
+	// quote.
 	SubstackPrompts []string `json:"substackprompts,omitempty"`
 	// SubstacksAnswered are the ranges the user has answered, kept across plan changes so a substack that
 	// stops and starts being ready again, as when a task is added to it, is not asked twice.
@@ -35,13 +35,16 @@ func substackWaits(a planApproval) (taskdoc.Substack, bool) {
 
 // settleSubstack brings the wait up to the document: a newly ready substack waits from seen, the last Log
 // entry the gate read before; an answer entry after that mark naming its range and quoting a prompt kept
-// for it answers it. A range answered once stays answered.
+// for it answers it. A range answered once stays answered, and a wait outlives a change of publish or substacks.
 func settleSubstack(w substackWait, seen int, src []byte) substackWait {
 	answered := w.SubstacksAnswered
 	if w.SubstackAnswered && !slices.Contains(answered, w.Substack) {
 		answered = append(answered, w.Substack)
 	}
 	ready, ok := taskdoc.ReadySubstack(src)
+	if sub, waits := substackWaits(planApproval{substackWait: w}); waits && (!ok || slices.Contains(answered, ready)) && substackDone(src, sub) {
+		ready, ok = sub, true
+	}
 	if !ok {
 		return substackWait{SubstacksAnswered: answered}
 	}
@@ -62,6 +65,21 @@ func settleSubstack(w substackWait, seen int, src []byte) substackWait {
 		}
 	}
 	return w
+}
+
+// substackDone reports whether the slices of sub are still in the plan with every task done.
+func substackDone(src []byte, sub taskdoc.Substack) bool {
+	rows := taskdoc.SliceTasks(src)
+	if sub.Last > len(rows) {
+		return false
+	}
+	ids := slices.Concat(rows[sub.First-1 : sub.Last]...)
+	for _, t := range taskdoc.Tasks(src) {
+		if t.Done {
+			ids = slices.DeleteFunc(ids, func(id string) bool { return id == t.ID })
+		}
+	}
+	return len(ids) == 0
 }
 
 // waitingSubstack returns cwd's task document and its finished substack when that waits for the user's answer,

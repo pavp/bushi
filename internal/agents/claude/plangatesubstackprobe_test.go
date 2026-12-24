@@ -55,24 +55,13 @@ func TestProbeAnsweredRangeNeverAnswersTheMergedRangeAfterCutsChange(t *testing.
 	}
 }
 
-func TestProbePlanApprovalNeverAnswersSubstackAndViceVersa(t *testing.T) {
+func TestProbePlanApprovalNeverAnswersTheSubstack(t *testing.T) {
 	repo, doc := gateRepo(t, "")
 	lines := finishSubstack(t, repo, doc)
 	userSays(t, repo, "si, adelante con todo")
 	writeGateDoc(t, repo, doc, substackGateDoc(true, append(lines, approval(4, "si, adelante con todo"))...))
 	if _, w := substackWaits(docState(t, repo, doc)); !w {
 		t.Error("a plan approval entry answered the substack")
-	}
-	// vice versa: grow plan (waits), substack answer must not approve it
-	grown := addTaskToSlice1(substackGateDoc(true, lines...), false)
-	writeGateDoc(t, repo, doc, grown)
-	if a := docState(t, repo, doc); a.Approved {
-		t.Fatal("grown plan still approved")
-	}
-	userSays(t, repo, "luego lo entregas")
-	writeGateDoc(t, repo, doc, addTaskToSlice1(substackGateDoc(true, append(lines, substackAnswer(5, "1-1", "luego lo entregas"))...), false))
-	if a := docState(t, repo, doc); a.Approved {
-		t.Error("a substack answer approved the plan")
 	}
 }
 

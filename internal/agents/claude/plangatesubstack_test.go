@@ -111,7 +111,6 @@ func TestASubstackAnswerOlderThanTheWaitDoesNotCount(t *testing.T) {
 func TestASubstackAnswerNeverApprovesAWaitingPlan(t *testing.T) {
 	for _, entry := range []string{substackAnswer(2, "1-1", "si, stacked"), `- L2 2026-12-02 approval [T1]: substack 1-1: "si, stacked"`} {
 		repo, doc := gateRepo(t, "")
-		userSays(t, repo, "si, stacked")
 		writeGateDoc(t, repo, doc, substackGateDoc(true, entry))
 		if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "waits for the user's approval") {
 			t.Errorf("%s: refusal %q", entry, got)
@@ -122,41 +121,19 @@ func TestASubstackAnswerNeverApprovesAWaitingPlan(t *testing.T) {
 	}
 }
 
-func TestASubstackAnswerNeverApprovesAChangedPlan(t *testing.T) {
-	repo, doc := gateRepo(t, "")
-	lines := finishSubstack(t, repo, doc)
-	grown := substackGateDoc(true, lines...)
-	grown = strings.Replace(grown, "- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T3 S1 three: c. Route: inline.\n", 1)
-	grown = strings.Replace(grown, "  - 2 two T2\n", "  - 2 two T2,T3\n", 1)
-	writeGateDoc(t, repo, doc, grown)
-	userSays(t, repo, "entregalo ahora")
-	writeGateDoc(t, repo, doc, grown+substackAnswer(4, "1-1", "entregalo ahora")+"\n")
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "changed since the user approved it") {
-		t.Errorf("a substack answer after the plan changed: refusal %q", got)
-	}
-	if _, waits := substackWaits(docState(t, repo, doc)); waits {
-		t.Error("the answer did not count for the substack")
-	}
-}
-
 // growPlan adds T3 to slice 2, which changes the plan and leaves substack 1-1 ready.
 func growPlan(src string) string {
 	src = strings.Replace(src, "- [ ] T2 S1 two: b. Route: inline.\n", "- [ ] T2 S1 two: b. Route: inline.\n- [ ] T3 S1 three: c. Route: inline.\n", 1)
 	return strings.Replace(src, "  - 2 two T2\n", "  - 2 two T2,T3\n", 1)
 }
 
-func TestAPlanChangedWhileASubstackWaitsCannotQuoteAnEarlierPrompt(t *testing.T) {
+func TestAPlanChangedWhileASubstackWaitsKeepsThePromptForItsAnswer(t *testing.T) {
 	repo, doc := gateRepo(t, "")
 	lines := finishSubstack(t, repo, doc)
 	userSays(t, repo, "dale con el plan nuevo")
-	grown := growPlan(substackGateDoc(true, lines...))
-	writeGateDoc(t, repo, doc, grown)
-	writeGateDoc(t, repo, doc, grown+approval(4, "dale con el plan nuevo")+"\n")
-	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "changed since the user approved it") {
-		t.Errorf("a prompt sent before the change approved the changed plan: refusal %q", got)
-	}
-	if a := docState(t, repo, doc); a.Approved || len(a.Prompts) != 0 || !slices.Equal(a.SubstackPrompts, []string{"dale con el plan nuevo"}) {
-		t.Errorf("approved %v, plan prompts %q, substack prompts %q", a.Approved, a.Prompts, a.SubstackPrompts)
+	writeGateDoc(t, repo, doc, growPlan(substackGateDoc(true, lines...)))
+	if a := docState(t, repo, doc); !slices.Equal(a.SubstackPrompts, []string{"dale con el plan nuevo"}) {
+		t.Errorf("substack prompts %q", a.SubstackPrompts)
 	}
 }
 
@@ -201,9 +178,6 @@ func TestASubstackAnswerWorksAfterThePlanWasApprovedWhileItWaited(t *testing.T) 
 	if got := editRefusal(t, repo, "Edit", filepath.Join(repo, "a.go")); !strings.Contains(got, "substack 1-1 in") {
 		t.Fatalf("the changed plan was not approved: %q", got)
 	}
-	if a := docState(t, repo, doc); a.Prompts != nil {
-		t.Errorf("plan prompts kept after the approval: %q", a.Prompts)
-	}
 	writeGateDoc(t, repo, doc, grown+approval(4, "ok el plan nuevo")+"\n"+substackAnswer(5, "1-1", "entregalo ahora")+"\n")
 	if _, waits := substackWaits(docState(t, repo, doc)); waits {
 		t.Error("the plan approval cleared the prompts kept for the substack")
@@ -218,8 +192,8 @@ func TestAPlanApprovalStillWorksWithSubstacks(t *testing.T) {
 		t.Errorf("an approved plan with substacks: %q", got)
 	}
 	a := docState(t, repo, doc)
-	if sub, waits := substackWaits(a); waits || sub != (taskdoc.Substack{}) || !a.Approved || a.Prompts != nil {
-		t.Errorf("no substack finished: substackWaits = %v, %v, approved %v, prompts %q", sub, waits, a.Approved, a.Prompts)
+	if sub, waits := substackWaits(a); waits || sub != (taskdoc.Substack{}) || !a.Approved {
+		t.Errorf("no substack finished: substackWaits = %v, %v, approved %v", sub, waits, a.Approved)
 	}
 }
 
@@ -234,7 +208,7 @@ func TestASubstackThatIsNoLongerReadyStopsWaiting(t *testing.T) {
 
 func TestTheSubstackStateRoundTripsThroughPlanGateJSON(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "plan-gate.json")
-	want := map[string]planApproval{"/doc.md": {Fingerprint: "f", Mark: 2, Seen: 5, Prompts: []string{"ahora"},
+	want := map[string]planApproval{"/doc.md": {Fingerprint: "f", Session: "s1", Seen: 5,
 		substackWait: substackWait{Substack: taskdoc.Substack{First: 1, Last: 2}, SubstackMark: 4, SubstackPrompts: []string{"luego"}}}}
 	if err := savePlanGate(file, "test", want); err != nil {
 		t.Fatal(err)
@@ -344,10 +318,9 @@ func TestThePlanGateOptOutTurnsTheSubstackGateOff(t *testing.T) {
 
 func TestAPlanThatWaitsIsNamedBeforeTheFinishedSubstack(t *testing.T) {
 	repo, doc := gateRepo(t, "")
-	lines := finishSubstack(t, repo, doc)
-	writeGateDoc(t, repo, doc, growPlan(substackGateDoc(true, lines...)))
-	if got := refused(t, repo); !strings.Contains(got, "changed since the user approved it") || strings.Contains(got, "substack 1-1") {
-		t.Errorf("a changed plan while substack 1-1 waits: %q", got)
+	writeGateDoc(t, repo, doc, growPlan(substackGateDoc(true)))
+	if got := refused(t, repo); !strings.Contains(got, "waits for the user's approval") || strings.Contains(got, "substack 1-1") {
+		t.Errorf("a waiting plan while substack 1-1 waits: %q", got)
 	}
 }
 
