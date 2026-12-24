@@ -11,6 +11,8 @@ const source = beside('index.js')
 const joined = (current, added) => (current ? current + '\n\n' + added : added)
 
 // addInstructions reaches only the agents that lead a session: OpenCode gives an agent's instructions to no other.
+// It marks their descriptions too, which OpenCode's agent list shows, first since it cuts
+// long ones, so the user sees that Bushi is on.
 function addInstructions(agents, text) {
   for (const id of ['build', 'plan']) {
     if (!agents.get(id)) continue
@@ -18,6 +20,7 @@ function addInstructions(agents, text) {
       const current = agent.instructions
       // The object form is Plan mode's: selected holds while the agent is active, unselected is said when it is left.
       agent.instructions = typeof current === 'object' ? { ...current, selected: joined(current.selected, text) } : joined(current, text)
+      agent.description = ['(with Bushi)', agent.description].filter(Boolean).join(' ')
     })
   }
 }
