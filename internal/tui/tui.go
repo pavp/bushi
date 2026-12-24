@@ -449,14 +449,9 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// items are the menu's entries: Switch install only when the record lists another install to offer,
-// and Upgrade only while this bushi owns at most one install, since it refreshes them all; with more,
-// the selector's u upgrades.
+// items are the menu's entries: Switch install only when the record lists another install to offer.
 func (m Model) items() []string {
 	items := menu
-	if m.ownInstalls() > 1 {
-		items = slices.DeleteFunc(slices.Clone(menu), func(item string) bool { return item == "Upgrade" })
-	}
 	if m.staleEngram() {
 		items = append(slices.Clone(items[:len(items)-1]), "Restart Engram", "Quit")
 	}
@@ -704,7 +699,11 @@ func (m Model) describe(item string) string {
 		}
 		return "Install Bushi in " + dir
 	case "Upgrade":
+		own := m.ownInstalls()
 		if m.update != updateAvailable {
+			if own > 1 {
+				return fmt.Sprintf("Update the binary, then this bushi's %d installs", own)
+			}
 			return "Update the binary, then this bushi's install (this bushi)"
 		}
 		via := ""
@@ -713,6 +712,9 @@ func (m Model) describe(item string) string {
 			via = " via Homebrew"
 		case selfupdate.Release:
 			via = " via a release download"
+		}
+		if own > 1 {
+			return fmt.Sprintf("%s → %s%s; refreshes this bushi's %d installs", m.report.Version, m.report.Latest, via, own)
 		}
 		return fmt.Sprintf("%s → %s%s; the menu reopens on the new version", m.report.Version, m.report.Latest, via)
 	case "Models":

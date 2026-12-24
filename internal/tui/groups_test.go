@@ -211,24 +211,33 @@ func TestTheUpgradeConfirmOmitsSkipsWithoutAnotherBushisInstall(t *testing.T) {
 	assertLines(t, "confirm", plain(m), []string{"Refreshes   ~/.claude-bushi, ~/.claude-bushi-1, ~/.claude-bushi-dev"}, []string{"Skips"})
 }
 
-func TestHomeKeepsUpgradeOnlyWhenThisBushiOwnsOneInstall(t *testing.T) {
-	f, _ := byBinary(t)
-	m, _ := press(t, checkedSelector(t, f), "enter")
-	items := m.(Model).items()
-	if slices.Contains(items, "Upgrade") || !slices.Contains(items, "Switch install") {
-		t.Errorf("two installs of this bushi: items %v, want no Upgrade and Switch install", items)
-	}
-	if v := plain(m); strings.Contains(v, "Upgrade to 0.17.0") {
-		t.Errorf("home suggests an Upgrade it does not list:\n%s", v)
-	}
-	f, _ = byBinary(t)
-	f.status.Candidates[1].Foreign = "/elsewhere/bushi"
-	m, _ = press(t, checkedSelector(t, f), "enter")
+func TestHomeOffersUpgradeHoweverManyInstallsThisBushiOwns(t *testing.T) {
 	want := []string{"Install", "Upgrade", "Models", "Doctor", "Uninstall", "Switch install", "Quit"}
-	if items := m.(Model).items(); !slices.Equal(items, want) {
-		t.Errorf("one install of this bushi: items %v, want %v", items, want)
-	}
-	if v := plain(m); !strings.Contains(v, "▸ Upgrade to 0.17.0") {
-		t.Errorf("home lacks the Upgrade suggestion:\n%s", v)
+	for _, c := range []struct {
+		name, foreign, row, idle string
+	}{
+		{"two installs", "", "0.16.0 → 0.17.0 via Homebrew; refreshes this bushi's 2 installs", "Update the binary, then this bushi's 2 installs"},
+		{"one install", "/elsewhere/bushi", "0.16.0 → 0.17.0 via Homebrew; the menu reopens on the new version", "Update the binary, then this bushi's install (this bushi)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _ := byBinary(t)
+			f.status.Candidates[1].Foreign = c.foreign
+			m, _ := press(t, checkedSelector(t, f), "enter")
+			if items := m.(Model).items(); !slices.Equal(items, want) {
+				t.Errorf("items %v, want %v", items, want)
+			}
+			assertLines(t, "home", plain(m), []string{"▸ Upgrade to 0.17.0", c.row}, nil)
+			m, _ = press(t, m, "enter")
+			if m.(Model).screen != upgradeScreen {
+				t.Errorf("enter on the suggestion did not open the Upgrade confirm:\n%s", plain(m))
+			}
+			m, _ = press(t, m, "esc")
+			if m.(Model).screen != menuScreen {
+				t.Errorf("esc left the Upgrade confirm for screen %v, want the menu", m.(Model).screen)
+			}
+			idle := m.(Model)
+			idle.update = updateCurrent
+			assertLines(t, "home without a release", plain(idle), []string{c.idle}, []string{"Upgrade to"})
+		})
 	}
 }
