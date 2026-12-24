@@ -74,6 +74,7 @@ const (
 	doctorScreen
 	upgradeScreen
 	selectScreen
+	installScreen
 )
 
 type Model struct {
@@ -140,6 +141,11 @@ type Model struct {
 	elapsed   time.Duration
 	stopAsked bool
 	doc       doctorState
+	// other is the runtime Install offers besides the menu's own, installTo the choice between them, and
+	// installFrom the install to go back to unless the other runtime's is made.
+	other       ops.InstallTarget
+	installTo   int
+	installFrom *ops.Candidate
 	// pick is the install selector's highlighted candidate; switching marks a selector opened from the menu.
 	pick      int
 	switching bool
@@ -328,6 +334,8 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.upgradeKey(k)
 	case selectScreen:
 		return m.selectKey(k)
+	case installScreen:
+		return m.installKey(k)
 	case runScreen:
 		if k == "ctrl+c" {
 			m.stopAsked = true
@@ -339,6 +347,10 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if k == "enter" || k == "esc" || k == "q" {
 			m.screen, m.lines, m.showLog = menuScreen, nil, false
+			if m.result.err != nil {
+				m.leaveInstall()
+			}
+			m.installFrom = nil
 			if m.afterUpgrade {
 				m.afterUpgrade = false
 				m.open()
@@ -383,6 +395,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.screen, m.lines, m.showLog = menuScreen, nil, false
+		m.leaveInstall()
 		if m.running == "models" {
 			m.screen, m.leaveAfter = agentsScreen, false
 		}
@@ -417,7 +430,7 @@ func (m Model) choose(item string) (tea.Model, tea.Cmd) {
 	case "Restart Engram":
 		return m.restartEngram(true)
 	case "Install":
-		return m.install(true)
+		return m.openInstall()
 	case "Doctor":
 		return m.openDoctor()
 	case "Switch install":
@@ -490,6 +503,8 @@ func (m Model) View() tea.View {
 		b.WriteString(margin(m.viewDoctor()))
 	case upgradeScreen:
 		b.WriteString(margin(m.viewUpgrade()))
+	case installScreen:
+		b.WriteString(margin(m.viewInstallChoice()))
 	case selectScreen:
 		b.WriteString(margin(m.viewSelect()))
 	default:
@@ -676,6 +691,9 @@ func (m Model) describe(item string) string {
 	dir := home(m.status.ConfigDir)
 	switch item {
 	case "Install":
+		if m.status.Installed && m.status.Runtime == opencode.RuntimeID {
+			return "Repair Bushi in " + dir + ", or install it for Claude Code"
+		}
 		if m.status.Installed {
 			return "Repair or re-render Bushi in " + dir
 		}

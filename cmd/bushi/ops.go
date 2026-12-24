@@ -74,24 +74,28 @@ func (cliOps) Status() (ops.Status, error) {
 	if _, err := manifest.Load(s.ConfigDir); err != nil {
 		return s, err
 	}
-	state := func(runtimeID, dir string) (c ops.Candidate) {
-		m, err := manifest.Load(dir)
-		if err != nil {
-			return c
-		}
-		a, err := newAdapter(runtimeID, recordedEnv(runtimeID, dir), home, false)
-		if err != nil {
-			return c
-		}
-		digest, err := content.Digest(a.RenderVersion())
-		c.Installed, c.Current = len(m.Artifacts) > 0, err == nil && digest == m.Digest
-		c.Foreign = foreignBinary(runtimeID, dir, self)
-		return c
-	}
+	state := func(runtimeID, dir string) ops.Candidate { return installState(runtimeID, dir, self) }
 	target := state(s.Runtime, s.ConfigDir)
 	s.Installed, s.Current, s.Foreign = target.Installed, target.Current, target.Foreign
 	s.Candidates = candidates(recorded, shells, state)
 	return s, nil
+}
+
+// installState is whether dir holds runtimeID's Bushi, written by this bushi's content, and who runs it.
+func installState(runtimeID, dir, self string) (c ops.Candidate) {
+	m, err := manifest.Load(dir)
+	if err != nil {
+		return c
+	}
+	home, _ := os.UserHomeDir()
+	a, err := newAdapter(runtimeID, recordedEnv(runtimeID, dir), home, false)
+	if err != nil {
+		return c
+	}
+	digest, err := content.Digest(a.RenderVersion())
+	c.Installed, c.Current = len(m.Artifacts) > 0, err == nil && digest == m.Digest
+	c.Foreign = foreignBinary(runtimeID, dir, self)
+	return c
 }
 
 // candidates lists every recorded install, then the shell's target of each runtime unless the record holds
@@ -148,6 +152,36 @@ func (cliOps) Select(c ops.Candidate) error {
 		dir = ""
 	}
 	return setOrUnset(dirEnv(runtimeID), dir)
+}
+
+// openCodeOffered lets the menu offer an OpenCode install.
+var openCodeOffered = false
+
+func (cliOps) OtherRuntime() (t ops.InstallTarget) {
+	if !openCodeOffered {
+		return t
+	}
+	id := opencode.RuntimeID
+	if selectedRuntime == id {
+		id = claude.RuntimeID
+	}
+	_, self, err := resolve()
+	if err != nil {
+		return t
+	}
+	home, _ := os.UserHomeDir()
+	a, err := newAdapter(id, shellGetenv, home, false)
+	if err != nil {
+		return t
+	}
+	t.Candidate = installState(id, a.ConfigDir(), self)
+	t.Dir, t.Runtime, t.Shell = a.ConfigDir(), id, true
+	if oc, ok := a.(opencode.Adapter); ok {
+		if t.Version, t.Problem = oc.Usable(); t.Problem != "" {
+			t.Command = opencode.InstallCommand
+		}
+	}
+	return t
 }
 
 func setOrUnset(name, value string) error {

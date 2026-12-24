@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/plan"
@@ -184,11 +185,21 @@ func (m Model) viewSummary() string {
 		head = append([]styledLine{{lipgloss.NewStyle(), m.hooksRun()}}, head...)
 		warns = append([]styledLine{{s.ink, "This install belongs to another bushi. Uninstalling here removes its Bushi files; that bushi's record still lists it."}}, warns...)
 	}
+	title := m.title(m.running, "")
+	if m.running == "install" {
+		warns = append(warns, m.installNotes(done, p.counts(done, false) != "")...)
+		if done && m.status.Runtime == opencode.RuntimeID {
+			// Without room for the mark, the title is cut as any other and the warning below still says it.
+			if h, mark := m.heading(m.running), s.warn.Render("experimental"); lipgloss.Width(h)+2+lipgloss.Width(mark) <= m.contentWidth() {
+				title = spread(m.contentWidth(), h, mark)
+			}
+		}
+	}
 	if !done {
 		warns = append(warns, styledLine{s.accent.Bold(true), m.question})
 	}
 	// An uninstall removes every file Bushi wrote, so naming them would be the plan again.
-	return m.fitSummary(m.title(m.running, ""), head, p.listed(m.status.ConfigDir, done, m.running != "uninstall"), warns, footer)
+	return m.fitSummary(title, head, p.listed(m.status.ConfigDir, done, m.running != "uninstall"), warns, footer)
 }
 
 func (m Model) restartLine() string {
@@ -233,17 +244,19 @@ func (m Model) modelsSummary(p planFiles, warns []styledLine, footer string) str
 func (m Model) name() string { return strings.ToUpper(m.running[:1]) + m.running[1:] }
 
 // fitSummary lays out the title, the head lines, the file list, the tail lines and the footer, the list
-// capped at maxListed. A terminal too short for it loses, in turn, the blank lines, the wrapped lines,
+// capped at maxListed. An empty line is a blank one. A terminal too short for it loses, in turn, the blank lines, the wrapped lines,
 // the files that do not fit, counted on a last line, and then lines from the top.
 func (m Model) fitSummary(title string, head []styledLine, list []string, tail []styledLine, footer string) string {
 	s, w := m.st, m.contentWidth()
-	render := func(ls []styledLine, wrap bool) []string {
-		out := make([]string, len(ls))
-		for i, l := range ls {
-			if wrap {
-				out[i] = l.style.Render(fitWords(l.text, w))
-			} else {
-				out[i] = l.style.Render(ansi.Truncate(l.text, w, "…"))
+	render := func(ls []styledLine, blank, wrap bool) []string {
+		var out []string
+		for _, l := range ls {
+			switch {
+			case l.text == "" && !blank:
+			case wrap:
+				out = append(out, l.style.Render(fitWords(l.text, w)))
+			default:
+				out = append(out, l.style.Render(ansi.Truncate(l.text, w, "…")))
 			}
 		}
 		return out
@@ -264,7 +277,7 @@ func (m Model) fitSummary(title string, head []styledLine, list []string, tail [
 		if blank {
 			parts = append(parts, "")
 		}
-		parts = slices.Concat(parts, render(head, wrap), files(keep), render(tail, wrap))
+		parts = slices.Concat(parts, render(head, blank, wrap), files(keep), render(tail, blank, wrap))
 		if blank {
 			parts = append(parts, "")
 		}

@@ -18,7 +18,10 @@ const MinVersion = "2.6.0"
 // testedLine is the newest release line Bushi was tried on; doctor and install warn above it.
 const testedLine = "2.6"
 
-const updateRemedy = "run npm install -g @opencode/cli@latest"
+// InstallCommand installs or updates OpenCode.
+const InstallCommand = "npm install -g @opencode/cli@latest"
+
+const updateRemedy = "run " + InstallCommand
 
 // versionTimeout is long because a cold start of opencode is slow; it only bounds a wrapper that never answers.
 const versionTimeout = 15 * time.Second
@@ -39,6 +42,12 @@ func (a Adapter) Preflight() error {
 
 // Installed is the OpenCode release on this machine, empty when it cannot be read.
 func (a Adapter) Installed() string { return a.readVersion().String() }
+
+// Usable is the OpenCode release on this machine and why Bushi cannot use it, empty when it can.
+func (a Adapter) Usable() (release, problem string) {
+	v := a.readVersion()
+	return v.String(), v.problem
+}
 
 // versionLine is the whole answer of a release: 1.x prints the number alone and 2.x puts its name before it.
 var versionLine = regexp.MustCompile(`^(?:opencode )?v?(\d+)\.(\d+)\.(\d+)$`)
