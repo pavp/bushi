@@ -771,21 +771,30 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 	if path == "" {
 		path = input.Tool.NotebookPath
 	}
-	if reason := editStateRefusal(input.Cwd, input.StateDir, path); reason != "" {
-		return deny(input, "pre-tool-use-edit", []rule{ruleBushiState}, refusal(stamp("%s", reason)))
+	var notices []problem
+	for _, check := range []func() problem{
+		func() problem { return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)} },
+		func() problem { return problem{ruleWriterSurfaces, surfaceRefusal(input, path)} },
+		func() problem {
+			reason, err := planRefusal(input.Cwd, input.StateDir, input.SessionID, path)
+			if err != nil {
+				logGate("pre-tool-use-edit", err)
+				return problem{}
+			}
+			return problem{rulePlanGate, reason}
+		},
+	} {
+		p := check()
+		if p.text == "" {
+			continue
+		}
+		problems, noted := byLevel(input.StateDir, []problem{p})
+		if len(problems) > 0 {
+			return deny(input, "pre-tool-use-edit", rulesOf(problems), refusal(stamp("%s", p.text)))
+		}
+		notices = append(notices, noted...)
 	}
-	if reason := surfaceRefusal(input, path); reason != "" {
-		return deny(input, "pre-tool-use-edit", []rule{ruleWriterSurfaces}, refusal(stamp("%s", reason)))
-	}
-	reason, err := planRefusal(input.Cwd, input.StateDir, input.SessionID, path)
-	if err != nil {
-		logGate("pre-tool-use-edit", err)
-		return agents.Decision{}, nil
-	}
-	if reason == "" {
-		return agents.Decision{}, nil
-	}
-	return deny(input, "pre-tool-use-edit", []rule{rulePlanGate}, refusal(stamp("%s", reason)))
+	return agents.Decision{Context: notify(input, "pre-tool-use-edit", notices)}, nil
 }
 
 // resolveMissing resolves symlinks through the nearest existing ancestor of path, for a file a Write is

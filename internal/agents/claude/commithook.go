@@ -126,10 +126,18 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 			problems = append(problems, p)
 		}
 	}
+	problems, notices := byLevel(input.StateDir, problems)
+	if len(secrets) > 0 {
+		blocked, noted := byLevel(input.StateDir, []problem{{ruleCommitSecrets, "the commit may hold secrets: " + strings.Join(secrets, ", ") + "; take them out before it is pushed unless the user confirms they are not secrets"}})
+		if len(blocked) == 0 {
+			secrets, notices = nil, append(notices, noted...)
+		}
+	}
 	// Only a command the hook lets through leaves a pending entry: a denied one never runs, so nothing would close it.
 	if len(problems) == 0 && len(secrets) == 0 {
 		if err := recordPending(input.ToolUseID, calls, markers, marked); err != nil {
-			problems = append(problems, problem{ruleCommitRiskTrailer, fmt.Sprintf("the commit's risk declaration could not be recorded (%v), so it would not be bound to the commit: repair or remove the file it names, then run the commit again", err)})
+			unbound, noted := byLevel(input.StateDir, []problem{{ruleCommitRiskTrailer, fmt.Sprintf("the commit's risk declaration could not be recorded (%v), so it would not be bound to the commit: repair or remove the file it names, then run the commit again", err)}})
+			problems, notices = append(problems, unbound...), append(notices, noted...)
 		}
 	}
 	var decision, reason string
@@ -154,10 +162,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		decision, reason = "deny", stamp("this commit was not run: it may hold secrets (%s); take them out of the commit, or, when the user confirms they are not secrets, the user commits it from their own terminal", strings.Join(secrets, ", "))
 		problems = []problem{{ruleCommitSecrets, ""}}
 	default:
-		if len(warnings) == 0 {
-			return agents.Decision{}, nil
-		}
-		return agents.Decision{Context: strings.Join(warnings, "\n")}, nil
+		return agents.Decision{Context: joinNotices(append([]string{notify(input, "pre-tool-use-bash", notices)}, warnings...)...)}, nil
 	}
 	if len(warnings) > 0 {
 		reason += "\n" + strings.Join(warnings, "\n")

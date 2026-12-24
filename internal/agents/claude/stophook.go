@@ -39,13 +39,12 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 	if err != nil {
 		return agents.Decision{}, err
 	}
-	var rules []rule
+	var problems []problem
 	if block != "" {
-		rules = append(rules, ruleStopRisk)
+		problems = append(problems, problem{ruleStopRisk, block})
 	}
 	if v := verifierReason(root, len(input.BackgroundTasks) > 0); v != "" {
-		block = strings.TrimPrefix(block+"\n"+v, "\n")
-		rules = append(rules, ruleStopVerifier)
+		problems = append(problems, problem{ruleStopVerifier, v})
 	}
 	// A broken gate state must not cost the blocks already built above.
 	ask, err := substackAsk(root, input.StateDir, input.SessionID)
@@ -53,16 +52,17 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 		logGate("stop", err)
 	}
 	if ask != "" {
-		block = strings.TrimPrefix(block+"\n"+stamp("%s", ask), "\n")
-		rules = append(rules, ruleStopSubstack)
+		problems = append(problems, problem{ruleStopSubstack, stamp("%s", ask)})
 	}
+	problems, notices := byLevel(input.StateDir, problems)
 	waiting, err := planNotice(root, input.StateDir, input.SessionID)
 	if err != nil {
 		logGate("stop", err)
 	}
 	told := blockedNotice(root)
-	if block != "" {
-		return deny(input, "stop", rules, agents.Decision{Block: true, BlockReason: limit(block), UserMessage: joinNotices(warning, waiting, told)})
+	told = joinNotices(told, notify(input, "stop", notices))
+	if len(problems) > 0 {
+		return deny(input, "stop", rulesOf(problems), agents.Decision{Block: true, BlockReason: limit(joinProblems(problems, "\n")), UserMessage: joinNotices(warning, waiting, told)})
 	}
 	if msg := joinNotices(warning, notice, waiting, told); msg != "" {
 		return agents.Decision{UserMessage: msg}, nil

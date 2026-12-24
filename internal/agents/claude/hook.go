@@ -80,9 +80,12 @@ func AfterEdit(input agents.Event) (agents.Decision, error) {
 			_ = taskdoc.Backup(filepath.Dir(filepath.Dir(dir)), path, src)
 		}
 	}
+	var invalid, notices []problem
 	if len(r.Errors) > 0 {
-		d.Block = true
-		d.BlockReason = limit(fmt.Sprintf("Task document %s is invalid; fix it now:\n%s", path, r.Report(name)))
+		invalid, notices = byLevel(input.StateDir, []problem{{ruleTaskDocument, fmt.Sprintf("Task document %s is invalid; fix it now:\n%s", path, r.Report(name))}})
+	}
+	if len(invalid) > 0 {
+		d.Block, d.BlockReason = true, limit(invalid[0].text)
 	}
 	if len(r.Warnings) > 0 {
 		var b strings.Builder
@@ -91,6 +94,9 @@ func AfterEdit(input agents.Event) (agents.Decision, error) {
 			fmt.Fprintln(&b, w)
 		}
 		d.Context = limit(b.String())
+	}
+	if note := notify(input, "post-tool-use", notices); note != "" {
+		d.Context = limit(joinNotices(note, d.Context))
 	}
 	if d.Block {
 		return deny(input, "post-tool-use", []rule{ruleTaskDocument}, d)

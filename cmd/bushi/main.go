@@ -140,7 +140,10 @@ Commands:
                                 previous override, and apply it like install; a model that supports
                                 effort needs --effort
   config reset <agent> [--dry-run]
-                                Remove an agent's override so it inherits the session model again
+                                Remove an agent's override so it inherits the session model again.
+                                What a hook control does is set by hand in bushi/config.json of the
+                                config directory: "controls": {"<rule>": "block", "notice" or "off"},
+                                with "schema": 8 and the rule ids denials.log beside it uses
   risk [--base <ref>] [--unverified]
                                 Name the high-risk items the changed paths raise (migrations, auth,
                                 CI, dependency manifests) since the base-commit of the branch's task

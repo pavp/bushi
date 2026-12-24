@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/pavp/bushi/internal/agents"
+	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/hooklog"
 )
 
@@ -79,22 +80,60 @@ func refusal(reason string) agents.Decision {
 	return agents.Decision{Deny: true, DenyReason: limit(reason)}
 }
 
-// deny returns d, the hook's deny or block, after appending one ledger line per distinct rule. A ledger
-// failure goes to the hook log and never changes d.
-func deny(input agents.Event, event string, rules []rule, d agents.Decision) (agents.Decision, error) {
-	if dir := input.StateDir; dir != "" {
-		now := time.Now().UTC()
-		var ds []hooklog.Denial
-		seen := map[rule]bool{}
-		for _, r := range rules {
-			if !seen[r] {
-				seen[r] = true
-				ds = append(ds, hooklog.Denial{Time: now, Session: input.SessionID, Event: event, Rule: string(r), AgentType: input.AgentType})
-			}
-		}
-		if err := hooklog.AppendDenials(dir, ds); err != nil {
-			_ = hooklog.Append(dir, now, event, "denial ledger: "+err.Error())
+// byLevel sorts problems by the level the config sets for their rule: those that refuse the call and those
+// that only give a notice; one that is off is dropped. A config that cannot be read leaves every rule at block.
+func byLevel(stateDir string, ps []problem) (refused, notices []problem) {
+	if len(ps) == 0 || stateDir == "" {
+		return ps, nil
+	}
+	cfg, err := config.Load(stateDir)
+	if err != nil {
+		return ps, nil
+	}
+	for _, p := range ps {
+		switch cfg.Controls[string(p.rule)] {
+		case "off":
+		case "notice":
+			notices = append(notices, p)
+		default:
+			refused = append(refused, p)
 		}
 	}
+	return refused, notices
+}
+
+// deny returns d, the hook's deny or block, after logging its rules.
+func deny(input agents.Event, event string, rules []rule, d agents.Decision) (agents.Decision, error) {
+	logRules(input, event, rules, false)
 	return d, nil
+}
+
+// notify logs the notices and returns their text for the model, empty when there is none.
+func notify(input agents.Event, event string, notices []problem) string {
+	if len(notices) == 0 {
+		return ""
+	}
+	logRules(input, event, rulesOf(notices), true)
+	return stamp("notice only, nothing was refused:\n- %s", joinProblems(notices, "\n- "))
+}
+
+// logRules appends one ledger line per distinct rule. A ledger failure goes to the hook log and never changes
+// the hook's answer.
+func logRules(input agents.Event, event string, rules []rule, notice bool) {
+	dir := input.StateDir
+	if dir == "" {
+		return
+	}
+	now := time.Now().UTC()
+	var ds []hooklog.Denial
+	seen := map[rule]bool{}
+	for _, r := range rules {
+		if !seen[r] {
+			seen[r] = true
+			ds = append(ds, hooklog.Denial{Time: now, Session: input.SessionID, Event: event, Rule: string(r), AgentType: input.AgentType, Notice: notice})
+		}
+	}
+	if err := hooklog.AppendDenials(dir, ds); err != nil {
+		_ = hooklog.Append(dir, now, event, "denial ledger: "+err.Error())
+	}
 }
