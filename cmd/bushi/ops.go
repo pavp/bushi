@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/pavp/bushi/internal/agents/claude"
+	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/content"
@@ -23,8 +24,12 @@ import (
 
 var operations ops.Ops = cliOps{}
 
-// shellConfigDir is CLAUDE_CONFIG_DIR as the shell set it, read before Select can change it.
-var shellConfigDir = os.Getenv("CLAUDE_CONFIG_DIR")
+// shellConfigDir and shellOpenCodeDir are CLAUDE_CONFIG_DIR and OPENCODE_CONFIG_DIR as the shell set them,
+// read before Select can change them.
+var (
+	shellConfigDir   = os.Getenv("CLAUDE_CONFIG_DIR")
+	shellOpenCodeDir = os.Getenv("OPENCODE_CONFIG_DIR")
+)
 
 type cliOps struct{}
 
@@ -35,96 +40,129 @@ func (cliOps) Status() (ops.Status, error) {
 		return s, err
 	}
 	s.Binary = self
-	s.ConfigDir = adapter.ConfigDir()
+	s.ConfigDir, s.Runtime = adapter.ConfigDir(), adapter.RuntimeID()
+	if a, ok := adapter.(opencode.Adapter); ok {
+		s.RuntimeVersion = a.Installed()
+	}
 	var recorded []globalrecord.Install
 	s.RecordPath, recorded = recordedInstalls()
-	// The menu manages Claude Code installs only until it can show another runtime's.
-	recorded = slices.DeleteFunc(recorded, func(i globalrecord.Install) bool { return i.Runtime != claude.RuntimeID })
+	recorded = slices.DeleteFunc(recorded, func(i globalrecord.Install) bool { return dirEnv(i.Runtime) == "" })
+	inUse := []string{claude.RuntimeID}
+	if s.Runtime == opencode.RuntimeID {
+		inUse = append(inUse, opencode.RuntimeID)
+	}
 	for _, i := range recorded {
 		if !globalrecord.SameDir(i.ConfigDir, s.ConfigDir) {
 			s.Recorded = append(s.Recorded, i.ConfigDir)
 		}
+		if !slices.Contains(inUse, i.Runtime) {
+			inUse = append(inUse, i.Runtime)
+		}
 	}
 	home, _ := os.UserHomeDir()
-	shell, err := newAdapter(adapter.RuntimeID(), shellGetenv, home, false)
-	if err != nil {
+	var shells []ops.Candidate
+	for _, id := range inUse {
+		a, err := newAdapter(id, shellGetenv, home, false)
+		if err != nil {
+			return s, err
+		}
+		shells = append(shells, ops.Candidate{Dir: a.ConfigDir(), Runtime: id})
+		if id == s.Runtime {
+			s.ShellDir, s.ShellNamesDir = a.ConfigDir(), shellGetenv(dirEnv(id)) != ""
+		}
+	}
+	if _, err := manifest.Load(s.ConfigDir); err != nil {
 		return s, err
 	}
-	s.ShellDir, s.ShellNamesDir = shell.ConfigDir(), shellConfigDir != ""
-	m, err := manifest.Load(s.ConfigDir)
-	if err != nil {
-		return s, err
-	}
-	digest, digestErr := content.Digest(adapter.RenderVersion())
-	s.Installed = len(m.Artifacts) > 0
-	s.Current = digestErr == nil && digest == m.Digest
-	s.Foreign = install.ForeignHooks(s.ConfigDir, self)
-	s.Candidates = candidates(recorded, s.ShellDir, adapter.RuntimeID(), func(dir string) (c ops.Candidate) {
+	state := func(runtimeID, dir string) (c ops.Candidate) {
 		m, err := manifest.Load(dir)
 		if err != nil {
 			return c
 		}
-		c.Installed, c.Current = len(m.Artifacts) > 0, digestErr == nil && digest == m.Digest
-		c.Foreign = install.ForeignHooks(dir, self)
+		a, err := newAdapter(runtimeID, recordedEnv(runtimeID, dir), home, false)
+		if err != nil {
+			return c
+		}
+		digest, err := content.Digest(a.RenderVersion())
+		c.Installed, c.Current = len(m.Artifacts) > 0, err == nil && digest == m.Digest
+		c.Foreign = foreignBinary(runtimeID, dir, self)
 		return c
-	})
+	}
+	target := state(s.Runtime, s.ConfigDir)
+	s.Installed, s.Current, s.Foreign = target.Installed, target.Current, target.Foreign
+	s.Candidates = candidates(recorded, shells, state)
 	return s, nil
 }
 
-// candidates lists every recorded install, then the shell's target, of runtime shellRuntime, unless the
-// record holds it; state fills each one's install state.
-func candidates(recorded []globalrecord.Install, shellDir, shellRuntime string, state func(dir string) ops.Candidate) []ops.Candidate {
+// candidates lists every recorded install, then the shell's target of each runtime unless the record holds
+// it; state fills each one's install state.
+func candidates(recorded []globalrecord.Install, shells []ops.Candidate, state func(runtimeID, dir string) ops.Candidate) []ops.Candidate {
 	var list []ops.Candidate
-	shellListed := false
+	isShell := func(runtimeID, dir string) func(ops.Candidate) bool {
+		return func(c ops.Candidate) bool { return c.Runtime == runtimeID && globalrecord.SameDir(c.Dir, dir) }
+	}
 	for _, i := range recorded {
-		c := state(i.ConfigDir)
-		c.Dir, c.Runtime, c.Recorded, c.Shell = i.ConfigDir, i.Runtime, true, globalrecord.SameDir(i.ConfigDir, shellDir)
-		shellListed = shellListed || c.Shell
+		c := state(i.Runtime, i.ConfigDir)
+		c.Dir, c.Runtime, c.Recorded = i.ConfigDir, i.Runtime, true
+		c.Shell = slices.ContainsFunc(shells, isShell(i.Runtime, i.ConfigDir))
 		list = append(list, c)
 	}
-	if !shellListed {
-		c := state(shellDir)
-		c.Dir, c.Runtime, c.Shell = shellDir, shellRuntime, true
+	for _, sh := range shells {
+		if slices.ContainsFunc(list, isShell(sh.Runtime, sh.Dir)) {
+			continue
+		}
+		c := state(sh.Runtime, sh.Dir)
+		c.Dir, c.Runtime, c.Shell = sh.Dir, sh.Runtime, true
 		list = append(list, c)
 	}
 	return list
 }
 
 func shellGetenv(k string) string {
-	if k == "CLAUDE_CONFIG_DIR" {
+	switch k {
+	case "CLAUDE_CONFIG_DIR":
 		return shellConfigDir
+	case "OPENCODE_CONFIG_DIR":
+		return shellOpenCodeDir
 	}
 	return os.Getenv(k)
 }
 
-// Select sets the variable that names the directory of configDir's recorded runtime in this process, so
-// install's subprocesses (engram setup, claude plugin) target the same directory; the default directory
-// unsets it, since Claude Code keys its login by the variable's spelling. An unrecorded directory or a
-// runtime this bushi does not know is Claude Code's.
-func (cliOps) Select(configDir string) error {
-	runtimeID := claude.RuntimeID
-	_, recorded := recordedInstalls()
-	if k := slices.IndexFunc(recorded, func(i globalrecord.Install) bool { return globalrecord.SameDir(i.ConfigDir, configDir) }); k >= 0 && dirEnv(recorded[k].Runtime) != "" {
-		runtimeID = recorded[k].Runtime
+// Select points this process at c's runtime and sets the variable that names its directory, so install's
+// subprocesses (engram setup, claude plugin, opencode) target the same directory; the default directory unsets
+// it, since Claude Code keys its login by the variable's spelling. A runtime this bushi does not know is read
+// as Claude Code.
+func (cliOps) Select(c ops.Candidate) error {
+	runtimeID := c.Runtime
+	if dirEnv(runtimeID) == "" {
+		runtimeID = claude.RuntimeID
 	}
 	home, _ := os.UserHomeDir()
-	def, err := newAdapter(runtimeID, func(string) string { return "" }, home, false)
+	def, err := newAdapter(runtimeID, recordedEnv(runtimeID, ""), home, false)
 	if err != nil {
 		return err
 	}
-	if globalrecord.SameDir(configDir, def.ConfigDir()) {
-		return os.Unsetenv(dirEnv(runtimeID))
+	selectedRuntime = runtimeID
+	dir := c.Dir
+	if globalrecord.SameDir(dir, def.ConfigDir()) {
+		dir = ""
 	}
-	return os.Setenv(dirEnv(runtimeID), configDir)
+	return setOrUnset(dirEnv(runtimeID), dir)
 }
 
-// restoreShellConfigDir puts back the shell's CLAUDE_CONFIG_DIR after the menu chose another directory.
-func restoreShellConfigDir() {
-	if shellConfigDir == "" {
-		os.Unsetenv("CLAUDE_CONFIG_DIR")
-		return
+func setOrUnset(name, value string) error {
+	if value == "" {
+		return os.Unsetenv(name)
 	}
-	os.Setenv("CLAUDE_CONFIG_DIR", shellConfigDir)
+	return os.Setenv(name, value)
+}
+
+// restoreShellConfigDir puts back the runtime and the directories the shell targets after the menu chose others.
+func restoreShellConfigDir() {
+	selectedRuntime = claude.RuntimeID
+	for _, id := range []string{claude.RuntimeID, opencode.RuntimeID} {
+		_ = setOrUnset(dirEnv(id), shellGetenv(dirEnv(id)))
+	}
 }
 
 // recordedInstalls is the global record's file and the installs it lists. It reads without the lock and
@@ -146,7 +184,7 @@ func (cliOps) Install(opts install.Options) error   { return wired(install.Insta
 func (cliOps) Uninstall(opts install.Options) error { return wired(install.Uninstall, opts) }
 
 func wired(op func(install.Options) error, opts install.Options) error {
-	adapter, self, err := resolveRuntime(cmp.Or(opts.RuntimeID, claude.RuntimeID))
+	adapter, self, err := resolveRuntime(cmp.Or(opts.RuntimeID, selectedRuntime))
 	home, _ := os.UserHomeDir()
 	if err == nil {
 		opts.RecordDir, err = globalrecord.Dir(os.Getenv, home)
@@ -173,24 +211,41 @@ func (cliOps) Doctor(offline bool) (doctor.Report, error) {
 	return doctor.Run(doctor.Options{Adapter: adapter, BushiPath: self, Path: os.Getenv("PATH"), Engram: engramDeps(home), RecordDir: recordDir, Upgrade: doctorUpgrade(), Dir: cwd, AskOrigin: !offline})
 }
 
-// Models reads the overrides and reuses doctor's model-override finding for the warning.
-func (cliOps) Models() (ops.Models, error) {
-	adapter, self, err := resolve()
+func (cliOps) Agents() ([]ops.Agent, error) {
+	adapter, _, err := resolve()
 	if err != nil {
-		return ops.Models{}, err
+		return nil, err
 	}
 	cfg, err := config.Load(adapter.ConfigDir())
 	if err != nil {
-		return ops.Models{}, err
+		return nil, err
 	}
-	m := ops.Models{Catalog: adapter.Models()}
-	for _, name := range config.OverridableAgents() {
+	names := config.OverridableAgents()
+	if adapter.RuntimeID() != claude.RuntimeID {
+		names = content.AgentNames()
+	}
+	var agents []ops.Agent
+	for _, name := range names {
 		role := content.AgentRole(name)
 		if role == "" {
 			role = "Claude Code's built-in agent; a launch that names no model or effort gets these."
 		}
-		m.Agents = append(m.Agents, ops.Agent{Name: name, Override: cfg.Agents[name], Role: role})
+		agents = append(agents, ops.Agent{Name: name, Override: cfg.Agents[name], Role: role})
 	}
+	return agents, nil
+}
+
+// Models reads the overrides and reuses doctor's model-override finding for the warning.
+func (o cliOps) Models() (ops.Models, error) {
+	adapter, self, err := resolve()
+	if err != nil {
+		return ops.Models{}, err
+	}
+	agents, err := o.Agents()
+	if err != nil {
+		return ops.Models{}, err
+	}
+	m := ops.Models{Agents: agents, Catalog: adapter.Models()}
 	for _, f := range adapter.RuntimeChecks(self) {
 		if f.ID == "model-override" && f.Level == check.Warn {
 			m.Warning = f.Text()

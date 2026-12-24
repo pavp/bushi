@@ -38,8 +38,8 @@ type fakeOps struct {
 	// installOut, when set, prints Install's dry-run plan instead of the default line.
 	installOut func(install.Options)
 	// selected lists the Select calls; selectStatus is the status each selected directory reads as.
-	selected     []string
-	selectStatus map[string]ops.Status
+	selected, selectedRuntimes []string
+	selectStatus               map[string]ops.Status
 	// upgraded and upgradeErr are what Upgrade returns once it has printed upgradeOut.
 	upgraded   ops.Upgraded
 	upgradeErr error
@@ -96,10 +96,11 @@ func (f *fakeOps) DoctorAll(offline bool) (ops.DoctorAll, error) {
 	f.calls = append(f.calls, fmt.Sprintf("doctor-all offline=%v", offline))
 	return f.all, nil
 }
-func (f *fakeOps) Models() (ops.Models, error) { return f.models, nil }
-func (f *fakeOps) Select(configDir string) error {
-	f.selected = append(f.selected, configDir)
-	if s, ok := f.selectStatus[configDir]; ok {
+func (f *fakeOps) Models() (ops.Models, error)  { return f.models, nil }
+func (f *fakeOps) Agents() ([]ops.Agent, error) { return f.models.Agents, nil }
+func (f *fakeOps) Select(c ops.Candidate) error {
+	f.selected, f.selectedRuntimes = append(f.selected, c.Dir), append(f.selectedRuntimes, c.Runtime)
+	if s, ok := f.selectStatus[c.Dir]; ok {
 		f.status = s
 	}
 	return nil

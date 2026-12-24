@@ -396,7 +396,7 @@ var hooks = map[string]func(io.Reader, io.Writer) error{
 }
 
 // afterTUI runs an upgrade's handoff to the replaced binary once the terminal is restored, with the
-// shell's CLAUDE_CONFIG_DIR back, since the new binary converges every install.
+// shell's config directories back, since the new binary converges every install.
 func afterTUI(final tea.Model, stderr io.Writer) int {
 	restoreShellConfigDir()
 	if m, ok := final.(tui.Model); ok && m.Handoff() != nil {
@@ -1229,7 +1229,10 @@ func repoRoot() string {
 	return cwd
 }
 
-func resolve() (install.Adapter, string, error) { return resolveRuntime(claude.RuntimeID) }
+// selectedRuntime is the runtime commands act on: Claude Code, until the menu opens an install of another.
+var selectedRuntime = claude.RuntimeID
+
+func resolve() (install.Adapter, string, error) { return resolveRuntime(selectedRuntime) }
 
 func resolveRuntime(runtimeID string) (install.Adapter, string, error) {
 	home, _ := os.UserHomeDir()
@@ -1380,8 +1383,11 @@ func recordedEnv(runtimeID, configDir string) func(string) string {
 
 // dirEnv is the variable that names runtimeID's config directory, empty for a runtime this bushi does not know.
 func dirEnv(runtimeID string) string {
-	if runtimeID == claude.RuntimeID {
+	switch runtimeID {
+	case claude.RuntimeID:
 		return "CLAUDE_CONFIG_DIR"
+	case opencode.RuntimeID:
+		return "OPENCODE_CONFIG_DIR"
 	}
 	return ""
 }
@@ -1403,13 +1409,21 @@ func dryRunInstalls(record *globalrecord.Record) ([]string, []selfupdate.Skipped
 // ownInstalls splits the recorded installs into those whose hooks run self and those of another bushi.
 func ownInstalls(record *globalrecord.Record, self string) (own []string, skipped []selfupdate.Skipped) {
 	for _, i := range record.Installs {
-		if bin := install.ForeignHooks(i.ConfigDir, self); bin != "" {
+		if bin := foreignBinary(i.Runtime, i.ConfigDir, self); bin != "" {
 			skipped = append(skipped, selfupdate.Skipped{Dir: i.ConfigDir, Binary: bin})
 		} else {
 			own = append(own, i.ConfigDir)
 		}
 	}
 	return own, skipped
+}
+
+// foreignBinary is the other bushi that an install runs, empty when it runs self or a bushi that is gone.
+func foreignBinary(runtimeID, configDir, self string) string {
+	if runtimeID == opencode.RuntimeID {
+		return install.AnotherBinary(opencode.PluginBinary(configDir), self)
+	}
+	return install.ForeignHooks(configDir, self)
 }
 
 // convergeRecorded converges every install the global record lists whose hooks run this bushi, under
@@ -1516,16 +1530,13 @@ func (cliOps) Upgrade(out io.Writer) (ops.Upgraded, error) {
 		}}, nil
 	}
 	defer release()
-	// Install's subprocesses read CLAUDE_CONFIG_DIR, which the menu may point at one install; the run
-	// screen accepts no key that could change it meanwhile.
-	selected, set := os.LookupEnv("CLAUDE_CONFIG_DIR")
+	// Install's subprocesses read the runtimes' variables, which the menu may point at one install; the run
+	// screen accepts no key that could change them meanwhile.
+	runtimeID, dir := selectedRuntime, os.Getenv(dirEnv(selectedRuntime))
 	restoreShellConfigDir()
 	defer func() {
-		if set {
-			os.Setenv("CLAUDE_CONFIG_DIR", selected)
-		} else {
-			os.Unsetenv("CLAUDE_CONFIG_DIR")
-		}
+		selectedRuntime = runtimeID
+		setOrUnset(dirEnv(runtimeID), dir)
 	}()
 	return refreshInstalls(recordDir, out)
 }
@@ -1613,6 +1624,13 @@ func refreshInstalls(recordDir string, out io.Writer) (ops.Upgraded, error) {
 	}
 	var err error
 	u.Converged, u.Skipped, u.Failed, err = convergeRecorded(recordDir, out)
+	if record, err := globalrecord.Load(recordDir); err == nil {
+		for _, i := range record.Installs {
+			if slices.Contains(u.Converged, i.ConfigDir) && !slices.Contains(u.Runtimes, i.Runtime) {
+				u.Runtimes = append(u.Runtimes, i.Runtime)
+			}
+		}
+	}
 	return u, err
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/install"
+	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/tui"
 )
 
@@ -163,7 +164,7 @@ func TestTheShellsNamedConfigDirIsRestoredAfterTheTUI(t *testing.T) {
 	shellConfigDir = other
 	t.Setenv("CLAUDE_CONFIG_DIR", other)
 	m := tui.New(operations)
-	if err := operations.Select(filepath.Join(home, "elsewhere")); err != nil {
+	if err := operations.Select(ops.Candidate{Dir: filepath.Join(home, "elsewhere")}); err != nil {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer

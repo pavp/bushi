@@ -37,6 +37,9 @@ func (a Adapter) Preflight() error {
 	return nil
 }
 
+// Installed is the OpenCode release on this machine, empty when it cannot be read.
+func (a Adapter) Installed() string { return a.readVersion().String() }
+
 // versionLine is the whole answer of a release: 1.x prints the number alone and 2.x puts its name before it.
 var versionLine = regexp.MustCompile(`^(?:opencode )?v?(\d+)\.(\d+)\.(\d+)$`)
 

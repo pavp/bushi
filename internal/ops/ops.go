@@ -15,18 +15,21 @@ import (
 
 type Status struct {
 	ConfigDir string
-	Version   string
-	Installed bool
+	// Runtime is the runtime ConfigDir belongs to, empty for Claude Code; RuntimeVersion is its installed
+	// release, empty when it is unknown or Claude Code's.
+	Runtime, RuntimeVersion string
+	Version                 string
+	Installed               bool
 	// Current reports that the install was written by this bushi's content (the manifest digest matches).
 	Current bool
-	// Recorded lists the Claude Code install directories the global record holds other than ConfigDir.
+	// Recorded lists the install directories the global record holds other than ConfigDir.
 	Recorded []string
-	// ShellDir is the config directory the shell that started bushi targets; ShellNamesDir says its
-	// CLAUDE_CONFIG_DIR names it, rather than the default directory.
+	// ShellDir is the config directory the shell that started bushi targets for Runtime; ShellNamesDir says a
+	// variable of the shell names it, rather than the default directory.
 	ShellDir      string
 	ShellNamesDir bool
 	// RecordPath is the global record's file; Candidates are the installs the selector offers: every
-	// Claude Code install the record lists, then the shell's target when the record lacks it.
+	// install the record lists, then the shell's target for each runtime in use when the record lacks it.
 	RecordPath string
 	Candidates []Candidate
 	// Binary is this bushi's executable, the path the hooks it writes run.
@@ -75,7 +78,9 @@ type Upgraded struct {
 	Reason, Command string
 	From, To        string
 	Converged       []string
-	Failed          []InstallFailure
+	// Runtimes are the runtimes of the Converged installs; none reads as Claude Code.
+	Runtimes []string
+	Failed   []InstallFailure
 	// Skipped are the recorded installs left alone because their hooks run another bushi.
 	Skipped []selfupdate.Skipped
 	// EngramFrom and EngramTo are set when engram changed version; Notes are its warnings.
@@ -102,10 +107,12 @@ type Ops interface {
 	// current, writing its progress to out; an error carries the last line it wrote.
 	Upgrade(out io.Writer) (Upgraded, error)
 	Models() (Models, error)
+	// Agents is what Models lists without the catalog, which a runtime may take seconds to answer.
+	Agents() ([]Agent, error)
 	// EngramRestartPlan checks, read-only, whether the running Engram server can be restarted;
 	// RestartEngram restarts it per p, writing its progress to out.
 	EngramRestartPlan(ctx context.Context) engram.Plan
 	RestartEngram(p engram.Plan, out io.Writer) error
-	// Select points every later call, and the programs they start, at another config directory.
-	Select(configDir string) error
+	// Select points every later call, and the programs they start, at another install or target.
+	Select(c Candidate) error
 }
