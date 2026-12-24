@@ -1,6 +1,7 @@
 package taskdoc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -44,7 +46,7 @@ func New(o NewOptions) (string, error) {
 	if branch == base {
 		return "", ErrOnBase
 	}
-	baseCommit, err := git(o.Repo, "merge-base", "--", "HEAD", base)
+	baseCommit, err := git(o.Repo, "merge-base", "--", "HEAD", BranchRef(o.Repo, base))
 	if err != nil {
 		if baseCommit, err = git(o.Repo, "rev-parse", "HEAD"); err != nil {
 			return "", err
@@ -81,17 +83,68 @@ func New(o NewOptions) (string, error) {
 // replaces it.
 var DefaultBranchGit = git
 
-// DefaultBranch is origin's HEAD branch, else main or master, else "main".
+// DefaultBranch is origin's HEAD branch, else main, master or init.defaultBranch, each when that branch exists here
+// or on origin, else the only branch of origin or, when it has none, of the repository; "" when none of them tells.
 func DefaultBranch(repo string) string {
+	var names []string
 	if ref, err := DefaultBranchGit(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		return strings.TrimPrefix(ref, "origin/")
+		names = append(names, strings.TrimPrefix(ref, "origin/"))
 	}
-	for _, b := range []string{"main", "master"} {
-		if _, err := DefaultBranchGit(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+b); err == nil {
+	names = append(names, "main", "master")
+	if b, err := DefaultBranchGit(repo, "config", "--get", "init.defaultBranch"); err == nil {
+		names = append(names, b)
+	}
+	for _, b := range names {
+		if BranchRef(repo, b) != "" {
 			return b
 		}
 	}
-	return "main"
+	for _, prefix := range []string{"refs/remotes/origin/", "refs/heads/"} {
+		out, _ := DefaultBranchGit(repo, "for-each-ref", "--format=%(refname)", prefix)
+		if refs := strings.Fields(out); len(refs) == 1 {
+			return strings.TrimPrefix(refs[0], prefix)
+		} else if len(refs) > 1 {
+			return ""
+		}
+	}
+	return ""
+}
+
+// BranchRef is the full ref of branch here, else on origin, else "".
+func BranchRef(repo, branch string) string {
+	for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch} {
+		if _, err := DefaultBranchGit(repo, "rev-parse", "--verify", "--quiet", ref); err == nil {
+			return ref
+		}
+	}
+	return ""
+}
+
+// DefaultBranchCure is the command that makes an unknown default branch known.
+func DefaultBranchCure(repo string) string {
+	if _, err := DefaultBranchGit(repo, "remote", "get-url", "origin"); err == nil {
+		return "git remote set-head origin -a"
+	}
+	return "git config init.defaultBranch <branch>"
+}
+
+// RemoteDefaultBranch asks origin which branch is its default now; tests replace it, so none reaches a network.
+var RemoteDefaultBranch = func(repo string, timeout time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "ls-remote", "--symref", "origin", "HEAD")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	// The ssh git starts outlives it and keeps its output open.
+	cmd.WaitDelay = 100 * time.Millisecond
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git ls-remote origin: %w", err)
+	}
+	ref, _, _ := strings.Cut(string(out), "\t")
+	if branch, ok := strings.CutPrefix(ref, "ref: refs/heads/"); ok {
+		return branch, nil
+	}
+	return "", errors.New("origin names no default branch")
 }
 
 var sliceSuffix = regexp.MustCompile(`^-\d+-`)

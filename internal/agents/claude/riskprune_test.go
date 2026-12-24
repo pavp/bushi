@@ -146,7 +146,7 @@ func TestSettleKeepsALandedCommitsDeclarationWhileACherryPickedCopyIsLive(t *tes
 
 func TestSettleDropsNothingWithoutADefaultBranch(t *testing.T) {
 	repo, _ := featureRepo(t)
-	gitIn(t, repo, "branch", "-q", "-D", "main")
+	gitIn(t, repo, "branch", "-q", "-m", "main", "develop")
 	seed(t, repo, risk.Declaration{Email: "x@y", Time: 1, SHA: goneSHA, Items: []int{1}})
 	bindOne(t, repo)
 	if !stored(t, repo, goneSHA) {

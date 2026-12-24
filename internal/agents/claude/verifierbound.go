@@ -437,7 +437,7 @@ func branchStart(root, ref, from, def string) string {
 		return ""
 	}
 	start := from
-	if mb, err := gitOutput(root, "merge-base", ref, def); err == nil && mb != "" && isAncestor(root, from, mb) {
+	if mb, err := gitOutput(root, "merge-base", ref, taskdoc.BranchRef(root, def)); err == nil && mb != "" && isAncestor(root, from, mb) {
 		start = mb
 	}
 	full, err := gitOutput(root, "rev-parse", "--verify", "--quiet", start+"^{commit}")
@@ -499,7 +499,7 @@ func verdictRange(cwd string, start startedVerifier, report string) (verdict, un
 	if err != nil || base == head || !isAncestor(cwd, base, head) {
 		return verdict{}, uncreditedBadBase
 	}
-	if mb, err := gitOutput(cwd, "merge-base", head, taskdoc.DefaultBranch(cwd)); err == nil && isAncestor(cwd, base, mb) {
+	if mb, err := gitOutput(cwd, "merge-base", head, taskdoc.BranchRef(cwd, taskdoc.DefaultBranch(cwd))); err == nil && isAncestor(cwd, base, mb) {
 		base = mb
 	}
 	return verdict{Base: base, Head: head}, ""
@@ -555,6 +555,9 @@ func (h *history) holds(sha string) bool {
 // aheadDefault returns every remote's ref of the default branch def when the local default branch holds commits
 // none of them does, else nil: those commits are not published yet, so publishing counts them.
 func aheadDefault(root, def string) []string {
+	if def == "" {
+		return nil
+	}
 	out, err := gitOutput(root, "for-each-ref", "--format=%(refname)", "refs/remotes/*/"+def)
 	remotes := strings.Fields(out)
 	if err != nil || len(remotes) == 0 {
@@ -657,7 +660,7 @@ func unverifiedFor(root string, st verifierState, ref string, publishing bool) (
 	def := taskdoc.DefaultBranch(root)
 	from := ""
 	if ref != "HEAD" {
-		from, _ = gitOutput(root, "merge-base", ref, def)
+		from, _ = gitOutput(root, "merge-base", ref, taskdoc.BranchRef(root, def))
 	}
 	if from == "" {
 		from = taskBase(root)

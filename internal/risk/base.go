@@ -28,7 +28,7 @@ func Base(root string, docs ...string) string {
 			}
 		}
 	}
-	if out, err := exec.Command("git", "-C", root, "merge-base", "HEAD", taskdoc.DefaultBranch(root)).Output(); err == nil {
+	if out, err := exec.Command("git", "-C", root, "merge-base", "HEAD", taskdoc.BranchRef(root, taskdoc.DefaultBranch(root))).Output(); err == nil {
 		return strings.TrimSpace(string(out))
 	}
 	if exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD").Run() != nil {

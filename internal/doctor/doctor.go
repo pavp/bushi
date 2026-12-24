@@ -26,6 +26,8 @@ type Options struct {
 	// Dir is the directory doctor runs in; its repository's worktrees get the pending risk declarations
 	// check, and an empty Dir skips it.
 	Dir string
+	// AskOrigin compares the default branch Bushi takes in Dir with the one origin names, over the network.
+	AskOrigin bool
 }
 
 type Report struct {
@@ -46,6 +48,9 @@ func Run(opts Options) (Report, error) {
 	}
 	if opts.Dir != "" {
 		findings = append(findings, pendingFindings(opts.Dir)...)
+	}
+	if opts.AskOrigin {
+		findings = append(findings, defaultBranchFindings(opts.Dir)...)
 	}
 	if opts.Upgrade.Resolved != "" {
 		findings = append(findings, upgradeFindings(opts.Upgrade)...)
