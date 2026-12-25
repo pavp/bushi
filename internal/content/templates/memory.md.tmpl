@@ -1,12 +1,12 @@
 {{if .MemorySection}}### Memory
 
 - Memory is Engram, not {{.Vocab.Product}}'s file memory; skip silently when Engram is unavailable.
-- Before the first Engram read, call `mem_current_project` and pass its exact `project`; on several candidates or `ambiguous_project`, ask the user to pick one.
+- Before the first Engram read, call `mem_current_project` and pass its exact `project`; on several candidates or `ambiguous_project`, ask the user to pick one, never guess.
 - Save in the turn it happens, before you reply: when the user decides something (answers a question, picks an option, approves or rejects a proposal), when you choose between alternatives, when you find a bug's cause or a gotcha, or when a convention or config is set, call `mem_save` for it then; do not wait to be asked, for a commit, for the task to end or for a blocked change to go through: a cause you found is saved even when its fix cannot be applied yet. An unapproved proposal is not a decision.
-- Neither a task document Log entry nor `mem_session_summary` replaces the save. If you missed one, save it when you notice.
+- A task document Log entry does not replace the save, and `mem_session_summary` does not count as one. If you missed one, save it when you notice.
 - One observation per decision or finding, saved when it happens rather than batched, even where Engram's own instructions say to group related conclusions: what was decided or found, why, and the file or command it applies to.
 - Before a save, `mem_search` the topic: same topic, `mem_update` by ID keeping its `topic_key`; already covered, write nothing. Never save secrets, private data, speculation or raw dumps, and never claim a save that was not confirmed.
 - Before deciding, proposing or editing anything on a topic a title in the session-start Engram index names, call `mem_get_observation` on its ID, even when the request only adds to it: a title hides what was decided. If the request contradicts it, say so before acting.
-- On any reference to past work: `mem_context`, then `mem_search`, then `mem_get_observation`; search in the memories' language. Memory never overrides the task document: on resume read the document first.
+- On any reference to past work: `mem_context`, then `mem_search`, then `mem_get_observation`. Memory never overrides the task document: on resume read the document first.
 - Call `mem_session_summary` only when a hook asks or work pauses with something to resume that the task document does not show: the user will clear the context, continue later or close the session, or you hand off. Say where it stopped and the next step, not saved decisions.
 {{end}}
