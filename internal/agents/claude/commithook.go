@@ -1306,9 +1306,7 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 	}
 	if del || len(deleted) > 0 {
 		// Any word the shell expands, the remote and the options included, can add the default branch's name.
-		if i := slices.IndexFunc(args, func(a string) bool {
-			return strings.ContainsAny(a, "$`*?[{") || slices.Contains(deleted, a) && (a == "HEAD" || a == "@")
-		}); i >= 0 {
+		if i := slices.IndexFunc(args, func(a string) bool { return strings.ContainsAny(a, "$`*?[{~^") }); i >= 0 {
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes a branch and %s could stand for the default one: write out the remote and the branch names instead", args[i])})
 		}
 	}

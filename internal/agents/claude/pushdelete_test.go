@@ -54,7 +54,7 @@ func TestADeletedBranchWhoseNameCannotBeReadIsRefused(t *testing.T) {
 	withDefaultLevels(t)
 	for _, cmd := range []string{
 		"B=main; git push origin --delete $B", "B=main; git push origin :$B", "git push origin --delete \"$(git branch --show-current)\"",
-		"for b in main feat/other; do git push origin --delete \"$b\"; done", "git push origin --delete {main,feat/other}", "git push origin --delete HEAD",
+		"for b in main feat/other; do git push origin --delete \"$b\"; done", "git push origin --delete {main,feat/other}", "HOME=main; git push origin --delete ~", "git push origin --delete ma^x",
 		"R='origin main'; git push $R --delete feat/other", "R='origin main'; git push --delete $R", "R='origin :main'; git push $R :feat/other",
 		"git push {origin,main} --delete feat/other", "git push \"$@\" --delete feat/other", "git push origin --delete feat/other --$X", "git push -o $X origin :feat/other",
 		"git push origin --delete `git branch --show-current`",
