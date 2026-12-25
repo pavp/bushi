@@ -459,6 +459,14 @@ var openCodeHooks = map[string]func(io.Reader) (dir string, d agents.Decision, e
 		d, err := claude.GuardEdits(events)
 		return dir, d, err
 	},
+	"user-prompt-submit": func(in io.Reader) (string, agents.Decision, error) {
+		e, err := opencode.DecodeEvent(agents.UserPromptSubmit, in)
+		if err != nil {
+			return e.StateDir, agents.Decision{}, err
+		}
+		d, err := claude.OnPrompt(e)
+		return e.StateDir, d, err
+	},
 	"post-tool-use-bash": func(in io.Reader) (string, agents.Decision, error) {
 		e, err := opencode.DecodeEvent(agents.PostToolUse, in)
 		if err != nil {
