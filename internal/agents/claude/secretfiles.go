@@ -13,127 +13,126 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-// secretFiles returns whether an absolute path, or a file it leads to, is on the deny list for a session in cwd. The
-// list ignores case, as the disk may. Its directories in the home are known by identity, since a disk can hold a second path to
-// them; its names hold anywhere, but the folders above the session's project do not make the project a secret. A
-// template such as .env.example is no secret.
+// secretFiles returns whether an absolute path, or a file it leads to, is on the deny list for a session in cwd. Directories
+// are compared by identity, since a disk can hold a second path to them, and names in any case, as the disk may. The
+// list's names hold anywhere, but the folders above the session's project do not make the project a secret. A template
+// such as .env.example is no secret.
 func secretFiles(cwd string) func(path string) bool {
-	home, _ := os.UserHomeDir()
-	var dirs []string
-	var known []os.FileInfo
+	infos := map[string]os.FileInfo{}
+	stat := func(path string) os.FileInfo {
+		info, ok := infos[path]
+		if !ok {
+			info, _ = os.Stat(path)
+			infos[path] = info
+		}
+		return info
+	}
+	// below returns the part of path under dir, when dir is path or above it.
+	below := func(path string, dir os.FileInfo) (string, bool) {
+		for at := path; dir != nil; at = filepath.Dir(at) {
+			if info := stat(at); info != nil && os.SameFile(info, dir) {
+				return strings.TrimPrefix(path[len(at):], string(filepath.Separator)), true
+			}
+			if filepath.Dir(at) == at {
+				break
+			}
+		}
+		return "", false
+	}
+	// A listed path is the nearest directory that exists and what is missing below it.
+	type listed struct {
+		dir  os.FileInfo
+		rest string
+	}
+	var inHome []listed
 	var names [][]string
+	home, _ := os.UserHomeDir()
 	for _, pattern := range content.BaseDeny().Paths {
-		rest, inHome := strings.CutPrefix(pattern, "~/")
-		if !inHome {
+		rest, ok := strings.CutPrefix(pattern, "~/")
+		if !ok {
 			names = append(names, strings.Split(strings.TrimPrefix(pattern, "**/"), "/"))
 			continue
 		}
 		if home == "" {
 			continue
 		}
-		dir := filepath.Join(home, strings.TrimSuffix(rest, "/**"))
-		dirs = append(dirs, folded(hops(dir))...)
-		if info, err := os.Stat(dir); err == nil {
-			known = append(known, info)
+		for _, path := range hops(filepath.Join(home, strings.TrimSuffix(rest, "/**"))) {
+			at := path
+			for stat(at) == nil && filepath.Dir(at) != at {
+				at = filepath.Dir(at)
+			}
+			inHome = append(inHome, listed{stat(at), folded(strings.TrimPrefix(path[len(at):], string(filepath.Separator)))})
 		}
 	}
-	projects := folded(hops(cmp.Or(repositoryAbove(filepath.Clean(cwd)), cwd)))
-	seen := map[string]bool{}
-	// inKnown reports whether path or a directory above it is one of known.
-	var inKnown func(path string) bool
-	inKnown = func(path string) bool {
-		found, ok := seen[path]
-		if !ok {
-			info, err := os.Stat(path)
-			found = err == nil && slices.ContainsFunc(known, func(k os.FileInfo) bool { return os.SameFile(k, info) }) ||
-				filepath.Dir(path) != path && inKnown(filepath.Dir(path))
-			seen[path] = found
-		}
-		return found
-	}
-	listed := func(path string) bool {
-		if slices.ContainsFunc(dirs, func(dir string) bool { return within(dir, path) }) {
-			return true
-		}
-		base := filepath.Base(path)
-		for _, project := range projects {
-			if rel, err := filepath.Rel(project, path); err == nil && within(project, path) {
-				path = rel
-				break
-			}
-		}
-		parts := strings.Split(path, string(filepath.Separator))
-		for _, name := range names {
-			if len(name) == 1 {
-				if ok, _ := filepath.Match(name[0], base); ok && !envTemplate(base) {
-					return true
-				}
-				continue
-			}
-			for i := range len(parts) - len(name) + 1 {
-				if matchesAll(name, parts[i:i+len(name)]) {
-					return true
-				}
-			}
-		}
-		return false
-	}
+	project := stat(cmp.Or(repositoryAbove(filepath.Clean(cwd)), cwd))
 	return func(path string) bool {
-		all := hops(path)
-		return slices.ContainsFunc(folded(all), listed) || inKnown(all[len(all)-1])
-	}
-}
-
-// hops are path and each path its links lead to in turn, the last one free of links; the target of a link need not
-// exist.
-func hops(path string) []string {
-	path = filepath.Clean(path)
-	out := []string{path}
-	// A loop of links ends at the limit systems set.
-	for range 40 {
-		next := followFirst(path)
-		if next == path {
-			break
-		}
-		path = next
-		out = append(out, path)
-	}
-	return out
-}
-
-// followFirst replaces the first link in path, from the root down, with its target.
-func followFirst(path string) string {
-	sep := string(filepath.Separator)
-	for i := 1; i <= len(path); i++ {
-		if i < len(path) && path[i:i+1] != sep {
-			continue
-		}
-		target, err := os.Readlink(path[:i])
-		if err != nil {
-			continue
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(path[:i]), target)
-		}
-		return filepath.Join(target, path[i:])
-	}
-	return path
-}
-
-// folded are paths with each letter replaced by one that stands for all its cases, the long s and the Kelvin sign
-// included, which strings.ToLower leaves apart from s and k.
-func folded(paths []string) []string {
-	out := make([]string, len(paths))
-	for i, p := range paths {
-		out[i] = strings.Map(func(r rune) rune {
-			least := r
-			for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
-				least = min(least, f)
+		return slices.ContainsFunc(hops(path), func(path string) bool {
+			for _, l := range inHome {
+				if rest, ok := below(path, l.dir); ok && (l.rest == "" || within(l.rest, folded(rest))) {
+					return true
+				}
 			}
-			return unicode.ToLower(least)
-		}, p)
+			base := folded(filepath.Base(path))
+			if rest, ok := below(path, project); ok {
+				path = rest
+			}
+			parts := strings.Split(folded(path), string(filepath.Separator))
+			for _, name := range names {
+				if len(name) == 1 {
+					if ok, _ := filepath.Match(name[0], base); ok && !envTemplate(base) {
+						return true
+					}
+					continue
+				}
+				for i := range len(parts) - len(name) + 1 {
+					if matchesAll(name, parts[i:i+len(name)]) {
+						return true
+					}
+				}
+			}
+			return false
+		})
 	}
-	return out
+}
+
+// hops are path, each path its links lead to in turn, and the file it ends at, which need not exist. As the system
+// does, it goes up from where a link led, not from the link.
+func hops(path string) []string {
+	sep := string(filepath.Separator)
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	out := []string{path}
+	dir, rest := sep, strings.Split(path, sep)
+	for links := 0; len(rest) > 0; {
+		next := filepath.Join(dir, rest[0])
+		rest = rest[1:]
+		target, err := os.Readlink(next)
+		// A loop of links ends at the limit systems set.
+		if err != nil || links == 40 {
+			dir = next
+			continue
+		}
+		links++
+		if filepath.IsAbs(target) {
+			dir = sep
+		}
+		rest = append(strings.Split(target, sep), rest...)
+		out = append(out, filepath.Join(dir, filepath.Join(rest...)))
+	}
+	return append(out, dir)
+}
+
+// folded is path with each letter replaced by one that stands for all its cases, the long s and the Kelvin sign
+// included, which strings.ToLower leaves apart from s and k.
+func folded(path string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return unicode.ToLower(least)
+	}, path)
 }
 
 func matchesAll(patterns, parts []string) bool {

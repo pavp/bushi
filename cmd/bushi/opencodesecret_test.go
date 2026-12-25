@@ -35,6 +35,7 @@ func secretRepo(t *testing.T, controls map[string]string) (repo, dir, home strin
 	for link, target := range map[string]string{
 		"link.txt": ".env", "keys": filepath.Join(home, ".ssh"), "missing.txt": "new.key", "missing2.txt": filepath.Join(home, ".ssh", "authorized_keys"),
 		"hop.txt": "sub.env/.env", "sub.env/.env": filepath.Join(home, "vault.txt"), "missingdir": "secrets",
+		"up.txt": "keys/../.aws/credentials", "up2.txt": "keys/../.ssh/id_test",
 	} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, link)), 0o755); err != nil {
 			t.Fatal(err)
@@ -53,7 +54,7 @@ func TestOpenCodeRefusesToReadOrChangeASecretFile(t *testing.T) {
 			".env", "sub/.env", ".ENV", ".env.local", filepath.Join(repo, ".env"), "link.txt", "keys/id_test",
 			"~/.ssh/id_test", "~/.ssh", filepath.Join(home, ".ssh", "new"), "~/.credentials/a/b", "~/Library/Keychains/x",
 			"~/.aws/credentials", "~/.config/gh/hosts.yml", "server.pem", "sub/a.key", "secrets/db.txt", "sub/secrets/a/b.txt", "secrets/.env.example",
-			"missing.txt", "missing2.txt", "hop.txt", "missingdir/a.txt", "\u017fecrets/db.txt", "~/.\u017fsh/id_test", "server.\u212aey",
+			"missing.txt", "missing2.txt", "hop.txt", "up.txt", "up2.txt", "missingdir/a.txt", "\u017fecrets/db.txt", "~/.\u017fsh/id_test", "server.\u212aey",
 		} {
 			for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
 				if got := openCodeCall(t, event, dir, repo, map[string]any{"path": path}, child); !got.Deny || !strings.Contains(got.Reason, secretReason) || !strings.Contains(got.Reason, "ask the user") {
@@ -76,6 +77,11 @@ func TestOpenCodeRefusesToReadOrChangeASecretFile(t *testing.T) {
 	if got := openCodeCall(t, "pre-tool-use-read", dir, repo, map[string]any{}, false); got != (openCodeAnswer{}) {
 		t.Errorf("a read without a path: got %+v", got)
 	}
+	for path, deny := range map[string]bool{".env": true, "a.txt": false, "..": false} {
+		if got := openCodeCall(t, "pre-tool-use-read", dir, "", map[string]any{"path": path}, false); got.Deny != deny {
+			t.Errorf("%s in a session without a directory: got %+v", path, got)
+		}
+	}
 }
 
 // macOS opens the files of its data volume under a second path that no link shows.
@@ -89,7 +95,8 @@ func TestOpenCodeKnowsASecretDirectoryByAnotherPath(t *testing.T) {
 	if _, err := os.Stat(alias); err != nil {
 		t.Skip("this system has no second path to its files")
 	}
-	for _, path := range []string{alias, filepath.Join(alias, "id_test"), filepath.Join(alias, "new")} {
+	for _, path := range []string{alias, filepath.Join(alias, "id_test"), filepath.Join(alias, "new"),
+		filepath.Join(alias, "..", ".config", "gh", "hosts.yml"), filepath.Join(alias, "..", ".credentials", "a")} {
 		for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
 			if got := openCodeCall(t, event, dir, repo, map[string]any{"path": path}, false); !got.Deny {
 				t.Errorf("%s of %s: got %+v", event, path, got)
@@ -105,12 +112,18 @@ func TestAProjectUnderAFolderNamedSecretsCanBeWorkedOn(t *testing.T) {
 	writeFile(t, filepath.Join(repo, "sub", "a.txt"), "a\n")
 	writeFile(t, filepath.Join(plain, "a.txt"), "a\n")
 	gitIn(t, repo, "init", "-q")
+	linked := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(filepath.Dir(parent), linked); err != nil {
+		t.Fatal(err)
+	}
+	linked = filepath.Join(linked, "secrets")
 	for _, c := range []struct {
 		cwd, path string
 		deny      bool
 	}{
 		{repo, "main.go", false}, {repo, "sub/a.txt", false}, {filepath.Join(repo, "sub"), "../main.go", false}, {plain, "a.txt", false},
 		{repo, "secrets/a.txt", true}, {repo, "sub/secrets/a.txt", true}, {repo, "../db.txt", true}, {repo, ".env", true}, {plain, "secrets/a.txt", true},
+		{repo, filepath.Join(linked, "app", "main.go"), false}, {repo, filepath.Join(linked, "app", "secrets", "a.txt"), true}, {repo, filepath.Join(linked, "db.txt"), true},
 	} {
 		for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
 			if got := openCodeCall(t, event, dir, c.cwd, map[string]any{"path": c.path}, false); got.Deny != c.deny {
