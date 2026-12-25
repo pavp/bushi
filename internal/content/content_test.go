@@ -361,6 +361,25 @@ func TestOutputStyleTimesTheVerifierByRisk(t *testing.T) {
 	}
 }
 
+func TestCorrectionsContinueWhileThereIsProgress(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"one correction batch fixing them all, then one recheck of those blockers only",
+		"Repeat while a round closes a blocker or tries a new cause, from the second on fixing every case of its kind",
+		"otherwise, or after three blocked verdicts in a row, open blockers go to the user as one decision",
+	} {
+		if !strings.Contains(style, want) {
+			t.Errorf("style lacks %q", want)
+		}
+	}
+	if strings.Contains(style, "earns a second batch") {
+		t.Error("style still caps corrections at a second batch for the same blocker")
+	}
+}
+
 func TestOutputStyleTrustsAWorkersRunOnTheTreeItLeft(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {

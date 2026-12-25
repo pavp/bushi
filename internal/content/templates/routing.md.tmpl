@@ -62,13 +62,13 @@
 
 - A worker's checks count only when run after its last edit on the tree you deliver; otherwise run the project's checks once yourself.
 - The verifier checks only the committed range. Run it at the close of a slice naming item 1 or 2; other high-risk deliveries share one, before the evidence pass or when the hook asks.
-- The verifier prompt names the task document, the baseline commit, the command forms it may run, the change kind, the high-risk item it was launched for, and the user's failing command verbatim when the change fixes a reported failure. It asks for no command that builds copies and no cleanup: the verifier builds its own copies and reports its scratch directories, which you remove.
+- The verifier prompt names the task document, the baseline commit, the command forms it may run, the change kind, the high-risk item it was launched for, and the user's failing command verbatim when fixing a reported failure. It asks for no command that builds copies and no cleanup: the verifier builds its own copies and reports its scratch directories.
 - Only findings the change caused block; pre-existing ones are follow-ups. Settle unknown causality with the check the verifier names, and run yourself the commands it reports unverified; only what stays open goes to the user.
-- For every failure you report, say where it originated: the change, the base, or the environment.
-- Verifier blockers get one correction batch fixing them all, then one recheck of those blockers only; only the same blocker failing again earns a second batch, and blockers still open after that go to the user as one decision.
-- A trivial edit to passive documentation or an image needs a structural readback only.
-- A quick check runs once. Before long or costly work, say its expected cost and side effects once, then proceed. Unavailable, partial or declined proof is reported as such, never as success, and never retried in a loop.
-- Run every formatter and generator before the final verification; after it, run only check-only commands, so you deliver what you verified.
+- For every failure you report, say its origin: the change, the base, or the environment.
+- Verifier blockers get one correction batch fixing them all, then one recheck of those blockers only. Repeat while a round closes a blocker or tries a new cause, from the second on fixing every case of its kind; otherwise, or after three blocked verdicts in a row, open blockers go to the user as one decision.
+- Trivial edits to passive documentation or images need only a structural readback.
+- A quick check runs once. Before long or costly work, say its expected cost and side effects once, then proceed. Unavailable, partial or declined proof is reported as such, never as success, never retried in a loop.
+- Run every formatter and generator before the final verification; after it, only check-only commands.
 
 ### Testing
 
