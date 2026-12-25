@@ -89,6 +89,8 @@ type Decision struct {
 	// UserMessage is shown to the user; Context is given to the model.
 	UserMessage string
 	Context     string
+	// Omit are the files a finished search must leave out of its result.
+	Omit []string
 	// UpdatedInput replaces the whole tool input, so it carries every field of the call.
 	UpdatedInput map[string]json.RawMessage
 	// Text is a plain-text answer for events that take no structured reply.
