@@ -32,7 +32,13 @@ func secretRepo(t *testing.T, controls map[string]string) (repo, dir, home strin
 	t.Setenv("HOME", home)
 	writeFile(t, filepath.Join(home, ".ssh", "id_test"), "x\n")
 	writeFile(t, filepath.Join(repo, ".env"), "x\n")
-	for link, target := range map[string]string{"link.txt": ".env", "keys": filepath.Join(home, ".ssh")} {
+	for link, target := range map[string]string{
+		"link.txt": ".env", "keys": filepath.Join(home, ".ssh"), "missing.txt": "new.key", "missing2.txt": filepath.Join(home, ".ssh", "authorized_keys"),
+		"hop.txt": "sub.env/.env", "sub.env/.env": filepath.Join(home, "vault.txt"), "missingdir": "secrets",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, link)), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.Symlink(target, filepath.Join(repo, link)); err != nil {
 			t.Fatal(err)
 		}
@@ -47,6 +53,7 @@ func TestOpenCodeRefusesToReadOrChangeASecretFile(t *testing.T) {
 			".env", "sub/.env", ".ENV", ".env.local", filepath.Join(repo, ".env"), "link.txt", "keys/id_test",
 			"~/.ssh/id_test", "~/.ssh", filepath.Join(home, ".ssh", "new"), "~/.credentials/a/b", "~/Library/Keychains/x",
 			"~/.aws/credentials", "~/.config/gh/hosts.yml", "server.pem", "sub/a.key", "secrets/db.txt", "sub/secrets/a/b.txt", "secrets/.env.example",
+			"missing.txt", "missing2.txt", "hop.txt", "missingdir/a.txt", "\u017fecrets/db.txt", "~/.\u017fsh/id_test", "server.\u212aey",
 		} {
 			for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
 				if got := openCodeCall(t, event, dir, repo, map[string]any{"path": path}, child); !got.Deny || !strings.Contains(got.Reason, secretReason) || !strings.Contains(got.Reason, "ask the user") {
@@ -71,12 +78,54 @@ func TestOpenCodeRefusesToReadOrChangeASecretFile(t *testing.T) {
 	}
 }
 
+// macOS opens the files of its data volume under a second path that no link shows.
+func TestOpenCodeKnowsASecretDirectoryByAnotherPath(t *testing.T) {
+	repo, dir, home := secretRepo(t, nil)
+	real, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join("/System/Volumes/Data", real, ".ssh")
+	if _, err := os.Stat(alias); err != nil {
+		t.Skip("this system has no second path to its files")
+	}
+	for _, path := range []string{alias, filepath.Join(alias, "id_test"), filepath.Join(alias, "new")} {
+		for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
+			if got := openCodeCall(t, event, dir, repo, map[string]any{"path": path}, false); !got.Deny {
+				t.Errorf("%s of %s: got %+v", event, path, got)
+			}
+		}
+	}
+}
+
+func TestAProjectUnderAFolderNamedSecretsCanBeWorkedOn(t *testing.T) {
+	_, dir := hookRepo(t, nil)
+	parent := filepath.Join(t.TempDir(), "secrets")
+	repo, plain := filepath.Join(parent, "app"), filepath.Join(parent, "plain")
+	writeFile(t, filepath.Join(repo, "sub", "a.txt"), "a\n")
+	writeFile(t, filepath.Join(plain, "a.txt"), "a\n")
+	gitIn(t, repo, "init", "-q")
+	for _, c := range []struct {
+		cwd, path string
+		deny      bool
+	}{
+		{repo, "main.go", false}, {repo, "sub/a.txt", false}, {filepath.Join(repo, "sub"), "../main.go", false}, {plain, "a.txt", false},
+		{repo, "secrets/a.txt", true}, {repo, "sub/secrets/a.txt", true}, {repo, "../db.txt", true}, {repo, ".env", true}, {plain, "secrets/a.txt", true},
+	} {
+		for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
+			if got := openCodeCall(t, event, dir, c.cwd, map[string]any{"path": c.path}, false); got.Deny != c.deny {
+				t.Errorf("%s of %s from %s: got %+v, want deny %v", event, c.path, c.cwd, got, c.deny)
+			}
+		}
+	}
+}
+
 func TestTheSecretFilesLevelIsTheUsers(t *testing.T) {
 	for level, want := range map[string]openCodeAnswer{"notice": {Context: secretReason}, "off": {}} {
 		repo, dir, _ := secretRepo(t, map[string]string{"secret-files": level})
 		for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
 			got := openCodeCall(t, event, dir, repo, map[string]any{"path": ".env"}, false)
-			if got.Deny || !strings.Contains(got.Context, want.Context) || (want.Context == "") != (got.Context == "") {
+			if got.Deny || strings.Contains(got.Context, "not run") || !strings.Contains(got.Context, want.Context) || (want.Context == "") != (got.Context == "") {
 				t.Errorf("%s at %s: got %+v", event, level, got)
 			}
 		}

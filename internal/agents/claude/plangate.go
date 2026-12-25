@@ -748,7 +748,7 @@ func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
 			settleOutside(input.Cwd, home)
 		}
 	}
-	secret := secretFiles()
+	secret := secretFiles(inputs[0].Cwd)
 	var notices []problem
 	for _, check := range []func(input agents.Event, path, home string) problem{
 		// The session's own state needs no git call per file, which finding another repository's may.
