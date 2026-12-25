@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -63,7 +64,10 @@ func DecodeEdits(name string, in io.Reader) (string, []agents.Event, error) {
 		if e.Tool.FilePath, err = callPath(w.Cwd, p); err != nil {
 			return w.ConfigDir, nil, err
 		}
-		events = append(events, e)
+		// A patch may hold several sections of one file.
+		if !slices.ContainsFunc(events, func(o agents.Event) bool { return o.Tool.FilePath == e.Tool.FilePath }) {
+			events = append(events, e)
+		}
 	}
 	return w.ConfigDir, events, nil
 }

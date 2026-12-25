@@ -51,6 +51,7 @@ func TestDecodeEditsNamesEveryFileACallTouches(t *testing.T) {
 		{map[string]any{"path": "/other/a.go", "content": "x"}, []string{"/other/a.go"}},
 		{map[string]any{"path": "~/a.go"}, []string{"/home/me/a.go"}},
 		{map[string]any{"patchText": patch}, []string{"/repo/new.go", "/home/me/a.go", "/other/b.go", "/repo/old.go"}},
+		{map[string]any{"patchText": "*** Update File: a.go\n*** Update File: b.go\n*** Update File: /repo/a.go"}, []string{"/repo/a.go", "/repo/b.go"}},
 		{map[string]any{"patchText": "nonsense"}, nil},
 	} {
 		in, err := json.Marshal(map[string]any{"sessionID": "child", "parentID": "main", "agent": "bushi-writer", "callID": "c1", "cwd": "/repo", "configDir": "/cfg", "input": c.input})

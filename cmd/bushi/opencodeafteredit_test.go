@@ -70,4 +70,10 @@ func TestOpenCodeRecordsNoWaitingPlanYet(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", "plan-gate.json")); !os.IsNotExist(err) {
 		t.Errorf("the plan is on record: %v", err)
 	}
+	outside := t.TempDir()
+	onOpenCode(t, dir, outside, "git -C "+repo+` commit --allow-empty -m "feat: x"`, false)
+	afterOpenCodeShell(t, dir, outside, "git -C "+repo+" status", false)
+	if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", "plan-gate.json")); !os.IsNotExist(err) {
+		t.Errorf("a command from outside the repository put the plan on record: %v", err)
+	}
 }
