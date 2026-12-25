@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,6 +41,8 @@ func TestOpenCodeReportsTheSliceAfterACommit(t *testing.T) {
 	base := gitIn(t, repo, "rev-parse", "--short", "main")
 	writeFile(t, filepath.Join(repo, ".git", "info", "exclude"), ".bushi/\n")
 	writeFile(t, filepath.Join(repo, ".bushi", "tasks", "x.md"), strings.NewReplacer("BASE", base, "1 one T1", "1 one T1 "+base).Replace(twoSlices))
+	afterOpenCodeShell(t, dir, repo, "git status", false)
+	hookOut(t, jsonOf(t, map[string]any{"sessionID": "s1", "cwd": repo, "configDir": dir, "prompt": "ok"}), "--runtime", "opencode", "user-prompt-submit")
 	const want = "Slice 1 (one)"
 	// The first git command only sets the HEAD that later commits are measured from.
 	if got := afterOpenCodeShell(t, dir, repo, "git add b.go", false); got != (openCodeAnswer{}) {
@@ -55,9 +56,6 @@ func TestOpenCodeReportsTheSliceAfterACommit(t *testing.T) {
 	}
 	if got := commitOnOpenCode(t, dir, repo, "c.go", true); strings.Contains(got.Context, want) {
 		t.Errorf("a subagent gets the slice's size: %+v", got)
-	}
-	if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", "plan-gate.json")); !os.IsNotExist(err) {
-		t.Errorf("a shell command put the plan on record: %v", err)
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/pavp/bushi/internal/config"
 )
 
 func bushi(args ...string) (string, int) {
@@ -50,7 +52,7 @@ func TestTheRuntimeFlagInstallsChecksAndUninstallsOpenCodeAlone(t *testing.T) {
 		t.Errorf("dry run exit %d changed the directory or asks for a restart:\n%s", code, out)
 	}
 	out, code = bushi("install", "--runtime", "opencode")
-	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "Bushi on OpenCode is experimental: the plan, publish and risk checks do not run there yet.", "bushi doctor --runtime opencode"} {
+	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "Bushi on OpenCode is experimental: the verifier check before publishing and Engram memory do not run there yet.", "bushi doctor --runtime opencode"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("install exit %d lacks %q:\n%s", code, want, out)
 		}
@@ -96,7 +98,6 @@ func TestTheRuntimeFlagRefusesWhatItCannotDo(t *testing.T) {
 		{[]string{"doctor", "--runtime", "pi"}, "--runtime takes claude-code or opencode"},
 		{[]string{"uninstall", "--yes", "--runtime", "pi"}, "--runtime takes claude-code or opencode"},
 		{[]string{"doctor", "--runtime", "opencode", "--all"}, "--all already checks the installs of every runtime"},
-		{[]string{"install", "--runtime", "opencode", "--no-plan-gate"}, "--no-plan-gate does nothing on OpenCode"},
 		{[]string{"install", "--runtime", "opencode", "--no-engram"}, "--no-engram does nothing on OpenCode"},
 		{[]string{"install", "--runtime", "opencode", "--permission-mode", "plan"}, "--permission-mode does nothing on OpenCode"},
 	} {
@@ -112,6 +113,26 @@ func TestTheRuntimeFlagRefusesWhatItCannotDo(t *testing.T) {
 	}
 	if out, code := bushi("install", "--runtime", "claude-code", "--dry-run"); code != 0 || !strings.Contains(out, claudeDir) {
 		t.Errorf("--runtime claude-code: exit %d, %s", code, out)
+	}
+}
+
+func TestTheHelpNamesEveryInstallFlagOpenCodeTakes(t *testing.T) {
+	out, _ := bushi("install", "--help")
+	if got := strings.Join(strings.Fields(out), " "); !strings.Contains(got, "takes only --dry-run, --no-context7 and --no-plan-gate;") {
+		t.Errorf("the help does not name them:\n%s", out)
+	}
+}
+
+func TestAnOpenCodeInstallKeepsThePlanGateOptOut(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := fakeOpenCode(t)
+	for _, args := range [][]string{{"install", "--runtime", "opencode", "--no-plan-gate"}, {"install", "--runtime", "opencode"}} {
+		if out, code := bushi(args...); code != 0 {
+			t.Fatalf("%v: exit %d, %s", args, code, out)
+		}
+		if cfg, err := config.LoadFor(dir, true); err != nil || !cfg.OptedOut(config.OptOutPlanGate) {
+			t.Errorf("after %v the plan gate is not opted out: %v", args, err)
+		}
 	}
 }
 

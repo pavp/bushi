@@ -83,8 +83,9 @@ Commands:
                                 acceptEdits, plan, auto, dontAsk or bypassPermissions), which later
                                 installs keep; uninstall restores the value from before the first install;
                                 --runtime is claude-code (the default) or opencode, which is
-                                experimental, needs OpenCode 2.6 or later and takes only --dry-run and
-                                --no-context7; the same flag points the commands below at that runtime
+                                experimental, needs OpenCode 2.6 or later and takes only --dry-run,
+                                --no-context7 and --no-plan-gate; the same flag points the commands
+                                below at that runtime
   uninstall [--dry-run] [--yes] [--remove-engram] [--runtime <runtime>]
                                 Remove what Bushi installed, restoring overwritten values;
                                 asks before changing anything unless --yes is given;
@@ -529,7 +530,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if runtimeID == opencode.RuntimeID {
-		for _, f := range []string{"--no-engram", "--no-plan-gate", "--permission-mode"} {
+		for _, f := range []string{"--no-engram", "--permission-mode"} {
 			if slices.Contains(args, f) {
 				fmt.Fprintf(stderr, "bushi install: %s does nothing on OpenCode; run it again without it\n", f)
 				return 2

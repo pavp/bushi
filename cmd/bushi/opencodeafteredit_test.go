@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,22 +57,5 @@ func TestOpenCodeReportsATaskDocumentAfterItsEdit(t *testing.T) {
 				t.Errorf("another file: got %+v, want silence", got)
 			}
 		})
-	}
-}
-
-// Nothing on OpenCode takes the user's reply yet, so a plan recorded there would hold Claude Code in the same repository.
-func TestOpenCodeRecordsNoWaitingPlanYet(t *testing.T) {
-	repo, dir := hookRepo(t, nil)
-	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
-	writeFile(t, doc, strings.Replace(twoSlices, "BASE", gitIn(t, repo, "rev-parse", "--short", "main"), 1))
-	afterOpenCodeEdit(t, dir, repo, map[string]any{"path": doc})
-	if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", "plan-gate.json")); !os.IsNotExist(err) {
-		t.Errorf("the plan is on record: %v", err)
-	}
-	outside := t.TempDir()
-	onOpenCode(t, dir, outside, "git -C "+repo+` commit --allow-empty -m "feat: x"`, false)
-	afterOpenCodeShell(t, dir, outside, "git -C "+repo+" status", false)
-	if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", "plan-gate.json")); !os.IsNotExist(err) {
-		t.Errorf("a command from outside the repository put the plan on record: %v", err)
 	}
 }
