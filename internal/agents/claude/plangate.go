@@ -740,6 +740,11 @@ func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, nil
 	}
 	defer begin(inputs[0])()
+	if !isUnserved(rulePlanGate) {
+		for _, input := range inputs {
+			settleOutside(input.Cwd, planDir(input.Cwd, cmp.Or(input.Tool.FilePath, input.Tool.NotebookPath)))
+		}
+	}
 	var notices []problem
 	for _, check := range []struct {
 		rule rule
@@ -759,7 +764,6 @@ func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
 			return problem{ruleWriterSurfaces, surfaceRefusal(input, path)}
 		}},
 		{rulePlanGate, func(input agents.Event, path, home string) problem {
-			settleOutside(input.Cwd, home)
 			p, err := planRefusal(home, input.StateDir, input.SessionID, joinDir(input.Cwd, path))
 			if err != nil {
 				logGate("pre-tool-use-edit", err)
