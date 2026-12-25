@@ -43,7 +43,11 @@ func engramFindings(opts Options) []check.Finding {
 			out = append(out, modeFinding(ctx, opts, b.Path))
 		}
 		if opts.Engram.Server != nil {
-			out = append(out, opts.Engram.Server.Finding(ctx, b.Version))
+			f := opts.Engram.Server.Finding(ctx, b.Version)
+			if product := opts.Adapter.Features().Vocabulary.Product; product != "" {
+				f.Message, f.Remedy = strings.ReplaceAll(f.Message, "Claude Code", product), strings.ReplaceAll(f.Remedy, "Claude Code", product)
+			}
+			out = append(out, f)
 		}
 	}
 	out = append(out, pluginFinding(opts, pluginFile))

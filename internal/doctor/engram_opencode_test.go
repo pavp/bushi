@@ -9,6 +9,7 @@ import (
 
 	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/check"
+	"github.com/pavp/bushi/internal/engram"
 )
 
 func TestEngramFindingsOnOpenCodeAskOnlyForWhatItUses(t *testing.T) {
@@ -22,6 +23,11 @@ func TestEngramFindingsOnOpenCodeAskOnlyForWhatItUses(t *testing.T) {
 		}
 		return out
 	}
+	opts.Engram.Server = &engram.Server{URL: "http://127.0.0.1:1"}
+	if f := findingsByID(engramFindings(opts))["engram-server"]; !strings.HasSuffix(f.Message, "the next OpenCode session starts one") {
+		t.Errorf("engram-server = %+v", f)
+	}
+	opts.Engram.Server = nil
 	if got := ids(); !slices.Equal(got, []string{"engram-version", "engram-plugin"}) {
 		t.Errorf("findings = %v", got)
 	}
