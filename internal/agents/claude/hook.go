@@ -101,6 +101,9 @@ func AfterEdit(input agents.Event) (agents.Decision, error) {
 	if note := notify(input, "post-tool-use", notices); note != "" {
 		d.Context = limit(joinNotices(note, d.Context))
 	}
+	if rules := firstTaskRules(input); rules != "" {
+		d.Context = limit(rules + d.Context)
+	}
 	if d.Block {
 		return deny(input, "post-tool-use", []rule{ruleTaskDocument}, d)
 	}
@@ -218,7 +221,7 @@ func announce(input agents.Event, reserve int) (string, error) {
 				return "", err
 			}
 		}
-		return limitTo(text, fieldLimit-reserve), nil
+		return withTaskRules(input, text, fieldLimit-reserve), nil
 	}
 	var b strings.Builder
 	if input.Source == "resume" || input.Source == "compact" {
@@ -234,7 +237,7 @@ func announce(input agents.Event, reserve int) (string, error) {
 	if b.Len() == 0 {
 		b.WriteString(folderTasks(input.Cwd))
 	}
-	return limitTo(b.String(), fieldLimit-reserve), nil
+	return withTaskRules(input, b.String(), fieldLimit-reserve), nil
 }
 
 // announceRoot reports the task documents of the branch checked out in root.
@@ -268,7 +271,7 @@ func announceRoot(input agents.Event, root string) (string, error) {
 			}
 			r = more[path]
 		}
-		fmt.Fprintf(&b, "Active task document for branch %s: %s. Read it and reconcile it with the code and the evidence before continuing the next unfinished task.\n", branch, path)
+		fmt.Fprintf(&b, activeDocument+"%s: %s. Read it and reconcile it with the code and the evidence before continuing the next unfinished task.\n", branch, path)
 		if src, err := os.ReadFile(path); err == nil {
 			if id, text, open := taskdoc.OpenCheckpoint(src); open {
 				fmt.Fprintf(&b, "Open checkpoint %s: %s. The user asked for this stop: until you stopped there, stop at it and wait for the user's next message; once you stopped there or the user explicitly continued, append a Log entry saying \"closes %s\" and carry on.\n", id, text, id)
@@ -290,7 +293,8 @@ func announceRoot(input agents.Event, root string) (string, error) {
 	return b.String(), nil
 }
 
-// AfterBash settles the current branch's task document, which the command may have written, reports a
+// AfterBash settles the current branch's task document, which the command may have written, and sends its rules the
+// first time it finds one, reports a
 // commit that skipped the commit checks, in every agent, and, in the main
 // thread, the slice's measured lines after a commit landed (and, once per slice start and budget, an overrun
 // after any git command moved HEAD), and
@@ -298,8 +302,11 @@ func announceRoot(input agents.Event, root string) (string, error) {
 // a commit landed.
 func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	settleShellWrite(input.Cwd, input.SessionID)
+	found := settleShellWrite(input.Cwd, input.SessionID)
 	if !strings.Contains(input.Tool.Command, "git") {
+		if found {
+			return agents.Decision{Context: firstTaskRules(input)}, nil
+		}
 		return agents.Decision{}, nil
 	}
 	addSessionCommits(input)
@@ -330,6 +337,11 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 				}
 				msgs = append(msgs, s)
 			}
+		}
+	}
+	if found {
+		if rules := firstTaskRules(input); rules != "" {
+			msgs = append([]string{rules}, msgs...)
 		}
 	}
 	if len(msgs) == 0 {
