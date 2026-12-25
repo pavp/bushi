@@ -242,15 +242,18 @@ test('a search asks bushi about its path first, and loses what it found in secre
   await assert.rejects((await started(fakeBushi(`echo '{"deny":true,"reason":"a secret"}'`))).hooks['execute.before'](grep), { message: 'a secret' })
   const match = (file, line, text) => ({ entry: { path: file, type: 'file' }, line, text, submatches: [] })
   const found = [match('a.txt', 1, 'fake a'), match('.env', 1, 'TOKEN=fake'), match('.env', 2, '/repo/a.txt:'), match('a.txt', 3, 'fake b'), match('../b.txt', 2, 'fake c')]
+  const long = (count) => ({ ...match('a.txt', 1, 'x'.repeat(2001)), submatches: Array(count).fill({}) })
   const entries = [{ path: '.env', type: 'file' }, { path: 'a.txt', type: 'file' }]
   const cases = [
     ['grep', found, ['/repo/a.txt', '/repo/.env', '/b.txt'], 'Found 3 matches\n/repo/a.txt:\n  Line 1: fake a\n  Line 3: fake b\n\n/b.txt:\n  Line 2: fake c'],
+    ['grep', [found[1], long(1), long(3), long(100), { ...found[0], submatches: [{}, {}] }], ['/repo/.env', '/repo/a.txt'],
+      `Found 4 matches\n/repo/a.txt:\n  Line 1: ${long(1).text}\n  Line 1 (3 matches, showing the first): ${long(3).text}\n  Line 1 (100+ matches, showing the first): ${long(3).text}\n  Line 1: fake a`],
     ['grep', found.slice(1, 3), ['/repo/.env'], 'No other results'],
     ['glob', entries, ['/repo/.env', '/repo/a.txt'], '/repo/a.txt'],
   ]
   for (const [tool, output, paths, text] of cases) {
     const bushi = fakeBushi(`echo '{"omit":["/repo/.env"],"context":"left out: 1"}'`)
-    const after = { ...shellCall({ tool, input: { pattern: 'x' } }), status: 'completed', result: { output, content: [{ type: 'text', text: 'TOKEN=fake'.repeat(20) }], metadata: { truncated: false } } }
+    const after = { ...shellCall({ tool, input: { pattern: 'x' } }), status: 'completed', result: { output, content: [{ type: 'text', text: 'TOKEN=fake'.repeat(2000) }], metadata: { truncated: false } } }
     await (await started(bushi)).hooks['execute.after'](after)
     assert.equal(bushi.args(), 'hook --runtime opencode post-tool-use-search')
     assert.deepEqual(bushi.asked().input, { paths })
@@ -261,11 +264,17 @@ test('a search asks bushi about its path first, and loses what it found in secre
 
 test('a search cut short stays cut short without its secret files', async () => {
   const output = ['.env', 'a.txt', 'b.txt'].map((path) => ({ path, type: 'file' }))
-  for (const [length, truncated, files] of [[200, true, '/repo/a.txt\n/repo/b.txt'], [14, false, '/repo/a.txt']]) {
+  for (const [length, truncated, files, shown] of [[200, true, '/repo/a.txt\n/repo/b.txt', 2], [14, false, '/repo/a.txt', 1]]) {
     const after = { ...shellCall({ tool: 'glob', input: { pattern: '*' } }), status: 'completed', result: { output, content: [{ type: 'text', text: 'x'.repeat(length) }], metadata: { truncated } } }
     await (await started(fakeBushi(`echo '{"omit":["/repo/.env"]}'`))).hooks['execute.after'](after)
-    assert.deepEqual(after.result.content, [{ type: 'text', text: files + '\n\n(Results are truncated. Consider using a more specific path or pattern.)' }])
+    assert.deepEqual(after.result.content, [{ type: 'text', text: `${files}\n\n(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)` }])
   }
+})
+
+test('an answer longer than a megabyte still leaves files out', async () => {
+  const after = { ...shellCall({ tool: 'glob', input: { pattern: '*' } }), status: 'completed', result: { output: [{ path: '.env' }], content: [{ type: 'text', text: '/repo/.env' }], metadata: {} } }
+  await (await started(fakeBushi(`printf '{"omit":["/repo/.env"]}'; head -c 2000000 /dev/zero | tr '\\0' ' '`))).hooks['execute.after'](after)
+  assert.deepEqual(after.result.output, [])
 })
 
 test('a search with no secret in it, or with a bushi that cannot answer, keeps its result', async () => {

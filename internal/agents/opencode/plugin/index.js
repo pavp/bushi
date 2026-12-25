@@ -46,6 +46,10 @@ const searches = new Set(['grep', 'glob'])
 // foundFile is the file a match of grep or an entry of glob names, relative to directory in the tool's output.
 const foundFile = (directory, found) => path.resolve(directory, (found.entry ?? found).path)
 
+// moreMatches is OpenCode's note on a line it cut around the first of several matches, at its own sizes.
+const moreMatches = ({ text, submatches }) =>
+  submatches?.length > 1 && text.length > 2000 ? ` (${submatches.length < 100 ? submatches.length : submatches.length + '+'} matches, showing the first)` : ''
+
 // withoutFiles is a search's result without the files in omit, its text written again as OpenCode writes it and never
 // longer than it was, since OpenCode cuts it at a size the plugin does not see.
 function withoutFiles(result, directory, omit) {
@@ -53,10 +57,11 @@ function withoutFiles(result, directory, omit) {
   const lines = output[0]?.entry ? [`Found ${output.length} matches`] : []
   let room = result.content.reduce((total, { text = '' }) => total + text.length, 0)
   let truncated = result.metadata?.truncated
+  let shown = 0
   let current
   for (const found of output) {
     const file = foundFile(directory, found)
-    const next = found.entry ? [`  Line ${found.line}: ${found.text}`] : [file]
+    const next = found.entry ? [`  Line ${found.line}${moreMatches(found)}: ${found.text}`] : [file]
     if (found.entry && file !== current) next.unshift(...(current ? [''] : []), file + ':')
     room -= next.join('\n').length + 1
     if (room < 0) {
@@ -65,9 +70,10 @@ function withoutFiles(result, directory, omit) {
     }
     lines.push(...next)
     current = file
+    shown++
   }
   if (!output.length) lines.push('No other results')
-  if (truncated) lines.push('', '(Results are truncated. Consider using a more specific path or pattern.)')
+  if (truncated) lines.push('', `(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)`)
   return { ...result, output, content: [{ type: 'text', text: lines.join('\n') }] }
 }
 
@@ -79,7 +85,7 @@ async function ask(bin, hook, call) {
   try {
     // execFile reports a missing bushi to its callback, but throws at once for one the system cannot start.
     const out = await new Promise((resolve, reject) => {
-      const child = execFile(bin, args, { timeout: answerTimeout, killSignal: 'SIGKILL' }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
+      const child = execFile(bin, args, { timeout: answerTimeout, killSignal: 'SIGKILL', maxBuffer: Infinity }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
       // A bushi that ends before it reads its input breaks the pipe; the callback above already covers it.
       child.stdin?.on('error', () => {})
       child.stdin?.end(JSON.stringify(call))
