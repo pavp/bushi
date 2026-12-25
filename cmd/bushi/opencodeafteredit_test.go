@@ -21,7 +21,7 @@ func afterOpenCodeEdit(t *testing.T, dir, repo string, input map[string]any) ope
 func TestOpenCodeReportsATaskDocumentAfterItsEdit(t *testing.T) {
 	for _, level := range []string{"notice", "block"} {
 		t.Run(level, func(t *testing.T) {
-			repo, dir := hookRepo(t, map[string]string{"task-document": level})
+			repo, dir := hookRepo(t, map[string]string{"task-document-invalid": level})
 			docs := filepath.Join(repo, ".bushi", "tasks")
 			broken, warned, other := filepath.Join(docs, "broken.md"), filepath.Join(docs, "x.md"), filepath.Join(repo, "a.txt")
 			valid := strings.NewReplacer("BASE", gitIn(t, repo, "rev-parse", "--short", "main"), "Goal.", "# X\n\nWhy: a\nDone when: b", "S1 [test]", "S1", "## Tasks", "## Scope\n\n- In: a.\n\n## Tasks", "## Log", "## Notes\n\n## Log").Replace(twoSlices)
@@ -40,6 +40,9 @@ func TestOpenCodeReportsATaskDocumentAfterItsEdit(t *testing.T) {
 				want[path] = strings.TrimPrefix(got.Reason+"\n\n"+got.HookSpecificOutput.AdditionalContext, "\n\n")
 				if !strings.Contains(want[path], part) || (path == warned) == strings.Contains(want[path], "is invalid") {
 					t.Fatalf("Claude Code's report of %s = %q", path, want[path])
+				}
+				if path == broken && (got.Reason != "") != (level == "block") {
+					t.Fatalf("at level %s Claude Code's reason = %q", level, got.Reason)
 				}
 			}
 			for input, path := range map[string]string{".bushi/tasks/broken.md": broken, warned: warned} {
