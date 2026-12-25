@@ -31,7 +31,9 @@ type wireEvent struct {
 		Tokens int `json:"tokens"`
 		Limit  int `json:"limit"`
 	} `json:"usage"`
-	Input struct {
+	// ChildAgent is the agent the child session a launch continues runs as now.
+	ChildAgent string `json:"childAgent"`
+	Input      struct {
 		Command    string `json:"command"`
 		Workdir    string `json:"workdir"`
 		Background bool   `json:"background"`
@@ -64,6 +66,10 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 		return e, err
 	}
 	e.Tool = agents.ToolInput{Command: w.Input.Command, RunInBackground: w.Input.Background, SubagentType: w.Input.Agent, Prompt: w.Input.Prompt, To: w.Input.SessionID}
+	// OpenCode makes the child another agent then, which is a launch of that one.
+	if w.ChildAgent != "" && w.ChildAgent != w.Input.Agent {
+		e.Tool.To = ""
+	}
 	e.Cwd, err = callPath(w.Cwd, w.Input.Workdir)
 	return e, err
 }

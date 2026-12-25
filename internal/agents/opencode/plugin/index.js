@@ -105,6 +105,15 @@ async function parentOf(ctx, sessionID) {
   }
 }
 
+// agentOf is the agent a child session runs as now; a launch that continues it may name another, which it then becomes.
+async function agentOf(ctx, sessionID) {
+  try {
+    return (await ctx.session.get({ sessionID }))?.agent
+  } catch {
+    return undefined
+  }
+}
+
 async function guardCalls(ctx, { bin, configDir }) {
   const notices = new Map()
   const warned = new Set()
@@ -114,7 +123,8 @@ async function guardCalls(ctx, { bin, configDir }) {
   // judge resolves to the answer of bushi's hook about event's call, empty when it gave none.
   const judge = async (hook, { tool, sessionID, agent, id: callID, input }) => {
     const parentID = await parentOf(ctx, sessionID)
-    const answer = await ask(bin, hook, { configDir, sessionID, parentID, agent, callID, cwd: ctx.location.directory, tool, input })
+    const childAgent = tool === 'subagent' && input.sessionID ? await agentOf(ctx, input.sessionID) : undefined
+    const answer = await ask(bin, hook, { configDir, sessionID, parentID, agent, callID, cwd: ctx.location.directory, tool, input, childAgent })
     if (answer) return answer
     if (!warned.has(sessionID)) {
       warned.add(sessionID)
@@ -151,9 +161,16 @@ async function guardCalls(ctx, { bin, configDir }) {
   })
 }
 
+// atWork says whether a verifier was started and its report not read yet, so that a message joins that run: the start
+// recorded for it says which commit it checks. waiting holds those that rest only until their own work ends.
+function atWork(history, waiting) {
+  const last = history.findLast(({ type }) => ['user', 'assistant', 'idle'].includes(type))
+  return last && (last.type !== 'idle' || (last.outcome === 'succeeded' && waiting))
+}
+
 // relayPrompts gives bushi what the user types in a main session, which answers a plan that waits, and what a writer or
 // a verifier is asked, which names the paths one may edit and starts the other; it takes a session out of sentBack at each prompt. An error in the hook would make OpenCode drop the prompt, so none may leave it.
-async function relayPrompts(ctx, { bin, configDir }, sentBack) {
+async function relayPrompts(ctx, { bin, configDir }, sentBack, waiting) {
   const warned = new Set()
   await ctx.session.hook('prompt', async ({ sessionID, prompt, metadata }) => {
     try {
@@ -164,10 +181,13 @@ async function relayPrompts(ctx, { bin, configDir }, sentBack) {
       if (!session) return
       const { parentID, agent } = session
       if (parentID && !['bushi-writer', 'bushi-verifier'].includes(agent)) return
+      if (parentID && agent === 'bushi-verifier' && atWork(await ctx.session.context({ sessionID }), waiting.has(sessionID))) return
       const event = { configDir, sessionID, cwd: ctx.location.directory, prompt: prompt.text }
       if (await (parentID ? ask(bin, 'subagent-start', { ...event, parentID, agent }) : ask(bin, 'user-prompt-submit', event))) return
-      if (warned.has(sessionID)) return
-      warned.add(sessionID)
+      // A parent is told once for all its subagents.
+      const about = parentID ? 'subagents of ' + parentID : sessionID
+      if (warned.has(about)) return
+      warned.add(about)
       const missed = parentID
         ? 'Bushi did not see what a subagent was asked, so a writer may edit outside its paths and a verdict may not count: check them yourself.'
         : "Bushi did not see the user's message, so a plan that waits for their reply still waits."
@@ -277,7 +297,7 @@ const noticeDelay = 500
 
 // checkTurns lets bushi send a main session back once when its turn ends with something missing, and gives it the
 // report a verifier ends with. An error in the hook would fail the turn, so none may leave it.
-async function checkTurns(ctx, { bin, configDir }, sentBack) {
+async function checkTurns(ctx, { bin, configDir }, sentBack, waiting) {
   const warned = new Set()
   await ctx.session.hook('experimental.idle', async ({ sessionID, background }) => {
     const later = (message) => setTimeout(async () => {
@@ -293,11 +313,14 @@ async function checkTurns(ctx, { bin, configDir }, sentBack) {
       const { parentID, agent } = session
       if (parentID) {
         // The hook runs again when the verifier's own work ends, and its report comes then.
-        if (agent !== 'bushi-verifier' || background.some((work) => work.sessionID === sessionID)) return
+        if (agent !== 'bushi-verifier') return
+        if (background.some((work) => work.sessionID === sessionID)) return void waiting.add(sessionID)
+        waiting.delete(sessionID)
         const lastMessage = lastReply(await ctx.session.context({ sessionID }))
         if (await ask(bin, 'subagent-stop', { configDir, sessionID, parentID, agent, cwd: ctx.location.directory, lastMessage })) return
-        if (warned.has(sessionID)) return
-        warned.add(sessionID)
+        const about = 'subagents of ' + parentID
+        if (warned.has(about)) return
+        warned.add(about)
         // Not awaited: OpenCode holds the verifier until this hook returns.
         ctx.session.synthetic({
           sessionID: parentID,
@@ -354,6 +377,8 @@ export default {
     let complete = true
     // The main sessions sent back since their last prompt.
     const sentBack = new Set()
+    // The verifiers that rest while their own work runs.
+    const waiting = new Set()
     const attempt = async (step) => {
       try {
         await step()
@@ -366,10 +391,10 @@ export default {
       const instructions = beside('instructions.md')
       await ctx.agent.transform((agents) => attempt(() => addInstructions(agents, instructions)))
     })
-    await attempt(() => relayPrompts(ctx, settings, sentBack))
+    await attempt(() => relayPrompts(ctx, settings, sentBack, waiting))
     await attempt(() => watchSteps(ctx, settings))
     await attempt(() => keepTasks(ctx, settings))
-    await attempt(() => checkTurns(ctx, settings, sentBack))
+    await attempt(() => checkTurns(ctx, settings, sentBack, waiting))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))
   },

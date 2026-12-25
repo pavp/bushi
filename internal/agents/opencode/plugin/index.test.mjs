@@ -604,9 +604,10 @@ test('a notice for the user comes once the turn has ended, so it starts no other
 
 test("a verifier's last reply is put to bushi once none of its own work is left", async () => {
   const bushi = fakeBushi('echo {}')
-  const history = { s2: [{ type: 'assistant', content: [{ type: 'text', text: 'Verdict: pass' }] }] }
+  const history = {}
   const h = await started(bushi, { parents: { s2: 's1' }, roles: { s2: 'bushi-verifier' }, history })
   await h.hooks.prompt(typed({ sessionID: 's2', prompt: { text: 'check it' } }))
+  history.s2 = [{ type: 'assistant', content: [{ type: 'text', text: 'Verdict: pass' }] }]
   assert.equal(bushi.args(), 'hook --runtime opencode subagent-start')
   await idle(h, { sessionID: 's2', background: [{ kind: 'shell', sessionID: 's2' }] })
   assert.equal(bushi.args(), 'hook --runtime opencode subagent-start')
@@ -614,6 +615,45 @@ test("a verifier's last reply is put to bushi once none of its own work is left"
   assert.equal(bushi.args(), 'hook --runtime opencode subagent-stop')
   assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's2', parentID: 's1', agent: 'bushi-verifier', cwd: '/repo', lastMessage: 'Verdict: pass' })
   assert.deepEqual(h.told, [])
+})
+
+test("a message to a verifier at work does not start it again, and one to a verifier at rest does", async () => {
+  const at = (type, outcome) => ({ type, outcome, content: [] })
+  const shell = [{ kind: 'shell', sessionID: 's2' }]
+  for (const [why, history, background, starts] of [
+    ['running', [at('user'), at('assistant')], undefined, false],
+    ['told something while running', [at('user'), at('synthetic')], undefined, false],
+    ['done', [at('assistant'), at('idle', 'succeeded')], [], true],
+    ['done, then told something', [at('assistant'), at('idle', 'succeeded'), at('synthetic')], [], true],
+    ['waiting for its own shell', [at('assistant'), at('idle', 'succeeded')], shell, false],
+    ['interrupted', [at('assistant'), at('idle', 'interrupted')], undefined, true],
+    ['interrupted after it waited', [at('assistant'), at('idle', 'interrupted')], shell, true],
+  ]) {
+    const bushi = fakeBushi('echo {}')
+    const h = await started(bushi, { parents: { s2: 's1' }, roles: { s2: 'bushi-verifier' }, history: { s2: history } })
+    if (background) await idle(h, { sessionID: 's2', background })
+    const before = bushi.ran() ? bushi.args() : ''
+    await h.hooks.prompt(typed({ sessionID: 's2' }))
+    const after = bushi.ran() ? bushi.args() : ''
+    assert.equal(after !== before && after.endsWith('subagent-start'), starts, why)
+  }
+})
+
+test('several subagents bushi cannot answer about are reported to their parent once', async () => {
+  const h = await started(fakeBushi('exit 3'), { parents: { s2: 's1', s3: 's1', s4: 's1', s5: 's1' }, roles: { s2: 'bushi-writer', s3: 'bushi-writer', s4: 'bushi-verifier', s5: 'bushi-verifier' } })
+  for (const sessionID of ['s2', 's3']) await h.hooks.prompt(typed({ sessionID }))
+  assert.equal(h.told.splice(0).length, 1)
+  assert.equal((await idle(h, { sessionID: 's4' })).during.length, 1)
+  assert.equal((await idle(h, { sessionID: 's5' })).during.length, 0)
+})
+
+test('a launch that continues a child names the agent the child is', async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi, { parents: { s2: 's1' }, roles: { s2: 'bushi-explorer' } })
+  const input = { agent: 'bushi-writer', description: 'x', prompt: 'build', sessionID: 's2' }
+  await h.hooks['execute.before'](shellCall({ tool: 'subagent', input }))
+  assert.equal(bushi.asked().childAgent, 'bushi-explorer')
+  assert.deepEqual(bushi.asked().input, input)
 })
 
 test("a bushi that cannot answer never holds a verifier's end, and its parent is told once", async () => {
