@@ -40,7 +40,8 @@ func TestAPushMayDeleteAnyBranchButTheDefault(t *testing.T) {
 	assertPushes(t, repo, true,
 		"git push origin --delete feat/other", "git push -d origin feat/other", "git push origin :feat/other", "git push origin :refs/heads/feat/other",
 		"git push origin --delete feat/old feat/other", "git push origin --delete feat/missing", "git push origin --delete feat/main",
-		"git push origin --delete v1", "git push origin :refs/tags/v1", "git branch -D feat/other && git push origin --delete feat/other")
+		"git push origin --delete v1", "git push origin :refs/tags/v1",
+		"git push origin HEAD :feat/other", "git push origin --delete 'fix/#12'", "git push origin :feat/a,b", "git push origin --delete fix/ñandú dep/a=b x%y", "git branch -D feat/other && git push origin --delete feat/other")
 	assertPushes(t, repo, false,
 		"git push origin --delete main", "git push -d origin main", "git push origin :main", "git push origin +:main", "git push origin :refs/heads/main",
 		"git push origin --delete heads/main", "git push origin :heads/main", "git push origin --delete Main",
@@ -54,8 +55,11 @@ func TestADeletedBranchWhoseNameCannotBeReadIsRefused(t *testing.T) {
 	for _, cmd := range []string{
 		"B=main; git push origin --delete $B", "B=main; git push origin :$B", "git push origin --delete \"$(git branch --show-current)\"",
 		"for b in main feat/other; do git push origin --delete \"$b\"; done", "git push origin --delete {main,feat/other}", "git push origin --delete HEAD",
+		"R='origin main'; git push $R --delete feat/other", "R='origin main'; git push --delete $R", "R='origin :main'; git push $R :feat/other",
+		"git push {origin,main} --delete feat/other", "git push \"$@\" --delete feat/other", "git push origin --delete feat/other --$X", "git push -o $X origin :feat/other",
+		"git push origin --delete `git branch --show-current`",
 	} {
-		if out := bashAs(t, repo, "s1", cmd); !refusedCall(out) || !strings.Contains(out, "write the branch's name") {
+		if out := bashAs(t, repo, "s1", cmd); !refusedCall(out) || !strings.Contains(out, "write out") {
 			t.Errorf("%s: %s; want a refusal that asks for the name", cmd, out)
 		}
 	}

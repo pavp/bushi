@@ -1300,11 +1300,16 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 	}
 	for _, d := range deleted {
 		name := strings.TrimPrefix(strings.TrimPrefix(d, "refs/"), "heads/")
-		switch {
-		case strings.EqualFold(name, def) || gitMemo.originDefault(name):
+		if strings.EqualFold(name, def) || gitMemo.originDefault(name) {
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", name)})
-		case !plainRef.MatchString(d) || d == "HEAD" || d == "@":
-			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes %s, which could be the default branch: write the branch's name in the command", d)})
+		}
+	}
+	if del || len(deleted) > 0 {
+		// Any word the shell expands, the remote and the options included, can add the default branch's name.
+		if i := slices.IndexFunc(args, func(a string) bool {
+			return strings.ContainsAny(a, "$`*?[{") || slices.Contains(deleted, a) && (a == "HEAD" || a == "@")
+		}); i >= 0 {
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes a branch and %s could stand for the default one: write out the remote and the branch names instead", args[i])})
 		}
 	}
 	read := sources
