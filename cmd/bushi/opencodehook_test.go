@@ -220,12 +220,7 @@ func TestOpenCodeAppliesOnlyTheRulesItsHooksSettle(t *testing.T) {
 		setup               func(t *testing.T, repo string)
 		served              bool
 	}{
-		{"plan-gate", `git commit -m "feat: x"`, "waits for the user's approval", func(t *testing.T, repo string) { plan(t, repo, twoSlices) }, false},
-		{"plan-changed", `git commit -m "feat: x"`, "the plan the user approved", func(t *testing.T, repo string) {
-			plan(t, repo, twoSlices)
-			hookOut(t, jsonOf(t, map[string]any{"cwd": repo, "session_id": "s1", "prompt": "yes, go on"}), "user-prompt-submit")
-			plan(t, repo, strings.NewReplacer("  - 2 two T2\n", "  - 2 two T2\n  - 3 three T3\n", "\n## Log", "- [ ] T3 S1 three: c. Route: inline.\n\n## Log").Replace(twoSlices))
-		}, false},
+		{"plan-gate", `git commit -m "feat: x"`, "waits for the user's approval", func(t *testing.T, repo string) { plan(t, repo, twoSlices) }, true},
 		{"publish-unverified", "gh pr create --fill", "high-risk", func(t *testing.T, repo string) {
 			highRisk(t, repo)
 			gitIn(t, repo, "commit", "-q", "-m", "feat: x")

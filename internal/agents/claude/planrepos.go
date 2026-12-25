@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,6 +46,16 @@ func planDir(cwd, path string) string {
 		return cwd
 	}
 	return nearestDir(resolveMissing(joinDir(cwd, path)))
+}
+
+// editHome is planDir for an edit of path, naming the top of its repository instead of each directory in it, so the
+// files of one call share their git queries. A path under .git keeps its own directory, which has no plan.
+func editHome(cwd, path string) string {
+	home := planDir(cwd, path)
+	if cwd == "" || inRepository(cwd) || slices.Contains(strings.Split(home, string(filepath.Separator)), ".git") {
+		return home
+	}
+	return cmp.Or(repositoryAbove(home), home)
 }
 
 // nearestDir is the closest directory above path that exists.

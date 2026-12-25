@@ -325,7 +325,7 @@ func recordPlan(cwd, doc, session, event string) error {
 // branches are left alone, since a write cannot be told apart from an untouched file.
 func settleShellWrite(cwd, session string) {
 	file, ok := planGateFile(cwd)
-	if cwd == "" || !ok || isUnserved(rulePlanGate) {
+	if cwd == "" || !ok {
 		return
 	}
 	st, err := loadPlanGate(file)
@@ -740,46 +740,42 @@ func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, nil
 	}
 	defer begin(inputs[0])()
-	if !isUnserved(rulePlanGate) {
-		// A refusal below must still leave the plan on record.
-		for _, input := range inputs {
-			settleOutside(input.Cwd, planDir(input.Cwd, cmp.Or(input.Tool.FilePath, input.Tool.NotebookPath)))
+	// A refusal below must still leave the plan on record.
+	settled := map[string]bool{}
+	for _, input := range inputs {
+		if home := editHome(input.Cwd, cmp.Or(input.Tool.FilePath, input.Tool.NotebookPath)); !settled[home] {
+			settled[home] = true
+			settleOutside(input.Cwd, home)
 		}
 	}
 	var notices []problem
-	for _, check := range []struct {
-		rule rule
-		run  func(input agents.Event, path, home string) problem
-	}{
+	for _, check := range []func(input agents.Event, path, home string) problem{
 		// The session's own state needs no git call per file, which finding another repository's may.
-		{ruleBushiState, func(input agents.Event, path, _ string) problem {
+		func(input agents.Event, path, _ string) problem {
 			if !isState(stateAreas(input.Cwd, input.StateDir), resolveMissing(joinDir(input.Cwd, path))) {
 				return problem{}
 			}
 			return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)}
-		}},
-		{ruleBushiState, func(input agents.Event, path, _ string) problem {
+		},
+		func(input agents.Event, path, _ string) problem {
 			return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)}
-		}},
-		{ruleWriterSurfaces, func(input agents.Event, path, _ string) problem {
+		},
+		func(input agents.Event, path, _ string) problem {
 			return problem{ruleWriterSurfaces, surfaceRefusal(input, path)}
-		}},
-		{rulePlanGate, func(input agents.Event, path, home string) problem {
+		},
+		func(input agents.Event, path, home string) problem {
 			p, err := planRefusal(home, input.StateDir, input.SessionID, joinDir(input.Cwd, path))
 			if err != nil {
 				logGate("pre-tool-use-edit", err)
 				return problem{}
 			}
 			return mainThread(input, []problem{p})[0]
-		}},
+		},
 	} {
-		if isUnserved(check.rule) {
-			continue
-		}
 		for _, input := range inputs {
 			path := cmp.Or(input.Tool.FilePath, input.Tool.NotebookPath)
-			home := planDir(input.Cwd, path)
-			p := check.run(input, path, home)
+			home := editHome(input.Cwd, path)
+			p := check(input, path, home)
 			if p.text == "" {
 				continue
 			}

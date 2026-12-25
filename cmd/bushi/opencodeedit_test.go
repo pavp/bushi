@@ -76,7 +76,7 @@ func TestOpenCodeJudgesALargePatchWithAsManyGitCallsAsASmallOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	count := func(files int, name, last string, deny bool) int {
+	count := func(cwd string, files int, name, last string, deny bool) int {
 		t.Helper()
 		_ = os.Remove(calls)
 		var b strings.Builder
@@ -85,7 +85,7 @@ func TestOpenCodeJudgesALargePatchWithAsManyGitCallsAsASmallOne(t *testing.T) {
 			fmt.Fprintf(&b, "*** Add File: "+name+"\n+a\n", i)
 		}
 		b.WriteString("*** Add File: " + last + "\n+a\n*** End Patch")
-		if got := openCodeEdit(t, dir, repo, map[string]any{"patchText": b.String()}, false); got.Deny != deny {
+		if got := openCodeEdit(t, dir, cwd, map[string]any{"patchText": b.String()}, false); got.Deny != deny {
 			t.Errorf("%d files and %s: got %+v, want deny %v", files, last, got, deny)
 		}
 		out, err := os.ReadFile(calls)
@@ -95,29 +95,23 @@ func TestOpenCodeJudgesALargePatchWithAsManyGitCallsAsASmallOne(t *testing.T) {
 		return strings.Count(string(out), "\n")
 	}
 	for i := range 60 {
-		if err := os.MkdirAll(filepath.Join(repo, "bushi", fmt.Sprint(i)), 0o755); err != nil {
-			t.Fatal(err)
+		for _, parent := range []string{"bushi", "own"} {
+			if err := os.MkdirAll(filepath.Join(repo, parent, fmt.Sprint(i)), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	for _, c := range []struct {
-		name, last string
-		deny       bool
-	}{{"new/%d.go", "b.txt", false}, {"new/%d.go", ".git/bushi/x.json", true}, {"bushi/%d/a.go", ".git/bushi/x.json", true}} {
-		if small, large := count(1, c.name, c.last, c.deny), count(60, c.name, c.last, c.deny); large != small {
+		cwd, name, last string
+		deny            bool
+	}{
+		{repo, "new/%d.go", "b.txt", false},
+		{repo, "new/%d.go", ".git/bushi/x.json", true},
+		{repo, "bushi/%d/a.go", ".git/bushi/x.json", true},
+		{t.TempDir(), repo + "/own/%d/a.go", repo + "/own/0/b.go", false},
+	} {
+		if small, large := count(c.cwd, 1, c.name, c.last, c.deny), count(c.cwd, 60, c.name, c.last, c.deny); large != small {
 			t.Errorf("a patch of %s ending in %s takes %d git calls with 60 files and %d with one", c.name, c.last, large, small)
 		}
-	}
-}
-
-func TestOpenCodeEditsDoNotWaitForAPlanYet(t *testing.T) {
-	repo, dir := hookRepo(t, nil)
-	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
-	writeFile(t, doc, strings.Replace(twoSlices, "BASE", gitIn(t, repo, "rev-parse", "--short", "main"), 1))
-	hookOut(t, jsonOf(t, map[string]any{"cwd": repo, "session_id": "s1", "tool_input": map[string]any{"file_path": doc}}), "post-tool-use")
-	if got := claudeCodeEdit(t, repo, filepath.Join(repo, "a.txt")); !strings.Contains(got, "waits for the user's approval") {
-		t.Fatalf("Claude Code's reason = %q", got)
-	}
-	if got := openCodeEdit(t, dir, repo, map[string]any{"path": "a.txt"}, false); got != (openCodeAnswer{}) {
-		t.Errorf("got %+v, want silence", got)
 	}
 }

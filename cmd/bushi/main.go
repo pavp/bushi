@@ -529,7 +529,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if runtimeID == opencode.RuntimeID {
-		for _, f := range []string{"--no-engram", "--no-plan-gate", "--permission-mode"} {
+		for _, f := range []string{"--no-engram", "--permission-mode"} {
 			if slices.Contains(args, f) {
 				fmt.Fprintf(stderr, "bushi install: %s does nothing on OpenCode; run it again without it\n", f)
 				return 2

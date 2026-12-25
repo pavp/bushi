@@ -49,7 +49,7 @@ func TestInstallAsksForTheRuntimeWhenBothArePossible(t *testing.T) {
 	done, cmd := press(t, plan, "y")
 	done = settle(t, done, cmd)
 	hasAll(t, "result", plain(done), "Install OpenCode · /u/opencode", "experimental", "✓ Install finished", "1 file created in /u/opencode.", "Restart OpenCode: a running one does not load Bushi until then.",
-		"● Bushi on OpenCode is experimental: the plan, publish and risk checks do not run there yet.", "After the restart, Doctor says whether the plugin has started.")
+		"● Bushi on OpenCode is experimental: the verifier check before publishing and Engram memory do not run there yet.", "After the restart, Doctor says whether the plugin has started.")
 	home, _ := press(t, done, "enter")
 	hasAll(t, "home after the install", plain(home), "OpenCode 2.6.7", "or install it for Claude Code")
 }

@@ -30,7 +30,7 @@ type Adapter struct {
 // What an install or its result tells the user about Bushi on OpenCode.
 const (
 	RestartNote      = "Restart OpenCode: a running one does not load Bushi until then."
-	ExperimentalNote = "Bushi on OpenCode is experimental: the plan, publish and risk checks do not run there yet."
+	ExperimentalNote = "Bushi on OpenCode is experimental: the verifier check before publishing and Engram memory do not run there yet."
 )
 
 // Host is what the hook handlers need to know of OpenCode.
@@ -40,7 +40,7 @@ var Host = agents.Host{
 	Install:          "bushi install --runtime " + RuntimeID,
 	BackgroundOption: "background",
 	NoVerifier:       "Bushi cannot record a bushi-verifier's verdict on OpenCode yet, so ask the user before publishing",
-	Unserved:         []string{"plan-gate", "plan-changed", "publish-unverified", "merge-unverified"},
+	Unserved:         []string{"publish-unverified", "merge-unverified"},
 	RenderVersion:    RenderVersion,
 }
 
