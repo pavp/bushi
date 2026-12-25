@@ -45,7 +45,8 @@ func planRemoveEngram(opts Options, m *manifest.Manifest, record *globalrecord.R
 		fmt.Fprintf(opts.Out, "engram stays: %s\n", reason)
 		return
 	}
-	if _, ok := opts.Adapter.EngramPlugin(); ok && !ownsPlugin(opts, m) {
+	owned := ownedPluginFile(m)
+	if _, ok := opts.Adapter.EngramPlugin(); ok && !ownsPlugin(opts, m) && (owned == nil || keyAction(*owned) != "remove") {
 		fmt.Fprintf(opts.Out, "engram stays: an Engram plugin Bushi cannot remove remains in %s\n", opts.Adapter.ConfigDir())
 		return
 	}

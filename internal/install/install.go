@@ -49,6 +49,9 @@ type Adapter interface {
 	EngramAllowRules() (file string, path []string, prefixes []string)
 	EngramMCP() (entry manifest.Entry, remove []string)
 	EngramPluginShipsMCP() bool
+	// EngramPluginFile is for a runtime whose Engram plugin is one file: where that file goes, the command that
+	// writes a copy of it under scratch, and the copy. An empty target means engram setup works on the runtime itself.
+	EngramPluginFile(engramPath, scratch string) (target string, setup []string, copied string)
 }
 
 // AgentChange replaces one agent's override; a zero Override resets the agent to inherit.
