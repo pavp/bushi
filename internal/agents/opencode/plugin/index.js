@@ -35,9 +35,12 @@ function addDocs(servers, docs) {
 // answerTimeout bounds how long a bushi that hangs holds a command, in milliseconds.
 const answerTimeout = 5000
 
-// ask resolves to bushi's answer about one shell call, or to nothing when it gave none.
-async function ask(bin, call) {
-  const args = ['hook', '--runtime', 'opencode', 'pre-tool-use-bash']
+// guards are the tools whose calls bushi judges before they run, with the hook that judges each.
+const guards = new Map([['shell', 'pre-tool-use-bash'], ['edit', 'pre-tool-use-edit'], ['write', 'pre-tool-use-edit'], ['patch', 'pre-tool-use-edit']])
+
+// ask resolves to the answer of bushi's hook about one call, or to nothing when it gave none.
+async function ask(bin, hook, call) {
+  const args = ['hook', '--runtime', 'opencode', hook]
   try {
     // execFile reports a missing bushi to its callback, but throws at once for one the system cannot start.
     const out = await new Promise((resolve, reject) => {
@@ -61,21 +64,22 @@ async function parentOf(ctx, sessionID) {
   }
 }
 
-async function guardShell(ctx, { bin, configDir }) {
+async function guardCalls(ctx, { bin, configDir }) {
   const notices = new Map()
   const warned = new Set()
   // With resume false the message waits for the session's next step instead of starting one.
   const tell = (sessionID, description, text) => ctx.session.synthetic({ sessionID, description, text, resume: false }).catch(() => {})
 
   await ctx.tool.hook('execute.before', async (event) => {
-    if (event.tool !== 'shell') return
-    const { sessionID, agent, id: callID, input } = event
+    const { tool, sessionID, agent, id: callID, input } = event
+    const hook = guards.get(tool)
+    if (!hook) return
     const parentID = await parentOf(ctx, sessionID)
-    const answer = await ask(bin, { configDir, sessionID, parentID, agent, callID, cwd: ctx.location.directory, tool: 'shell', input })
+    const answer = await ask(bin, hook, { configDir, sessionID, parentID, agent, callID, cwd: ctx.location.directory, tool, input })
     if (!answer) {
       if (warned.has(sessionID)) return
       warned.add(sessionID)
-      return tell(sessionID, 'Bushi did not check a command', 'Bushi did not check a shell command, so it ran without its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
+      return tell(sessionID, 'Bushi did not check a call', 'Bushi did not check a shell command or a file edit, so it ran without its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
     }
     if (answer.deny) throw new Error(answer.reason)
     const notice = [answer.notice, answer.context].filter(Boolean).join('\n\n')
@@ -108,7 +112,7 @@ export default {
   id: 'bushi',
   setup: async (ctx) => {
     const settings = JSON.parse(beside('settings.json'))
-    await guardShell(ctx, settings)
+    await guardCalls(ctx, settings)
     // An error in setup or in a change makes OpenCode unload the whole plugin, guard included, so none may leave here.
     let complete = true
     const attempt = async (step) => {

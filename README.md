@@ -28,7 +28,7 @@ bushi install
 bushi install --runtime opencode
 ```
 
-It needs OpenCode 2.6 or later and adds to its config directory Bushi's instructions for the build and plan agents, the skills, the writer, explorer and verifier agents, Context7 and the shell guards: a commit that holds secrets, a command that discards uncommitted work, a force push or a deletion of the default branch, and writes to Bushi's own state are refused. Restart OpenCode afterwards; its agent list then shows "(with Bushi)" beside build and plan. The plan approval, publish and risk checks, the edit guards and Engram memory do not run there yet. Your `opencode.json` is not changed.
+It needs OpenCode 2.6 or later and adds to its config directory Bushi's instructions for the build and plan agents, the skills, the writer, explorer and verifier agents, Context7 and the shell guards: a commit that holds secrets, a command that discards uncommitted work, a force push or a deletion of the default branch, and writes to Bushi's own state, by a command or a file edit, are refused. Restart OpenCode afterwards; its agent list then shows "(with Bushi)" beside build and plan. The plan approval, publish and risk checks and Engram memory do not run there yet. Your `opencode.json` is not changed.
 
 `--runtime opencode` also points `bushi doctor`, `bushi uninstall` and `bushi config` at OpenCode; without it they act on Claude Code. Each keeps its own agent models: `bushi config set verifier --runtime opencode --model provider/model#variant`.
 

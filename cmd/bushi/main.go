@@ -416,8 +416,8 @@ func afterTUI(final tea.Model, stderr io.Writer) int {
 // with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
 // Errors and panics go to the hook log instead.
 func runHook(args []string, stdout io.Writer) int {
-	if len(args) == 3 && args[0] == "--runtime" && args[1] == opencode.RuntimeID && args[2] == "pre-tool-use-bash" {
-		return runOpenCodeBashHook(args[2], stdout)
+	if len(args) == 3 && args[0] == "--runtime" && args[1] == opencode.RuntimeID && openCodeHooks[args[2]] != nil {
+		return runOpenCodeHook(args[2], stdout)
 	}
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0
@@ -441,17 +441,31 @@ func answerHook(event string, hook func(io.Reader, io.Writer) error, logError fu
 	return 0
 }
 
-// runOpenCodeBashHook logs an error in the config directory the payload names, or the environment's when it cannot be read.
-func runOpenCodeBashHook(event string, stdout io.Writer) int {
+// openCodeHooks read the payload of each event OpenCode's plugin relays into the calls to judge.
+var openCodeHooks = map[string]func(io.Reader) ([]agents.Event, agents.Handler, error){
+	"pre-tool-use-bash": func(in io.Reader) ([]agents.Event, agents.Handler, error) {
+		e, err := opencode.DecodeEvent(agents.PreToolUse, in)
+		return []agents.Event{e}, claude.GuardBash, err
+	},
+	"pre-tool-use-edit": func(in io.Reader) ([]agents.Event, agents.Handler, error) {
+		events, err := opencode.DecodeEdits(agents.PreToolUse, in)
+		return events, claude.GuardEdit, err
+	},
+}
+
+// runOpenCodeHook logs an error in the config directory the payload names, or the environment's when it cannot be read.
+func runOpenCodeHook(event string, stdout io.Writer) int {
 	home, _ := os.UserHomeDir()
 	dir, _ := opencode.ResolveDir(os.Getenv, home)
 	hook := func(in io.Reader, out io.Writer) error {
-		e, err := opencode.DecodeEvent(agents.PreToolUse, in)
-		dir = cmp.Or(e.StateDir, dir)
+		events, handle, err := openCodeHooks[event](in)
+		if len(events) > 0 {
+			dir = cmp.Or(events[0].StateDir, dir)
+		}
 		if err != nil {
 			return err
 		}
-		d, err := claude.GuardBash(e)
+		d, err := judgeAll(events, handle)
 		if err != nil {
 			return err
 		}
@@ -462,6 +476,30 @@ func runOpenCodeBashHook(event string, stdout io.Writer) int {
 			_ = hooklog.Append(dir, time.Now(), event, msg)
 		}
 	}, stdout)
+}
+
+// judgeAll answers one call that touches several files: the first refusal refuses it all, even when another file
+// could not be judged, and a notice several files share is given once.
+func judgeAll(events []agents.Event, handle agents.Handler) (agents.Decision, error) {
+	var all agents.Decision
+	var failed error
+	var users, contexts []string
+	add := func(list []string, s string) []string {
+		if s == "" || slices.Contains(list, s) {
+			return list
+		}
+		return append(list, s)
+	}
+	for _, e := range events {
+		d, err := handle(e)
+		if d.Deny {
+			return d, nil
+		}
+		failed = errors.Join(failed, err)
+		users, contexts = add(users, d.UserMessage), add(contexts, d.Context)
+	}
+	all.UserMessage, all.Context = strings.Join(users, "\n"), strings.Join(contexts, "\n")
+	return all, failed
 }
 
 func logHookError(event, msg string) {

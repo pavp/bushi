@@ -749,7 +749,7 @@ func GuardEdit(input agents.Event) (agents.Decision, error) {
 		},
 	} {
 		p := check()
-		if p.text == "" {
+		if p.text == "" || isUnserved(p.rule) {
 			continue
 		}
 		problems, noted := byLevel(input.StateDir, []problem{p})
