@@ -117,3 +117,11 @@ func TestAPushOfTooManyBranchesReadsTheOnesItDoesNotNameToo(t *testing.T) {
 		t.Errorf("logged %q\n%s", got, out)
 	}
 }
+
+func TestAPushTheHookStillStartsHasTimeToReadItsCommits(t *testing.T) {
+	setPushTimes(t, recheckTime, pushBudget, secretBudget)
+	defer memoGit()()
+	if left := gitMemo.readingLeft(secretBudget); left <= recheckTime/2 {
+		t.Errorf("%v to read with %v of the hook left", left, recheckTime)
+	}
+}

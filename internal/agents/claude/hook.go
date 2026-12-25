@@ -629,12 +629,13 @@ type memo struct {
 	unfetched string
 }
 
-// readingLeft is what is left of budget for reading, leaving the call time for its other checks.
+// readingLeft is what is left of budget for reading, leaving the call time to answer. It keeps back less than
+// recheckTime, the least a push starts with, or that push could not be read at all.
 func (m *memo) readingLeft(budget time.Duration) time.Duration {
 	m.mu.Lock()
 	spent := m.reading
 	m.mu.Unlock()
-	return min(budget-spent, m.left()-recheckTime)
+	return min(budget-spent, m.left()-recheckTime/4)
 }
 
 func (m *memo) spendReading(start time.Time) {
