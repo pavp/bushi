@@ -142,9 +142,9 @@ func guardResume(input agents.Event) (agents.Decision, error) {
 
 // fillOverride rewrites a built-in agent's launch to carry the configured model and effort the call does not
 // name; a value the call names wins. It leaves the permission decision to the user's rules, and lets the call
-// run unchanged when the config is unreadable or adds nothing.
+// run unchanged when the config is unreadable or adds nothing, or the runtime sends no whole input to rewrite.
 func fillOverride(input agents.Event, agent string) agents.Decision {
-	if input.StateDir == "" {
+	if input.StateDir == "" || input.RawTool == nil {
 		return agents.Decision{}
 	}
 	cfg, err := loadConfig(input.StateDir)

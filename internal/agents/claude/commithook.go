@@ -125,14 +125,10 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 		}
 	}
 	published, warnings := publishProblems(input.Tool.Command, input.Cwd, input.StateDir, landing)
-	note := hostOf(input).NoVerifier
-	if _, err := gitOutput(input.Cwd, "rev-parse", "--git-dir"); note == "" && err != nil {
-		note = "This session runs in no repository, so the bushi-verifier's launch prompt must name the repository's absolute path, or its verdict is not recorded"
-	}
-	if note != "" {
+	if _, err := gitOutput(input.Cwd, "rev-parse", "--git-dir"); err != nil {
 		for i := range published {
 			if r := published[i].rule; r == rulePublishUnverified || r == ruleMergeUnverified {
-				published[i].text += ". " + note
+				published[i].text += ". This session runs in no repository, so the bushi-verifier's launch prompt must name the repository's absolute path, or its verdict is not recorded"
 			}
 		}
 	}

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pavp/bushi/internal/config"
 )
 
 // launchOnBoth launches agent with prompt on each runtime, and returns OpenCode's answer and Claude Code's reason.
@@ -44,6 +46,26 @@ func TestOpenCodeRefusesTheLaunchesClaudeCodeRefuses(t *testing.T) {
 	check("a verifier told to switch branches", "bushi-verifier", "Run git checkout main and check T1", "never uses git checkout")
 	check("a verifier", "bushi-verifier", "Check T1", "")
 	check("another agent", "general", "Run git checkout main", "")
+}
+
+func TestAnOpenCodeChildContinuedAsAnotherAgentIsALaunch(t *testing.T) {
+	repo, dir := hookRepo(t, nil)
+	writePlanOnOpenCode(t, dir, repo)
+	for was, refused := range map[string]bool{"bushi-explorer": true, "bushi-writer": false, "": false} {
+		got := sessionAnswer(t, "pre-tool-use-agent", map[string]any{"sessionID": "s1", "agent": "build", "cwd": repo, "configDir": dir, "tool": "subagent", "childAgent": was,
+			"input": map[string]any{"agent": "bushi-writer", "description": "x", "prompt": "Build it", "sessionID": "ses_1"}})
+		if got.Deny != refused || refused && !strings.Contains(got.Reason, planWaits) {
+			t.Errorf("a child that was %q: %+v, want refused %v", was, got, refused)
+		}
+	}
+}
+
+func TestAnOpenCodeLaunchOfClaudeCodesBuiltInAgentIsLeftAlone(t *testing.T) {
+	repo, dir := hookRepo(t, nil)
+	writeFile(t, config.Path(dir), jsonOf(t, config.Config{Schema: config.SchemaVersion, Agents: map[string]config.AgentOverride{"general-purpose": {Model: "a/b"}}}))
+	if got, _ := launchOnBoth(t, dir, repo, "general-purpose", "x"); got != (openCodeAnswer{}) {
+		t.Errorf("got %+v, want silence", got)
+	}
 }
 
 func TestAnIncompleteOpenCodeLaunchRunsWithANoticeByDefault(t *testing.T) {

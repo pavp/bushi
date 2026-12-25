@@ -205,7 +205,7 @@ Goal.
 - L1 2026-12-02 user: "x"
 `
 
-func TestOpenCodeAppliesOnlyTheRulesItsHooksSettle(t *testing.T) {
+func TestOpenCodeAppliesTheRulesOfACommitAndWhatPublishesIt(t *testing.T) {
 	plan := func(t *testing.T, repo, src string) {
 		doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
 		writeFile(t, doc, strings.Replace(src, "BASE", gitIn(t, repo, "rev-parse", "--short", "main"), 1))
@@ -218,33 +218,29 @@ func TestOpenCodeAppliesOnlyTheRulesItsHooksSettle(t *testing.T) {
 	for _, c := range []struct {
 		rule, command, want string
 		setup               func(t *testing.T, repo string)
-		served              bool
 	}{
-		{"plan-gate", `git commit -m "feat: x"`, "waits for the user's approval", func(t *testing.T, repo string) { plan(t, repo, twoSlices) }, true},
+		{"plan-gate", `git commit -m "feat: x"`, "waits for the user's approval", func(t *testing.T, repo string) { plan(t, repo, twoSlices) }},
 		{"publish-unverified", "gh pr create --fill", "high-risk", func(t *testing.T, repo string) {
 			highRisk(t, repo)
 			gitIn(t, repo, "commit", "-q", "-m", "feat: x")
-		}, false},
+		}},
 		{"merge-unverified", "git push origin feat/x:main", "high-risk", func(t *testing.T, repo string) {
 			highRisk(t, repo)
 			gitIn(t, repo, "commit", "-q", "-m", "feat: x")
-		}, false},
-		{"commit-risk-trailer", `git commit -m "feat: x"`, "Risk: ", highRisk, true},
+		}},
+		{"commit-risk-trailer", `git commit -m "feat: x"`, "Risk: ", highRisk},
 		{"commit-default-branch-risk", `git commit -m "feat: x"`, "on the default branch main", func(t *testing.T, repo string) {
 			gitIn(t, repo, "switch", "-q", "main")
 			highRisk(t, repo)
-		}, true},
+		}},
 	} {
 		t.Run(c.rule, func(t *testing.T) {
 			repo, dir := hookRepo(t, map[string]string{c.rule: "block"})
 			c.setup(t, repo)
 			for _, child := range []bool{true, false} {
 				got := onOpenCode(t, dir, repo, c.command, child)
-				if c.served && !strings.Contains(got.Reason, c.want) {
+				if !strings.Contains(got.Reason, c.want) {
 					t.Errorf("child %v: OpenCode's reason lacks %q: %+v", child, c.want, got)
-				}
-				if !c.served && got != (openCodeAnswer{}) {
-					t.Errorf("child %v: OpenCode answers %+v, want silence", child, got)
 				}
 			}
 			if got := onClaudeCode(t, repo, c.command, false); !strings.Contains(got, c.want) {
@@ -297,15 +293,14 @@ func TestAnOpenCodeHookErrorIsLoggedAndRefusesNothing(t *testing.T) {
 }
 
 func TestAnUnknownRuntimeOrEventExitsQuietly(t *testing.T) {
-	saved := hooks["subagent-stop"]
-	t.Cleanup(func() { hooks["subagent-stop"] = saved })
-	hooks["subagent-stop"] = func(_ io.Reader, w io.Writer) error { _, err := io.WriteString(w, "ran"); return err }
-	for _, args := range [][]string{{"--runtime"}, {"--runtime", "opencode"}, {"--runtime", "opencode", "subagent-stop"}, {"--runtime", "other", "subagent-stop"}} {
+	t.Cleanup(func() { delete(hooks, "claude-only") })
+	hooks["claude-only"] = func(_ io.Reader, w io.Writer) error { _, err := io.WriteString(w, "ran"); return err }
+	for _, args := range [][]string{{"--runtime"}, {"--runtime", "opencode"}, {"--runtime", "opencode", "claude-only"}, {"--runtime", "other", "claude-only"}} {
 		if out := hookOut(t, "{}", args...); out != "" {
 			t.Errorf("hook %v prints %q", args, out)
 		}
 	}
-	if out := hookOut(t, "{}", "subagent-stop"); out != "ran" {
-		t.Errorf("hook subagent-stop prints %q", out)
+	if out := hookOut(t, "{}", "claude-only"); out != "ran" {
+		t.Errorf("hook claude-only prints %q", out)
 	}
 }

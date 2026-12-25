@@ -13,7 +13,7 @@ import (
 )
 
 // otherHost is a runtime other than Claude Code, as its codec would describe it.
-var otherHost = &agents.Host{Product: "Other", Install: "install-other", NoVerifier: "Other cannot launch one yet.", RenderVersion: 1}
+var otherHost = &agents.Host{Product: "Other", Install: "install-other", RenderVersion: 1}
 
 func TestTheRefusalsNameTheRuntimeOfTheEvent(t *testing.T) {
 	withBushiConfig(t)
@@ -27,8 +27,8 @@ func TestTheRefusalsNameTheRuntimeOfTheEvent(t *testing.T) {
 		}
 		return d.DenyReason
 	}
-	if got := bash("git push", false); !strings.Contains(got, "high-risk") || !strings.Contains(got, otherHost.NoVerifier) {
-		t.Errorf("the push refusal names no way out on this runtime: %q", got)
+	if got := bash("git push", false); !strings.Contains(got, "high-risk") {
+		t.Errorf("the push refusal names no high-risk commit: %q", got)
 	}
 	if got := bash("git commit -m 'feat: x' &", false); !strings.Contains(got, "in the background") || strings.Contains(got, "run_in_background") {
 		t.Errorf("the background refusal names Claude Code's option: %q", got)
@@ -37,8 +37,8 @@ func TestTheRefusalsNameTheRuntimeOfTheEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(d.Context, "bushi-verifier is due") || !strings.Contains(d.Context, otherHost.NoVerifier) {
-		t.Errorf("the verifier notice names no way out on this runtime: %q", d.Context)
+	if !strings.Contains(d.Context, "bushi-verifier is due") {
+		t.Errorf("no verifier notice on this runtime: %q", d.Context)
 	}
 }
 

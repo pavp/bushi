@@ -335,9 +335,6 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 				msgs = append(msgs, zone.Context)
 			}
 			if s := verifierDue(input.Cwd); s != "" {
-				if note := hostOf(input).NoVerifier; note != "" && strings.Contains(s, "bushi-verifier") {
-					s += " " + note
-				}
 				msgs = append(msgs, s)
 			}
 		}

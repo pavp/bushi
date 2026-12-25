@@ -52,7 +52,7 @@ func TestTheRuntimeFlagInstallsChecksAndUninstallsOpenCodeAlone(t *testing.T) {
 		t.Errorf("dry run exit %d changed the directory or asks for a restart:\n%s", code, out)
 	}
 	out, code = bushi("install", "--runtime", "opencode")
-	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "Bushi on OpenCode is experimental: the verifier check before publishing and Engram memory do not run there yet.", "bushi doctor --runtime opencode"} {
+	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "Bushi on OpenCode is experimental: Engram memory does not run there yet.", "bushi doctor --runtime opencode"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("install exit %d lacks %q:\n%s", code, want, out)
 		}
