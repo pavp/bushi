@@ -33,7 +33,7 @@ These Bushi checks do not run on OpenCode yet, so do their part yourself:
 
 - Plan approval: nothing holds the work back, so when a plan waits for approval, wait for the user's typed approval yourself before the first source write or writer launch.
 - Context zones: no context zone notices arrive, so update the task document at each unit boundary and read every rule for zone high as not reached.
-- Verification record: a ` + "`" + `bushi-verifier` + "`" + `'s verdict is not recorded and no hook asks for one, so launch it when the rules above call for it and report its verdict to the user.
+- Verification record: a ` + "`" + `bushi-verifier` + "`" + `'s verdict is not recorded, so Bushi's notice after a commit can name work already checked: launch it when the rules above call for it and report its verdict to the user.
 - Isolated runs: ` + "`" + `OPENCODE_CONFIG_DIR` + "`" + ` is the variable that redirects OpenCode's configuration.
 `
 

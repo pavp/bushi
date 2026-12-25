@@ -39,7 +39,7 @@ const answerTimeout = 5000
 const guards = new Map([['shell', 'pre-tool-use-bash'], ['edit', 'pre-tool-use-edit'], ['write', 'pre-tool-use-edit'], ['patch', 'pre-tool-use-edit']])
 
 // reports are the tools whose finished calls bushi looks at, with the hook that does.
-const reports = new Map([['edit', 'post-tool-use'], ['write', 'post-tool-use'], ['patch', 'post-tool-use']])
+const reports = new Map([['shell', 'post-tool-use-bash'], ['edit', 'post-tool-use'], ['write', 'post-tool-use'], ['patch', 'post-tool-use']])
 
 const join = (...texts) => texts.filter(Boolean).join('\n\n')
 

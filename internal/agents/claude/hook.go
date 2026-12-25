@@ -300,7 +300,9 @@ func announceRoot(input agents.Event, root string) (string, error) {
 // a commit landed.
 func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	settleShellWrite(input.Cwd, input.SessionID)
+	if !isUnserved(rulePlanGate) {
+		settleShellWrite(input.Cwd, input.SessionID)
+	}
 	if !strings.Contains(input.Tool.Command, "git") {
 		return agents.Decision{}, nil
 	}

@@ -205,7 +205,7 @@ Goal.
 - L1 2026-12-02 user: "x"
 `
 
-func TestOpenCodeLetsThroughWhatNoHookOfItsWouldSettle(t *testing.T) {
+func TestOpenCodeAppliesOnlyTheRulesItsHooksSettle(t *testing.T) {
 	plan := func(t *testing.T, repo, src string) {
 		doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
 		writeFile(t, doc, strings.Replace(src, "BASE", gitIn(t, repo, "rev-parse", "--short", "main"), 1))
@@ -218,32 +218,37 @@ func TestOpenCodeLetsThroughWhatNoHookOfItsWouldSettle(t *testing.T) {
 	for _, c := range []struct {
 		rule, command, want string
 		setup               func(t *testing.T, repo string)
+		served              bool
 	}{
-		{"plan-gate", `git commit -m "feat: x"`, "waits for the user's approval", func(t *testing.T, repo string) { plan(t, repo, twoSlices) }},
+		{"plan-gate", `git commit -m "feat: x"`, "waits for the user's approval", func(t *testing.T, repo string) { plan(t, repo, twoSlices) }, false},
 		{"plan-changed", `git commit -m "feat: x"`, "the plan the user approved", func(t *testing.T, repo string) {
 			plan(t, repo, twoSlices)
 			hookOut(t, jsonOf(t, map[string]any{"cwd": repo, "session_id": "s1", "prompt": "yes, go on"}), "user-prompt-submit")
 			plan(t, repo, strings.NewReplacer("  - 2 two T2\n", "  - 2 two T2\n  - 3 three T3\n", "\n## Log", "- [ ] T3 S1 three: c. Route: inline.\n\n## Log").Replace(twoSlices))
-		}},
+		}, false},
 		{"publish-unverified", "gh pr create --fill", "high-risk", func(t *testing.T, repo string) {
 			highRisk(t, repo)
 			gitIn(t, repo, "commit", "-q", "-m", "feat: x")
-		}},
+		}, false},
 		{"merge-unverified", "git push origin feat/x:main", "high-risk", func(t *testing.T, repo string) {
 			highRisk(t, repo)
 			gitIn(t, repo, "commit", "-q", "-m", "feat: x")
-		}},
-		{"commit-risk-trailer", `git commit -m "feat: x"`, "Risk: ", highRisk},
+		}, false},
+		{"commit-risk-trailer", `git commit -m "feat: x"`, "Risk: ", highRisk, true},
 		{"commit-default-branch-risk", `git commit -m "feat: x"`, "on the default branch main", func(t *testing.T, repo string) {
 			gitIn(t, repo, "switch", "-q", "main")
 			highRisk(t, repo)
-		}},
+		}, true},
 	} {
 		t.Run(c.rule, func(t *testing.T) {
 			repo, dir := hookRepo(t, map[string]string{c.rule: "block"})
 			c.setup(t, repo)
 			for _, child := range []bool{true, false} {
-				if got := onOpenCode(t, dir, repo, c.command, child); got != (openCodeAnswer{}) {
+				got := onOpenCode(t, dir, repo, c.command, child)
+				if c.served && !strings.Contains(got.Reason, c.want) {
+					t.Errorf("child %v: OpenCode's reason lacks %q: %+v", child, c.want, got)
+				}
+				if !c.served && got != (openCodeAnswer{}) {
 					t.Errorf("child %v: OpenCode answers %+v, want silence", child, got)
 				}
 			}
@@ -254,7 +259,7 @@ func TestOpenCodeLetsThroughWhatNoHookOfItsWouldSettle(t *testing.T) {
 	}
 }
 
-func TestOnlyClaudeCodeLeavesAPendingDeclaration(t *testing.T) {
+func TestBothRuntimesLeaveAPendingDeclaration(t *testing.T) {
 	repo, dir := hookRepo(t, nil)
 	writeFile(t, filepath.Join(repo, "a.txt"), "changed\n")
 	gitIn(t, repo, "add", "a.txt")
@@ -263,8 +268,11 @@ func TestOnlyClaudeCodeLeavesAPendingDeclaration(t *testing.T) {
 	if got := onOpenCode(t, dir, repo, commit, false); got.Deny {
 		t.Fatalf("OpenCode refused: %+v", got)
 	}
-	if _, err := os.Stat(pending); !os.IsNotExist(err) {
-		t.Errorf("OpenCode left a pending declaration: %v", err)
+	if _, err := os.Stat(pending); err != nil {
+		t.Errorf("OpenCode left no pending declaration: %v", err)
+	}
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
 	}
 	if got := onClaudeCode(t, repo, commit, false); got != "" {
 		t.Fatalf("Claude Code refused: %q", got)
