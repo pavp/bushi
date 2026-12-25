@@ -10,9 +10,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/content"
+	"github.com/pavp/bushi/internal/sessionstate"
 )
 
 var (
@@ -80,17 +82,12 @@ func surfaceCovers(entry, rel string) bool {
 // surfaceRefusal refuses, inside a bushi-writer, an edit of a path inside the repository, or inside any when the
 // session is in none, that the last edit-surfaces section of the writer's launch prompt, or of the last parent
 // message that re-sent one, does not cover; an entry covering the whole repository grants nothing there, and a refusal under a section the
-// launch check would refuse tells the writer to have the parent fix it. Both come from the writer's own transcript, <parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl;
-// when it or its section cannot be read, the edit passes.
+// launch check would refuse tells the writer to have the parent fix it. When the section cannot be read (see writerSection), the edit passes.
 func surfaceRefusal(input agents.Event, file string) string {
-	if input.AgentType != "bushi-writer" || file == "" || input.TranscriptPath == "" || !agentIDForm.MatchString(input.AgentID) {
+	if input.AgentType != "bushi-writer" || file == "" || !agentIDForm.MatchString(input.AgentID) {
 		return ""
 	}
-	prompt, ok := surfacesPrompt(filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl"))
-	if !ok {
-		return ""
-	}
-	body, ok := surfacesSection(prompt)
+	body, ok := writerSection(input)
 	if !ok {
 		return ""
 	}
@@ -127,6 +124,35 @@ func surfaceRefusal(input agents.Event, file string) string {
 		msg += "; also tell the parent to re-send the section fixed, since this check does not honor it as written: " + strings.Join(problems, "; ")
 	}
 	return msg
+}
+
+// surfacesKind holds the edit-surfaces section of each writer whose runtime keeps no transcript Bushi can read.
+const surfacesKind = "writer-surfaces"
+
+// recordSurfaces keeps the edit-surfaces section of what a writer is asked; a message without one changes nothing.
+func recordSurfaces(input agents.Event) error {
+	body, ok := surfacesSection(input.Prompt)
+	if !ok || input.StateDir == "" {
+		return nil
+	}
+	return sessionstate.Put(input.StateDir, surfacesKind, input.AgentID, body, time.Now())
+}
+
+// writerSection is the body of the writer's last edit-surfaces section: from its own transcript, <parent transcript
+// without .jsonl>/subagents/agent-<agent_id>.jsonl, or as recordSurfaces kept it when the event names no transcript.
+func writerSection(input agents.Event) (string, bool) {
+	if input.TranscriptPath == "" {
+		if input.StateDir == "" {
+			return "", false
+		}
+		body, ok, _ := sessionstate.Get(input.StateDir, surfacesKind, input.AgentID)
+		return body, ok
+	}
+	prompt, ok := surfacesPrompt(filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl"))
+	if !ok {
+		return "", false
+	}
+	return surfacesSection(prompt)
 }
 
 // surfaceNames are the paths a surfaces entry may name abs by, the one a refusal shows first: relative to the
