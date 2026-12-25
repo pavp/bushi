@@ -1,6 +1,9 @@
 package claude
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func pushDeleteRepo(t *testing.T) string {
 	withBushiConfig(t)
@@ -32,52 +35,32 @@ func assertPushes(t *testing.T, repo string, allow bool, cmds ...string) {
 	}
 }
 
-func TestDeletingABranchWithoutItsTrackingRefIsAllowedWhenMergedIntoOriginMain(t *testing.T) {
+func TestAPushMayDeleteAnyBranchButTheDefault(t *testing.T) {
 	repo := pushDeleteRepo(t)
-	gitIn(t, repo, "update-ref", "-d", "refs/remotes/origin/feat/old")
-	assertPushes(t, repo, true, "git push origin --delete feat/old")
-}
-
-func TestPushDeletesStayDeniedWhileLocalMainIsStale(t *testing.T) {
-	repo := pushDeleteRepo(t)
-	assertPushes(t, repo, false,
-		"git push origin --delete feat/other", "git push origin :feat/other", "git push origin --delete feat/missing",
-		"git push origin --delete main", "git push origin :main", "git push origin :refs/heads/main",
-		"git push origin --delete feat/old feat/other",
-		"git push -f origin main", "git push origin +main", "git push --force origin feat/x:main", "git push origin +HEAD:refs/heads/main",
+	assertPushes(t, repo, true,
+		"git push origin --delete feat/other", "git push -d origin feat/other", "git push origin :feat/other", "git push origin :refs/heads/feat/other",
+		"git push origin --delete feat/old feat/other", "git push origin --delete feat/missing", "git push origin --delete feat/main",
 		"git push origin --delete v1", "git push origin :refs/tags/v1",
-		"git push --mirror origin", "git push --prune origin")
+		"git push origin HEAD :feat/other", "git push origin --delete 'fix/#12'", "git push origin :feat/a,b", "git push origin --delete fix/ñandú dep/a=b x%y", "git branch -D feat/other && git push origin --delete feat/other")
+	assertPushes(t, repo, false,
+		"git push origin --delete main", "git push -d origin main", "git push origin :main", "git push origin +:main", "git push origin :refs/heads/main",
+		"git push origin --delete heads/main", "git push origin :heads/main", "git push origin --delete Main",
+		"git push origin --delete feat/other main", "git push -f origin main", "git push origin +main", "git push --force origin feat/x:main",
+		"git push origin +HEAD:refs/heads/main", "git push --mirror origin", "git push --prune origin")
 }
 
-func TestATagNamedLikeTheDefaultBranchDoesNotMakeABranchMerged(t *testing.T) {
+func TestADeletedBranchWhoseNameCannotBeReadIsRefused(t *testing.T) {
 	repo := pushDeleteRepo(t)
-	gitIn(t, repo, "tag", "main", "feat/other")
-	assertPushes(t, repo, false, "git push origin --delete feat/other")
-}
-
-func TestALocalBranchNamedOriginMainDoesNotMakeABranchMerged(t *testing.T) {
-	repo := pushDeleteRepo(t)
-	gitIn(t, repo, "branch", "origin/main", "feat/other")
-	assertPushes(t, repo, false, "git push origin --delete feat/other")
-}
-
-func TestOnlyOriginsDefaultBranchCountsAsMerged(t *testing.T) {
-	repo := pushDeleteRepo(t)
-	fork := t.TempDir()
-	gitIn(t, fork, "init", "-q", "--bare", "-b", "main")
-	gitIn(t, repo, "remote", "add", "fork", fork)
-	gitIn(t, repo, "push", "-q", "fork", "feat/other:main", "feat/other", "feat/old")
-	gitIn(t, repo, "fetch", "-q", "fork")
-	assertPushes(t, repo, false, "git push fork --delete feat/other")
-	assertPushes(t, repo, true, "git push fork --delete feat/old")
-}
-
-func TestWithoutOriginMainOnlyLocalMainCounts(t *testing.T) {
-	repo := pushDeleteRepo(t)
-	gitIn(t, repo, "remote", "set-head", "origin", "-d")
-	gitIn(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
-	assertPushes(t, repo, false, "git push origin --delete feat/old", "git push origin --delete feat/other")
-	gitIn(t, repo, "branch", "-f", "main", "feat/old")
-	assertPushes(t, repo, true, "git push origin --delete feat/old")
-	assertPushes(t, repo, false, "git push origin --delete feat/other")
+	withDefaultLevels(t)
+	for _, cmd := range []string{
+		"B=main; git push origin --delete $B", "B=main; git push origin :$B", "git push origin --delete \"$(git branch --show-current)\"",
+		"for b in main feat/other; do git push origin --delete \"$b\"; done", "git push origin --delete {main,feat/other}", "HOME=main; git push origin --delete ~", "git push origin --delete ma^x",
+		"R='origin main'; git push $R --delete feat/other", "R='origin main'; git push --delete $R", "R='origin :main'; git push $R :feat/other",
+		"git push {origin,main} --delete feat/other", "git push \"$@\" --delete feat/other", "git push origin --delete feat/other --$X", "git push -o $X origin :feat/other",
+		"git push origin --delete `git branch --show-current`",
+	} {
+		if out := bashAs(t, repo, "s1", cmd); !refusedCall(out) || !strings.Contains(out, "write out") {
+			t.Errorf("%s: %s; want a refusal that asks for the name", cmd, out)
+		}
+	}
 }

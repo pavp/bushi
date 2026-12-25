@@ -294,6 +294,7 @@ func TestLoadAcceptsKeysAtOrBelowTheDeclaredSchema(t *testing.T) {
 		`{"schema": 6, "thresholds": {"explorerMaxTurns": 80}}`,
 		`{"schema": 7, "agents": {"general-purpose": {"model": "sonnet", "effort": "high"}, "bushi-writer": {"model": "opus"}}}`,
 		`{"schema": 8, "controls": {"plan-gate": "notice", "push-scope": "off", "commit-secrets": "block"}}`,
+		`{"schema": 8, "controls": {"push-delete-branch": "block"}}`,
 	} {
 		if _, err := Load(writeConfig(t, body)); err != nil {
 			t.Errorf("Load(%s) = %v", body, err)

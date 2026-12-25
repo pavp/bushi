@@ -43,6 +43,36 @@ func Put(configDir, kind, session, value string, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if err := prepare(p, now); err != nil {
+		return err
+	}
+	_, err = atomicfile.Write(p, []byte(value), 0o644)
+	return err
+}
+
+// Claim stores an empty value unless the session has one, and reports whether this call stored it: of several
+// calls at once, one does.
+func Claim(configDir, kind, session string, now time.Time) (bool, error) {
+	p, err := path(configDir, kind, session)
+	if err != nil {
+		return false, err
+	}
+	if err := prepare(p, now); err != nil {
+		return false, err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		_, _, err = Get(configDir, kind, session)
+		return false, err
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, f.Close()
+}
+
+// prepare makes p's directory and, when p is new, prunes the values beside it untouched for a week.
+func prepare(p string, now time.Time) error {
 	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 		entries, _ := os.ReadDir(filepath.Dir(p))
 		for _, e := range entries {
@@ -51,9 +81,5 @@ func Put(configDir, kind, session, value string, now time.Time) error {
 			}
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	_, err = atomicfile.Write(p, []byte(value), 0o644)
-	return err
+	return os.MkdirAll(filepath.Dir(p), 0o755)
 }
