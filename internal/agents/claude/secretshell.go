@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ var patternCommands = setOf("grep egrep fgrep zgrep rg ag sed awk gawk jq yq per
 // valueOptions are options with a value in the next word that is not a file the command reads or writes.
 var valueOptions = map[string]map[string]bool{
 	"grep":  setOf("-A -B -C -m -d -D --include --exclude --exclude-dir --max-count --context --after-context --before-context"),
-	"rg":    setOf("-A -B -C -m -g -t -T -j -M -r -d --glob --iglob --type --type-not --max-count --threads --max-depth --max-columns --replace --sort --context"),
+	"rg":    setOf("-A -B -C -m -g -t -T -j -M -r -d --glob --iglob --type --type-not --max-count --threads --max-depth --max-columns --replace --sort --context --after-context --before-context --color --colors --encoding -E"),
 	"ag":    setOf("-A -B -C -m -G --ignore --ignore-dir"),
 	"awk":   setOf("-F -v"),
 	"gawk":  setOf("-F -v"),
@@ -33,7 +34,7 @@ var valueOptions = map[string]map[string]bool{
 	"rsync": setOf("-e -f --rsh --filter --exclude --include"),
 	"scp":   setOf("-i -F -o -P -J -l -c -S -D"),
 	"diff":  setOf("-x -I -L -U -C --exclude --label"),
-	"tar":   setOf("-C --directory --exclude"),
+	"tar":   setOf("--exclude"),
 	// curl and wget name files only in these.
 	"curl": setOf("-T -o --upload-file --output"),
 	"wget": setOf("-O -i --output-document --input-file --post-file --body-file"),
@@ -90,6 +91,8 @@ const readLimit = 5000
 type shellPlace struct {
 	dir, home string
 	vars      map[string]string
+	// last is where cd - goes back to.
+	last string
 }
 
 func (p *shellPlace) inner() *shellPlace {
@@ -97,7 +100,7 @@ func (p *shellPlace) inner() *shellPlace {
 	for k, v := range p.vars {
 		vars[k] = v
 	}
-	return &shellPlace{p.dir, p.home, vars}
+	return &shellPlace{p.dir, p.home, vars, p.last}
 }
 
 // fields are words as the shell expands them, but for globs; what only running the command would tell stays as $name.
@@ -142,7 +145,7 @@ func (s *shellReader) script(text string, at *shellPlace) {
 		}
 	}
 	for _, sc := range shellCommands(text, at.dir) {
-		s.command(sc.words, &shellPlace{sc.dir, at.home, at.vars})
+		s.command(sc.words, &shellPlace{sc.dir, at.home, at.vars, at.last})
 		s.files(sc.writes, sc.dir)
 	}
 }
@@ -229,8 +232,11 @@ func (s *shellReader) command(words []string, at *shellPlace) {
 		if len(to) == 0 && len(words) == 1 {
 			to = []string{at.home}
 		}
+		if slices.Contains(words, "-") {
+			to = []string{cmp.Or(at.last, at.dir)}
+		}
 		if len(to) > 0 {
-			at.dir = joinDir(at.dir, to[0])
+			at.last, at.dir = at.dir, joinDir(at.dir, to[0])
 		}
 	default:
 		s.files(namedFiles(words), at.dir)
@@ -281,13 +287,16 @@ func namedFiles(words []string) []string {
 		return nil
 	}
 	if name == "git" {
-		switch sub, args, _ := gitSubcommand(words[1:], ""); sub {
-		case "grep":
-			return namedFiles(append([]string{"grep"}, args...))
-		case "diff", "blame":
-			return namedFiles(append([]string{"cat"}, args...))
+		sub, args, dir := gitSubcommand(words[1:], "")
+		reader, ok := map[string]string{"grep": "grep", "diff": "cat", "blame": "cat"}[sub]
+		if !ok {
+			return nil
 		}
-		return nil
+		files := namedFiles(append([]string{reader}, args...))
+		for i, f := range files {
+			files[i] = joinDir(dir, f)
+		}
+		return files
 	}
 	if strings.HasSuffix(name, "grep") {
 		name = "grep"
@@ -295,6 +304,8 @@ func namedFiles(words []string) []string {
 	values := valueOptions[name]
 	pattern, patterned := patternCommands[name], patternCommands[name]
 	var files []string
+	// dir is where tar -C goes before it reads the names after it.
+	dir := ""
 	for i := 1; i < len(words); i++ {
 		w, opt := words[i], words[i]
 		short := len(w) > 2 && w[0] == '-' && w[1] != '-'
@@ -314,6 +325,12 @@ func namedFiles(words []string) []string {
 			} else if assigned && values[key] {
 				files = append(files, value)
 			}
+		case name == "tar" && (opt == "-C" || w == "--directory" || key == "--directory"):
+			if !assigned {
+				i, value = i+1, next
+			}
+			dir = joinDir(dir, value)
+			files = append(files, dir)
 		case name == "zip" && (w == "-x" || w == "-i"):
 			return files
 		case name == "jq" && (w == "--arg" || w == "--argjson"):
@@ -344,7 +361,7 @@ func namedFiles(words []string) []string {
 		case (name == "scp" || name == "rsync") && strings.Contains(strings.SplitN(w, "/", 2)[0], ":"):
 			// A file on another host.
 		default:
-			files = append(files, w)
+			files = append(files, joinDir(dir, w))
 		}
 	}
 	return files
