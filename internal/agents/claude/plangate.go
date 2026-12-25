@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -728,39 +729,69 @@ func planWaits(cwd, dir, session, again, event string) (string, error) {
 // documents under .bushi/ stay editable.
 // An internal error lets the edit run and is logged.
 func GuardEdit(input agents.Event) (agents.Decision, error) {
-	defer begin(input)()
-	path := input.Tool.FilePath
-	if path == "" {
-		path = input.Tool.NotebookPath
+	return GuardEdits([]agents.Event{input})
+}
+
+// GuardEdits is GuardEdit for one call that touches several files, an event for each: the first refusal refuses it
+// all. Bushi's state comes first for every file, and the files share their git queries: a host stops waiting for an
+// answer after a while, so a large call must not run out that time.
+func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
+	if len(inputs) == 0 {
+		return agents.Decision{}, nil
 	}
-	home := planDir(input.Cwd, path)
-	settleOutside(input.Cwd, home)
+	defer begin(inputs[0])()
 	var notices []problem
-	for _, check := range []func() problem{
-		func() problem { return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)} },
-		func() problem { return problem{ruleWriterSurfaces, surfaceRefusal(input, path)} },
-		func() problem {
+	for _, check := range []struct {
+		rule rule
+		run  func(input agents.Event, path, home string) problem
+	}{
+		// The session's own state needs no git call per file, which finding another repository's may.
+		{ruleBushiState, func(input agents.Event, path, _ string) problem {
+			if !isState(stateAreas(input.Cwd, input.StateDir), resolveMissing(joinDir(input.Cwd, path))) {
+				return problem{}
+			}
+			return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)}
+		}},
+		{ruleBushiState, func(input agents.Event, path, _ string) problem {
+			return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)}
+		}},
+		{ruleWriterSurfaces, func(input agents.Event, path, _ string) problem {
+			return problem{ruleWriterSurfaces, surfaceRefusal(input, path)}
+		}},
+		{rulePlanGate, func(input agents.Event, path, home string) problem {
+			settleOutside(input.Cwd, home)
 			p, err := planRefusal(home, input.StateDir, input.SessionID, joinDir(input.Cwd, path))
 			if err != nil {
 				logGate("pre-tool-use-edit", err)
 				return problem{}
 			}
 			return mainThread(input, []problem{p})[0]
-		},
+		}},
 	} {
-		p := check()
-		if p.text == "" || isUnserved(p.rule) {
+		if isUnserved(check.rule) {
 			continue
 		}
-		problems, noted := byLevel(input.StateDir, []problem{p})
-		// The plan is the last check, so a notice of it means the edit runs.
-		notePlanChange("pre-tool-use-edit", problems, noted, home)
-		if len(problems) > 0 {
-			return deny(input, "pre-tool-use-edit", rulesOf(problems), refusal(stamp("%s", p.text)))
+		for _, input := range inputs {
+			path := cmp.Or(input.Tool.FilePath, input.Tool.NotebookPath)
+			home := planDir(input.Cwd, path)
+			p := check.run(input, path, home)
+			if p.text == "" {
+				continue
+			}
+			problems, noted := byLevel(input.StateDir, []problem{p})
+			// The plan is the last check, so a notice of it means the edit runs.
+			notePlanChange("pre-tool-use-edit", problems, noted, home)
+			if len(problems) > 0 {
+				return deny(input, "pre-tool-use-edit", rulesOf(problems), refusal(stamp("%s", p.text)))
+			}
+			for _, n := range noted {
+				if !slices.Contains(notices, n) {
+					notices = append(notices, n)
+				}
+			}
 		}
-		notices = append(notices, noted...)
 	}
-	return agents.Decision{Context: notify(input, "pre-tool-use-edit", notices)}, nil
+	return agents.Decision{Context: notify(inputs[0], "pre-tool-use-edit", notices)}, nil
 }
 
 // resolveMissing resolves symlinks through the nearest existing ancestor of path, for a file a Write is

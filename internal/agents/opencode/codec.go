@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/pavp/bushi/internal/agents"
 )
@@ -46,12 +47,12 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 	return e, err
 }
 
-// DecodeEdits reads an edit, write or patch call the plugin relays as one event for each file it touches. With an
-// error it gives the one event that holds the StateDir, as DecodeEvent does.
-func DecodeEdits(name string, in io.Reader) ([]agents.Event, error) {
+// DecodeEdits reads an edit, write or patch call the plugin relays as one event for each file it touches, with the
+// config directory the payload names, also beside an error.
+func DecodeEdits(name string, in io.Reader) (string, []agents.Event, error) {
 	w, e, err := decode(name, in)
 	if err != nil {
-		return []agents.Event{e}, err
+		return w.ConfigDir, nil, err
 	}
 	paths := patchedFiles(w.Input.PatchText)
 	if w.Input.Path != "" {
@@ -60,11 +61,11 @@ func DecodeEdits(name string, in io.Reader) ([]agents.Event, error) {
 	var events []agents.Event
 	for _, p := range paths {
 		if e.Tool.FilePath, err = callPath(w.Cwd, p); err != nil {
-			return []agents.Event{e}, err
+			return w.ConfigDir, nil, err
 		}
 		events = append(events, e)
 	}
-	return events, nil
+	return w.ConfigDir, events, nil
 }
 
 func decode(name string, in io.Reader) (wireEvent, agents.Event, error) {
@@ -82,14 +83,19 @@ func decode(name string, in io.Reader) (wireEvent, agents.Event, error) {
 func patchedFiles(patch string) []string {
 	var files []string
 	for _, line := range strings.Split(patch, "\n") {
-		line = strings.TrimSpace(line)
+		line = trim(line)
 		for _, header := range []string{"*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: "} {
 			if file, ok := strings.CutPrefix(line, header); ok {
-				files = append(files, strings.TrimSpace(file))
+				files = append(files, trim(file))
 			}
 		}
 	}
 	return files
+}
+
+// trim drops what JavaScript's trim does, which counts a byte order mark as space.
+func trim(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
 }
 
 // callPath is path as a call from cwd means it.

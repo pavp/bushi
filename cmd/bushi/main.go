@@ -441,15 +441,23 @@ func answerHook(event string, hook func(io.Reader, io.Writer) error, logError fu
 	return 0
 }
 
-// openCodeHooks read the payload of each event OpenCode's plugin relays into the calls to judge.
-var openCodeHooks = map[string]func(io.Reader) ([]agents.Event, agents.Handler, error){
-	"pre-tool-use-bash": func(in io.Reader) ([]agents.Event, agents.Handler, error) {
+// openCodeHooks answer each event OpenCode's plugin relays, and name the config directory its payload gives.
+var openCodeHooks = map[string]func(io.Reader) (dir string, d agents.Decision, err error){
+	"pre-tool-use-bash": func(in io.Reader) (string, agents.Decision, error) {
 		e, err := opencode.DecodeEvent(agents.PreToolUse, in)
-		return []agents.Event{e}, claude.GuardBash, err
+		if err != nil {
+			return e.StateDir, agents.Decision{}, err
+		}
+		d, err := claude.GuardBash(e)
+		return e.StateDir, d, err
 	},
-	"pre-tool-use-edit": func(in io.Reader) ([]agents.Event, agents.Handler, error) {
-		events, err := opencode.DecodeEdits(agents.PreToolUse, in)
-		return events, claude.GuardEdit, err
+	"pre-tool-use-edit": func(in io.Reader) (string, agents.Decision, error) {
+		dir, events, err := opencode.DecodeEdits(agents.PreToolUse, in)
+		if err != nil {
+			return dir, agents.Decision{}, err
+		}
+		d, err := claude.GuardEdits(events)
+		return dir, d, err
 	},
 }
 
@@ -458,14 +466,8 @@ func runOpenCodeHook(event string, stdout io.Writer) int {
 	home, _ := os.UserHomeDir()
 	dir, _ := opencode.ResolveDir(os.Getenv, home)
 	hook := func(in io.Reader, out io.Writer) error {
-		events, handle, err := openCodeHooks[event](in)
-		if len(events) > 0 {
-			dir = cmp.Or(events[0].StateDir, dir)
-		}
-		if err != nil {
-			return err
-		}
-		d, err := judgeAll(events, handle)
+		named, d, err := openCodeHooks[event](in)
+		dir = cmp.Or(named, dir)
 		if err != nil {
 			return err
 		}
@@ -476,30 +478,6 @@ func runOpenCodeHook(event string, stdout io.Writer) int {
 			_ = hooklog.Append(dir, time.Now(), event, msg)
 		}
 	}, stdout)
-}
-
-// judgeAll answers one call that touches several files: the first refusal refuses it all, even when another file
-// could not be judged, and a notice several files share is given once.
-func judgeAll(events []agents.Event, handle agents.Handler) (agents.Decision, error) {
-	var all agents.Decision
-	var failed error
-	var users, contexts []string
-	add := func(list []string, s string) []string {
-		if s == "" || slices.Contains(list, s) {
-			return list
-		}
-		return append(list, s)
-	}
-	for _, e := range events {
-		d, err := handle(e)
-		if d.Deny {
-			return d, nil
-		}
-		failed = errors.Join(failed, err)
-		users, contexts = add(users, d.UserMessage), add(contexts, d.Context)
-	}
-	all.UserMessage, all.Context = strings.Join(users, "\n"), strings.Join(contexts, "\n")
-	return all, failed
 }
 
 func logHookError(event, msg string) {

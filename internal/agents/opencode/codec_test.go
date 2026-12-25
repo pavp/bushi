@@ -57,12 +57,12 @@ func TestDecodeEditsNamesEveryFileACallTouches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := DecodeEdits(agents.PreToolUse, bytes.NewReader(in))
+		dir, got, err := DecodeEdits(agents.PreToolUse, bytes.NewReader(in))
 		var want []agents.Event
 		for _, path := range c.want {
 			want = append(want, agents.Event{Name: agents.PreToolUse, Cwd: "/repo", SessionID: "main", AgentID: "child", AgentType: "bushi-writer", ToolUseID: "c1", StateDir: "/cfg", Host: &Host, Tool: agents.ToolInput{FilePath: path}})
 		}
-		if err != nil || !reflect.DeepEqual(got, want) {
+		if err != nil || dir != "/cfg" || !reflect.DeepEqual(got, want) {
 			t.Errorf("DecodeEdits(%v) = %+v, %v; want %+v", c.input, got, err, want)
 		}
 	}
