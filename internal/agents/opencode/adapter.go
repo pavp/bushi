@@ -36,7 +36,6 @@ const (
 // Host is what the hook handlers need to know of OpenCode.
 var Host = agents.Host{
 	OwnEfforts:       true,
-	TaskRulesInText:  true,
 	NoMemory:         true,
 	Product:          "OpenCode",
 	Install:          "bushi install --runtime " + RuntimeID,
@@ -62,10 +61,9 @@ func (a Adapter) RenderVersion() int { return RenderVersion }
 
 func (a Adapter) InstallCommand() string { return Host.Install }
 
-// Features leaves Engram out: its plugin is not proven on OpenCode v2. The task document rules stay in the text,
-// since no hook could send them again after a compaction.
+// Features leaves Engram out: its plugin is not proven on OpenCode v2.
 func (a Adapter) Features() content.Features {
-	return content.Features{NoMemory: true, OwnEfforts: true, TaskRulesInText: true, Vocabulary: vocabulary}
+	return content.Features{NoMemory: true, OwnEfforts: true, Vocabulary: vocabulary}
 }
 
 // PermissionMode is zero: OpenCode allows every tool by default and has no permission mode setting.

@@ -110,9 +110,7 @@ type templateData struct {
 	// SubstackSlices is the slice count that makes a plan answer substacks.
 	SubstackSlices int
 	ImageWidths    imageWidths
-	// TaskRulesInText is Features.TaskRulesInText.
-	TaskRulesInText bool
-	Vocab           Vocabulary
+	Vocab          Vocabulary
 }
 
 // imageWidths are the display widths of a published evidence image by its place, kept apart from
@@ -134,7 +132,6 @@ func renderFS(fsys fs.FS, name string, th Thresholds, f Features) (string, error
 	var b bytes.Buffer
 	data := newTemplateData(th, f.Vocabulary)
 	data.HighRisk, data.RiskLabels, data.DocsLookup, data.Memory = HighRiskItems, RiskLabels, !f.NoDocsLookup, !f.NoMemory
-	data.TaskRulesInText = f.TaskRulesInText
 	data.MemorySection = data.Memory && !f.NoMemorySection
 	if err := t.ExecuteTemplate(&b, name, data); err != nil {
 		return "", err

@@ -76,6 +76,7 @@ func TestEncodeDecisionOmitsEmptyFields(t *testing.T) {
 	}{
 		{agents.Decision{}, `{}`},
 		{agents.Decision{Deny: true, DenyReason: "no"}, `{"deny":true,"reason":"no"}`},
+		{agents.Decision{Text: "keep"}, `{"text":"keep"}`},
 		{agents.Decision{UserMessage: "seen", Context: "told"}, `{"notice":"seen","context":"told"}`},
 	} {
 		var out bytes.Buffer

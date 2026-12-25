@@ -56,8 +56,6 @@ type Host struct {
 	Unserved []string
 	// OwnEfforts is the adapter's content.Features.OwnEfforts, for reading the Bushi config.
 	OwnEfforts bool
-	// TaskRulesInText is the adapter's content.Features.TaskRulesInText: no hook sends the task document rules.
-	TaskRulesInText bool
 	// NoMemory is the adapter's content.Features.NoMemory: Bushi sets up no Engram there.
 	NoMemory bool
 	// RenderVersion is the version of what the runtime's adapter renders.

@@ -178,32 +178,67 @@ async function relayPrompts(ctx, { bin, configDir }) {
   })
 }
 
-// announceTasks adds what bushi says when a session starts to the first step this server runs of it. An error in the
-// hook would fail the step, so none may leave it.
+// lastCompaction is the id of the compaction history starts from, which OpenCode loads no message before.
+const lastCompaction = ([first]) => (first?.type === 'compaction' && first.status === 'completed' ? first.id : undefined)
+
+// announceTasks adds what bushi says of a session's task to the first step this server runs of it and to the one after
+// each compaction. An error in the hook would fail the step, so none may leave it.
 async function announceTasks(ctx, { bin, configDir }) {
-  const announced = new Set()
+  // The compaction each main session was last announced after.
+  const announced = new Map()
+  const children = new Set()
+  const warned = new Set()
   await ctx.session.hook('experimental.step', async ({ sessionID, messages }) => {
     try {
-      if (announced.has(sessionID)) return
-      const session = await ctx.session.get({ sessionID })
-      if (!session) return
-      announced.add(sessionID)
-      if (session.parentID) return
-      // The prompt this step answers is not in the history yet, so a new session's is empty.
-      const source = (await ctx.session.context({ sessionID })).length ? 'resume' : 'startup'
-      const answer = await ask(bin, 'session-start', { configDir, sessionID, cwd: ctx.location.directory, source })
-      if (!answer) {
-        messages.push({
-          description: 'Bushi did not look for a task document',
-          text: 'Bushi did not look for a task document of this branch. Look in .bushi/tasks yourself, tell the user, and ask them to run bushi doctor --runtime opencode.',
-        })
-        return
+      if (children.has(sessionID)) return
+      if (!announced.has(sessionID)) {
+        const session = await ctx.session.get({ sessionID })
+        if (session?.parentID) children.add(sessionID)
+        if (!session || session.parentID) return
       }
-      if (answer.context) messages.push({ text: answer.context })
+      const history = await ctx.session.context({ sessionID })
+      const compaction = lastCompaction(history)
+      // The prompt this step answers is not in the history yet, so a new session's is empty.
+      const source = announced.has(sessionID) ? 'compact' : history.length ? 'resume' : 'startup'
+      if (source === 'compact' && announced.get(sessionID) === compaction) return
+      announced.set(sessionID, compaction)
+      const answer = await ask(bin, 'session-start', { configDir, sessionID, cwd: ctx.location.directory, source })
+      if (answer?.context) messages.push({ text: answer.context })
       // The user sees a message's description, never its text.
-      if (answer.notice) messages.push({ text: answer.notice, description: answer.notice })
+      if (answer?.notice) messages.push({ text: answer.notice, description: answer.notice })
+      if (answer || warned.has(sessionID)) return
+      warned.add(sessionID)
+      messages.push({
+        description: 'Bushi did not look for a task document',
+        text: 'Bushi did not look for a task document of this branch. Look in .bushi/tasks yourself, tell the user, and ask them to run bushi doctor --runtime opencode.',
+      })
     } catch {
       // The step matters more than what bushi would have added to it.
+    }
+  })
+}
+
+// keepTasks asks a summary to keep the session's task. OpenCode also writes summaries ahead of time, so this hook does
+// not mean that the session is compacted now.
+async function keepTasks(ctx, { bin, configDir }) {
+  const warned = new Set()
+  await ctx.session.hook('compaction', async ({ sessionID, system }) => {
+    try {
+      const session = await ctx.session.get({ sessionID })
+      if (!session || session.parentID) return
+      const answer = await ask(bin, 'pre-compact', { configDir, sessionID, cwd: ctx.location.directory })
+      if (answer?.text) system.push({ type: 'text', text: answer.text })
+      if (answer || warned.has(sessionID)) return
+      warned.add(sessionID)
+      // Not awaited: OpenCode may hold the session until this hook returns.
+      ctx.session.synthetic({
+        sessionID,
+        description: 'Bushi did not see a summary',
+        text: "Bushi did not name the task a summary of this session keeps: read the branch's task document in .bushi/tasks, if there is one, before going on. Tell the user, and ask them to run bushi doctor --runtime opencode.",
+        resume: false,
+      }).catch(() => {})
+    } catch {
+      // The summary matters more than what bushi would have added to it.
     }
   })
 }
@@ -241,6 +276,7 @@ export default {
     })
     await attempt(() => relayPrompts(ctx, settings))
     await attempt(() => announceTasks(ctx, settings))
+    await attempt(() => keepTasks(ctx, settings))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))
   },

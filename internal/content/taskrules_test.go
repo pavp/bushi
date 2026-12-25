@@ -25,10 +25,6 @@ func TestTheTaskDocumentRulesAreSentInsteadOfLoaded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inText, err := OutputStyle(DefaultThresholds, Features{TaskRulesInText: true})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, w := range taskRules {
 		if !strings.Contains(rules, w) {
 			t.Errorf("the sent rules lack %q", w)
@@ -36,18 +32,12 @@ func TestTheTaskDocumentRulesAreSentInsteadOfLoaded(t *testing.T) {
 		if strings.Contains(style, w) {
 			t.Errorf("the start-up text still holds %q", w)
 		}
-		if !strings.Contains(inText, w) {
-			t.Errorf("a runtime whose hooks do not send the rules lacks %q", w)
-		}
 	}
-	pointer := "Bushi sends the rules for keeping the document once it exists, and again after compaction; follow them."
-	if !strings.Contains(style, pointer) || strings.Contains(inText, pointer) {
-		t.Error("only a runtime whose hooks send the rules says that they arrive")
+	if !strings.Contains(style, "Bushi sends the rules for keeping the document once it exists, and again after compaction; follow them.") {
+		t.Error("the start-up text does not say that the rules arrive")
 	}
-	for _, s := range []string{style, inText} {
-		doc := section(t, s, "### Task document")
-		if !strings.Contains(doc, "create the document without asking with `bushi task new <name>") || !strings.Contains(doc, "\n- When you add or change a command, option or message, update its help text and docs in the same task.\n") {
-			t.Errorf("the section lost when to create the document or its last rule:\n%s", doc)
-		}
+	doc := section(t, style, "### Task document")
+	if !strings.Contains(doc, "create the document without asking with `bushi task new <name>") || !strings.Contains(doc, "\n- When you add or change a command, option or message, update its help text and docs in the same task.\n") {
+		t.Errorf("the section lost when to create the document or its last rule:\n%s", doc)
 	}
 }

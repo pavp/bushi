@@ -87,20 +87,24 @@ func TestOpenCodeRecordsTheRiskOfACommit(t *testing.T) {
 	}
 }
 
-func TestOpenCodeIsNotSentTheRulesItsTextKeeps(t *testing.T) {
+func TestAnOpenCodeSessionIsSentTheTaskDocumentRulesOnce(t *testing.T) {
 	const rules = "Rules for keeping the task document"
 	repo, dir := hookRepo(t, nil)
 	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
 	writeFile(t, doc, strings.NewReplacer("BASE", gitIn(t, repo, "rev-parse", "--short", "main")).Replace(twoSlices))
-	for _, command := range []string{"ls", "git status"} {
-		if got := afterOpenCodeShell(t, dir, repo, command, false); strings.Contains(got.Context, rules) {
-			t.Errorf("%s: OpenCode got the rules: %q", command, got.Context)
+	for _, c := range []struct {
+		command string
+		child   bool
+		want    int
+	}{{"ls", true, 0}, {"ls", false, 1}, {"git status", false, 0}} {
+		if got := strings.Count(afterOpenCodeShell(t, dir, repo, c.command, c.child).Context, rules); got != c.want {
+			t.Errorf("%s, child %v: the rules came %d times, want %d", c.command, c.child, got, c.want)
 		}
 	}
 	if got := afterOpenCodeEdit(t, dir, repo, map[string]any{"path": doc}); strings.Contains(got.Context, rules) {
-		t.Errorf("an edit: OpenCode got the rules: %q", got.Context)
+		t.Errorf("an edit got the rules again: %q", got.Context)
 	}
-	if out := hookOut(t, jsonOf(t, map[string]any{"session_id": "s1", "cwd": repo, "tool_input": map[string]any{"command": "ls"}}), "post-tool-use-bash"); !strings.Contains(out, rules) {
+	if out := hookOut(t, jsonOf(t, map[string]any{"session_id": "s2", "cwd": repo, "tool_input": map[string]any{"command": "ls"}}), "post-tool-use-bash"); !strings.Contains(out, rules) {
 		t.Errorf("Claude Code did not get the rules: %q", out)
 	}
 }
