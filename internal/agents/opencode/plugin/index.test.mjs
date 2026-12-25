@@ -548,6 +548,20 @@ test('a turn that ends with something missing goes on, and the next end says so'
   assert.equal(bushi.asked().stopActive, false)
 })
 
+test('a turn is checked anew after a prompt that came with the one before sent back and never ended', async () => {
+  const bushi = fakeBushi(`echo '{"block":true,"reason":"DECLARE IT"}'`)
+  const h = await started(bushi, { parents: { s2: 's1' }, history: { s1: [said('DONE')] } })
+  assert.equal((await idle(h)).during.length, 1)
+  // A subagent's prompt is not one to the session that was sent back.
+  await h.hooks.prompt(typed({ sessionID: 's2' }))
+  assert.equal((await idle(h)).during.length, 0)
+  assert.equal((await idle(h)).during.length, 1)
+  // An interrupted turn runs no idle hook, so only the prompt tells that the next end is another turn's.
+  await h.hooks.prompt(typed())
+  assert.equal((await idle(h)).during.length, 1)
+  assert.equal(bushi.asked().stopActive, false)
+})
+
 test('a notice for the user comes once the turn has ended, so it starts no other', async () => {
   const h = await started(fakeBushi(`echo '{"notice":"SEEN"}'`), { history: { s1: [said('DONE')] } })
   assert.deepEqual(await idle(h), { during: [], after: [{ sessionID: 's1', description: 'SEEN', text: 'SEEN', resume: false }] })

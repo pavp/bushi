@@ -151,14 +151,15 @@ async function guardCalls(ctx, { bin, configDir }) {
   })
 }
 
-// relayPrompts gives bushi what the user types in a main session, which answers a plan that waits. An error in the
-// hook would make OpenCode drop the prompt, so none may leave it.
-async function relayPrompts(ctx, { bin, configDir }) {
+// relayPrompts gives bushi what the user types in a main session, which answers a plan that waits, and takes a session
+// out of sentBack at each prompt. An error in the hook would make OpenCode drop the prompt, so none may leave it.
+async function relayPrompts(ctx, { bin, configDir }, sentBack) {
   const warned = new Set()
   await ctx.session.hook('prompt', async ({ sessionID, prompt, metadata }) => {
     try {
       // Another session's message carries its origin, and a subagent's prompt has a parent; a session that cannot be
       // looked up may be a subagent's.
+      sentBack.delete(sessionID)
       if (metadata?.sessionOrigin) return
       const session = await ctx.session.get({ sessionID })
       if (!session || session.parentID) return
@@ -267,8 +268,7 @@ const noticeDelay = 500
 
 // checkTurns lets bushi send a main session back once when its turn ends with something missing. An error in the hook
 // would fail the turn, so none may leave it.
-async function checkTurns(ctx, { bin, configDir }) {
-  const sentBack = new Set()
+async function checkTurns(ctx, { bin, configDir }, sentBack) {
   const warned = new Set()
   await ctx.session.hook('experimental.idle', async ({ sessionID, background }) => {
     const later = (message) => setTimeout(async () => {
@@ -327,6 +327,8 @@ export default {
     await guardCalls(ctx, settings)
     // An error in setup or in a change makes OpenCode unload the whole plugin, guard included, so none may leave here.
     let complete = true
+    // The main sessions sent back since their last prompt.
+    const sentBack = new Set()
     const attempt = async (step) => {
       try {
         await step()
@@ -339,10 +341,10 @@ export default {
       const instructions = beside('instructions.md')
       await ctx.agent.transform((agents) => attempt(() => addInstructions(agents, instructions)))
     })
-    await attempt(() => relayPrompts(ctx, settings))
+    await attempt(() => relayPrompts(ctx, settings, sentBack))
     await attempt(() => watchSteps(ctx, settings))
     await attempt(() => keepTasks(ctx, settings))
-    await attempt(() => checkTurns(ctx, settings))
+    await attempt(() => checkTurns(ctx, settings, sentBack))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))
   },
