@@ -75,7 +75,7 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // its code unstaged or skips or deletes tests without an item 6 risk declaration, that has no echo risk
 // declaration or puts a Risk line in its message, whose -m subject is not a Conventional Commit, that lands
 // on the default branch while a task document owns open work, or that the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
-// (stateProblems). The staging and declaration rules are off by default (offByDefault). It runs in every agent, subagents included, since a subagent's commit lands on the same
+// (stateProblems), names a secret file or deletes the whole home or disk (secretShellProblems). The staging and declaration rules are off by default (offByDefault). It runs in every agent, subagents included, since a subagent's commit lands on the same
 // branch. It never asks.
 func GuardBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
@@ -136,7 +136,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 			}
 		}
 	}
-	for _, p := range append(published, stateProblems(input.Tool.Command, input.Cwd, input.StateDir)...) {
+	for _, p := range slices.Concat(published, stateProblems(input.Tool.Command, input.Cwd, input.StateDir), secretShellProblems(input.Tool.Command, input.Cwd)) {
 		if !slices.Contains(problems, p) {
 			problems = append(problems, p)
 		}

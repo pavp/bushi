@@ -35,6 +35,7 @@ const (
 	ruleGitDiscard              rule = "git-discard-uncommitted"
 	ruleBushiState              rule = "bushi-state"
 	ruleSecretFiles             rule = "secret-files"
+	ruleDestructiveCommand      rule = "destructive-command"
 	ruleLaunchPrompt            rule = "launch-prompt"
 	ruleLaunchStaleDocument     rule = "launch-stale-document"
 	ruleLaunchContradiction     rule = "launch-contradiction"
