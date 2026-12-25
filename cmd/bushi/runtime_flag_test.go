@@ -116,6 +116,13 @@ func TestTheRuntimeFlagRefusesWhatItCannotDo(t *testing.T) {
 	}
 }
 
+func TestTheHelpNamesEveryInstallFlagOpenCodeTakes(t *testing.T) {
+	out, _ := bushi("install", "--help")
+	if got := strings.Join(strings.Fields(out), " "); !strings.Contains(got, "takes only --dry-run, --no-context7 and --no-plan-gate;") {
+		t.Errorf("the help does not name them:\n%s", out)
+	}
+}
+
 func TestAnOpenCodeInstallKeepsThePlanGateOptOut(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	dir := fakeOpenCode(t)
