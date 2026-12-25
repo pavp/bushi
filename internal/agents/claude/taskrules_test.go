@@ -3,12 +3,15 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/pavp/bushi/internal/agents"
 	"github.com/pavp/bushi/internal/content"
 )
 
@@ -116,27 +119,28 @@ func TestRulesThatCannotBeRecordedAreSentOnlyByTheCommandThatCreatesTheDocument(
 
 func TestCallsAtOnceSendTheRulesOnce(t *testing.T) {
 	withBushiConfig(t)
-	repo := repoOnBranch(t, "feat/demo")
-	putDoc(t, repo, "demo", hookDoc)
-	raw, _ := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}})
-	outs := make([]bytes.Buffer, 8)
-	var wg sync.WaitGroup
-	for i := range outs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := PostToolUseBash(bytes.NewReader(raw), &outs[i]); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	wg.Wait()
-	sent := 0
-	for i := range outs {
-		sent += strings.Count(outs[i].String(), "Rules for keeping the task document")
-	}
-	if sent != 1 {
-		t.Errorf("%d of %d calls at once sent the rules", sent, len(outs))
+	repo := t.TempDir()
+	config := os.Getenv("CLAUDE_CONFIG_DIR")
+	for round := range 30 {
+		input := agents.Event{Cwd: repo, StateDir: config, SessionID: fmt.Sprintf("s%d", round), Tool: agents.ToolInput{Command: "ls"}}
+		var sent atomic.Int32
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if firstTaskRules(input) != "" {
+					sent.Add(1)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if n := sent.Load(); n != 1 {
+			t.Fatalf("round %d: %d of 8 calls at once sent the rules", round, n)
+		}
 	}
 }
 
