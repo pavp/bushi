@@ -143,6 +143,9 @@ func notify(input agents.Event, event string, notices []problem) string {
 		"pre-tool-use-bash":  "the command runs; fix what applies afterwards",
 		"pre-tool-use-agent": "the launch runs; send the agent what it lacks if it needs it",
 	}[event]
+	if input.Tool.To != "" {
+		what = "the message is sent"
+	}
 	if what == "" {
 		what = "nothing was refused"
 	}

@@ -277,6 +277,20 @@ func TestAResumedVerifierMeetsTheRecheckLimit(t *testing.T) {
 	}
 }
 
+func TestTheRecheckLimitAsANoticeSaysTheMessageWasSent(t *testing.T) {
+	config := withBushiConfig(t)
+	setLevel(t, config, "notice", ruleVerifierRecheckLimit)
+	repo := repoOnBranch(t, "feat/x")
+	for range 6 {
+		verifierReported(t, repo, "agent_1", blockedReport("S1: unmet"))
+	}
+	ageVerdicts(t, repo)
+	out := hookText(t, PreToolUseAgent, map[string]any{"session_id": "s1", "cwd": repo, "tool_name": "SendMessage", "tool_input": map[string]any{"to": "agent_1", "message": "Recheck"}})
+	if refusedCall(out) || !strings.Contains(out, "notice only, the message is sent") || !strings.Contains(out, "blocked 6 times in a row") {
+		t.Errorf("output = %s; want a notice that the message is sent", out)
+	}
+}
+
 func TestBlockerLinesDropMarkersAndNotBlocking(t *testing.T) {
 	report := "- a.go:3 pre-existing, info (not blocking)\n- **S1: unmet** - no test\n\nVerdict: blocked"
 	if got := reportBlockers(report); !slices.Equal(got, []string{"**S1: unmet** - no test"}) {
