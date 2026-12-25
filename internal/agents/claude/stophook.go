@@ -82,8 +82,11 @@ func checkWork(input agents.Event) (agents.Decision, error) {
 // remindersOf is what waits in root besides the Risk line: a due verifier and a finished substack for the model, and
 // for the user a waiting plan and a run of blocked verdicts.
 func remindersOf(root string, input agents.Event) (problems []problem, waiting, blocked string) {
-	if v := verifierReason(root, input); v != "" {
-		problems = append(problems, problem{ruleStopVerifier, v})
+	// Its reminder is recorded as given, so it is not even asked for where it is off.
+	if !isUnserved(ruleStopVerifier) {
+		if v := verifierReason(root, input); v != "" {
+			problems = append(problems, problem{ruleStopVerifier, v})
+		}
 	}
 	// A broken gate state must not cost the blocks already built.
 	ask, err := substackAsk(root, input.StateDir, input.SessionID)
