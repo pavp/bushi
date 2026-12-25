@@ -55,6 +55,31 @@ func TestAnOpenCodeTurnThatDeclaresItsRiskEnds(t *testing.T) {
 	}
 }
 
+func TestAnOpenCodeTurnAsksOnceAboutAFinishedDelivery(t *testing.T) {
+	repo, dir := openOpenCode(t)
+	doc := filepath.Join(repo, ".bushi", "tasks", "x.md")
+	base := gitIn(t, repo, "rev-parse", "--short", "main")
+	src := strings.NewReplacer("BASE", base, "slices:\n", "substacks: 1\nslices:\n").Replace(twoSlices)
+	save := func(src string) {
+		writeFile(t, doc, src)
+		afterOpenCodeEdit(t, dir, repo, map[string]any{"path": doc})
+	}
+	save(src)
+	hookOut(t, jsonOf(t, map[string]any{"sessionID": "s1", "cwd": repo, "configDir": dir, "prompt": "ok"}), "--runtime", "opencode", "user-prompt-submit")
+	src += "- L2 2026-12-02 approval: \"ok\"\n"
+	save(src)
+	if got := stopOpenCode(t, dir, repo, "Risk: none", nil); got.Block {
+		t.Errorf("held with the delivery unfinished: %+v", got)
+	}
+	save(strings.Replace(src, "- [ ] T1 ", "- [x] T1 ", 1) + "- L3 2026-12-02 note: slice 1 done\n")
+	if got := stopOpenCode(t, dir, repo, "Risk: none", nil); !got.Block || !strings.Contains(got.Reason, "Substack 1-1 is finished") {
+		t.Errorf("a finished delivery: %+v, want held", got)
+	}
+	if got := stopOpenCode(t, dir, repo, "Risk: none", nil); got.Block {
+		t.Errorf("held twice for one delivery: %+v", got)
+	}
+}
+
 func TestAnOpenCodeTurnIsNotAskedForAVerifier(t *testing.T) {
 	repo, dir := openOpenCode(t)
 	for _, name := range []string{"a", "b", "c"} {
