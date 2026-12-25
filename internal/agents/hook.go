@@ -51,7 +51,8 @@ type Host struct {
 	BackgroundOption string
 	// NoVerifier says how high-risk commits get checked on a runtime that cannot launch a bushi-verifier.
 	NoVerifier string
-	// Unserved are the ids of the rules that need a hook the runtime's adapter lacks; the shell guard treats them as off.
+	// Unserved are the ids of the rules that are off on the runtime: its adapter lacks a hook they need, or the runtime
+	// does their part itself.
 	Unserved []string
 	// OwnEfforts is the adapter's content.Features.OwnEfforts, for reading the Bushi config.
 	OwnEfforts bool
