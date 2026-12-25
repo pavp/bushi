@@ -37,13 +37,21 @@ func engramFindings(opts Options) []check.Finding {
 		}
 	}
 	out := []check.Finding{b.Finding()}
+	pluginFile, _, _ := opts.Adapter.EngramPluginFile("", "")
 	if b.Status == engram.Current || b.Status == engram.BelowFloor {
-		out = append(out, modeFinding(ctx, opts, b.Path))
+		if pluginFile == "" {
+			out = append(out, modeFinding(ctx, opts, b.Path))
+		}
 		if opts.Engram.Server != nil {
 			out = append(out, opts.Engram.Server.Finding(ctx, b.Version))
 		}
 	}
-	return append(out, pluginFinding(opts), toolsFinding(opts), duplicateFinding(opts))
+	out = append(out, pluginFinding(opts, pluginFile))
+	if pluginFile != "" {
+		// A plugin of one file runs no shell hooks, and its rules do not follow the protocol mode.
+		return out
+	}
+	return append(out, toolsFinding(opts), duplicateFinding(opts))
 }
 
 func modeFinding(ctx context.Context, opts Options, engramPath string) check.Finding {
@@ -63,13 +71,17 @@ func modeFinding(ctx context.Context, opts Options, engramPath string) check.Fin
 	return f
 }
 
-func pluginFinding(opts Options) check.Finding {
+func pluginFinding(opts Options, file string) check.Finding {
 	if v, ok := opts.Adapter.EngramPlugin(); ok {
-		return check.Finding{ID: "engram-plugin", Level: check.OK, Consumers: doctorOnly, Message: "Engram plugin " + v}
+		message := "Engram plugin " + v
+		if file != "" {
+			message = "Engram's plugin is " + file
+		}
+		return check.Finding{ID: "engram-plugin", Level: check.OK, Consumers: doctorOnly, Message: message}
 	}
 	return check.Finding{ID: "engram-plugin", Level: check.Warn, Consumers: doctorOnly,
 		Message: "the Engram plugin is not installed in " + opts.Adapter.ConfigDir() + ", so sessions get no memory context",
-		Remedy:  "run bushi install"}
+		Remedy:  "run " + opts.Adapter.InstallCommand()}
 }
 
 func toolsFinding(opts Options) check.Finding {
