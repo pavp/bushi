@@ -22,7 +22,12 @@ type wireEvent struct {
 	Prompt   string `json:"prompt"`
 	// Source says what a session start follows: startup, resume or compact.
 	Source string `json:"source"`
-	Input  struct {
+	// Usage is the last reply's prompt, with the largest prompt its model takes, zero when unknown.
+	Usage *struct {
+		Tokens int `json:"tokens"`
+		Limit  int `json:"limit"`
+	} `json:"usage"`
+	Input struct {
 		Command    string `json:"command"`
 		Workdir    string `json:"workdir"`
 		Background bool   `json:"background"`
@@ -87,7 +92,20 @@ func decode(name string, in io.Reader) (wireEvent, agents.Event, error) {
 	if w.ParentID != "" {
 		e.SessionID, e.AgentID, e.AgentType = w.ParentID, w.SessionID, w.Agent
 	}
+	if w.Usage != nil {
+		e.Usage = &agents.Usage{Tokens: w.Usage.Tokens, Window: compactsAt(w.Usage.Limit)}
+	}
 	return w, e, err
+}
+
+// compactsAt is the prompt size OpenCode compacts a session at by default, for a model that takes limit tokens
+// (calculateCeiling in its packages/core/src/session/compaction.ts, 2.6.7). A plugin cannot see the user's own buffer.
+func compactsAt(limit int) int {
+	reserve := limit * 15 / 100
+	if limit >= 32_000 {
+		reserve = max(reserve, 16_000)
+	}
+	return limit - reserve
 }
 
 // patchedFiles are the files a patch adds, deletes, updates or moves to. It reads headers as loosely as OpenCode

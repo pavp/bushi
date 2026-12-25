@@ -26,7 +26,7 @@ const (
 )
 
 // AfterBatch records the main thread's context zone and delivers a change to high or critical at once.
-// A transcript it cannot read returns an error, which the hook log records, so a format change
+// The use comes from the event when it holds one, else from the transcript. A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the zones.
 func AfterBatch(input agents.Event) (agents.Decision, error) {
 	if input.AgentType != "" {
@@ -39,12 +39,20 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	return takeZone(input.StateDir, input.SessionID), nil
 }
 
-// readZone records the context zone of the transcript's last reading and returns it, or "" when there is none
+// readZone records the context zone of the session's last reading and returns it, or "" when there is none
 // yet; event names the hook in the log of a failing zone store.
 func readZone(input agents.Event, event string) (zones.Zone, error) {
-	usage, ok, err := lastUsage(input.TranscriptPath)
-	if err != nil || !ok {
-		return "", err
+	used, ok := usage{}, false
+	if u := input.Usage; u != nil {
+		used.tokens, ok = u.Tokens, u.Tokens > 0
+	} else {
+		var err error
+		if used, ok, err = lastUsage(input.TranscriptPath); err != nil {
+			return "", err
+		}
+	}
+	if !ok {
+		return "", nil
 	}
 	dir := input.StateDir
 	if dir == "" {
@@ -52,8 +60,8 @@ func readZone(input agents.Event, event string) (zones.Zone, error) {
 	}
 	cfg := hookConfig(dir)
 	now := time.Now()
-	window := resolveWindow(dir, cfg, input, usage.model)
-	zone, err := recordZone(dir, input, usage, window, backstopK(cfg, window), now)
+	window := resolveWindow(dir, cfg, input, used.model)
+	zone, err := recordZone(dir, input, used, window, backstopK(cfg, window), now)
 	if err != nil {
 		// The hook log, not the hook's error, so a failing zone store shows in bushi doctor.
 		_ = hooklog.Append(dir, now, event, "zones: "+err.Error())
@@ -80,6 +88,12 @@ func backstopK(cfg *config.Config, window zones.Window) int {
 }
 
 func resolveWindow(dir string, cfg *config.Config, input agents.Event, model string) zones.Window {
+	if u := input.Usage; u != nil {
+		if u.Window == 0 {
+			return zones.Window{Tokens: cfg.AutoCompactWindowTokens(), Source: "bushi thresholds.autoCompactWindowTokensK", Assumed: true}
+		}
+		return zones.Window{Tokens: u.Window, Source: hostOf(input).Product}
+	}
 	files := []string{filepath.Join(dir, "settings.json")}
 	project := cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), input.Cwd)
 	if project != "" {
