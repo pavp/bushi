@@ -9,23 +9,13 @@ import (
 
 	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/check"
-	"github.com/pavp/bushi/internal/content"
 )
-
-// memoryOnOpenCode is the OpenCode adapter with Engram on.
-type memoryOnOpenCode struct{ opencode.Adapter }
-
-func (m memoryOnOpenCode) Features() content.Features {
-	f := m.Adapter.Features()
-	f.NoMemory = false
-	return f
-}
 
 func TestEngramFindingsOnOpenCodeAskOnlyForWhatItUses(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "plugins", "engram.ts")
 	opts := engramOpts(dir, engramWorld{mode: "full", missing: map[string]bool{"jq": true, "curl": true}})
-	opts.Adapter = memoryOnOpenCode{opencode.Adapter{Dir: dir}}
+	opts.Adapter = opencode.Adapter{Dir: dir}
 	ids := func() (out []string) {
 		for _, f := range engramFindings(opts) {
 			out = append(out, f.ID)

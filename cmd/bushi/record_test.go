@@ -26,7 +26,8 @@ func TestMain(m *testing.M) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		panic(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "engram"), []byte("#!/bin/sh\ncase \"$1\" in version) echo engram 3.7.2 ;; protocol-mode) echo full ;; esac\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "engram"), []byte("#!/bin/sh\ncase \"$1\" in version) echo engram 3.7.2 ;; protocol-mode) echo full ;;\n"+
+		"setup) [ \"$2\" != opencode ] || { mkdir -p \"$XDG_CONFIG_HOME/opencode/plugins\" && cd \"$XDG_CONFIG_HOME/opencode\" && echo plugin > plugins/engram.ts && echo '{}' > opencode.json; } ;; esac\n"), 0o755); err != nil {
 		panic(err)
 	}
 	os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

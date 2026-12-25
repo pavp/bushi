@@ -52,7 +52,7 @@ func TestTheRuntimeFlagInstallsChecksAndUninstallsOpenCodeAlone(t *testing.T) {
 		t.Errorf("dry run exit %d changed the directory or asks for a restart:\n%s", code, out)
 	}
 	out, code = bushi("install", "--runtime", "opencode")
-	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "Bushi on OpenCode is experimental: Engram memory does not run there yet.", "bushi doctor --runtime opencode"} {
+	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "Bushi on OpenCode is experimental.", "bushi doctor --runtime opencode"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("install exit %d lacks %q:\n%s", code, want, out)
 		}
@@ -61,13 +61,23 @@ func TestTheRuntimeFlagInstallsChecksAndUninstallsOpenCodeAlone(t *testing.T) {
 		t.Error(err)
 	}
 	out, code = bushi("doctor", "--runtime", "opencode", "--offline")
-	if code != 0 || !strings.Contains(out, "opencode-plugin") || !strings.Contains(out, "has not started") {
-		t.Errorf("doctor exit %d:\n%s", code, out)
-	}
-	for _, other := range []string{"engram", "claude-version"} {
-		if strings.Contains(out, other) {
-			t.Errorf("doctor on OpenCode reports %s:\n%s", other, out)
+	for _, want := range []string{"opencode-plugin", "has not started", "engram-plugin"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("doctor exit %d lacks %q:\n%s", code, want, out)
 		}
+	}
+	if strings.Contains(out, "claude-version") {
+		t.Errorf("doctor on OpenCode reports claude-version:\n%s", out)
+	}
+	settings := filepath.Join(dir, "plugins", "bushi", "settings.json")
+	if got, _ := os.ReadFile(settings); !strings.Contains(string(got), `"engram":true`) {
+		t.Errorf("settings.json = %s", got)
+	}
+	if out, code := bushi("install", "--runtime", "opencode", "--no-engram"); code != 0 {
+		t.Errorf("--no-engram exit %d: %s", code, out)
+	}
+	if got, _ := os.ReadFile(settings); strings.Contains(string(got), "engram") {
+		t.Errorf("settings.json after --no-engram = %s", got)
 	}
 	if s, err := operations.Status(); err != nil || s.Runtime != "claude-code" {
 		t.Errorf("after doctor the commands act on %+v, %v; want Claude Code", s, err)
@@ -98,7 +108,6 @@ func TestTheRuntimeFlagRefusesWhatItCannotDo(t *testing.T) {
 		{[]string{"doctor", "--runtime", "pi"}, "--runtime takes claude-code or opencode"},
 		{[]string{"uninstall", "--yes", "--runtime", "pi"}, "--runtime takes claude-code or opencode"},
 		{[]string{"doctor", "--runtime", "opencode", "--all"}, "--all already checks the installs of every runtime"},
-		{[]string{"install", "--runtime", "opencode", "--no-engram"}, "--no-engram does nothing on OpenCode"},
 		{[]string{"install", "--runtime", "opencode", "--permission-mode", "plan"}, "--permission-mode does nothing on OpenCode"},
 	} {
 		if out, code := bushi(tt.args...); code != 2 || !strings.Contains(out, tt.want) {
@@ -118,7 +127,7 @@ func TestTheRuntimeFlagRefusesWhatItCannotDo(t *testing.T) {
 
 func TestTheHelpNamesEveryInstallFlagOpenCodeTakes(t *testing.T) {
 	out, _ := bushi("install", "--help")
-	if got := strings.Join(strings.Fields(out), " "); !strings.Contains(got, "takes only --dry-run, --no-context7 and --no-plan-gate;") {
+	if got := strings.Join(strings.Fields(out), " "); !strings.Contains(got, "takes every flag but --permission-mode;") {
 		t.Errorf("the help does not name them:\n%s", out)
 	}
 }

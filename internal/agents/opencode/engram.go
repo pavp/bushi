@@ -14,6 +14,12 @@ func (a Adapter) EngramPluginFile(engramPath, scratch string) (target string, se
 		filepath.Join(scratch, "opencode", "plugins", "engram.ts")
 }
 
+// EngramServerFile is the config the scratch setup writes. Bushi's plugin registers the server from it at run time,
+// which leaves the user's own config alone.
+func (a Adapter) EngramServerFile(scratch string) (target, copied string) {
+	return filepath.Join(a.Dir, "bushi", "engram-server.json"), filepath.Join(scratch, "opencode", "opencode.json")
+}
+
 // EngramPlugin has no version to give: the plugin file does not name one.
 func (a Adapter) EngramPlugin() (string, bool) {
 	target, _, _ := a.EngramPluginFile("", "")

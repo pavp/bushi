@@ -18,6 +18,7 @@ type pluginSettings struct {
 	Bin       string      `json:"bin"`
 	ConfigDir string      `json:"configDir"`
 	Docs      *docsServer `json:"docs,omitempty"`
+	Engram    bool        `json:"engram,omitempty"`
 }
 
 type docsServer struct {
@@ -37,7 +38,7 @@ Subagents always run in the background: the call returns at once, and the report
 
 // Render describes whole files only; OpenCode's own config file is never edited.
 func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
-	settings := pluginSettings{Bin: bushiPath, ConfigDir: a.Dir}
+	settings := pluginSettings{Bin: bushiPath, ConfigDir: a.Dir, Engram: state.Memory}
 	if docs := state.DocsLookup; docs != nil {
 		settings.Docs = &docsServer{Name: docs.Name, URL: docs.URL}
 	}

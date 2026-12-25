@@ -140,10 +140,7 @@ func OnSessionStart(input agents.Event) (agents.Decision, error) {
 			offer = evidenceOffer(s)
 		}
 	}
-	line := ""
-	if !host.NoMemory {
-		line = instanceLine(host, input.StateDir)
-	}
+	line := instanceLine(host, input.StateDir)
 	announcement, err := announce(input, len(line)+len(offer))
 	if err != nil {
 		return agents.Decision{}, err
@@ -152,7 +149,7 @@ func OnSessionStart(input agents.Event) (agents.Decision, error) {
 	if input.Source == "compact" {
 		resetZone(input)
 	}
-	if input.Cwd != "" && !host.NoMemory && !optedOut(input.StateDir, config.OptOutEngram) {
+	if input.Cwd != "" && !optedOut(input.StateDir, config.OptOutEngram) {
 		// Engram's own SessionStart hook does not run on compact, so nothing is starting the server to wait for.
 		wait := 2 * time.Second
 		if input.Source == "compact" {

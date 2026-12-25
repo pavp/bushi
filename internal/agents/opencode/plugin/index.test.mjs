@@ -55,6 +55,29 @@ function host({ agents = {}, servers = {}, parents = {}, roles = {}, history = {
 
 const docs = { name: 'context7', url: 'https://docs.example/mcp' }
 
+test('Engram is registered with its tools offered directly', async () => {
+  const configDir = tempDir()
+  fs.mkdirSync(path.join(configDir, 'bushi'))
+  const setup = path.join(configDir, 'bushi', 'engram-server.json')
+  fs.writeFileSync(setup, JSON.stringify({ mcp: { engram: { type: 'local', enabled: true, command: ['/b/engram', 'mcp'] } } }))
+  const servers = async (engram, own) => {
+    const h = host({ servers: own ? { engram: own } : {} })
+    await (await load({ configDir, engram })).setup(h.ctx)
+    return h.servers.engram
+  }
+  assert.deepEqual(await servers(true), { type: 'local', command: ['/b/engram', 'mcp'], codemode: false })
+  const own = { type: 'local', command: ['mine'], disabled: true }
+  assert.deepEqual(await servers(true, { ...own }), { ...own, codemode: false })
+  assert.deepEqual(await servers(true, { ...own, codemode: true }), { ...own, codemode: true })
+  assert.deepEqual(await servers(false, { ...own }), own)
+  assert.equal(await servers(false), undefined)
+  for (const broken of ['{', '{}']) {
+    fs.writeFileSync(setup, broken)
+    assert.equal(await servers(true), undefined)
+  }
+  assert.equal(JSON.parse(fs.readFileSync(path.join(configDir, 'bushi', 'plugin-started.json'))).opencode, '2.6.7')
+})
+
 test('build and plan get the instructions, and plan keeps its own text', async () => {
   const h = host({ agents: { build: {}, plan: { instructions: { selected: 'PLAN MODE', unselected: 'PLAN ENDED' } }, general: {} } })
   await (await load()).setup(h.ctx)
