@@ -17,8 +17,9 @@ func (m Model) providerOptions() []option {
 	if m.filter == "" {
 		out = append(out, option{kind: modelOption})
 	}
+	filter := strings.ToLower(m.filter)
 	for _, c := range m.models.Catalog {
-		if strings.Contains(strings.ToLower(c.ID), strings.ToLower(m.filter)) {
+		if strings.Contains(strings.ToLower(c.ID), filter) || strings.Contains(strings.ToLower(c.Name), filter) {
 			out = append(out, option{modelOption, c.ID})
 		}
 	}
@@ -150,6 +151,10 @@ func (m Model) viewProviders() string {
 		}
 		return "○ "
 	}
+	names := map[string]string{}
+	for _, c := range m.models.Catalog {
+		names[c.ID] = c.Name
+	}
 	perProvider := map[string]int{}
 	for _, o := range opts {
 		provider, _, _ := strings.Cut(o.model, "/")
@@ -173,9 +178,12 @@ func (m Model) viewProviders() string {
 			provider = p
 			list, isModel = append(list, ansi.Truncate("  "+s.bold.Render(p)+s.dim.Render("  "+countModels(perProvider[p])), w, "…")), append(isModel, false)
 		}
-		note := strings.Join(m.levels(o.model), ", ")
-		if note != "" {
-			note = "effort: " + note
+		note := names[o.model]
+		if efforts := strings.Join(m.levels(o.model), ", "); efforts != "" {
+			if note != "" {
+				note += " · "
+			}
+			note += "effort: " + efforts
 		}
 		if i == m.sel {
 			selLine = len(list)
