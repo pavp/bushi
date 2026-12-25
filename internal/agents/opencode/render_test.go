@@ -107,7 +107,7 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 		"no context zone notices arrive",
 		"at each unit boundary",
 		"read every rule for zone high as not reached",
-		"verdict is not recorded and no hook asks for one",
+		"verdict is not recorded, so Bushi's notice after a commit can name work already checked",
 		"report its verdict to the user",
 		"`OPENCODE_CONFIG_DIR`",
 	} {

@@ -325,7 +325,7 @@ func recordPlan(cwd, doc, session, event string) error {
 // branches are left alone, since a write cannot be told apart from an untouched file.
 func settleShellWrite(cwd, session string) {
 	file, ok := planGateFile(cwd)
-	if cwd == "" || !ok {
+	if cwd == "" || !ok || isUnserved(rulePlanGate) {
 		return
 	}
 	st, err := loadPlanGate(file)
@@ -741,6 +741,7 @@ func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
 	}
 	defer begin(inputs[0])()
 	if !isUnserved(rulePlanGate) {
+		// A refusal below must still leave the plan on record.
 		for _, input := range inputs {
 			settleOutside(input.Cwd, planDir(input.Cwd, cmp.Or(input.Tool.FilePath, input.Tool.NotebookPath)))
 		}

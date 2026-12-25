@@ -187,6 +187,16 @@ test('a finished edit is put to bushi, and what it finds follows the result', as
   }
 })
 
+test('a finished shell call is put to bushi', async () => {
+  const bushi = fakeBushi(`echo '{"context":"12 lines left"}'`)
+  const h = await started(bushi)
+  const after = { ...shellCall(), status: 'completed', result: { content: [] } }
+  await h.hooks['execute.after'](after)
+  assert.equal(bushi.args(), 'hook --runtime opencode post-tool-use-bash')
+  assert.deepEqual(bushi.asked().input, { command: 'git push', workdir: 'sub' })
+  assert.deepEqual(after.result.content, [{ type: 'text', text: '12 lines left' }])
+})
+
 test('what bushi said before an edit and after it reach the agent together', async () => {
   const h = await started(fakeBushi(`case "$*" in *pre-*) echo '{"context":"before"}';; *) echo '{"context":"after"}';; esac`))
   await h.hooks['execute.before'](shellCall({ tool: 'edit' }))
@@ -221,7 +231,7 @@ test('a tool that writes nothing is not put to bushi', async () => {
 })
 
 test("a notice follows the call's result once, and reaches the session when the result cannot carry it", async () => {
-  const h = await started(fakeBushi(`echo '{"notice":"seen","context":"told"}'`))
+  const h = await started(fakeBushi(`case "$*" in *pre-*) echo '{"notice":"seen","context":"told"}';; *) echo {};; esac`))
   await h.hooks['execute.before'](shellCall())
   const first = { ...shellCall(), status: 'completed', result: { content: [{ type: 'text', text: 'done' }] } }
   await h.hooks['execute.after'](first)
