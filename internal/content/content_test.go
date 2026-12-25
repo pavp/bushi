@@ -403,7 +403,7 @@ func TestOutputStyleTeachesTheTaskDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{".bushi/tasks/<name>.md", "bushi task new <name>", "when that call is denied", "fix what the check reports", "`.gitignore`", "Never push"}
+	wants := []string{".bushi/tasks/<name>.md", "bushi task new <name>", "when that call is denied", "Bushi sends the rules for keeping the document", "Never push"}
 	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("output style lacks %q", want)
