@@ -26,6 +26,8 @@ func TestOpenCodeReportsATaskDocumentAfterItsEdit(t *testing.T) {
 			valid := strings.NewReplacer("BASE", gitIn(t, repo, "rev-parse", "--short", "main"), "Goal.", "# X\n\nWhy: a\nDone when: b", "S1 [test]", "S1", "## Tasks", "## Scope\n\n- In: a.\n\n## Tasks", "## Log", "## Notes\n\n## Log").Replace(twoSlices)
 			writeFile(t, broken, strings.NewReplacer("budget: 400", "budget: many", "task: x", "task: broken", "feat/x", "feat/y").Replace(valid))
 			writeFile(t, warned, valid)
+			// Claude Code's first report also carries the task document rules, which OpenCode keeps in its text.
+			hookOut(t, jsonOf(t, map[string]any{"session_id": "s1", "cwd": repo, "tool_input": map[string]any{"file_path": warned}}), "post-tool-use")
 			want := map[string]string{}
 			for path, part := range map[string]string{broken: "is invalid; fix it now", warned: "warnings:"} {
 				var got struct {

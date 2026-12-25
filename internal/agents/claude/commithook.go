@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -69,7 +68,7 @@ type emailOverride struct {
 func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$`") }
 
 // GuardBash denies git push, gh pr create and gh pr merge while high-risk commits wait for a verifier,
-// a push that deletes an unmerged branch or force-pushes the default branch, a git clean -x/-X that would
+// a push that deletes or force-pushes the default branch, a git clean -x/-X that would
 // delete .bushi/, a git reset --hard, checkout, switch or restore that would discard uncommitted changes to
 // tracked files outside a scratch repository, and a git commit that follows a staging command in the same Bash command, whose staged
 // diff adds conflict markers or secrets or takes the slice over budget, that leaves the changed tests of
@@ -1108,8 +1107,6 @@ func levelPush(problems []problem, plain bool) []problem {
 			problems[i].rule = rulePublishUnverified
 		case !plain && p.rule == rulePublishUnverified:
 			problems[i].rule = ruleMergeUnverified
-		case !plain && p.rule == rulePushDeleteBranch:
-			problems[i].rule = rulePushScope
 		}
 	}
 	return problems
@@ -1217,8 +1214,7 @@ func movesPush(words []string, fromHead bool) bool {
 	return namesGit.MatchString(strings.Join(words, " "))
 }
 
-// pushProblems checks a git push: a branch it deletes must be merged into the default branch, it must
-// not force the default branch, no commit it carries may hold a secret found once the commit landed, and
+// pushProblems checks a git push: it must not delete or force the default branch, no commit it carries may hold a secret found once the commit landed, and
 // anything else it pushes waits for the verifier like gh pr create. alone says that no other git command of
 // the call may change what it carries.
 func pushProblems(dir string, args []string, alone bool) []problem {
@@ -1261,9 +1257,9 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 			positional = append(positional, a)
 		}
 	}
-	remote, refspecs := "origin", []string(nil)
+	var refspecs []string
 	if len(positional) > 0 {
-		remote, refspecs = positional[0], positional[1:]
+		refspecs = positional[1:]
 	}
 	var deleted, sources []string
 	pushes := len(refspecs) == 0 && !del
@@ -1303,21 +1299,15 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 		}
 	}
 	for _, d := range deleted {
-		name := strings.TrimPrefix(d, "refs/heads/")
-		if isDefault(name) {
+		name := strings.TrimPrefix(strings.TrimPrefix(d, "refs/"), "heads/")
+		if strings.EqualFold(name, def) || gitMemo.originDefault(name) {
 			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes the default branch %s: leave that to the user", name)})
-			continue
 		}
-		merged, last := false, ""
-		for _, ref := range []string{"refs/remotes/" + remote + "/" + name, "refs/heads/" + name} {
-			if sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err == nil {
-				last = ", whose last commit here is " + sha
-				merged = onDefault(root, def, ref)
-				break
-			}
-		}
-		if !merged {
-			problems = append(problems, problem{rulePushDeleteBranch, fmt.Sprintf("the push deletes branch %s%s, which is not merged into %s: merge it first, or leave the deletion to the user", name, last, cmp.Or(def, "the default branch, which is unknown"))})
+	}
+	if del || len(deleted) > 0 {
+		// Any word the shell expands, the remote and the options included, can add the default branch's name.
+		if i := slices.IndexFunc(args, func(a string) bool { return strings.ContainsAny(a, "$`*?[{~^") }); i >= 0 {
+			problems = append(problems, problem{rulePushScope, fmt.Sprintf("the push deletes a branch and %s could stand for the default one: write out the remote and the branch names instead", args[i])})
 		}
 	}
 	read := sources

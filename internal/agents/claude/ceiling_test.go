@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 // sessionStartCeiling is the alert ceiling, in estimated tokens (characters / 4), for the
-// SessionStart context of a valid task document with every size and content warning.
+// SessionStart context of a valid task document with every size and content warning, and apart from it for the task
+// document rules sent with it, which left the start-up text.
 const sessionStartCeiling = 500
 
 func TestSessionStartContextOfAValidDocumentStaysUnderTheCeiling(t *testing.T) {
@@ -36,6 +38,14 @@ func TestSessionStartContextOfAValidDocumentStaysUnderTheCeiling(t *testing.T) {
 			t.Fatalf("the worst case lacks %q; the fixture no longer covers it:\n%s", want, got)
 		}
 	}
+	rules, err := content.TaskDocumentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, rules) || len(rules)/4 > sessionStartCeiling {
+		t.Errorf("the task document rules are missing or over the %d ceiling: about %d estimated tokens", sessionStartCeiling, len(rules)/4)
+	}
+	got = strings.Replace(got, rules, "", 1)
 	tokens := len(got) / 4
 	t.Logf("SessionStart context with every warning: about %d estimated tokens (ceiling %d)", tokens, sessionStartCeiling)
 	if tokens > sessionStartCeiling {

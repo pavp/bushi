@@ -1,15 +1,8 @@
 ### Task document
 
 - For large authorized work, before the first source write or writer launch: call the {{.Vocab.Skill}} tool with `bushi-slice-plan`; create the document without asking with `bushi task new <name> --test "<suite command>"`, or write `.bushi/tasks/<name>.md` yourself when that call is denied, and fill `forecast` and `slices`; then show the user the forecast per task. Plan one slice unless the total exceeds `budget` or the user asked for deliverables kept apart; a one-slice plan is shown, never asked. Show a plan of two or more slices asking once, in plain text, for approval and Stacked or Chain, end the turn there and wait; the build is not authorized until the user answers. An approval naming neither takes the one you recommended. What the user then asks to add is approved: tell the delta and build; only growth you propose waits. Otherwise name the document by its plain title, each spec's check kind below, and continue.
-- Never add `.bushi/` to `.gitignore` or commit the task document. One document per feature: reuse it, never overwrite another, no separate plan file.
-- The format is checked after every write: fix what the check reports before anything else. `base-commit` is the baseline for writers and the verifier, and `test` the suite command under `## {{.Sections.Verification}}`; leave `delivery` empty until the plan is approved.
-- Store no status, progress or next steps: status is the checkboxes, history is the Log.
-- The goal: what the user gains, then `Why:` and `Done when:` lines. Each spec gives its criterion, then, indented, the user's words verbatim, in their language (`User: "..."`), or `Assumption:` and its source. Never reword them or add unasked requirements.
-- Mark a task `[x]` only after observing its outcome and checks, ending its line with `Commit <sha>.`; a dropped task is `[-]` with a `user` or `decision` Log entry tagged with it. Record failed, skipped or pending checks as they are.
-- A task awaiting the user's answer is `[?]`, with a Log entry holding the question: ask it once, as a question at the next stop, not every report, and set it back to `[ ]` once answered. Work on others meanwhile.
-- The Log is append-only: L1 is the request that started the task, verbatim; append user corrections verbatim, decisions with their reason, and evidence as observed results (command, exit code, counts), never pasted output.
-- A requirement change appends its verbatim Log entry, rewrites only the affected S#, and reopens only its task; completed and unrelated work stays. Findings alone never widen the scope; a business scope change needs user approval.
-- When you add or change a command, option or message, update its help text and docs in the same task.
+{{if .TaskRulesInText}}{{template "taskdoc-rules.md.tmpl" .}}{{else}}- Bushi sends the rules for keeping the document once it exists, and again after compaction; follow them.
+{{end}}- When you add or change a command, option or message, update its help text and docs in the same task.
 
 ### Commits and closing
 

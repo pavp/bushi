@@ -37,7 +37,7 @@ func TestPushesAreRefusedOnlyWhereTheyLandOrCannotBeUndone(t *testing.T) {
 		"gh pr create --fill":                  "notice publish-unverified",
 		"git push --tags":                      "notice publish-unverified",
 		"git tag v1 && git push origin v1":     "notice publish-unverified",
-		"git push origin --delete feat/other":  "notice push-delete-branch",
+		"git push origin --delete feat/other":  "",
 		"git push origin --delete feat/old":    "",
 		"gh pr merge":                          "refused merge-unverified",
 		"git push origin feat/x:main":          "refused merge-unverified",
@@ -73,24 +73,11 @@ func TestEachRuleHasItsShippedLevel(t *testing.T) {
 	for _, r := range []rule{
 		ruleCommitConflictMarkers, ruleCommitSliceBudget, ruleCommitSubject, ruleCommitDefaultBranch, ruleCommitDefaultBranchRisk,
 		ruleCommitTestsUnstaged, ruleCommitTestWeakened, ruleLaunchPrompt, ruleLaunchStaleDocument, ruleLaunchContradiction,
-		ruleLaunchSurfaces, ruleTaskDocument, rulePublishUnverified, rulePushDeleteBranch,
+		ruleLaunchSurfaces, ruleTaskDocument, rulePublishUnverified,
 	} {
 		if _, notices := byLevel(t.TempDir(), []problem{{r, "x"}}); len(notices) != 1 {
 			t.Errorf("%s does not give a notice by default", r)
 		}
-	}
-}
-
-func TestADeletedBranchIsNamedWithItsLastCommit(t *testing.T) {
-	repo := pushDeleteRepo(t)
-	withDefaultLevels(t)
-	dir := withBushiConfig(t)
-	sha, err := gitOutput(repo, "rev-parse", "feat/other")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, _ := pushRules(t, repo, dir, "git push origin --delete feat/other"); !strings.Contains(out, sha) {
-		t.Errorf("output = %s; want the commit %s that restores the branch", out, sha)
 	}
 }
 
@@ -176,7 +163,9 @@ func TestCleanupAndTagsNeverTouchTheDefaultBranch(t *testing.T) {
 		"git switch main && git pull && git branch -D feat/other && git push origin --delete feat/other",
 		"git worktree remove ../w && git push origin --delete feat/other",
 	} {
-		check(cmd, "notice push-delete-branch")
+		if out, got := pushRules(t, repo, dir, cmd); out != "" || got != "" {
+			t.Errorf("%s: logged %q; want silence\n%s", cmd, got, out)
+		}
 	}
 	for _, cmd := range []string{"git branch -m feat/other main && git push", "git remote set-url origin x && git push", "git stash branch main && git push"} {
 		if plainPush(cmd, shellCommands(cmd, repo), repo, []string{"origin", "feat/other"}) {

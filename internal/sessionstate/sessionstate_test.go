@@ -3,6 +3,8 @@ package sessionstate
 import (
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -31,5 +33,45 @@ func TestGetPutAndPrune(t *testing.T) {
 	}
 	if err := Put(dir, "stop", "../x", "v", now); err == nil {
 		t.Error("accepted a session id with a path")
+	}
+}
+
+func TestOnlyOneOfSeveralCallsClaims(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	for round := range 20 {
+		session := string(rune('a' + round))
+		var won atomic.Int32
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if ok, err := Claim(dir, "rules", session, now); err != nil {
+					t.Error(err)
+				} else if ok {
+					won.Add(1)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if n := won.Load(); n != 1 {
+			t.Fatalf("round %d: %d calls claimed", round, n)
+		}
+	}
+	if err := Put(dir, "rules", "put", "v", now); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := Claim(dir, "rules", "put", now); ok || err != nil {
+		t.Errorf("a stored value was claimed: %v, %v", ok, err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "bushi", "rules", "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := Claim(dir, "rules", "dir", now); ok || err == nil {
+		t.Errorf("a directory in the record's place: %v, %v", ok, err)
 	}
 }
