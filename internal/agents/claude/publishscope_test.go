@@ -40,27 +40,6 @@ func TestGhPrMergeIsCheckedLikePublishing(t *testing.T) {
 	}
 }
 
-func TestDeletingABranchNotMergedIntoTheDefaultBranchIsDenied(t *testing.T) {
-	withBushiConfig(t)
-	repo := repoOnBranch(t, "feat/old")
-	commitFile(t, repo, "a.go", "package x\n", "feat: a\n\nRisk: none")
-	gitIn(t, repo, "switch", "-q", "-c", "feat/x", "main")
-	deletes := []string{"git push origin --delete feat/old", "git push -d origin feat/old", "git push origin :feat/old", "git push origin :refs/heads/feat/old", "git push origin --delete feat/missing"}
-	for _, cmd := range deletes {
-		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "is not merged into main") {
-			t.Errorf("%s: %q", cmd, got)
-		}
-	}
-	gitIn(t, repo, "switch", "-q", "main")
-	gitIn(t, repo, "merge", "-q", "--no-edit", "feat/old")
-	gitIn(t, repo, "switch", "-q", "feat/x")
-	for _, cmd := range deletes[:4] {
-		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
-			t.Errorf("%s after the merge: %q", cmd, got)
-		}
-	}
-}
-
 func TestForcePushingTheDefaultBranchIsDenied(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")

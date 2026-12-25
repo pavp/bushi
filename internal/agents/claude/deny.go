@@ -29,7 +29,6 @@ const (
 	rulePlanGate                rule = "plan-gate"
 	rulePlanChanged             rule = "plan-changed"
 	rulePushScope               rule = "push-scope"
-	rulePushDeleteBranch        rule = "push-delete-branch"
 	rulePublishUnverified       rule = "publish-unverified"
 	ruleMergeUnverified         rule = "merge-unverified"
 	ruleGitClean                rule = "git-clean-bushi"
@@ -89,7 +88,7 @@ func refusal(reason string) agents.Decision {
 var noticeByDefault = []rule{
 	ruleCommitConflictMarkers, ruleCommitSliceBudget, ruleCommitSubject, ruleCommitDefaultBranch, ruleCommitDefaultBranchRisk,
 	ruleCommitTestsUnstaged, ruleCommitTestWeakened, ruleLaunchPrompt, ruleLaunchStaleDocument, ruleLaunchContradiction,
-	ruleLaunchSurfaces, ruleTaskDocument, rulePlanChanged, rulePublishUnverified, rulePushDeleteBranch,
+	ruleLaunchSurfaces, ruleTaskDocument, rulePlanChanged, rulePublishUnverified,
 }
 
 // offByDefault are the rules that say nothing unless the config sets a level: they ask for a form that no longer

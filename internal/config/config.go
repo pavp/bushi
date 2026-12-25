@@ -44,9 +44,12 @@ var ControlRules = []string{
 	"bushi-state", "commit-conflict-markers", "commit-default-branch", "commit-default-branch-risk", "commit-identity",
 	"commit-risk-trailer", "commit-secrets", "commit-slice-budget", "commit-staged-first", "commit-subject",
 	"commit-test-weakened", "commit-tests-unstaged", "git-clean-bushi", "git-discard-uncommitted", "launch-contradiction",
-	"launch-prompt", "launch-stale-document", "launch-surfaces", "merge-unverified", "plan-changed", "plan-gate", "publish-unverified", "push-delete-branch", "push-scope",
+	"launch-prompt", "launch-stale-document", "launch-surfaces", "merge-unverified", "plan-changed", "plan-gate", "publish-unverified", "push-scope",
 	"stop-risk-line", "stop-substack", "stop-verifier-bound", "task-document-invalid", "verifier-recheck-limit", "writer-surfaces",
 }
+
+// retiredRules are ids of rules Bushi no longer has: a config that sets one stays valid, without effect.
+var retiredRules = []string{"push-delete-branch"}
 
 // PermissionModes are the values Claude Code takes for permissions.defaultMode; its manual alias for
 // default is left out because Claude Code before 2.1.200 does not know it.
@@ -175,7 +178,7 @@ func (c *Config) validate() error {
 		}
 	}
 	for name, level := range c.Controls {
-		if !slices.Contains(ControlRules, name) {
+		if !slices.Contains(ControlRules, name) && !slices.Contains(retiredRules, name) {
 			return fmt.Errorf("unknown control %q (known: %s)", name, strings.Join(ControlRules, ", "))
 		}
 		if !slices.Contains(ControlLevels, level) {

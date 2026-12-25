@@ -550,16 +550,6 @@ func verdictRange(cwd string, start startedVerifier, report string) (verdict, un
 	return verdict{Base: base, Head: head}, ""
 }
 
-// onDefault reports whether rev is in the default branch def, local or on origin, since either can be stale.
-func onDefault(root, def, rev string) bool {
-	for _, r := range []string{"refs/heads/" + def, "refs/remotes/origin/" + def} {
-		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", r); err == nil && isAncestor(root, rev, r) {
-			return true
-		}
-	}
-	return false
-}
-
 func isAncestor(dir, a, b string) bool {
 	_, err := gitOutput(dir, "merge-base", "--is-ancestor", a, b)
 	return err == nil
