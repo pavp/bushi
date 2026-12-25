@@ -171,3 +171,29 @@ func GuardReads(inputs []agents.Event) (agents.Decision, error) {
 	}
 	return agents.Decision{Context: notify(inputs[0], "pre-tool-use-read", notices)}, nil
 }
+
+// GuardSearch leaves out of a finished search the files it found that are secret. Each input is one file found.
+func GuardSearch(found []agents.Event) (agents.Decision, error) {
+	if len(found) == 0 {
+		return agents.Decision{}, nil
+	}
+	input := found[0]
+	defer begin(input)()
+	secret := secretFiles(input.Cwd)
+	var omit []string
+	for _, f := range found {
+		if secret(f.Tool.FilePath) {
+			omit = append(omit, f.Tool.FilePath)
+		}
+	}
+	if len(omit) == 0 {
+		return agents.Decision{}, nil
+	}
+	text := fmt.Sprintf("files on Bushi's list of secret files that this search found: %d; no agent reads or changes them: go on without them, and when the task needs something from one, ask the user", len(omit))
+	refused, notices := byLevel(input.StateDir, []problem{{ruleSecretFiles, text}})
+	if len(refused) == 0 {
+		return agents.Decision{Context: notify(input, "post-tool-use-search", notices)}, nil
+	}
+	logRules(input, "post-tool-use-search", rulesOf(refused), false)
+	return agents.Decision{Omit: omit, Context: stamp("%s; what it found in them was left out of the result", text)}, nil
+}

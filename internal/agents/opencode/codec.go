@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"unicode"
 
@@ -27,14 +26,17 @@ type wireEvent struct {
 		Background bool   `json:"background"`
 		Path       string `json:"path"`
 		PatchText  string `json:"patchText"`
+		// Paths are the files a finished search found.
+		Paths []string `json:"paths"`
 	} `json:"input"`
 }
 
 type wireDecision struct {
-	Deny    bool   `json:"deny,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	Notice  string `json:"notice,omitempty"`
-	Context string `json:"context,omitempty"`
+	Deny    bool     `json:"deny,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
+	Notice  string   `json:"notice,omitempty"`
+	Context string   `json:"context,omitempty"`
+	Omit    []string `json:"omit,omitempty"`
 }
 
 // DecodeEvent reads one shell call or prompt the plugin relays as the neutral event named name. With an error, the event
@@ -49,24 +51,26 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 	return e, err
 }
 
-// DecodeEdits reads an edit, write or patch call the plugin relays as one event for each file it touches, with the
+// DecodeEdits reads a call on files the plugin relays as one event for each file it touches or found, with the
 // config directory the payload names, also beside an error.
 func DecodeEdits(name string, in io.Reader) (string, []agents.Event, error) {
 	w, e, err := decode(name, in)
 	if err != nil {
 		return w.ConfigDir, nil, err
 	}
-	paths := patchedFiles(w.Input.PatchText)
+	paths := append(patchedFiles(w.Input.PatchText), w.Input.Paths...)
 	if w.Input.Path != "" {
 		paths = append(paths, w.Input.Path)
 	}
 	var events []agents.Event
+	seen := map[string]bool{}
 	for _, p := range paths {
 		if e.Tool.FilePath, err = callPath(w.Cwd, p); err != nil {
 			return w.ConfigDir, nil, err
 		}
 		// A patch may hold several sections of one file.
-		if !slices.ContainsFunc(events, func(o agents.Event) bool { return o.Tool.FilePath == e.Tool.FilePath }) {
+		if !seen[e.Tool.FilePath] {
+			seen[e.Tool.FilePath] = true
 			events = append(events, e)
 		}
 	}
@@ -124,5 +128,5 @@ func expandHome(dir string) (string, error) {
 // EncodeDecision writes d as the plugin reads it. The zero decision writes an empty object, so the plugin can tell
 // an answer from a hook that failed, which writes nothing.
 func EncodeDecision(d agents.Decision, out io.Writer) error {
-	return json.NewEncoder(out).Encode(wireDecision{Deny: d.Deny, Reason: d.DenyReason, Notice: d.UserMessage, Context: d.Context})
+	return json.NewEncoder(out).Encode(wireDecision{Deny: d.Deny, Reason: d.DenyReason, Notice: d.UserMessage, Context: d.Context, Omit: d.Omit})
 }

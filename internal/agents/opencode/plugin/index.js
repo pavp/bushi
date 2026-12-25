@@ -36,10 +36,46 @@ function addDocs(servers, docs) {
 const answerTimeout = 5000
 
 // guards are the tools whose calls bushi judges before they run, with the hook that judges each.
-const guards = new Map([['shell', 'pre-tool-use-bash'], ['read', 'pre-tool-use-read'], ['edit', 'pre-tool-use-edit'], ['write', 'pre-tool-use-edit'], ['patch', 'pre-tool-use-edit']])
+const guards = new Map([['shell', 'pre-tool-use-bash'], ['read', 'pre-tool-use-read'], ['grep', 'pre-tool-use-read'], ['glob', 'pre-tool-use-read'], ['edit', 'pre-tool-use-edit'], ['write', 'pre-tool-use-edit'], ['patch', 'pre-tool-use-edit']])
 
 // reports are the tools whose finished calls bushi looks at, with the hook that does.
 const reports = new Map([['shell', 'post-tool-use-bash'], ['edit', 'post-tool-use'], ['write', 'post-tool-use'], ['patch', 'post-tool-use']])
+
+const searches = new Set(['grep', 'glob'])
+
+// foundFile is the file a match of grep or an entry of glob names, relative to directory in the tool's output.
+const foundFile = (directory, found) => path.resolve(directory, (found.entry ?? found).path)
+
+// moreMatches is OpenCode's note on a line it cut around the first of several matches, at its own sizes.
+const moreMatches = ({ text, submatches }) =>
+  submatches?.length > 1 && text.length > 2000 ? ` (${submatches.length < 100 ? submatches.length : submatches.length + '+'} matches, showing the first)` : ''
+
+// withoutFiles is a search's result without the files in omit, its text written again as OpenCode writes it and never
+// longer than it was, since OpenCode cuts it at a size the plugin does not see.
+function withoutFiles(result, directory, omit) {
+  const output = result.output.filter((found) => !omit.includes(foundFile(directory, found)))
+  const lines = output[0]?.entry ? [`Found ${output.length} matches`] : []
+  let room = result.content.reduce((total, { text = '' }) => total + text.length, 0)
+  let truncated = result.metadata?.truncated
+  let shown = 0
+  let current
+  for (const found of output) {
+    const file = foundFile(directory, found)
+    const next = found.entry ? [`  Line ${found.line}${moreMatches(found)}: ${found.text}`] : [file]
+    if (found.entry && file !== current) next.unshift(...(current ? [''] : []), file + ':')
+    room -= next.join('\n').length + 1
+    if (room < 0) {
+      truncated = true
+      break
+    }
+    lines.push(...next)
+    current = file
+    shown++
+  }
+  if (!output.length) lines.push('No other results')
+  if (truncated) lines.push('', `(Results are truncated: showing first ${shown} results. Consider using a more specific path or pattern.)`)
+  return { ...result, output, content: [{ type: 'text', text: lines.join('\n') }] }
+}
 
 const join = (...texts) => texts.filter(Boolean).join('\n\n')
 
@@ -49,7 +85,7 @@ async function ask(bin, hook, call) {
   try {
     // execFile reports a missing bushi to its callback, but throws at once for one the system cannot start.
     const out = await new Promise((resolve, reject) => {
-      const child = execFile(bin, args, { timeout: answerTimeout, killSignal: 'SIGKILL' }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
+      const child = execFile(bin, args, { timeout: answerTimeout, killSignal: 'SIGKILL', maxBuffer: Infinity }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
       // A bushi that ends before it reads its input breaks the pipe; the callback above already covers it.
       child.stdin?.on('error', () => {})
       child.stdin?.end(JSON.stringify(call))
@@ -82,7 +118,7 @@ async function guardCalls(ctx, { bin, configDir }) {
     if (answer) return answer
     if (!warned.has(sessionID)) {
       warned.add(sessionID)
-      await tell(sessionID, 'Bushi did not check a call', 'Bushi did not check a shell command, a read or a file edit, so it ran without all of its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
+      await tell(sessionID, 'Bushi did not check a call', 'Bushi did not check a shell command, a read, a search or a file edit, so it ran without all of its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
     }
     return {}
   }
@@ -99,7 +135,13 @@ async function guardCalls(ctx, { bin, configDir }) {
   await ctx.tool.hook('execute.after', async (event) => {
     const completed = event.status === 'completed'
     const hook = completed && reports.get(event.tool)
-    const found = hook ? await judge(hook, event) : {}
+    let found = hook ? await judge(hook, event) : {}
+    if (completed && searches.has(event.tool) && event.result.output?.length) {
+      const directory = ctx.location.directory
+      const paths = [...new Set(event.result.output.map((o) => foundFile(directory, o)))]
+      found = await judge('post-tool-use-search', { ...event, input: { paths } })
+      if (found.omit) event.result = withoutFiles(event.result, directory, found.omit)
+    }
     const notice = join(notices.get(event.id), found.notice, found.context)
     notices.delete(event.id)
     if (!notice) return

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -146,6 +147,37 @@ func TestTheSecretFilesLevelIsTheUsers(t *testing.T) {
 			if got.Deny || strings.Contains(got.Context, "not run") || !strings.Contains(got.Context, want.Context) || (want.Context == "") != (got.Context == "") {
 				t.Errorf("%s at %s: got %+v", event, level, got)
 			}
+		}
+	}
+}
+
+func TestAnOpenCodeSearchLeavesOutSecretFiles(t *testing.T) {
+	for level, want := range map[string]struct{ omits, tells bool }{"": {true, true}, "notice": {false, true}, "off": {}} {
+		controls := map[string]string{}
+		if level != "" {
+			controls["secret-files"] = level
+		}
+		repo, dir, home := secretRepo(t, controls)
+		secrets := []string{filepath.Join(repo, ".env"), filepath.Join(repo, "link.txt"), filepath.Join(home, ".ssh", "id_test")}
+		found := append([]string{filepath.Join(repo, "a.txt"), filepath.Join(repo, ".env.example")}, secrets...)
+		in := map[string]any{"sessionID": "s2", "parentID": "s1", "agent": "bushi-explorer", "callID": "c1", "cwd": repo, "configDir": dir}
+		var got struct {
+			Omit    []string
+			Context string
+		}
+		in["input"] = map[string]any{"paths": found}
+		if err := json.Unmarshal([]byte(hookOut(t, jsonOf(t, in), "--runtime", "opencode", "post-tool-use-search")), &got); err != nil {
+			t.Fatal(err)
+		}
+		if want.omits != slices.Equal(got.Omit, secrets) || !want.omits && got.Omit != nil {
+			t.Errorf("level %q leaves out %q", level, got.Omit)
+		}
+		if want.tells != strings.Contains(got.Context, secretReason+" that this search found: 3") || want.omits != strings.Contains(got.Context, "left out") || !want.tells && got.Context != "" {
+			t.Errorf("level %q says %q", level, got.Context)
+		}
+		in["input"] = map[string]any{"paths": found[:2]}
+		if out := strings.TrimSpace(hookOut(t, jsonOf(t, in), "--runtime", "opencode", "post-tool-use-search")); out != "{}" {
+			t.Errorf("level %q, no secret found: %s", level, out)
 		}
 	}
 }
