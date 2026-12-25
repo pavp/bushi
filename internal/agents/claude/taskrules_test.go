@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pavp/bushi/internal/content"
@@ -110,6 +111,32 @@ func TestRulesThatCannotBeRecordedAreSentOnlyByTheCommandThatCreatesTheDocument(
 	write := contextOf(runHook(t, PostToolUse, map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Write", "tool_input": map[string]any{"file_path": doc}}))
 	if sentTaskRules(t, bash("ls")) || sentTaskRules(t, write) {
 		t.Error("the rules repeat on calls that do not create the document")
+	}
+}
+
+func TestCallsAtOnceSendTheRulesOnce(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", hookDoc)
+	raw, _ := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}})
+	outs := make([]bytes.Buffer, 8)
+	var wg sync.WaitGroup
+	for i := range outs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := PostToolUseBash(bytes.NewReader(raw), &outs[i]); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	sent := 0
+	for i := range outs {
+		sent += strings.Count(outs[i].String(), "Rules for keeping the task document")
+	}
+	if sent != 1 {
+		t.Errorf("%d of %d calls at once sent the rules", sent, len(outs))
 	}
 }
 
