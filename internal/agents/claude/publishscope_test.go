@@ -199,7 +199,7 @@ func TestAMergeWhoseLookupHangsIsRefusedInTime(t *testing.T) {
 			t.Errorf("%s: a budget of %v took %v", name, hookBudget, took)
 		}
 		for _, n := range []string{"5", "6"} {
-			if !strings.Contains(got, "gh pr merge "+n+" names a pull request this check could not look up") {
+			if !strings.Contains(got, "gh pr merge "+n+" names a pull request this check could not look up in the time left: run it as its own command") {
 				t.Errorf("%s: %q does not refuse %s", name, got, n)
 			}
 		}

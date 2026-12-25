@@ -1420,10 +1420,13 @@ func forcePushProblem(def string) string {
 	return fmt.Sprintf("the push force-pushes the default branch %s, which rewrites shared history: push to a feature branch instead, or leave it to the user", def)
 }
 
+// lookupLeft is what the hook call has left for asking gh, keeping enough to answer.
+func lookupLeft() time.Duration { return gitMemo.left() - recheckTime/2 }
+
 // prHead asks gh for a pull request's head commit, within the probe timeout and what the hook call has left, since
 // a hook that outlives its own timeout lets the merge run unchecked.
 var prHead = func(dir, target, repoFlag string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), min(probeTimeout, gitMemo.left()-recheckTime))
+	ctx, cancel := context.WithTimeout(context.Background(), min(probeTimeout, lookupLeft()))
 	defer cancel()
 	args := []string{"pr", "view", target, "--json", "headRefOid", "-q", ".headRefOid"}
 	if repoFlag != "" {
@@ -1483,7 +1486,11 @@ func mergedRef(dir string, args []string) (ref, unread string) {
 	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); target != "" && target != branch {
 		ref = "refs/heads/" + target
 		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err != nil {
+			short := lookupLeft() < probeTimeout
 			oid, err := prHead(root, target, repoFlag)
+			if (err != nil || oid == "") && short {
+				return "", fmt.Sprintf("gh pr merge %s names a pull request this check could not look up in the time left: run it as its own command, or check out the pull request's branch and run gh pr merge with no number", target)
+			}
 			if err != nil || oid == "" {
 				return "", fmt.Sprintf("gh pr merge %s names a pull request this check could not look up: check out the pull request's branch, then run gh pr merge with no number", target)
 			}
