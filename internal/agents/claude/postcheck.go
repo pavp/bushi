@@ -174,8 +174,8 @@ func diffSecrets(root string, revs ...string) []string {
 	return secretFindings(strings.Split(files, "\n"), parseAdded(diff))
 }
 
-// secretBudget is the time the pushes of one command may take together to read their commits, counted from the start
-// of the hook without its wait for origin, and inside its own timeout.
+// secretBudget is the time the pushes of one command may take together to read their commits; the hook's other work
+// does not count.
 var secretBudget = 2500 * time.Millisecond
 
 // carriedSecrets refuses a push that would publish a commit with a possible secret. It reads every commit no remote
@@ -186,11 +186,26 @@ func carriedSecrets(root string, revs []string) []problem {
 		return nil
 	}
 	args := []string{"-c", "log.showRoot=true", "-c", "core.quotePath=false", "log", "-p", "--raw", "-U0", "--no-renames", "--no-textconv", "--no-color", "--no-ext-diff", "--format=%x00%H %P"}
+	shas := map[string]string{}
 	for _, rev := range revs {
 		if sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", rev+"^{commit}"); err == nil {
+			shas[rev] = sha
+		}
+	}
+	all := slices.ContainsFunc(revs, func(rev string) bool { return shas[rev] == "" })
+	if all {
+		args = append(args, "--branches", "--tags")
+	}
+	for _, rev := range revs {
+		if all {
+			// Leaving out what --branches and --tags hold lets the pushes of one command share one reading.
+			name, _ := gitOutput(root, "rev-parse", "--symbolic-full-name", rev)
+			if strings.HasPrefix(name, "refs/heads/") || strings.HasPrefix(name, "refs/tags/") {
+				continue
+			}
+		}
+		if sha := shas[rev]; sha != "" {
 			args = append(args, sha)
-		} else {
-			args = append(args, "--branches", "--tags")
 		}
 	}
 	key := root + "\x00" + strings.Join(args, "\x00")
@@ -200,6 +215,7 @@ func carriedSecrets(root string, revs []string) []problem {
 	if ok {
 		return slices.Clone(known)
 	}
+	defer gitMemo.spendReading(time.Now())
 	done := make(chan []problem, 1)
 	go func() {
 		out, err := gitOutput(root, append(args, "--not", "--remotes")...)
@@ -237,7 +253,7 @@ func carriedSecrets(root string, revs []string) []problem {
 		gitMemo.mu.Unlock()
 		return slices.Clone(problems)
 	case <-time.After(gitMemo.readingLeft(secretBudget)):
-		return []problem{{ruleCommitSecrets, "the push publishes more commits than the hook can read for secrets in time: leave it to the user"}}
+		return []problem{{ruleCommitSecrets, "the hook ran out of time before it read every commit of the push for secrets: push fewer branches, with one git push per command, or leave the push to the user"}}
 	}
 }
 

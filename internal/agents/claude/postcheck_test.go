@@ -532,7 +532,7 @@ func TestAPushReadsEveryCommitItPublishesHoweverItLanded(t *testing.T) {
 	repo, dir := secretRepo(t)
 	defer func(b time.Duration) { secretBudget = b }(secretBudget)
 	secretBudget = 0
-	if out, got := pushRules(t, repo, dir, "git push"); !strings.Contains(got, "refused commit-secrets") || !strings.Contains(out, "in time") {
+	if out, got := pushRules(t, repo, dir, "git push"); !strings.Contains(got, "refused commit-secrets") || !strings.Contains(out, "ran out of time") || !strings.Contains(out, "push fewer branches, with one git push per command, or leave the push to the user") {
 		t.Errorf("out of time: logged %q\n%s", got, out)
 	}
 }
