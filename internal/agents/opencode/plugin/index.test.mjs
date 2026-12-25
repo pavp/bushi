@@ -177,6 +177,19 @@ test('an edit is put to bushi before it runs, whichever tool makes it', async ()
   }
 })
 
+test('a launch is put to bushi before it runs, and what it says of one that runs reaches the agent', async () => {
+  const launch = shellCall({ tool: 'subagent', input: { agent: 'bushi-writer', description: 'x', prompt: 'build T1', sessionID: 'ses_1' } })
+  const refusing = fakeBushi(`echo '{"deny":true,"reason":"no surfaces"}'`)
+  await assert.rejects((await started(refusing)).hooks['execute.before'](launch), { message: 'no surfaces' })
+  assert.equal(refusing.args(), 'hook --runtime opencode pre-tool-use-agent')
+  assert.deepEqual(refusing.asked().input, launch.input)
+  const h = await started(fakeBushi(`echo '{"context":"send it T1"}'`))
+  await h.hooks['execute.before'](launch)
+  const after = { ...launch, status: 'completed', result: { content: [] } }
+  await h.hooks['execute.after'](after)
+  assert.deepEqual(after.result.content, [{ type: 'text', text: 'send it T1' }])
+})
+
 test('a finished edit is put to bushi, and what it finds follows the result', async () => {
   for (const tool of ['edit', 'write', 'patch']) {
     const bushi = fakeBushi(`echo '{"context":"fix it"}'`)

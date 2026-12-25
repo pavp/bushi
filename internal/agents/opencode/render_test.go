@@ -106,6 +106,8 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 		"verdict is not recorded, so Bushi's notice after a commit can name work already checked",
 		"report its verdict to the user",
 		"`OPENCODE_CONFIG_DIR`",
+		"always run in the background",
+		"call subagent again with its sessionID",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the block does not say %q", want)
