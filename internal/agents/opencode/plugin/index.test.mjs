@@ -602,6 +602,30 @@ test('a notice for the user comes once the turn has ended, so it starts no other
   assert.deepEqual(await idle(h), { during: [], after: [{ sessionID: 's1', description: 'SEEN', text: 'SEEN', resume: false }] })
 })
 
+test("a verifier's last reply is put to bushi once none of its own work is left", async () => {
+  const bushi = fakeBushi('echo {}')
+  const history = { s2: [{ type: 'assistant', content: [{ type: 'text', text: 'Verdict: pass' }] }] }
+  const h = await started(bushi, { parents: { s2: 's1' }, roles: { s2: 'bushi-verifier' }, history })
+  await h.hooks.prompt(typed({ sessionID: 's2', prompt: { text: 'check it' } }))
+  assert.equal(bushi.args(), 'hook --runtime opencode subagent-start')
+  await idle(h, { sessionID: 's2', background: [{ kind: 'shell', sessionID: 's2' }] })
+  assert.equal(bushi.args(), 'hook --runtime opencode subagent-start')
+  await idle(h, { sessionID: 's2', background: [{ kind: 'shell', sessionID: 's3' }] })
+  assert.equal(bushi.args(), 'hook --runtime opencode subagent-stop')
+  assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's2', parentID: 's1', agent: 'bushi-verifier', cwd: '/repo', lastMessage: 'Verdict: pass' })
+  assert.deepEqual(h.told, [])
+})
+
+test("a bushi that cannot answer never holds a verifier's end, and its parent is told once", async () => {
+  const h = await started(fakeBushi('exit 3'), { parents: { s2: 's1' }, roles: { s2: 'bushi-verifier' } })
+  const { during: [told] } = await idle(h, { sessionID: 's2' })
+  assert.equal(told.sessionID, 's1')
+  assert.equal(told.resume, false)
+  assert.match(told.text, /did not record/)
+  assert.match(told.text, /bushi doctor --runtime opencode/)
+  assert.deepEqual(await idle(h, { sessionID: 's2' }), { during: [], after: [] })
+})
+
 test("a subagent's turn, or one that waits for the session's own subagent, is not checked", async () => {
   const bushi = fakeBushi('echo {}')
   const h = await started(bushi, { parents: { s2: 's1' }, history: { s1: [said('DONE')], s2: [said('DONE')] } })

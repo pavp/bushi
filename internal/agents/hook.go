@@ -58,8 +58,6 @@ type Host struct {
 	Install string
 	// BackgroundOption is the shell tool's option that runs a command in the background, empty when it has none.
 	BackgroundOption string
-	// NoVerifier says how high-risk commits get checked on a runtime that cannot launch a bushi-verifier.
-	NoVerifier string
 	// Unserved are the ids of the rules that are off on the runtime: its adapter lacks a hook they need, or the runtime
 	// does their part itself.
 	Unserved []string

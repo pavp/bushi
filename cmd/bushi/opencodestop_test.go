@@ -80,19 +80,17 @@ func TestAnOpenCodeTurnAsksOnceAboutAFinishedDelivery(t *testing.T) {
 	}
 }
 
-func TestAnOpenCodeTurnIsNotAskedForAVerifier(t *testing.T) {
+func TestAnOpenCodeTurnIsAskedForAVerifierOnce(t *testing.T) {
 	repo, dir := openOpenCode(t)
 	for _, name := range []string{"a", "b", "c"} {
 		commitOnOpenCode(t, dir, repo, filepath.Join("internal", "auth", name+".go"), false)
 	}
 	const reply = "done\n\nRisk: security [R2] (tokens)"
-	if got := stopOpenCode(t, dir, repo, reply, nil); got.Block {
-		t.Errorf("held: %+v", got)
+	if got := stopOpenCode(t, dir, repo, reply, nil); !got.Block || !strings.Contains(got.Reason, "launch a bushi-verifier") {
+		t.Errorf("not asked for one: %+v", got)
 	}
-	// Claude Code keeps what a session did under its own directory, so its session is OpenCode's here.
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	if out := hookOut(t, jsonOf(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": reply}), "stop"); !strings.Contains(out, "launch a bushi-verifier") {
-		t.Errorf("Claude Code no longer asks for one: %q", out)
+	if got := stopOpenCode(t, dir, repo, reply, nil); got.Block {
+		t.Errorf("asked twice: %+v", got)
 	}
 }
 

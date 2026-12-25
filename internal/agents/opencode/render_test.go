@@ -92,7 +92,7 @@ func TestRenderKeepsSkillContentUnchanged(t *testing.T) {
 	}
 }
 
-func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
+func TestTheInstructionsEndWithWhatIsDifferentOnOpenCode(t *testing.T) {
 	state := desiredState(t, Adapter{}.Features())
 	block, ok := strings.CutPrefix(instructions(t, render(t, state)), state.OutputStyle)
 	if !ok {
@@ -102,9 +102,6 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 		t.Errorf("the added block starts with %q", block[:min(len(block), 40)])
 	}
 	for _, want := range []string{
-		"do not run on OpenCode yet",
-		"verdict is not recorded, so Bushi's notice after a commit can name work already checked",
-		"report its verdict to the user",
 		"`OPENCODE_CONFIG_DIR`",
 		"always run in the background",
 		"call subagent again with its sessionID",
@@ -113,7 +110,7 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 			t.Errorf("the block does not say %q", want)
 		}
 	}
-	for _, gone := range []string{"Task document format", "Plan approval", "Context zones"} {
+	for _, gone := range []string{"Task document format", "Plan approval", "Context zones", "Verification record", "do not run on OpenCode yet"} {
 		if strings.Contains(block, gone) {
 			t.Errorf("the block still asks for %q, which Bushi does", gone)
 		}

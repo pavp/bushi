@@ -25,17 +25,14 @@ type docsServer struct {
 	URL  string `json:"url"`
 }
 
-// onOpenCode closes the instructions with what the shared text does not say of OpenCode: how its subagents work, and
-// the checks that have no hook there.
+// onOpenCode closes the instructions with what the shared text does not say of OpenCode: how its subagents
+// work and how to isolate a run.
 const onOpenCode = `
 ## On OpenCode
 
 Subagents always run in the background: the call returns at once, and the report comes later as a message. To answer one, correct it or grant it a path, call subagent again with its sessionID.
 
-These Bushi checks do not run on OpenCode yet, so do their part yourself:
-
-- Verification record: a ` + "`" + `bushi-verifier` + "`" + `'s verdict is not recorded, so Bushi's notice after a commit can name work already checked: launch it when the rules above call for it and report its verdict to the user.
-- Isolated runs: ` + "`" + `OPENCODE_CONFIG_DIR` + "`" + ` is the variable that redirects OpenCode's configuration.
+` + "`" + `OPENCODE_CONFIG_DIR` + "`" + ` is the variable that redirects OpenCode's configuration.
 `
 
 // Render describes whole files only; OpenCode's own config file is never edited.

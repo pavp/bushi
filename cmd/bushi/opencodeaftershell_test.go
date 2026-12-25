@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/risk"
 )
 
@@ -79,7 +78,7 @@ func TestOpenCodeRecordsTheRiskOfACommit(t *testing.T) {
 	}
 	gitIn(t, repo, "commit", "-q", "-m", "feat: x")
 	got := afterOpenCodeShell(t, dir, repo, command, false)
-	if !strings.Contains(got.Context, "names item 2") || !strings.Contains(got.Context, opencode.Host.NoVerifier) {
+	if !strings.Contains(got.Context, "names item 2") || strings.Contains(got.Context, "on OpenCode yet") {
 		t.Errorf("after a commit declaring item 2: %+v", got)
 	}
 	if left, err := risk.LoadPending(risk.PendingPath(filepath.Join(repo, ".git"))); err != nil || len(left) != 0 {
