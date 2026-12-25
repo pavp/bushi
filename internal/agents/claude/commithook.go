@@ -76,7 +76,7 @@ func (o emailOverride) readable() bool { return !strings.ContainsAny(o.value, "$
 // its code unstaged or skips or deletes tests without an item 6 risk declaration, that has no echo risk
 // declaration or puts a Risk line in its message, whose -m subject is not a Conventional Commit, that lands
 // on the default branch while a task document owns open work, or that the plan gate holds while the branch's plan waits for the user, and any command that writes Bushi's state
-// (stateProblems). The staging and declaration rules are off by default (offByDefault). It runs in every agent, subagents included, since a subagent's commit lands on the same
+// (stateProblems), names a secret file or deletes the whole home or disk (secretShellProblems). The staging and declaration rules are off by default (offByDefault). It runs in every agent, subagents included, since a subagent's commit lands on the same
 // branch. It never asks.
 func GuardBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
@@ -137,7 +137,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 			}
 		}
 	}
-	for _, p := range append(published, stateProblems(input.Tool.Command, input.Cwd, input.StateDir)...) {
+	for _, p := range slices.Concat(published, stateProblems(input.Tool.Command, input.Cwd, input.StateDir), secretShellProblems(input.Tool.Command, input.Cwd)) {
 		if !slices.Contains(problems, p) {
 			problems = append(problems, p)
 		}
@@ -830,6 +830,9 @@ type shellCommand struct {
 	dir   string
 	// writes are the targets of the command's output redirections.
 	writes []string
+	// reads and first are shellSegment's.
+	reads []string
+	first string
 	// env is the environment the command runs in as far as the hook can tell: what an enclosing shell
 	// exported or assigned earlier, then the command's own leading assignments and env operands.
 	env map[string]string
@@ -868,7 +871,7 @@ func shellCommandsIn(command, cwd string, inherited map[string]string, whole boo
 				shellEnv[name] = value
 			}
 		}
-		sc := shellCommand{words: words, dir: at, writes: seg.writes, env: env, background: seg.background}
+		sc := shellCommand{words: words, dir: at, writes: seg.writes, reads: seg.reads, first: seg.first, env: env, background: seg.background}
 		switch {
 		case len(words) == 0:
 			maps.Copy(shellEnv, env)
@@ -894,7 +897,7 @@ func shellCommandsIn(command, cwd string, inherited map[string]string, whole boo
 			}
 			sc.words = nil
 		}
-		if len(sc.words) > 0 || len(sc.writes) > 0 {
+		if len(sc.words) > 0 || len(sc.writes) > 0 || len(sc.reads) > 0 {
 			out = append(out, sc)
 		}
 	}
@@ -1824,6 +1827,10 @@ func subjectOf(message string, known bool) (string, bool) {
 type shellSegment struct {
 	words  []string
 	writes []string
+	// reads are the files its input redirections name, and first the first word of a process substitution, which
+	// words leaves out.
+	reads []string
+	first string
 	// background is true when a lone & ends the list the command belongs to, so it runs detached.
 	background bool
 }
@@ -1879,9 +1886,10 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 	// one still open and its closing keyword restores it.
 	listStart := 0
 	var groups []int
-	var words, writes []string
+	var words, writes, reads []string
+	var first string
 	var word strings.Builder
-	inWord, dropNext, writeNext := false, false, false
+	inWord, dropNext, writeNext, readNext, processNext := false, false, false, false, false
 	type heredoc struct {
 		delim string
 		strip bool
@@ -1893,7 +1901,12 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 				if writeNext {
 					writes = append(writes, word.String())
 				}
-				dropNext, writeNext = false, false
+				if processNext {
+					first = word.String()
+				} else if readNext {
+					reads = append(reads, word.String())
+				}
+				dropNext, writeNext, readNext, processNext = false, false, false, false
 			} else {
 				words = append(words, word.String())
 			}
@@ -1918,10 +1931,10 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 				break scan
 			}
 		}
-		if len(words) > 0 || len(writes) > 0 {
-			segments = append(segments, shellSegment{words: words, writes: writes})
-			words, writes = nil, nil
+		if len(words) > 0 || len(writes) > 0 || len(reads) > 0 {
+			segments = append(segments, shellSegment{words: words, writes: writes, reads: reads, first: first})
 		}
+		words, writes, reads, first = nil, nil, nil, ""
 	}
 	r := []rune(command)
 	peek := func(i int) rune {
@@ -1992,6 +2005,7 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 			}
 			// >&2 duplicates a descriptor; &> and >| write a file.
 			dropNext, writeNext = true, strings.Contains(op, ">") && !strings.HasSuffix(op, "&")
+			readNext = op == "<"
 		case ch == '\n':
 			endSegment()
 			listStart = len(segments)
@@ -2014,6 +2028,7 @@ func shellSegmentsIn(command string, whole bool) []shellSegment {
 			heredocs = nil
 		case ch == ';' || ch == '&' || ch == '|' || ch == '(' || ch == ')':
 			endSegment()
+			processNext = ch == '(' && dropNext
 			switch {
 			case ch == ';':
 				listStart = len(segments)

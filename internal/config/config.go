@@ -43,7 +43,7 @@ var ControlLevels = []string{"block", "notice", "off"}
 var ControlRules = []string{
 	"bushi-state", "commit-conflict-markers", "commit-default-branch", "commit-default-branch-risk", "commit-identity",
 	"commit-risk-trailer", "commit-secrets", "commit-slice-budget", "commit-staged-first", "commit-subject",
-	"commit-test-weakened", "commit-tests-unstaged", "git-clean-bushi", "git-discard-uncommitted", "launch-contradiction",
+	"commit-test-weakened", "commit-tests-unstaged", "destructive-command", "git-clean-bushi", "git-discard-uncommitted", "launch-contradiction",
 	"launch-prompt", "launch-stale-document", "launch-surfaces", "merge-unverified", "plan-changed", "plan-gate", "publish-unverified", "push-delete-branch", "push-scope",
 	"secret-files", "stop-risk-line", "stop-substack", "stop-verifier-bound", "task-document-invalid", "verifier-recheck-limit", "writer-surfaces",
 }

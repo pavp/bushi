@@ -149,6 +149,10 @@ func secretProblem(secret func(string) bool, cwd, path string) problem {
 	if path == "" || isUnserved(ruleSecretFiles) || !secret(joinDir(cwd, path)) {
 		return problem{}
 	}
+	return secretRefusal(path)
+}
+
+func secretRefusal(path string) problem {
 	return problem{ruleSecretFiles, fmt.Sprintf("%s is on Bushi's list of secret files, which no agent reads or changes: go on without it, and when the task needs something from it, ask the user; a template such as .env.example can be read", path)}
 }
 
