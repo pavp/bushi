@@ -1,6 +1,10 @@
 package claude
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -86,6 +90,59 @@ func TestAnInvalidFirstDocumentStillGetsTheRules(t *testing.T) {
 	got := runHook(t, PostToolUse, map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Write", "tool_input": map[string]any{"file_path": doc}})
 	if got.Decision != "block" || !strings.Contains(got.Reason, "is invalid; fix it now") || !sentTaskRules(t, contextOf(got)) {
 		t.Errorf("decision %q, reason %q, context %q", got.Decision, got.Reason, contextOf(got))
+	}
+}
+
+func TestRulesThatCannotBeRecordedAreSentOnlyByTheCommandThatCreatesTheDocument(t *testing.T) {
+	dir := withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	doc := putDoc(t, repo, "demo", hookDoc)
+	// A file where the state directory belongs keeps the record from being written, for any user.
+	if err := os.WriteFile(filepath.Join(dir, "bushi"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bash := func(command string) string {
+		return contextOf(runHook(t, PostToolUseBash, map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": command}}))
+	}
+	if !sentTaskRules(t, bash("bushi task new demo")) {
+		t.Error("the command that creates the document did not send the rules")
+	}
+	write := contextOf(runHook(t, PostToolUse, map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Write", "tool_input": map[string]any{"file_path": doc}}))
+	if sentTaskRules(t, bash("ls")) || sentTaskRules(t, write) {
+		t.Error("the rules repeat on calls that do not create the document")
+	}
+}
+
+func TestACallThatFailsLeavesTheRulesForTheNext(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/demo")
+	putDoc(t, repo, "demo", hookDoc)
+	// A directory where the size record belongs makes the size report fail.
+	state := filepath.Join(repo, ".git", "bushi", "size.json")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	call := func(command string) (string, error) {
+		raw, _ := json.Marshal(map[string]any{"cwd": repo, "session_id": "s1", "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+		var out bytes.Buffer
+		err := PostToolUseBash(bytes.NewReader(raw), &out)
+		var got hookOutput
+		if out.Len() > 0 {
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return contextOf(got), err
+	}
+	first, err := call("git status")
+	if err == nil {
+		t.Fatalf("the fixture no longer makes the size report fail: %q", first)
+	}
+	if err := os.Remove(state); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := call("ls"); err != nil || !sentTaskRules(t, next) {
+		t.Errorf("the call after a failed one: %v, %q", err, next)
 	}
 }
 

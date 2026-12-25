@@ -302,16 +302,15 @@ func announceRoot(input agents.Event, root string) (string, error) {
 // a commit landed.
 func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	var msgs []string
-	if settleShellWrite(input.Cwd, input.SessionID) {
-		if rules := firstTaskRules(input); rules != "" {
-			msgs = append(msgs, rules)
-		}
-	}
+	found := settleShellWrite(input.Cwd, input.SessionID)
 	if !strings.Contains(input.Tool.Command, "git") {
-		return agents.Decision{Context: strings.Join(msgs, "\n")}, nil
+		if found {
+			return agents.Decision{Context: firstTaskRules(input)}, nil
+		}
+		return agents.Decision{}, nil
 	}
 	addSessionCommits(input)
+	var msgs []string
 	if warn := closeCommand(input.Tool.Command, input.Cwd, input.ToolUseID); warn != "" {
 		msgs = append(msgs, warn)
 	}
@@ -338,6 +337,11 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 				}
 				msgs = append(msgs, s)
 			}
+		}
+	}
+	if found {
+		if rules := firstTaskRules(input); rules != "" {
+			msgs = append([]string{rules}, msgs...)
 		}
 	}
 	if len(msgs) == 0 {
