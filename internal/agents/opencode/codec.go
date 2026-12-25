@@ -20,6 +20,7 @@ type wireEvent struct {
 	Agent    string `json:"agent"`
 	CallID   string `json:"callID"`
 	Cwd      string `json:"cwd"`
+	Prompt   string `json:"prompt"`
 	Input    struct {
 		Command    string `json:"command"`
 		Workdir    string `json:"workdir"`
@@ -36,7 +37,7 @@ type wireDecision struct {
 	Context string `json:"context,omitempty"`
 }
 
-// DecodeEvent reads one shell call the plugin relays as the neutral event named name. With an error, the event
+// DecodeEvent reads one shell call or prompt the plugin relays as the neutral event named name. With an error, the event
 // still holds the StateDir when the payload named one, so the error can be logged there.
 func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 	w, e, err := decode(name, in)
@@ -75,7 +76,7 @@ func DecodeEdits(name string, in io.Reader) (string, []agents.Event, error) {
 func decode(name string, in io.Reader) (wireEvent, agents.Event, error) {
 	var w wireEvent
 	err := json.NewDecoder(in).Decode(&w)
-	e := agents.Event{Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, StateDir: w.ConfigDir, Host: &Host}
+	e := agents.Event{Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, Prompt: w.Prompt, StateDir: w.ConfigDir, Host: &Host}
 	if w.ParentID != "" {
 		e.SessionID, e.AgentID, e.AgentType = w.ParentID, w.SessionID, w.Agent
 	}

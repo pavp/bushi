@@ -109,6 +109,33 @@ async function guardCalls(ctx, { bin, configDir }) {
   })
 }
 
+// relayPrompts gives bushi what the user types in a main session, which answers a plan that waits. An error in the
+// hook would make OpenCode drop the prompt, so none may leave it.
+async function relayPrompts(ctx, { bin, configDir }) {
+  const warned = new Set()
+  await ctx.session.hook('prompt', async ({ sessionID, prompt, metadata }) => {
+    try {
+      // Another session's message carries its origin, and a subagent's prompt has a parent; a session that cannot be
+      // looked up may be a subagent's.
+      if (metadata?.sessionOrigin) return
+      const session = await ctx.session.get({ sessionID })
+      if (!session || session.parentID) return
+      if (await ask(bin, 'user-prompt-submit', { configDir, sessionID, cwd: ctx.location.directory, prompt: prompt.text })) return
+      if (warned.has(sessionID)) return
+      warned.add(sessionID)
+      // Not awaited: OpenCode may hold the session until this hook returns.
+      ctx.session.synthetic({
+        sessionID,
+        description: 'Bushi did not see a message',
+        text: "Bushi did not see the user's message, so a plan that waits for their reply still waits. Tell the user, and ask them to run bushi doctor --runtime opencode.",
+        resume: false,
+      }).catch(() => {})
+    } catch {
+      // The prompt matters more than what bushi would have made of it.
+    }
+  })
+}
+
 // recordStart leaves what doctor reads to tell a plugin that runs from one OpenCode could not load, which it does
 // not report. It stays out of plugins/, where a write makes OpenCode load the plugins again.
 function recordStart(configDir, opencode, complete) {
@@ -140,6 +167,7 @@ export default {
       const instructions = beside('instructions.md')
       await ctx.agent.transform((agents) => attempt(() => addInstructions(agents, instructions)))
     })
+    await attempt(() => relayPrompts(ctx, settings))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))
   },

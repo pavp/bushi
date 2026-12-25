@@ -42,6 +42,7 @@ function host({ agents = {}, servers = {}, parents = {} } = {}) {
       session: {
         get: async ({ sessionID }) => ({ id: sessionID, parentID: parents[sessionID] }),
         synthetic: async (message) => { told.push(message) },
+        hook: async (name, run) => { hooks[name] = run },
       },
       tool: { hook: async (name, run) => { hooks[name] = run } },
       agent: { transform: async (change) => change(editor(agents)) },
@@ -267,6 +268,57 @@ test('a bushi that is missing, silent, broken or too slow lets the call run and 
     assert.match(h.told[0].text, /bushi doctor --runtime opencode/)
     assert.ok(h.told[0].description, why)
   }
+})
+
+const typed = (change = {}) => ({ sessionID: 's1', messageID: 'm1', prompt: { text: 'ok, stacked' }, delivery: 'queue', ...change })
+
+test('a prompt the user types is put to bushi', async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi)
+  await h.hooks.prompt(typed())
+  assert.equal(bushi.args(), 'hook --runtime opencode user-prompt-submit')
+  assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's1', cwd: '/repo', prompt: 'ok, stacked' })
+  assert.deepEqual(h.told, [])
+})
+
+test("a prompt the user did not type in the main session is not put to bushi", async () => {
+  const lookups = [() => { throw new Error('gone') }, async () => { throw new Error('gone') }, async () => undefined]
+  for (const [event, get] of [
+    [typed({ sessionID: 's2' })], [typed({ metadata: { sessionOrigin: { sessionID: 's7' } } })], ...lookups.map((get) => [typed(), get]),
+  ]) {
+    const bushi = fakeBushi('echo {}')
+    const h = host({ parents: { s2: 's1' } })
+    if (get) h.ctx.session.get = get
+    await (await load(bushi)).setup(h.ctx)
+    await h.hooks.prompt(event)
+    assert.equal(bushi.ran(), false)
+  }
+})
+
+test('a bushi that cannot answer never stops a prompt, and the session is told once', async () => {
+  for (const bushi of [{ bin: '/no/bushi', configDir: tempDir() }, fakeBushi('exit 3'), unrunnable()]) {
+    const h = await started(bushi)
+    // OpenCode may hold the session until the hook returns, so a message to it must not be waited for.
+    h.ctx.session.synthetic = (message) => { h.told.push(message); return new Promise(() => {}) }
+    await h.hooks.prompt(typed())
+    await h.hooks.prompt(typed())
+    assert.equal(h.told.length, 1)
+    assert.match(h.told[0].text, /did not see the user's message/)
+    assert.match(h.told[0].text, /bushi doctor --runtime opencode/)
+  }
+  const h = await started(fakeBushi('exit 3'))
+  h.ctx.session.synthetic = () => { throw new Error('closed') }
+  await h.hooks.prompt(typed())
+  await h.hooks.prompt(typed({ prompt: undefined }))
+})
+
+test('an OpenCode without the prompt hook keeps the guards and has no start on record', async () => {
+  const configDir = tempDir()
+  const h = host()
+  h.ctx.session.hook = undefined
+  await (await load({ configDir })).setup(h.ctx)
+  assert.ok(h.hooks['execute.before'])
+  assert.equal(fs.existsSync(path.join(configDir, 'bushi', 'plugin-started.json')), false)
 })
 
 test('a complete start is recorded with what was started', async () => {
