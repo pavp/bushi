@@ -36,9 +36,9 @@ func ReadModels(ctx context.Context, dir string) ([]content.Model, error) {
 	}
 	var list struct {
 		Data []struct {
-			ID, ProviderID, Type string
-			Enabled              bool
-			Variants             []struct{ ID string }
+			ID, Name, ProviderID, Type string
+			Enabled                    bool
+			Variants                   []struct{ ID string }
 		}
 	}
 	if err := json.Unmarshal(res.Stdout, &list); err != nil {
@@ -50,7 +50,7 @@ func ReadModels(ctx context.Context, dir string) ([]content.Model, error) {
 		if !m.Enabled || (m.Type != "" && m.Type != "chat") {
 			continue
 		}
-		model := content.Model{ID: m.ProviderID + "/" + m.ID, EffortOptional: true}
+		model := content.Model{ID: m.ProviderID + "/" + m.ID, Name: m.Name, EffortOptional: true}
 		for _, v := range m.Variants {
 			model.Efforts = append(model.Efforts, v.ID)
 		}

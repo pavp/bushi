@@ -20,7 +20,7 @@ func TestReadModelsAsksOpenCodeForThisDirectorysModels(t *testing.T) {
 echo "$*" >> "`+asked+`"
 [ "$1" = models ] && exit 0
 echo '{"location":{},"data":[
-{"id":"b","providerID":"zed","type":"chat","enabled":true,"variants":[{"id":"none"},{"id":"high"}]},
+{"id":"b","name":"Zed B 5.6","providerID":"zed","type":"chat","enabled":true,"variants":[{"id":"none"},{"id":"high"}]},
 {"id":"x/y","providerID":"acme","type":"chat","enabled":true},
 {"id":"own","providerID":"loop","enabled":true,"variants":[{"id":"turbo"}]},
 {"id":"off","providerID":"acme","type":"chat","enabled":false},
@@ -32,7 +32,7 @@ echo '{"location":{},"data":[
 	}
 	t.Setenv("PATH", bin)
 	got, err := ReadModels(context.Background(), dir+"/a b")
-	want := []content.Model{{ID: "acme/x/y", EffortOptional: true}, {ID: "loop/own", Efforts: []string{"turbo"}, EffortOptional: true}, {ID: "zed/a", EffortOptional: true}, {ID: "zed/b", Efforts: []string{"none", "high"}, EffortOptional: true}}
+	want := []content.Model{{ID: "acme/x/y", EffortOptional: true}, {ID: "loop/own", Efforts: []string{"turbo"}, EffortOptional: true}, {ID: "zed/a", EffortOptional: true}, {ID: "zed/b", Name: "Zed B 5.6", Efforts: []string{"none", "high"}, EffortOptional: true}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadModels = %+v, %v; want %+v", got, err, want)
 	}

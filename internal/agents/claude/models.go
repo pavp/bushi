@@ -17,6 +17,8 @@ var models = []content.Model{
 	{ID: "claude-fable-5-2", Efforts: allEfforts},
 	{ID: "claude-fable-5-1", Efforts: allEfforts},
 	{ID: "claude-fable-5", Efforts: allEfforts},
+	{ID: "claude-opus-5-6", Efforts: allEfforts},
+	{ID: "claude-sonnet-5-6", Efforts: allEfforts},
 	{ID: "claude-opus-5-5", Efforts: allEfforts},
 	{ID: "claude-sonnet-5-5", Efforts: allEfforts},
 	{ID: "claude-haiku-5-5", Efforts: allEfforts},

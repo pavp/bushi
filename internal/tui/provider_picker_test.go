@@ -70,3 +70,16 @@ func TestThePickerWhileAndWithoutOpenCodesList(t *testing.T) {
 	m, _ = press(t, settle(t, m, cmd), "t")
 	hasAll(t, "t", plain(m), "Model ID for bushi-writer")
 }
+
+func TestThePickerShowsAndFiltersByOpenCodesModelNames(t *testing.T) {
+	f, m := onOpenCode(t, 120, 40)
+	f.models.Catalog = []content.Model{{ID: "claude-agent/fable", Name: "Claude Fable 5.2", EffortOptional: true},
+		{ID: "claude-agent/opus", Name: "Claude Opus 5.6", Efforts: []string{"low", "max"}, EffortOptional: true}, {ID: "opencode/plain", EffortOptional: true}}
+	m, cmd := pickItem(t, m, "Models")
+	m, _ = press(t, settle(t, m, cmd), "enter")
+	hasAll(t, "names", plain(m), "○ fable Claude Fable 5.2", "○ opus Claude Opus 5.6 · effort: low, max", "○ plain")
+	m, _ = press(t, m, "/", "O", "P", "U", "S", " ", "5", ".", "6")
+	hasAll(t, "by name", plain(m), "/ OPUS 5.6_ 1 of 3 models", "▸ ○ opus Claude Opus 5.6")
+	m, _ = press(t, m, "enter")
+	hasAll(t, "chosen", plain(m), "▸ bushi-writer claude-agent/opus —")
+}

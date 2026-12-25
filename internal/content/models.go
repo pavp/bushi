@@ -12,7 +12,9 @@ var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 // Model is one entry of an adapter's model catalog; no Efforts means the model has no effort setting.
 // An Alias names a model family whose current version the runtime picks, rather than a pinned version.
 type Model struct {
-	ID      string
+	ID string
+	// Name is what the runtime calls the model, empty when it gives none.
+	Name    string
 	Efforts []string
 	Alias   bool
 	// EffortOptional means the model has a default effort of its own, so an override may leave it out.
