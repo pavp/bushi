@@ -14,7 +14,7 @@ const (
 	// RuntimeID names OpenCode in install records and on the command line.
 	RuntimeID = "opencode"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 3
+	RenderVersion = 4
 )
 
 // Adapter describes Bushi for OpenCode; core plans, writes and records.
@@ -37,6 +37,7 @@ const (
 var Host = agents.Host{
 	OwnEfforts:       true,
 	TaskRulesInText:  true,
+	NoMemory:         true,
 	Product:          "OpenCode",
 	Install:          "bushi install --runtime " + RuntimeID,
 	BackgroundOption: "background",

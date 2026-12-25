@@ -58,6 +58,8 @@ type Host struct {
 	OwnEfforts bool
 	// TaskRulesInText is the adapter's content.Features.TaskRulesInText: no hook sends the task document rules.
 	TaskRulesInText bool
+	// NoMemory is the adapter's content.Features.NoMemory: Bushi sets up no Engram there.
+	NoMemory bool
 	// RenderVersion is the version of what the runtime's adapter renders.
 	RenderVersion int
 	// SessionWarnings reports, for the project at cwd, settings that keep Bushi from loading; nil has none.
