@@ -178,6 +178,36 @@ async function relayPrompts(ctx, { bin, configDir }) {
   })
 }
 
+// announceTasks adds what bushi says when a session starts to the first step this server runs of it. An error in the
+// hook would fail the step, so none may leave it.
+async function announceTasks(ctx, { bin, configDir }) {
+  const announced = new Set()
+  await ctx.session.hook('experimental.step', async ({ sessionID, messages }) => {
+    try {
+      if (announced.has(sessionID)) return
+      const session = await ctx.session.get({ sessionID })
+      if (!session) return
+      announced.add(sessionID)
+      if (session.parentID) return
+      // The prompt this step answers is not in the history yet, so a new session's is empty.
+      const source = (await ctx.session.context({ sessionID })).length ? 'resume' : 'startup'
+      const answer = await ask(bin, 'session-start', { configDir, sessionID, cwd: ctx.location.directory, source })
+      if (!answer) {
+        messages.push({
+          description: 'Bushi did not look for a task document',
+          text: 'Bushi did not look for a task document of this branch. Look in .bushi/tasks yourself, tell the user, and ask them to run bushi doctor --runtime opencode.',
+        })
+        return
+      }
+      if (answer.context) messages.push({ text: answer.context })
+      // The user sees a message's description, never its text.
+      if (answer.notice) messages.push({ text: answer.notice, description: answer.notice })
+    } catch {
+      // The step matters more than what bushi would have added to it.
+    }
+  })
+}
+
 // recordStart leaves what doctor reads to tell a plugin that runs from one OpenCode could not load, which it does
 // not report. It stays out of plugins/, where a write makes OpenCode load the plugins again.
 function recordStart(configDir, opencode, complete) {
@@ -210,6 +240,7 @@ export default {
       await ctx.agent.transform((agents) => attempt(() => addInstructions(agents, instructions)))
     })
     await attempt(() => relayPrompts(ctx, settings))
+    await attempt(() => announceTasks(ctx, settings))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))
   },

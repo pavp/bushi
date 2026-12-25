@@ -22,7 +22,7 @@ async function load(settings = {}) {
 }
 
 // host is the part of OpenCode's plugin context the plugin uses, over plain maps.
-function host({ agents = {}, servers = {}, parents = {} } = {}) {
+function host({ agents = {}, servers = {}, parents = {}, history = {} } = {}) {
   const hooks = {}
   const told = []
   const editor = (items) => ({
@@ -42,6 +42,7 @@ function host({ agents = {}, servers = {}, parents = {} } = {}) {
       session: {
         get: async ({ sessionID }) => ({ id: sessionID, parentID: parents[sessionID] }),
         synthetic: async (message) => { told.push(message) },
+        context: async ({ sessionID }) => history[sessionID] ?? [],
         hook: async (name, run) => { hooks[name] = run },
       },
       tool: { hook: async (name, run) => { hooks[name] = run } },
@@ -377,6 +378,54 @@ test('a bushi that cannot answer never stops a prompt, and the session is told o
   h.ctx.session.synthetic = () => { throw new Error('closed') }
   await h.hooks.prompt(typed())
   await h.hooks.prompt(typed({ prompt: undefined }))
+})
+
+// step runs the hook before a model step of a session and returns what it adds to it.
+async function step(h, sessionID = 's1') {
+  const event = { sessionID, first: true, messages: [] }
+  await h.hooks['experimental.step'](event)
+  return event.messages
+}
+
+test('the first step of a session carries what bushi says of its task, once', async () => {
+  const bushi = fakeBushi(`echo '{"notice":"SEEN","context":"TASK"}'`)
+  const h = await started(bushi, { history: { s2: [{ type: 'user' }] } })
+  assert.deepEqual(await step(h), [{ text: 'TASK' }, { text: 'SEEN', description: 'SEEN' }])
+  assert.equal(bushi.args(), 'hook --runtime opencode session-start')
+  assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's1', cwd: '/repo', source: 'startup' })
+  assert.deepEqual(await step(h), [])
+  assert.equal((await step(h, 's2')).length, 2)
+  assert.equal(bushi.asked().source, 'resume')
+  assert.deepEqual(h.told, [])
+})
+
+test('a first step bushi has nothing to say on stays as it was', async () => {
+  assert.deepEqual(await step(await started(fakeBushi('echo {}'))), [])
+})
+
+test("a subagent's session, or one that cannot be looked up, is not announced", async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi, { parents: { s2: 's1' } })
+  assert.deepEqual(await step(h, 's2'), [])
+  const get = h.ctx.session.get
+  h.ctx.session.get = async () => { throw new Error('gone') }
+  assert.deepEqual(await step(h), [])
+  assert.equal(bushi.ran(), false)
+  h.ctx.session.get = get
+  await step(h)
+  assert.equal(bushi.ran(), true)
+})
+
+test('a bushi that cannot announce the task never stops the step, and the session is told once', async () => {
+  for (const bushi of [{ bin: '/no/bushi', configDir: tempDir() }, fakeBushi('exit 3'), fakeBushi('exec sleep 30'), unrunnable()]) {
+    const h = await started(bushi)
+    const [said, ...more] = await step(h)
+    assert.match(said.text, /did not look for a task document/)
+    assert.match(said.text, /bushi doctor --runtime opencode/)
+    assert.ok(said.description)
+    assert.deepEqual(more, [])
+    assert.deepEqual(await step(h), [])
+  }
 })
 
 test('an OpenCode without the prompt hook keeps the guards and has no start on record', async () => {
