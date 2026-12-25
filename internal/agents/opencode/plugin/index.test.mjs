@@ -163,7 +163,18 @@ test('a session OpenCode cannot look up does not stop the call', async () => {
   }
 })
 
-test('only the shell tool is put to bushi', async () => {
+test('an edit is put to bushi before it runs, whichever tool makes it', async () => {
+  for (const [tool, input] of [['edit', { path: 'a', oldString: 'x', newString: 'y' }], ['write', { path: 'a', content: 'x' }], ['patch', { patchText: '*** Begin Patch' }]]) {
+    const bushi = fakeBushi(`echo '{"deny":true,"reason":"not yours"}'`)
+    const h = await started(bushi)
+    await assert.rejects(h.hooks['execute.before'](shellCall({ tool, input })), { message: 'not yours' })
+    assert.equal(bushi.args(), 'hook --runtime opencode pre-tool-use-edit')
+    assert.equal(bushi.asked().tool, tool)
+    assert.deepEqual(bushi.asked().input, input)
+  }
+})
+
+test('a tool that writes nothing is not put to bushi', async () => {
   const bushi = fakeBushi('echo {}')
   const h = await started(bushi)
   await h.hooks['execute.before'](shellCall({ tool: 'read', input: { path: 'a' } }))

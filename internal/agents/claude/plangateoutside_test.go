@@ -83,6 +83,15 @@ func TestAPlanWrittenOutsideItsRepositoryWaitsForTheUser(t *testing.T) {
 	wantRuns(t, "writer launch after the reply", writerLaunch(t, parent, repo))
 }
 
+func TestAnEditRefusedForAnotherReasonOutsideStillRecordsThePlan(t *testing.T) {
+	withBushiConfig(t)
+	parent, repo := t.TempDir(), repoOnBranch(t, "feat/x")
+	putPlan(t, repo, filepath.Join(repo, ".bushi", "tasks", "x.md"))
+	outside := writerEdit(t, parent, "bushi-writer", writerTranscript(t, "a491d275c31365759", writerPromptText), filepath.Join(repo, "a.go"))
+	wantSurfaceRefusal(t, "a file the writer was not given", outside, "a.go")
+	wantWaits(t, "edit from inside", editRefusalFor(t, repo, "s2", "Edit", filepath.Join(repo, "a.go")))
+}
+
 func TestAPlanAShellCommandWroteOutsideItsRepositoryWaits(t *testing.T) {
 	for name, command := range map[string]func(repo, doc string) string{
 		"redirect":          func(_, doc string) string { return "cat > " + doc + " <<'EOF'\nx\nEOF" },

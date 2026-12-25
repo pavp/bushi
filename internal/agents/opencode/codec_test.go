@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"bytes"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -36,6 +37,34 @@ func TestDecodeEventReadsAShellCall(t *testing.T) {
 				t.Errorf("DecodeEvent = %+v, %v; want %+v", got, err, c.want)
 			}
 		})
+	}
+}
+
+func TestDecodeEditsNamesEveryFileACallTouches(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	patch := "*** Begin Patch\n*** Add File: new.go\n+*** Delete File: text\n*** Update File: ~/a.go\r\n*** Move to: /other/b.go\n@@\n-x\n+y\n  *** Delete File: old.go  \n*** End Patch"
+	for _, c := range []struct {
+		input any
+		want  []string
+	}{
+		{map[string]any{"path": "a.go", "oldString": "x"}, []string{"/repo/a.go"}},
+		{map[string]any{"path": "/other/a.go", "content": "x"}, []string{"/other/a.go"}},
+		{map[string]any{"path": "~/a.go"}, []string{"/home/me/a.go"}},
+		{map[string]any{"patchText": patch}, []string{"/repo/new.go", "/home/me/a.go", "/other/b.go", "/repo/old.go"}},
+		{map[string]any{"patchText": "nonsense"}, nil},
+	} {
+		in, err := json.Marshal(map[string]any{"sessionID": "child", "parentID": "main", "agent": "bushi-writer", "callID": "c1", "cwd": "/repo", "configDir": "/cfg", "input": c.input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, got, err := DecodeEdits(agents.PreToolUse, bytes.NewReader(in))
+		var want []agents.Event
+		for _, path := range c.want {
+			want = append(want, agents.Event{Name: agents.PreToolUse, Cwd: "/repo", SessionID: "main", AgentID: "child", AgentType: "bushi-writer", ToolUseID: "c1", StateDir: "/cfg", Host: &Host, Tool: agents.ToolInput{FilePath: path}})
+		}
+		if err != nil || dir != "/cfg" || !reflect.DeepEqual(got, want) {
+			t.Errorf("DecodeEdits(%v) = %+v, %v; want %+v", c.input, got, err, want)
+		}
 	}
 }
 

@@ -416,8 +416,8 @@ func afterTUI(final tea.Model, stderr io.Writer) int {
 // with empty stdout, so a hook never breaks a session or reaches Claude as a validation finding.
 // Errors and panics go to the hook log instead.
 func runHook(args []string, stdout io.Writer) int {
-	if len(args) == 3 && args[0] == "--runtime" && args[1] == opencode.RuntimeID && args[2] == "pre-tool-use-bash" {
-		return runOpenCodeBashHook(args[2], stdout)
+	if len(args) == 3 && args[0] == "--runtime" && args[1] == opencode.RuntimeID && openCodeHooks[args[2]] != nil {
+		return runOpenCodeHook(args[2], stdout)
 	}
 	if len(args) == 0 || hooks[args[0]] == nil {
 		return 0
@@ -441,17 +441,33 @@ func answerHook(event string, hook func(io.Reader, io.Writer) error, logError fu
 	return 0
 }
 
-// runOpenCodeBashHook logs an error in the config directory the payload names, or the environment's when it cannot be read.
-func runOpenCodeBashHook(event string, stdout io.Writer) int {
+// openCodeHooks answer each event OpenCode's plugin relays, and name the config directory its payload gives.
+var openCodeHooks = map[string]func(io.Reader) (dir string, d agents.Decision, err error){
+	"pre-tool-use-bash": func(in io.Reader) (string, agents.Decision, error) {
+		e, err := opencode.DecodeEvent(agents.PreToolUse, in)
+		if err != nil {
+			return e.StateDir, agents.Decision{}, err
+		}
+		d, err := claude.GuardBash(e)
+		return e.StateDir, d, err
+	},
+	"pre-tool-use-edit": func(in io.Reader) (string, agents.Decision, error) {
+		dir, events, err := opencode.DecodeEdits(agents.PreToolUse, in)
+		if err != nil {
+			return dir, agents.Decision{}, err
+		}
+		d, err := claude.GuardEdits(events)
+		return dir, d, err
+	},
+}
+
+// runOpenCodeHook logs an error in the config directory the payload names, or the environment's when it cannot be read.
+func runOpenCodeHook(event string, stdout io.Writer) int {
 	home, _ := os.UserHomeDir()
 	dir, _ := opencode.ResolveDir(os.Getenv, home)
 	hook := func(in io.Reader, out io.Writer) error {
-		e, err := opencode.DecodeEvent(agents.PreToolUse, in)
-		dir = cmp.Or(e.StateDir, dir)
-		if err != nil {
-			return err
-		}
-		d, err := claude.GuardBash(e)
+		named, d, err := openCodeHooks[event](in)
+		dir = cmp.Or(named, dir)
 		if err != nil {
 			return err
 		}

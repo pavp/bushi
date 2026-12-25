@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/pavp/bushi/internal/agents"
 )
@@ -22,6 +23,8 @@ type wireEvent struct {
 		Command    string `json:"command"`
 		Workdir    string `json:"workdir"`
 		Background bool   `json:"background"`
+		Path       string `json:"path"`
+		PatchText  string `json:"patchText"`
 	} `json:"input"`
 }
 
@@ -35,29 +38,76 @@ type wireDecision struct {
 // DecodeEvent reads one shell call the plugin relays as the neutral event named name. With an error, the event
 // still holds the StateDir when the payload named one, so the error can be logged there.
 func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
-	var w wireEvent
-	if err := json.NewDecoder(in).Decode(&w); err != nil {
-		return agents.Event{StateDir: w.ConfigDir}, err
-	}
-	e := agents.Event{
-		Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, StateDir: w.ConfigDir, Host: &Host,
-		Tool: agents.ToolInput{Command: w.Input.Command, RunInBackground: w.Input.Background},
-	}
-	if w.ParentID != "" {
-		e.SessionID, e.AgentID, e.AgentType = w.ParentID, w.SessionID, w.Agent
-	}
-	dir, err := expandHome(w.Input.Workdir)
+	w, e, err := decode(name, in)
 	if err != nil {
 		return e, err
 	}
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(w.Cwd, dir)
-	}
-	e.Cwd = dir
-	return e, nil
+	e.Tool = agents.ToolInput{Command: w.Input.Command, RunInBackground: w.Input.Background}
+	e.Cwd, err = callPath(w.Cwd, w.Input.Workdir)
+	return e, err
 }
 
-// expandHome reads a leading ~ as OpenCode does in a call's workdir; another user's ~name stays a plain name.
+// DecodeEdits reads an edit, write or patch call the plugin relays as one event for each file it touches, with the
+// config directory the payload names, also beside an error.
+func DecodeEdits(name string, in io.Reader) (string, []agents.Event, error) {
+	w, e, err := decode(name, in)
+	if err != nil {
+		return w.ConfigDir, nil, err
+	}
+	paths := patchedFiles(w.Input.PatchText)
+	if w.Input.Path != "" {
+		paths = append(paths, w.Input.Path)
+	}
+	var events []agents.Event
+	for _, p := range paths {
+		if e.Tool.FilePath, err = callPath(w.Cwd, p); err != nil {
+			return w.ConfigDir, nil, err
+		}
+		events = append(events, e)
+	}
+	return w.ConfigDir, events, nil
+}
+
+func decode(name string, in io.Reader) (wireEvent, agents.Event, error) {
+	var w wireEvent
+	err := json.NewDecoder(in).Decode(&w)
+	e := agents.Event{Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, StateDir: w.ConfigDir, Host: &Host}
+	if w.ParentID != "" {
+		e.SessionID, e.AgentID, e.AgentType = w.ParentID, w.SessionID, w.Agent
+	}
+	return w, e, err
+}
+
+// patchedFiles are the files a patch adds, deletes, updates or moves to. It reads headers as loosely as OpenCode
+// does, so a context line that looks like one counts too.
+func patchedFiles(patch string) []string {
+	var files []string
+	for _, line := range strings.Split(patch, "\n") {
+		line = trim(line)
+		for _, header := range []string{"*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: "} {
+			if file, ok := strings.CutPrefix(line, header); ok {
+				files = append(files, trim(file))
+			}
+		}
+	}
+	return files
+}
+
+// trim drops what JavaScript's trim does, which counts a byte order mark as space.
+func trim(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+}
+
+// callPath is path as a call from cwd means it.
+func callPath(cwd, path string) (string, error) {
+	path, err := expandHome(path)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(cwd, path)
+	}
+	return path, err
+}
+
+// expandHome reads a leading ~ as OpenCode does in a call's paths; another user's ~name stays a plain name.
 func expandHome(dir string) (string, error) {
 	if dir != "~" && !strings.HasPrefix(dir, "~/") {
 		return dir, nil
