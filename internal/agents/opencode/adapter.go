@@ -60,9 +60,10 @@ func (a Adapter) RenderVersion() int { return RenderVersion }
 
 func (a Adapter) InstallCommand() string { return Host.Install }
 
-// Features leaves Engram out: its plugin is not proven on OpenCode v2.
+// Features leaves Engram out: its plugin is not proven on OpenCode v2. The task document rules stay in the text,
+// since no hook sends them there.
 func (a Adapter) Features() content.Features {
-	return content.Features{NoMemory: true, OwnEfforts: true, Vocabulary: vocabulary}
+	return content.Features{NoMemory: true, OwnEfforts: true, TaskRulesInText: true, Vocabulary: vocabulary}
 }
 
 // PermissionMode is zero: OpenCode allows every tool by default and has no permission mode setting.

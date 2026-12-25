@@ -19,6 +19,9 @@ type Features struct {
 	NoMemorySection bool
 	// OwnEfforts means the runtime's models name their own effort levels.
 	OwnEfforts bool
+	// TaskRulesInText keeps the rules for keeping a task document in the instructions, for a runtime whose hooks
+	// do not send them.
+	TaskRulesInText bool
 	// Vocabulary is the runtime's wording for its tools and product.
 	Vocabulary Vocabulary
 }
