@@ -1,27 +1,52 @@
 package claude
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // fileCommands are the commands that read or write what is in the files they name. One that only uses a file, such as
 // ssh -i or docker --env-file, is not here.
 var fileCommands = setOf("cat tac head tail less more bat nl sort uniq cut paste wc diff cmp comm fold column rev split base64 base32 xxd od hexdump strings " +
-	"grep egrep fgrep zgrep rg ag sed awk gawk jq yq cp mv rm ln install rsync tee truncate shred dd tar zip gzip gunzip zcat curl open code vi vim nano source .")
+	"grep egrep fgrep zgrep rg ag sed awk gawk jq yq perl cp mv rm ln install rsync scp tee touch truncate shred dd tar zip gzip gunzip zcat " +
+	"curl wget git open code vi vim nano source .")
 
-// runners are the commands that run the command among their own words.
-var runners = setOf("sudo doas xargs timeout nice exec stdbuf")
+// patternCommands are those whose first operand is a pattern or a script, not a file.
+var patternCommands = setOf("grep egrep fgrep zgrep rg ag sed awk gawk jq yq perl")
 
-// patternValues are the commands whose first operand is a pattern or a script, not a file, with their options whose
-// value is no file either.
-var patternValues = map[string][]string{
-	"grep": {"-A", "-B", "-C", "-m"}, "egrep": {"-A", "-B", "-C", "-m"}, "fgrep": {"-A", "-B", "-C", "-m"}, "zgrep": {"-A", "-B", "-C", "-m"},
-	"rg": {"-A", "-B", "-C", "-m", "-g", "-t", "-T", "--glob", "--type"}, "ag": {"-A", "-B", "-C", "-m", "-G"},
-	"sed": {}, "awk": {"-F", "-v"}, "gawk": {"-F", "-v"}, "jq": {}, "yq": {},
+// valueOptions are options with a value in the next word that is not a file the command reads or writes.
+var valueOptions = map[string]map[string]bool{
+	"grep":  setOf("-A -B -C -m -d -D --include --exclude --exclude-dir --max-count --context --after-context --before-context"),
+	"rg":    setOf("-A -B -C -m -g -t -T -j -M -r -d --glob --iglob --type --type-not --max-count --threads --max-depth --max-columns --replace --sort --context"),
+	"ag":    setOf("-A -B -C -m -G --ignore --ignore-dir"),
+	"awk":   setOf("-F -v"),
+	"gawk":  setOf("-F -v"),
+	"jq":    setOf("--indent"),
+	"yq":    setOf("-o -p -I --output-format --input-format --indent"),
+	"rsync": setOf("-e -f --rsh --filter --exclude --include"),
+	"scp":   setOf("-i -F -o -P -J -l -c -S -D"),
+	"diff":  setOf("-x -I -L -U -C --exclude --label"),
+	"tar":   setOf("-C --directory --exclude"),
+	// curl and wget name files only in these.
+	"curl": setOf("-T -o --upload-file --output"),
+	"wget": setOf("-O -i --output-document --input-file --post-file --body-file"),
 }
+
+// fileOptions are long options whose value after = is a file, whatever the command.
+var fileOptions = setOf("--file --from-file --files-from --target-directory")
+
+// sentFile is the file a curl option such as -d @file or -F name=@file;type=text/plain sends.
+var sentFile = regexp.MustCompile(`(?:^|=|^-[dF])[@<]([^;]+)`)
+
+// runners are the commands that run a command among their own words.
+var runners = setOf("sudo doas xargs timeout nice nohup exec stdbuf env command builtin time")
 
 func setOf(words string) map[string]bool {
 	set := map[string]bool{}
@@ -34,89 +59,204 @@ func setOf(words string) map[string]bool {
 // secretShellProblems returns a problem for each secret file a shell command names to read or write it, and for each
 // deletion of the whole home or disk. A script that opens a file itself, or a search that comes across one, is not
 // seen, so this is a tripwire, not a boundary.
-func secretShellProblems(command, cwd string) []problem {
+func secretShellProblems(command, cwd string) (out []problem) {
 	if isUnserved(ruleSecretFiles) && isUnserved(ruleDestructiveCommand) {
 		return nil
 	}
 	home, _ := os.UserHomeDir()
-	secret := secretFiles(cwd)
-	var out []problem
-	for _, sc := range everyShellCommand(command, cwd) {
-		words := withoutKeywords(sc.words)
-		if sc.first != "" {
-			words = append([]string{sc.first}, words...)
-		}
-		if len(words) > 0 && runners[filepath.Base(words[0])] {
-			words = words[max(0, slices.IndexFunc(words, func(w string) bool { return fileCommands[filepath.Base(w)] })):]
-		}
-		absolute := func(word string) string {
-			word = os.Expand(word, func(name string) string {
-				if v, ok := sc.env[name]; ok {
-					return v
-				}
-				if name == "HOME" {
-					return home
-				}
-				return "$" + name
-			})
-			if word == "~" || strings.HasPrefix(word, "~/") {
-				word = home + word[1:]
+	s := &shellReader{secret: secretFiles(cwd), home: home, seen: map[string]bool{}}
+	// The other guards still judge a command the parser panics on.
+	defer func() {
+		_ = recover()
+		out = s.out
+	}()
+	s.script(command, &shellPlace{dir: cwd, home: home, vars: map[string]string{}})
+	return nil
+}
+
+type shellReader struct {
+	secret func(path string) bool
+	home   string
+	seen   map[string]bool
+	out    []problem
+	// commands counts what was read, since loops and eval can repeat without end.
+	commands int
+}
+
+// readLimit is how many commands, and how many files, are judged: a hook that outlives its time judges nothing.
+const readLimit = 5000
+
+// shellPlace is what a command's words depend on: the directory and the variables set before it.
+type shellPlace struct {
+	dir, home string
+	vars      map[string]string
+}
+
+func (p *shellPlace) inner() *shellPlace {
+	vars := map[string]string{}
+	for k, v := range p.vars {
+		vars[k] = v
+	}
+	return &shellPlace{p.dir, p.home, vars}
+}
+
+// fields are words as the shell expands them, but for globs; what only running the command would tell stays as $name.
+func (p *shellPlace) fields(words ...*syntax.Word) []string {
+	cfg := &expand.Config{
+		Env: expand.FuncEnviron(func(name string) string {
+			if v, ok := p.vars[name]; ok {
+				return v
 			}
-			return joinDir(underHome(sc.dir, home), word)
-		}
-		for _, file := range slices.Concat(sc.writes, sc.reads, namedFiles(words)) {
-			if slices.ContainsFunc(matching(absolute(file)), func(path string) bool {
-				// A directory whose files are secret is named to reach them.
-				return secret(path) || secret(filepath.Join(path, "_"))
-			}) {
-				out = append(out, secretRefusal(file))
+			switch {
+			case name == "IFS":
+				return " \t\n"
+			case name == "PWD":
+				return p.dir
+			case name == "HOME" && p.home != "":
+				return p.home
+			case strings.HasPrefix(name, "HOME "):
+				return ""
 			}
+			return "$" + name
+		}),
+		CmdSubst: func(w io.Writer, _ *syntax.CmdSubst) error {
+			_, err := io.WriteString(w, "$()")
+			return err
+		},
+		ProcSubst: func(*syntax.ProcSubst) (string, error) { return "/dev/fd/63", nil },
+	}
+	var out []string
+	for _, w := range words {
+		if fields, err := expand.Fields(cfg, w); err == nil {
+			out = append(out, fields...)
 		}
+	}
+	return out
+}
+
+func (s *shellReader) script(text string, at *shellPlace) {
+	for _, lang := range []syntax.LangVariant{syntax.LangBash, syntax.LangZsh} {
+		if file, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(text), ""); err == nil {
+			s.walk(file, at)
+			return
+		}
+	}
+	for _, sc := range shellCommands(text, at.dir) {
+		s.command(sc.words, &shellPlace{sc.dir, at.home, at.vars})
+		s.files(sc.writes, sc.dir)
+	}
+}
+
+func (s *shellReader) walk(node syntax.Node, at *shellPlace) {
+	syntax.Walk(node, func(n syntax.Node) bool {
+		switch n := n.(type) {
+		case *syntax.Subshell:
+			s.statements(n.Stmts, at.inner())
+			return false
+		case *syntax.CmdSubst:
+			s.statements(n.Stmts, at.inner())
+			return false
+		case *syntax.ProcSubst:
+			s.statements(n.Stmts, at.inner())
+			return false
+		case *syntax.ForClause:
+			loop, ok := n.Loop.(*syntax.WordIter)
+			if !ok || loop.Name == nil {
+				return true
+			}
+			for _, item := range loop.Items {
+				s.walk(item, at)
+			}
+			values := at.fields(loop.Items...)
+			if len(values) == 0 {
+				values = []string{"$" + loop.Name.Value}
+			}
+			for _, v := range values {
+				at.vars[loop.Name.Value] = v
+				s.statements(n.Do, at)
+			}
+			return false
+		case *syntax.Assign:
+			if n.Name != nil && n.Value != nil {
+				at.vars[n.Name.Value] = strings.Join(at.fields(n.Value), " ")
+			}
+		case *syntax.Redirect:
+			switch n.Op {
+			case syntax.DplIn, syntax.DplOut, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+			default:
+				s.files(at.fields(n.Word), at.dir)
+			}
+		case *syntax.CallExpr:
+			s.command(at.fields(n.Args...), at)
+		}
+		return s.commands < readLimit
+	})
+}
+
+func (s *shellReader) statements(stmts []*syntax.Stmt, at *shellPlace) {
+	for _, stmt := range stmts {
+		if s.commands < readLimit {
+			s.walk(stmt, at)
+		}
+	}
+}
+
+// command judges one command, or follows it when it changes directory or runs another.
+func (s *shellReader) command(words []string, at *shellPlace) {
+	s.commands++
+	for len(words) > 0 && runners[filepath.Base(words[0])] {
+		i := slices.IndexFunc(words[1:], func(w string) bool {
+			base := filepath.Base(w)
+			return fileCommands[base] || shells[base] || base == "eval" || base == "cd"
+		})
+		words = words[1:]
+		if i > 0 {
+			words = words[i:]
+		}
+	}
+	if len(words) == 0 || s.commands > readLimit {
+		return
+	}
+	switch name := filepath.Base(words[0]); {
+	case name == "eval":
+		s.script(strings.Join(words[1:], " "), at)
+	case shells[name]:
+		if script, ok := shellScript(words[1:]); ok {
+			s.script(script, at.inner())
+		}
+	case name == "cd" || name == "pushd":
+		to := slices.DeleteFunc(slices.Clone(words[1:]), func(w string) bool { return strings.HasPrefix(w, "-") })
+		if len(to) == 0 && len(words) == 1 {
+			to = []string{at.home}
+		}
+		if len(to) > 0 {
+			at.dir = joinDir(at.dir, to[0])
+		}
+	default:
+		s.files(namedFiles(words), at.dir)
 		for _, target := range deletedTrees(words) {
-			if path := filepath.Clean(strings.TrimSuffix(absolute(target), "*")); path == "/" || home != "" && resolveMissing(path) == resolveMissing(home) {
-				out = append(out, problem{ruleDestructiveCommand, "deleting " + target + " deletes the whole home directory or disk, which no agent does: delete only the paths the task names, or ask the user to run it"})
+			if path := filepath.Clean(joinDir(at.dir, strings.TrimSuffix(target, "*"))); path == "/" || s.home != "" && resolveMissing(path) == resolveMissing(s.home) {
+				s.out = append(s.out, problem{ruleDestructiveCommand, "deleting " + target + " deletes the whole home directory or disk, which no agent does: delete only the paths the task names, or ask the user to run it"})
 			}
 		}
 	}
-	return out
 }
 
-// underHome is dir with the home in place of the ~ or $HOME a cd named, which shellCommands joins as plain names.
-func underHome(dir, home string) string {
-	for _, name := range []string{"/~", "/$HOME", "/${HOME}"} {
-		if i := strings.LastIndex(dir+"/", name+"/"); i >= 0 {
-			return filepath.Join(home, dir[i+len(name):])
+// files refuses those of files, as a command in dir names them, that are secret.
+func (s *shellReader) files(files []string, dir string) {
+	for _, file := range files {
+		path := joinDir(dir, file)
+		if s.seen[path] || len(s.seen) >= readLimit {
+			continue
+		}
+		s.seen[path] = true
+		if slices.ContainsFunc(matching(path), func(path string) bool {
+			// A directory whose files are secret is named to reach them.
+			return s.secret(path) || s.secret(filepath.Join(path, "_"))
+		}) {
+			s.out = append(s.out, secretRefusal(file))
 		}
 	}
-	return dir
-}
-
-// everyShellCommand is shellCommands with the commands eval runs and those substituted inside double quotes.
-func everyShellCommand(command, cwd string) []shellCommand {
-	out := shellCommands(command, cwd)
-	for _, sc := range out {
-		if words := withoutKeywords(sc.words); len(words) > 1 && words[0] == "eval" {
-			out = append(out, everyShellCommand(strings.Join(words[1:], " "), sc.dir)...)
-		}
-	}
-	r := []rune(command)
-	quoted := false
-	for i := 0; i < len(r); i++ {
-		switch {
-		case r[i] == '\\':
-			i++
-		case r[i] == '"':
-			quoted = !quoted
-		case r[i] == '\'' && !quoted:
-			for i++; i < len(r) && r[i] != '\''; i++ {
-			}
-		case quoted && (r[i] == '`' || r[i] == '$' && i+1 < len(r) && r[i+1] == '('):
-			end := substitutionEnd(r, i)
-			out = append(out, everyShellCommand(strings.Trim(string(r[i+1:end]), "("), cwd)...)
-			i = end
-		}
-	}
-	return out
 }
 
 // matching is path and the files it matches as the shell expands it, which leaves out hidden ones it does not name.
@@ -136,46 +276,73 @@ func matching(path string) []string {
 
 // namedFiles returns the files a command names to read or write them.
 func namedFiles(words []string) []string {
-	if len(words) == 0 || !fileCommands[filepath.Base(words[0])] {
+	name := filepath.Base(words[0])
+	if !fileCommands[name] {
 		return nil
 	}
-	name := filepath.Base(words[0])
-	values, pattern := patternValues[name]
-	patterned := pattern
+	if name == "git" {
+		switch sub, args, _ := gitSubcommand(words[1:], ""); sub {
+		case "grep":
+			return namedFiles(append([]string{"grep"}, args...))
+		case "diff", "blame":
+			return namedFiles(append([]string{"cat"}, args...))
+		}
+		return nil
+	}
+	if strings.HasSuffix(name, "grep") {
+		name = "grep"
+	}
+	values := valueOptions[name]
+	pattern, patterned := patternCommands[name], patternCommands[name]
 	var files []string
 	for i := 1; i < len(words); i++ {
 		w, opt := words[i], words[i]
-		if len(w) > 2 && w[0] == '-' && w[1] != '-' {
+		short := len(w) > 2 && w[0] == '-' && w[1] != '-'
+		if short {
 			opt = "-" + w[len(w)-1:]
 		}
-		_, value, assigned := strings.Cut(w, "=")
+		key, value, assigned := strings.Cut(w, "=")
+		next := words[min(i+1, len(words)-1)]
 		switch {
-		case name == "curl":
-			// curl sends the file after an @ or -T; its other files are certificates and keys it only uses.
-			if w == "-T" || w == "--upload-file" {
-				files = append(files, words[min(i+1, len(words)-1)])
-			} else if at := strings.Index(w, "@"); at == 0 || at > 0 && w[at-1] == '=' || strings.HasPrefix(w, "-d@") {
-				files = append(files, w[at+1:])
+		case name == "curl" || name == "wget":
+			if m := sentFile.FindStringSubmatch(w); m != nil && name == "curl" {
+				files = append(files, m[1])
+			} else if short && values[w[:2]] {
+				files = append(files, w[2:])
+			} else if values[opt] {
+				files = append(files, next)
+			} else if assigned && values[key] {
+				files = append(files, value)
 			}
-		case patterned && strings.HasPrefix(w, "-f") && len(w) > 2:
+		case name == "zip" && (w == "-x" || w == "-i"):
+			return files
+		case name == "jq" && (w == "--arg" || w == "--argjson"):
+			i += 2
+		case name == "jq" && (w == "--slurpfile" || w == "--rawfile"):
+			i += 2
+			files = append(files, words[min(i, len(words)-1)])
+		case name == "yq" && pattern && (w == "e" || w == "eval" || w == "ea" || w == "eval-all"):
+		case patterned && short && w[1] == 'f':
 			files, pattern = append(files, w[2:]), false
+		case patterned && (short && w[1] == 'e' || key == "--regexp" && assigned || key == "--expression" && assigned):
+			pattern = false
 		case patterned && (opt == "-f" || w == "--file" || w == "--from-file"):
 			pattern = false
 		case patterned && (opt == "-e" || w == "--regexp" || w == "--expression"):
 			i++
 			pattern = false
-		case patterned && (strings.HasPrefix(w, "-e") || strings.HasPrefix(w, "--regexp=") || strings.HasPrefix(w, "--expression=")):
-			pattern = false
-		case slices.Contains(values, opt):
+		case values[opt]:
 			i++
 		case strings.HasPrefix(w, "-") || name == "dd":
-			if assigned {
+			if assigned && (name == "dd" || fileOptions[key]) {
 				files = append(files, value)
 			}
 		case w == "":
-			// sed -i '' on macOS.
+			// The suffix of sed -i '' on macOS.
 		case pattern:
 			pattern = false
+		case (name == "scp" || name == "rsync") && strings.Contains(strings.SplitN(w, "/", 2)[0], ":"):
+			// A file on another host.
 		default:
 			files = append(files, w)
 		}
@@ -185,7 +352,7 @@ func namedFiles(words []string) []string {
 
 // deletedTrees returns what a recursive rm deletes.
 func deletedTrees(words []string) []string {
-	if len(words) == 0 || filepath.Base(words[0]) != "rm" {
+	if filepath.Base(words[0]) != "rm" {
 		return nil
 	}
 	recursive := false
