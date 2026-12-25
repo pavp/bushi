@@ -3,6 +3,7 @@ package opencode
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -37,6 +38,16 @@ func TestDecodeEventReadsAShellCall(t *testing.T) {
 				t.Errorf("DecodeEvent = %+v, %v; want %+v", got, err, c.want)
 			}
 		})
+	}
+}
+
+func TestDecodeEventReadsTheWindowOpenCodeCompactsAt(t *testing.T) {
+	for limit, want := range map[int]int{0: 0, 20_000: 17_000, 100_000: 84_000, 432_000: 367_200} {
+		in := fmt.Sprintf(`{"sessionID":"main","cwd":"/repo","configDir":"/cfg","usage":{"tokens":5,"limit":%d}}`, limit)
+		got, err := DecodeEvent(agents.PostToolBatch, strings.NewReader(in))
+		if err != nil || got.Usage == nil || *got.Usage != (agents.Usage{Tokens: 5, Window: want}) {
+			t.Errorf("limit %d: usage %+v, %v; want window %d", limit, got.Usage, err, want)
+		}
 	}
 }
 

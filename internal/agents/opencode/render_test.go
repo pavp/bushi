@@ -103,9 +103,6 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 	}
 	for _, want := range []string{
 		"do not run on OpenCode yet",
-		"no context zone notices arrive",
-		"at each unit boundary",
-		"read every rule for zone high as not reached",
 		"verdict is not recorded, so Bushi's notice after a commit can name work already checked",
 		"report its verdict to the user",
 		"`OPENCODE_CONFIG_DIR`",
@@ -114,7 +111,7 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 			t.Errorf("the block does not say %q", want)
 		}
 	}
-	for _, gone := range []string{"Task document format", "Plan approval"} {
+	for _, gone := range []string{"Task document format", "Plan approval", "Context zones"} {
 		if strings.Contains(block, gone) {
 			t.Errorf("the block still asks for %q, which Bushi does", gone)
 		}

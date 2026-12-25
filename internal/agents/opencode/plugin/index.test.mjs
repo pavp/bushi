@@ -22,7 +22,7 @@ async function load(settings = {}) {
 }
 
 // host is the part of OpenCode's plugin context the plugin uses, over plain maps.
-function host({ agents = {}, servers = {}, parents = {}, history = {} } = {}) {
+function host({ agents = {}, servers = {}, parents = {}, history = {}, models = [] } = {}) {
   const hooks = {}
   const told = []
   const editor = (items) => ({
@@ -47,6 +47,7 @@ function host({ agents = {}, servers = {}, parents = {}, history = {} } = {}) {
       },
       tool: { hook: async (name, run) => { hooks[name] = run } },
       agent: { transform: async (change) => change(editor(agents)) },
+      model: { list: async () => ({ data: models }) },
       mcp: { transform: async (change) => change(editor(servers)) },
     },
   }
@@ -422,6 +423,38 @@ test('a session that was compacted is told its task again, once for each compact
   await step(again)
   assert.equal(bushi.asked().source, 'resume')
   assert.deepEqual(await step(again), [])
+})
+
+const reply = (tokens, id = 'm') => ({ type: 'assistant', model: { providerID: 'p', id }, tokens })
+
+test("each step puts the last reply's tokens and its model's limit to bushi, and carries the zone it tells", async () => {
+  const bushi = fakeBushi(`echo '{"notice":"ZONE","context":"ZONE"}'`)
+  const history = { s1: [] }
+  const models = [
+    { providerID: 'q', id: 'm', limit: { context: 7, output: 1 } }, { providerID: 'p', id: 'm', limit: { context: 100, output: 4 } },
+    { providerID: 'p', id: 'in', limit: { input: 60, context: 100, output: 4 } }, { providerID: 'p', id: 'wide', limit: { input: 200, context: 100, output: 4 } },
+  ]
+  const h = await started(bushi, { history, models })
+  await step(h)
+  assert.equal(bushi.args(), 'hook --runtime opencode session-start')
+  const tokens = { input: 5, output: 9, reasoning: 9, cache: { read: 20, write: 3 } }
+  for (const [id, limit] of [['m', 100], ['in', 60], ['wide', 100], ['gone', 0]]) {
+    history.s1 = [{ type: 'user' }, reply({ ...tokens, input: 1 }), reply(tokens, id), reply(undefined), { type: 'user' }]
+    assert.deepEqual(await step(h), [{ text: 'ZONE', description: 'ZONE' }])
+    assert.equal(bushi.args(), 'hook --runtime opencode post-tool-batch')
+    assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's1', cwd: '/repo', usage: { tokens: 28, limit } })
+  }
+})
+
+test('a step without a zone to tell adds nothing, and a bushi that cannot read it is reported once', async () => {
+  const history = { s1: [reply({ input: 5, output: 9, reasoning: 9, cache: { read: 20, write: 3 } })] }
+  assert.deepEqual(await step(await started(fakeBushi('echo {}'), { history })), [])
+  const h = await started(fakeBushi('[ "$4" = session-start ] && echo {}'), { history })
+  const [said, ...more] = await step(h)
+  assert.match(said.text, /did not read how full the context is/)
+  assert.match(said.text, /bushi doctor --runtime opencode/)
+  assert.ok(said.description)
+  assert.deepEqual([...more, ...(await step(h))], [])
 })
 
 test('a summary is asked to keep what bushi names, in a main session only', async () => {

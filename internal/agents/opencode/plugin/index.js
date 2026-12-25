@@ -181,14 +181,38 @@ async function relayPrompts(ctx, { bin, configDir }) {
 // lastCompaction is the id of the compaction history starts from, which OpenCode loads no message before.
 const lastCompaction = ([first]) => (first?.type === 'compaction' && first.status === 'completed' ? first.id : undefined)
 
-// announceTasks adds what bushi says of a session's task to the first step this server runs of it and to the one after
-// each compaction. An error in the hook would fail the step, so none may leave it.
-async function announceTasks(ctx, { bin, configDir }) {
+// contextUse is the size of the last prompt in history and the largest one its model takes, zero when OpenCode does not
+// know; nothing before the first reply.
+async function contextUse(ctx, history) {
+  const last = history.findLast(({ type, tokens }) => type === 'assistant' && tokens)
+  if (!last) return undefined
+  const { data } = await ctx.model.list()
+  const { input, context = 0 } = data.find(({ providerID, id }) => providerID === last.model.providerID && id === last.model.id)?.limit ?? {}
+  return { tokens: last.tokens.input + last.tokens.cache.read + last.tokens.cache.write, limit: input && context ? Math.min(input, context) : input || context }
+}
+
+// watchSteps adds to a main session's steps what bushi says of its task, on the first one this server runs and on the
+// one after each compaction, and of how full its context is. An error in the hook would fail the step, so none may
+// leave it.
+async function watchSteps(ctx, { bin, configDir }) {
   // The compaction each main session was last announced after.
   const announced = new Map()
   const children = new Set()
   const warned = new Set()
   await ctx.session.hook('experimental.step', async ({ sessionID, messages }) => {
+    // put adds bushi's answer to the step and resolves to whether it gave one, which the session is told of once.
+    const put = async (hook, event, missed) => {
+      const answer = await ask(bin, hook, { configDir, sessionID, cwd: ctx.location.directory, ...event })
+      const { context, notice } = answer ?? {}
+      // The user sees a message's description, never its text.
+      if (context) messages.push(notice === context ? { text: context, description: notice } : { text: context })
+      if (notice && notice !== context) messages.push({ text: notice, description: notice })
+      if (!answer && !warned.has(sessionID)) {
+        warned.add(sessionID)
+        messages.push({ description: missed.split('. ')[0], text: missed + ' Tell the user, and ask them to run bushi doctor --runtime opencode.' })
+      }
+      return answer
+    }
     try {
       if (children.has(sessionID)) return
       if (!announced.has(sessionID)) {
@@ -198,20 +222,14 @@ async function announceTasks(ctx, { bin, configDir }) {
       }
       const history = await ctx.session.context({ sessionID })
       const compaction = lastCompaction(history)
-      // The prompt this step answers is not in the history yet, so a new session's is empty.
-      const source = announced.has(sessionID) ? 'compact' : history.length ? 'resume' : 'startup'
-      if (source === 'compact' && announced.get(sessionID) === compaction) return
-      announced.set(sessionID, compaction)
-      const answer = await ask(bin, 'session-start', { configDir, sessionID, cwd: ctx.location.directory, source })
-      if (answer?.context) messages.push({ text: answer.context })
-      // The user sees a message's description, never its text.
-      if (answer?.notice) messages.push({ text: answer.notice, description: answer.notice })
-      if (answer || warned.has(sessionID)) return
-      warned.add(sessionID)
-      messages.push({
-        description: 'Bushi did not look for a task document',
-        text: 'Bushi did not look for a task document of this branch. Look in .bushi/tasks yourself, tell the user, and ask them to run bushi doctor --runtime opencode.',
-      })
+      if (!announced.has(sessionID) || announced.get(sessionID) !== compaction) {
+        // The prompt this step answers is not in the history yet, so a new session's is empty.
+        const source = announced.has(sessionID) ? 'compact' : history.length ? 'resume' : 'startup'
+        announced.set(sessionID, compaction)
+        if (!(await put('session-start', { source }, 'Bushi did not look for a task document. Look in .bushi/tasks yourself for one of this branch.'))) return
+      }
+      const usage = await contextUse(ctx, history)
+      if (usage) await put('post-tool-batch', { usage }, 'Bushi did not read how full the context is. No notice will come before it is compacted, so keep the task document up to date.')
     } catch {
       // The step matters more than what bushi would have added to it.
     }
@@ -275,7 +293,7 @@ export default {
       await ctx.agent.transform((agents) => attempt(() => addInstructions(agents, instructions)))
     })
     await attempt(() => relayPrompts(ctx, settings))
-    await attempt(() => announceTasks(ctx, settings))
+    await attempt(() => watchSteps(ctx, settings))
     await attempt(() => keepTasks(ctx, settings))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))

@@ -31,6 +31,8 @@ type Event struct {
 	Tool           ToolInput
 	// RawTool is the whole tool input as the runtime sent it, for a decision that replaces it.
 	RawTool map[string]json.RawMessage
+	// Usage is the session's context use, nil on a runtime whose transcript gives it.
+	Usage *Usage
 	// StopActive reports that the session is already continuing because a stop hook blocked.
 	StopActive      bool
 	LastMessage     string
@@ -40,6 +42,13 @@ type Event struct {
 	StateDir string
 	// Host is what the handlers need to know of the runtime; nil is Claude Code.
 	Host *Host
+}
+
+// Usage is how much of its context a session uses, in tokens.
+type Usage struct {
+	Tokens int
+	// Window is where the runtime compacts the session, zero when it does not say.
+	Window int
 }
 
 // Host is what a runtime tells the handlers about itself.
