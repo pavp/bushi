@@ -38,7 +38,7 @@ func jsonOf(t *testing.T, v any) string {
 }
 
 type openCodeAnswer struct {
-	Deny                          bool
+	Deny, Block                   bool
 	Reason, Notice, Context, Text string
 }
 
@@ -297,15 +297,15 @@ func TestAnOpenCodeHookErrorIsLoggedAndRefusesNothing(t *testing.T) {
 }
 
 func TestAnUnknownRuntimeOrEventExitsQuietly(t *testing.T) {
-	saved := hooks["stop"]
-	t.Cleanup(func() { hooks["stop"] = saved })
-	hooks["stop"] = func(_ io.Reader, w io.Writer) error { _, err := io.WriteString(w, "ran"); return err }
-	for _, args := range [][]string{{"--runtime"}, {"--runtime", "opencode"}, {"--runtime", "opencode", "stop"}, {"--runtime", "other", "stop"}} {
+	saved := hooks["subagent-stop"]
+	t.Cleanup(func() { hooks["subagent-stop"] = saved })
+	hooks["subagent-stop"] = func(_ io.Reader, w io.Writer) error { _, err := io.WriteString(w, "ran"); return err }
+	for _, args := range [][]string{{"--runtime"}, {"--runtime", "opencode"}, {"--runtime", "opencode", "subagent-stop"}, {"--runtime", "other", "subagent-stop"}} {
 		if out := hookOut(t, "{}", args...); out != "" {
 			t.Errorf("hook %v prints %q", args, out)
 		}
 	}
-	if out := hookOut(t, "{}", "stop"); out != "ran" {
-		t.Errorf("hook stop prints %q", out)
+	if out := hookOut(t, "{}", "subagent-stop"); out != "ran" {
+		t.Errorf("hook subagent-stop prints %q", out)
 	}
 }

@@ -41,7 +41,7 @@ var Host = agents.Host{
 	Install:          "bushi install --runtime " + RuntimeID,
 	BackgroundOption: "background",
 	NoVerifier:       "Bushi cannot record a bushi-verifier's verdict on OpenCode yet, so ask the user before publishing",
-	Unserved:         []string{"publish-unverified", "merge-unverified"},
+	Unserved:         []string{"publish-unverified", "merge-unverified", "stop-verifier-bound"},
 	RenderVersion:    RenderVersion,
 }
 

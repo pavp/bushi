@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"os"
@@ -22,6 +23,9 @@ type wireEvent struct {
 	Prompt   string `json:"prompt"`
 	// Source says what a session start follows: startup, resume or compact.
 	Source string `json:"source"`
+	// LastMessage is the reply a turn ends with, and StopActive says that Bushi already sent that turn back.
+	LastMessage string `json:"lastMessage"`
+	StopActive  bool   `json:"stopActive"`
 	// Usage is the last reply's prompt, with the largest prompt its model takes, zero when unknown.
 	Usage *struct {
 		Tokens int `json:"tokens"`
@@ -40,6 +44,7 @@ type wireEvent struct {
 
 type wireDecision struct {
 	Deny    bool     `json:"deny,omitempty"`
+	Block   bool     `json:"block,omitempty"`
 	Reason  string   `json:"reason,omitempty"`
 	Notice  string   `json:"notice,omitempty"`
 	Context string   `json:"context,omitempty"`
@@ -88,7 +93,7 @@ func DecodeEdits(name string, in io.Reader) (string, []agents.Event, error) {
 func decode(name string, in io.Reader) (wireEvent, agents.Event, error) {
 	var w wireEvent
 	err := json.NewDecoder(in).Decode(&w)
-	e := agents.Event{Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, Prompt: w.Prompt, Source: w.Source, StateDir: w.ConfigDir, Host: &Host}
+	e := agents.Event{Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, Prompt: w.Prompt, Source: w.Source, LastMessage: w.LastMessage, StopActive: w.StopActive, StateDir: w.ConfigDir, Host: &Host}
 	if w.ParentID != "" {
 		e.SessionID, e.AgentID, e.AgentType = w.ParentID, w.SessionID, w.Agent
 	}
@@ -149,5 +154,5 @@ func expandHome(dir string) (string, error) {
 // EncodeDecision writes d as the plugin reads it. The zero decision writes an empty object, so the plugin can tell
 // an answer from a hook that failed, which writes nothing.
 func EncodeDecision(d agents.Decision, out io.Writer) error {
-	return json.NewEncoder(out).Encode(wireDecision{Deny: d.Deny, Reason: d.DenyReason, Notice: d.UserMessage, Context: d.Context, Omit: d.Omit, Text: d.Text})
+	return json.NewEncoder(out).Encode(wireDecision{Deny: d.Deny, Block: d.Block, Reason: cmp.Or(d.DenyReason, d.BlockReason), Notice: d.UserMessage, Context: d.Context, Omit: d.Omit, Text: d.Text})
 }

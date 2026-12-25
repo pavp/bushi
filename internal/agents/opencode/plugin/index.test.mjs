@@ -515,6 +515,71 @@ test('a bushi that cannot announce the task never stops the step, and the sessio
   }
 })
 
+const said = (text) => ({ type: 'assistant', content: [{ type: 'reasoning', text: 'HM' }, { type: 'text', text }, { type: 'text', text: 'Risk: none' }] })
+
+// idle runs the hook as a session ends its turn and waits for what the plugin says after it.
+async function idle(h, { sessionID = 's1', background = [] } = {}) {
+  await h.hooks['experimental.idle']({ sessionID, background })
+  const during = h.told.length
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  return { during: h.told.splice(0, during), after: h.told.splice(0) }
+}
+
+test('a turn that ends is put to bushi with its last reply, and ends when bushi has nothing to say', async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi, { history: { s1: [said('OLD'), said('DONE'), { type: 'synthetic' }] } })
+  assert.deepEqual(await idle(h), { during: [], after: [] })
+  assert.equal(bushi.args(), 'hook --runtime opencode stop')
+  assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's1', cwd: '/repo', lastMessage: 'DONE\nRisk: none', stopActive: false })
+})
+
+test('a turn that ends with something missing goes on, and the next end says so', async () => {
+  const bushi = fakeBushi(`echo '{"block":true,"reason":"DECLARE IT","notice":"SEEN"}'`)
+  const h = await started(bushi, { history: { s1: [{ ...said('DONE'), ...reply({ input: 5, output: 9, reasoning: 9, cache: { read: 0, write: 0 } }) }] }, models: [{ providerID: 'p', id: 'm', limit: { context: 100 } }] })
+  const { during, after } = await idle(h)
+  assert.deepEqual(during.map(({ text, resume }) => [text, resume]), [['SEEN', false], ['DECLARE IT', undefined]])
+  assert.ok(during.every(({ sessionID, description }) => sessionID === 's1' && description))
+  assert.deepEqual(after, [])
+  assert.deepEqual(bushi.asked().usage, { tokens: 5, limit: 100 })
+  // An answer that would hold it again is not followed twice in a row.
+  assert.deepEqual((await idle(h)).during, [])
+  assert.equal(bushi.asked().stopActive, true)
+  assert.equal((await idle(h)).during.length, 2)
+  assert.equal(bushi.asked().stopActive, false)
+})
+
+test('a notice for the user comes once the turn has ended, so it starts no other', async () => {
+  const h = await started(fakeBushi(`echo '{"notice":"SEEN"}'`), { history: { s1: [said('DONE')] } })
+  assert.deepEqual(await idle(h), { during: [], after: [{ sessionID: 's1', description: 'SEEN', text: 'SEEN', resume: false }] })
+})
+
+test("a subagent's turn, or one that waits for the session's own subagent, is not checked", async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi, { parents: { s2: 's1' }, history: { s1: [said('DONE')], s2: [said('DONE')] } })
+  await idle(h, { sessionID: 's2' })
+  await idle(h, { background: [{ kind: 'subagent', sessionID: 's1' }] })
+  assert.equal(bushi.ran(), false)
+  await idle(h, { background: [{ kind: 'shell', sessionID: 's1' }, { kind: 'subagent', sessionID: 's2' }] })
+  assert.equal(bushi.ran(), true)
+})
+
+test('a bushi that cannot answer never holds the end of a turn, and the session is told once', async () => {
+  for (const bushi of [{ bin: '/no/bushi', configDir: tempDir() }, fakeBushi('exit 3'), unrunnable()]) {
+    const h = await started(bushi, { history: { s1: [said('DONE')] } })
+    const { during, after } = await idle(h)
+    assert.deepEqual(during, [])
+    assert.equal(after.length, 1)
+    assert.match(after[0].text, /did not check the end of a turn/)
+    assert.match(after[0].text, /bushi doctor --runtime opencode/)
+    assert.deepEqual(await idle(h), { during: [], after: [] })
+  }
+  const h = await started(fakeBushi(`echo '{"block":true,"reason":"X"}'`), { history: { s1: [said('DONE')] } })
+  h.ctx.session.synthetic = () => { throw new Error('closed') }
+  await idle(h)
+  h.ctx.session.context = async () => { throw new Error('gone') }
+  await idle(h)
+})
+
 test('an OpenCode without the prompt hook keeps the guards and has no start on record', async () => {
   const configDir = tempDir()
   const h = host()

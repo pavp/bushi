@@ -261,6 +261,53 @@ async function keepTasks(ctx, { bin, configDir }) {
   })
 }
 
+// noticeDelay is how long after the end of a turn its notice for the user comes, in milliseconds: a message sent while
+// the hook runs, even with resume false, makes OpenCode start another turn.
+const noticeDelay = 500
+
+// checkTurns lets bushi send a main session back once when its turn ends with something missing. An error in the hook
+// would fail the turn, so none may leave it.
+async function checkTurns(ctx, { bin, configDir }) {
+  const sentBack = new Set()
+  const warned = new Set()
+  await ctx.session.hook('experimental.idle', async ({ sessionID, background }) => {
+    const later = (message) => setTimeout(async () => {
+      try {
+        await ctx.session.synthetic({ sessionID, ...message, resume: false })
+      } catch {
+        // The session is gone, and its notice with it.
+      }
+    }, noticeDelay)
+    try {
+      const session = await ctx.session.get({ sessionID })
+      if (!session || session.parentID) return
+      // The hook runs again when the session's own subagent ends, with the work complete.
+      if (background.some((work) => work.kind === 'subagent' && work.sessionID === sessionID)) return
+      const history = await ctx.session.context({ sessionID })
+      const reply = history.findLast(({ type }) => type === 'assistant')
+      const lastMessage = (reply?.content ?? []).filter(({ type }) => type === 'text').map(({ text }) => text).join('\n')
+      const stopActive = sentBack.delete(sessionID)
+      const usage = await contextUse(ctx, history)
+      const answer = await ask(bin, 'stop', { configDir, sessionID, cwd: ctx.location.directory, lastMessage, stopActive, usage })
+      if (answer?.block && !stopActive) {
+        sentBack.add(sessionID)
+        if (answer.notice) await ctx.session.synthetic({ sessionID, description: answer.notice, text: answer.notice, resume: false })
+        await ctx.session.synthetic({ sessionID, description: 'Bushi sent the agent back to finish this turn', text: answer.reason })
+      } else if (answer?.notice) {
+        later({ description: answer.notice, text: answer.notice })
+      } else if (!answer && !warned.has(sessionID)) {
+        warned.add(sessionID)
+        later({
+          description: 'Bushi did not check the end of a turn',
+          text: 'Bushi did not check the end of a turn, so make sure yourself that the reply declares its risk. Tell the user, and ask them to run bushi doctor --runtime opencode.',
+        })
+      }
+    } catch {
+      // The end of the turn matters more than what bushi would have asked for.
+    }
+  })
+}
+
 // recordStart leaves what doctor reads to tell a plugin that runs from one OpenCode could not load, which it does
 // not report. It stays out of plugins/, where a write makes OpenCode load the plugins again.
 function recordStart(configDir, opencode, complete) {
@@ -295,6 +342,7 @@ export default {
     await attempt(() => relayPrompts(ctx, settings))
     await attempt(() => watchSteps(ctx, settings))
     await attempt(() => keepTasks(ctx, settings))
+    await attempt(() => checkTurns(ctx, settings))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))
   },
