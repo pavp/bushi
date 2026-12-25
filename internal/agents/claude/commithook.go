@@ -1321,7 +1321,7 @@ func pushProblems(dir string, args []string, alone bool) []problem {
 		}
 	}
 	read := sources
-	if pushes && !alone || slices.Contains(rulesOf(problems), rulePushScope) {
+	if pushes && !alone || len(sources) > maxPushedRefs || slices.Contains(rulesOf(problems), rulePushScope) {
 		read = append(slices.Clone(sources), "--all")
 	}
 	// Read before the branches are checked, which can take the rest of the hook's time.

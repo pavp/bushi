@@ -186,11 +186,26 @@ func carriedSecrets(root string, revs []string) []problem {
 		return nil
 	}
 	args := []string{"-c", "log.showRoot=true", "-c", "core.quotePath=false", "log", "-p", "--raw", "-U0", "--no-renames", "--no-textconv", "--no-color", "--no-ext-diff", "--format=%x00%H %P"}
+	shas := map[string]string{}
 	for _, rev := range revs {
 		if sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", rev+"^{commit}"); err == nil {
+			shas[rev] = sha
+		}
+	}
+	all := slices.ContainsFunc(revs, func(rev string) bool { return shas[rev] == "" })
+	if all {
+		args = append(args, "--branches", "--tags")
+	}
+	for _, rev := range revs {
+		if all {
+			// Leaving out what --branches and --tags hold lets the pushes of one command share one reading.
+			name, _ := gitOutput(root, "rev-parse", "--symbolic-full-name", rev)
+			if strings.HasPrefix(name, "refs/heads/") || strings.HasPrefix(name, "refs/tags/") {
+				continue
+			}
+		}
+		if sha := shas[rev]; sha != "" {
 			args = append(args, sha)
-		} else {
-			args = append(args, "--branches", "--tags")
 		}
 	}
 	key := root + "\x00" + strings.Join(args, "\x00")
@@ -238,7 +253,7 @@ func carriedSecrets(root string, revs []string) []problem {
 		gitMemo.mu.Unlock()
 		return slices.Clone(problems)
 	case <-time.After(gitMemo.readingLeft(secretBudget)):
-		return []problem{{ruleCommitSecrets, "the hook ran out of time before it read every commit of the push for secrets: push fewer branches per command, or leave the push to the user"}}
+		return []problem{{ruleCommitSecrets, "the hook ran out of time before it read every commit of the push for secrets: push fewer branches, with one git push per command, or leave the push to the user"}}
 	}
 }
 
