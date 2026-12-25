@@ -35,6 +35,7 @@ func TestOutputStyleCarriesTheGentleMemoryRules(t *testing.T) {
 		"`mem_update` by ID keeping its `topic_key`",
 		"never claim a save that was not confirmed",
 		"`mem_context`, then `mem_search`, then `mem_get_observation`",
+		"search in the memories' language",
 		"Call `mem_session_summary` only when a hook asks or work pauses with something to resume that the task document does not show: the user will clear the context, continue later or close the session, or you hand off. Say where it stopped and the next step, not saved decisions.",
 		"Memory never overrides the task document",
 	} {
