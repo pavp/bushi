@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGhPrMergeIsCheckedLikePublishing(t *testing.T) {
@@ -170,5 +171,55 @@ func TestGhPrMergeWithANumberIsCheckedOnThePullRequestHead(t *testing.T) {
 		if got := runPreToolUseBash(t, repo, "gh pr merge 206 --merge", ""); !strings.Contains(got, "check out the pull request's branch") {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+}
+
+// askPRHead is the lookup TestMain replaces, for the tests that put a gh of their own on PATH.
+var askPRHead func(dir, target, repoFlag string) (string, error)
+
+func TestAMergeWhoseLookupHangsIsRefusedInTime(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	saved, budget := prHead, hookBudget
+	t.Cleanup(func() { prHead, hookBudget = saved, budget })
+	prHead, hookBudget = askPRHead, 2*time.Second
+	for name, script := range map[string]string{
+		"gh hangs":                      "exec sleep 15",
+		"a child holds gh's output":     "sleep 15",
+		"gh ends and its child goes on": "sleep 15 & exit 0",
+	} {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		start := time.Now()
+		got := runPreToolUseBash(t, repo, "gh pr merge 5 --merge && gh pr merge 6 --merge", "")
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%s: a budget of %v took %v", name, hookBudget, took)
+		}
+		for _, n := range []string{"5", "6"} {
+			if !strings.Contains(got, "gh pr merge "+n+" names a pull request this check could not look up") {
+				t.Errorf("%s: %q does not refuse %s", name, got, n)
+			}
+		}
+	}
+}
+
+func TestAMergeLookupThatAnswersIsUsed(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a\n\nRisk: item 2 (auth)")
+	saved := prHead
+	t.Cleanup(func() { prHead = saved })
+	prHead = askPRHead
+	bin := t.TempDir()
+	script := "#!/bin/sh\n[ \"$*\" = 'pr view 5 --json headRefOid -q .headRefOid -R o/r' ] && echo " + headOf(t, repo) + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if got := runPreToolUseBash(t, repo, "gh pr merge 5 --merge -R o/r", ""); !strings.Contains(got, "1 high-risk work-unit commit") {
+		t.Errorf("answer = %q", got)
 	}
 }

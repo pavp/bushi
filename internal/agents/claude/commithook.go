@@ -1420,9 +1420,10 @@ func forcePushProblem(def string) string {
 	return fmt.Sprintf("the push force-pushes the default branch %s, which rewrites shared history: push to a feature branch instead, or leave it to the user", def)
 }
 
-// prHead asks gh for a pull request's head commit, within the probe timeout so the hook stays under its own.
+// prHead asks gh for a pull request's head commit, within the probe timeout and what the hook call has left, since
+// a hook that outlives its own timeout lets the merge run unchecked.
 var prHead = func(dir, target, repoFlag string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), min(probeTimeout, gitMemo.left()-recheckTime))
 	defer cancel()
 	args := []string{"pr", "view", target, "--json", "headRefOid", "-q", ".headRefOid"}
 	if repoFlag != "" {
@@ -1430,6 +1431,8 @@ var prHead = func(dir, target, repoFlag string) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = dir
+	// A child gh leaves behind keeps its output open past the timeout.
+	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }

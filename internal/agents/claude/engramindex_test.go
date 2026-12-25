@@ -59,6 +59,7 @@ func TestMain(m *testing.M) {
 	// A loaded machine must not spend the budget before a hook asks origin.
 	hookBudget = time.Minute
 	taskdoc.RemoteDefaultBranch = func(repo string, _ time.Duration) (string, error) { return taskdoc.DefaultBranch(repo), nil }
+	askPRHead = prHead
 	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
 	code := m.Run()
 	os.RemoveAll(config)
