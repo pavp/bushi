@@ -143,6 +143,12 @@ func removeSetupKeys(opts Options, m *manifest.Manifest, pluginOK bool) {
 		if action == "keep" || !pluginOK && e.ID == opts.Adapter.EngramPluginSetting() {
 			continue
 		}
+		if e.Kind == manifest.KindFile {
+			if err := removeOwnedFile(e); err != nil {
+				fmt.Fprintf(opts.Out, "warning: could not remove %s (%v); remove it by hand\n", e.File, err)
+			}
+			continue
+		}
 		// A key Claude already removed (the plugin uninstall drops enabledPlugins) still leaves its container to prune.
 		if e.Kind == manifest.KindJSONElement {
 			if action == "remove" {

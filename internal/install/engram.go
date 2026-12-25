@@ -27,6 +27,10 @@ func planEngram(opts Options, memory bool, m *manifest.Manifest) {
 	ctx := context.Background()
 	b := detectEngram(ctx, opts)
 	if b.Status != engram.Missing {
+		if target, _, _ := opts.Adapter.EngramPluginFile("", ""); target != "" {
+			planPluginFile(opts, target, b, m)
+			return
+		}
 		mode, _ := protocolMode(ctx, opts, b.Path, opts.Adapter.RuntimeID())
 		if !setupCurrent(opts, b, m, mode) {
 			fmt.Fprintf(opts.Out, "install would run: %s\n", strings.Join(opts.Adapter.EngramSetup(b.Path), " "))
@@ -79,6 +83,10 @@ func ensureEngram(opts Options, memory bool, m *manifest.Manifest, record *globa
 		fmt.Fprintf(opts.Out, "warning: %s\n", f.Text())
 	}
 	if b.Status != engram.Current && b.Status != engram.BelowFloor {
+		return
+	}
+	if target, _, _ := opts.Adapter.EngramPluginFile("", ""); target != "" {
+		ensurePluginFile(ctx, opts, target, b, m)
 		return
 	}
 	mode, modeKnown := protocolMode(ctx, opts, b.Path, opts.Adapter.RuntimeID())

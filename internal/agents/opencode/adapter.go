@@ -68,7 +68,6 @@ func (a Adapter) Features() content.Features {
 func (a Adapter) PermissionMode(string) (plan.Desired, error) { return plan.Desired{}, nil }
 
 func (a Adapter) EngramSetup(string) []string                    { return nil }
-func (a Adapter) EngramPlugin() (string, bool)                   { return "", false }
 func (a Adapter) EngramPluginUninstall() []string                { return nil }
 func (a Adapter) EngramSetupKeys() []manifest.Entry              { return nil }
 func (a Adapter) EngramPluginSetting() string                    { return "" }
