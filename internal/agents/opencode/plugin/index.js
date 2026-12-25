@@ -38,6 +38,11 @@ const answerTimeout = 5000
 // guards are the tools whose calls bushi judges before they run, with the hook that judges each.
 const guards = new Map([['shell', 'pre-tool-use-bash'], ['edit', 'pre-tool-use-edit'], ['write', 'pre-tool-use-edit'], ['patch', 'pre-tool-use-edit']])
 
+// reports are the tools whose finished calls bushi looks at, with the hook that does.
+const reports = new Map([['edit', 'post-tool-use'], ['write', 'post-tool-use'], ['patch', 'post-tool-use']])
+
+const join = (...texts) => texts.filter(Boolean).join('\n\n')
+
 // ask resolves to the answer of bushi's hook about one call, or to nothing when it gave none.
 async function ask(bin, hook, call) {
   const args = ['hook', '--runtime', 'opencode', hook]
@@ -70,28 +75,36 @@ async function guardCalls(ctx, { bin, configDir }) {
   // With resume false the message waits for the session's next step instead of starting one.
   const tell = (sessionID, description, text) => ctx.session.synthetic({ sessionID, description, text, resume: false }).catch(() => {})
 
-  await ctx.tool.hook('execute.before', async (event) => {
-    const { tool, sessionID, agent, id: callID, input } = event
-    const hook = guards.get(tool)
-    if (!hook) return
+  // judge resolves to the answer of bushi's hook about event's call, empty when it gave none.
+  const judge = async (hook, { tool, sessionID, agent, id: callID, input }) => {
     const parentID = await parentOf(ctx, sessionID)
     const answer = await ask(bin, hook, { configDir, sessionID, parentID, agent, callID, cwd: ctx.location.directory, tool, input })
-    if (!answer) {
-      if (warned.has(sessionID)) return
+    if (answer) return answer
+    if (!warned.has(sessionID)) {
       warned.add(sessionID)
-      return tell(sessionID, 'Bushi did not check a call', 'Bushi did not check a shell command or a file edit, so it ran without its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
+      await tell(sessionID, 'Bushi did not check a call', 'Bushi did not check a shell command or a file edit, so it ran without all of its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
     }
+    return {}
+  }
+
+  await ctx.tool.hook('execute.before', async (event) => {
+    const hook = guards.get(event.tool)
+    if (!hook) return
+    const answer = await judge(hook, event)
     if (answer.deny) throw new Error(answer.reason)
-    const notice = [answer.notice, answer.context].filter(Boolean).join('\n\n')
-    if (notice) notices.set(callID, notice)
+    const notice = join(answer.notice, answer.context)
+    if (notice) notices.set(event.id, notice)
   })
 
   await ctx.tool.hook('execute.after', async (event) => {
-    const notice = notices.get(event.id)
-    if (!notice) return
+    const completed = event.status === 'completed'
+    const hook = completed && reports.get(event.tool)
+    const found = hook ? await judge(hook, event) : {}
+    const notice = join(notices.get(event.id), found.notice, found.context)
     notices.delete(event.id)
+    if (!notice) return
     // Code Mode reads a call's output and not its content, and a failed call has neither.
-    if (event.status !== 'completed' || event.codemode) return tell(event.sessionID, 'Bushi has a notice', notice)
+    if (!completed || event.codemode) return tell(event.sessionID, 'Bushi has a notice', notice)
     event.result = { ...event.result, content: [...event.result.content, { type: 'text', text: notice }] }
   })
 }

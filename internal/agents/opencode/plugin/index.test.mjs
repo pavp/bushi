@@ -174,6 +174,45 @@ test('an edit is put to bushi before it runs, whichever tool makes it', async ()
   }
 })
 
+test('a finished edit is put to bushi, and what it finds follows the result', async () => {
+  for (const tool of ['edit', 'write', 'patch']) {
+    const bushi = fakeBushi(`echo '{"context":"fix it"}'`)
+    const h = await started(bushi, { parents: { s2: 's1' } })
+    const input = { path: 'a' }
+    const after = { ...shellCall({ tool, input, sessionID: 's2' }), status: 'completed', result: { content: [{ type: 'text', text: 'done' }] } }
+    await h.hooks['execute.after'](after)
+    assert.equal(bushi.args(), 'hook --runtime opencode post-tool-use')
+    assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's2', parentID: 's1', agent: 'build', callID: 'c1', cwd: '/repo', tool, input })
+    assert.deepEqual(after.result.content, [{ type: 'text', text: 'done' }, { type: 'text', text: 'fix it' }])
+  }
+})
+
+test('what bushi said before an edit and after it reach the agent together', async () => {
+  const h = await started(fakeBushi(`case "$*" in *pre-*) echo '{"context":"before"}';; *) echo '{"context":"after"}';; esac`))
+  await h.hooks['execute.before'](shellCall({ tool: 'edit' }))
+  const after = { ...shellCall({ tool: 'edit' }), status: 'completed', result: { content: [] } }
+  await h.hooks['execute.after'](after)
+  assert.deepEqual(after.result.content, [{ type: 'text', text: 'before\n\nafter' }])
+})
+
+test('an edit that failed is not put to bushi', async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi)
+  await h.hooks['execute.after']({ ...shellCall({ tool: 'edit' }), status: 'error', error: { message: 'no match' } })
+  assert.equal(bushi.ran(), false)
+})
+
+test('a bushi that cannot answer after an edit leaves the result alone and is reported once', async () => {
+  const h = await started({ bin: '/no/bushi', configDir: tempDir() })
+  for (const id of ['c1', 'c2']) {
+    const after = { ...shellCall({ tool: 'edit', id }), status: 'completed', result: { content: [] } }
+    await h.hooks['execute.after'](after)
+    assert.deepEqual(after.result.content, [])
+  }
+  assert.equal(h.told.length, 1)
+  assert.match(h.told[0].text, /bushi doctor --runtime opencode/)
+})
+
 test('a tool that writes nothing is not put to bushi', async () => {
   const bushi = fakeBushi('echo {}')
   const h = await started(bushi)

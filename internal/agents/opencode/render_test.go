@@ -103,7 +103,6 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 	}
 	for _, want := range []string{
 		"do not run on OpenCode yet",
-		"`bushi task check` after every write to a task document",
 		"wait for the user's typed approval yourself",
 		"no context zone notices arrive",
 		"at each unit boundary",
@@ -115,6 +114,9 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 		if !strings.Contains(block, want) {
 			t.Errorf("the block does not say %q", want)
 		}
+	}
+	if strings.Contains(block, "Task document format") {
+		t.Error("the block still asks for a check that runs after every edit")
 	}
 }
 
