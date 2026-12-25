@@ -52,6 +52,8 @@ type Adapter interface {
 	// EngramPluginFile is for a runtime whose Engram plugin is one file: where that file goes, the command that
 	// writes a copy of it under scratch, and the copy. An empty target means engram setup works on the runtime itself.
 	EngramPluginFile(engramPath, scratch string) (target string, setup []string, copied string)
+	// EngramServerFile is the file of the same setup that names Engram's server, and where Bushi's plugin reads it.
+	EngramServerFile(scratch string) (target, copied string)
 }
 
 // AgentChange replaces one agent's override; a zero Override resets the agent to inherit.

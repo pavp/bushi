@@ -18,14 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/manifest"
 )
 
-// memoryOnOpenCode is the OpenCode adapter with Engram on.
-type memoryOnOpenCode struct{ opencode.Adapter }
-
-func (m memoryOnOpenCode) Features() content.Features {
-	f := m.Adapter.Features()
-	f.NoMemory = false
-	return f
-}
+const engramServer = `{"mcp":{"engram":{"command":["/b/engram","mcp"]}}}`
 
 const openCodeConfig = "{\n  // mine\n  \"model\": \"a/b\",\n}\n"
 
@@ -38,11 +31,11 @@ func onOpenCode(t *testing.T) (Options, *fakeEngram, string) {
 		t.Fatal(err)
 	}
 	fake := &fakeEngram{present: true, version: "3.9.0"}
-	opts := withRecord(t, Options{BushiPath: "/opt/bin/bushi", Out: &bytes.Buffer{}, Adapter: memoryOnOpenCode{opencode.Adapter{
+	opts := withRecord(t, Options{BushiPath: "/opt/bin/bushi", Out: &bytes.Buffer{}, Adapter: opencode.Adapter{
 		Dir:     dir,
 		Version: func(context.Context) (string, error) { return "opencode v2.6.7", nil },
 		Catalog: func() ([]content.Model, error) { return nil, nil },
-	}}})
+	}})
 	opts.Engram = fake.deps()
 	run := opts.Engram.Run
 	opts.Engram.Run = func(ctx context.Context, argv []string, timeout time.Duration) (execrun.Result, error) {
@@ -66,6 +59,7 @@ func onOpenCode(t *testing.T) (Options, *fakeEngram, string) {
 		config := filepath.Join(env["XDG_CONFIG_HOME"], "opencode")
 		os.MkdirAll(filepath.Join(config, "plugins"), 0o755)
 		os.WriteFile(filepath.Join(config, "tui.json"), []byte("{}"), 0o644)
+		os.WriteFile(filepath.Join(config, "opencode.json"), []byte(engramServer), 0o644)
 		return execrun.Result{}, os.WriteFile(filepath.Join(config, "plugins", "engram.ts"), []byte("plugin of "+fake.version), 0o644)
 	}
 	return opts, fake, filepath.Join(dir, "plugins", "engram.ts")
@@ -114,6 +108,10 @@ func TestInstallPutsOnlyEngramsPluginInTheOpenCodeDirectory(t *testing.T) {
 	if !missing(filepath.Join(dir, "tui.json")) || !missing(filepath.Join(dir, "opencode.json")) {
 		t.Error("the setup's other files reached the directory")
 	}
+	server := filepath.Join(dir, "bushi", "engram-server.json")
+	if got := string(read(t, server)); got != engramServer {
+		t.Errorf("server file = %q", got)
+	}
 	scratch, _, _ := strings.Cut(strings.TrimPrefix(fake.calls[len(fake.calls)-1], "env XDG_CONFIG_HOME="), " ")
 	if !missing(scratch) {
 		t.Errorf("%s was left behind", scratch)
@@ -121,6 +119,13 @@ func TestInstallPutsOnlyEngramsPluginInTheOpenCodeDirectory(t *testing.T) {
 	mustInstall(t, opts)
 	if n := setups(fake); n != 1 {
 		t.Errorf("%d setups after a second install, want 1", n)
+	}
+	if err := os.Remove(server); err != nil {
+		t.Fatal(err)
+	}
+	mustInstall(t, opts)
+	if missing(server) {
+		t.Error("install did not write the server file again")
 	}
 }
 
@@ -140,6 +145,28 @@ func TestANewerEngramRenewsThePluginBushiAdded(t *testing.T) {
 	out := mustInstall(t, opts)
 	if got := string(read(t, target)); got != "changed by hand" || !strings.Contains(out, "warning: "+target+" was changed by hand, so it stays as it is") {
 		t.Errorf("plugin = %q, output:\n%s", got, out)
+	}
+}
+
+func TestAServerFileChangedByHandStays(t *testing.T) {
+	t.Parallel()
+	opts, fake, target := onOpenCode(t)
+	mustInstall(t, opts)
+	server := filepath.Join(opts.Adapter.ConfigDir(), "bushi", "engram-server.json")
+	if err := os.WriteFile(server, []byte("mine now"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake.version = "3.10.0"
+	out := mustInstall(t, opts)
+	if got := string(read(t, server)); got != "mine now" || !strings.Contains(out, "warning: "+server+" was changed by hand, so it stays as it is") {
+		t.Errorf("server file = %q, output:\n%s", got, out)
+	}
+	if got := string(read(t, target)); got != "plugin of 3.10.0" {
+		t.Errorf("plugin = %q", got)
+	}
+	opts.NoEngram = true
+	if out := mustInstall(t, opts); string(read(t, server)) != "mine now" || !strings.Contains(out, "keep             engram.server") {
+		t.Errorf("opted out, output:\n%s", out)
 	}
 }
 
@@ -189,12 +216,18 @@ func TestUninstallAndTheOptOutRemoveOnlyThePluginBushiAdded(t *testing.T) {
 				if err := run(opts); err != nil {
 					t.Fatal(err)
 				}
+				if tt.after != "" && name == "opt-out" && !strings.Contains(opts.Out.(*bytes.Buffer).String(), tt.line) {
+					t.Errorf("the opt-out does not name what it keeps:\n%s", opts.Out)
+				}
 				if tt.kept != "" {
 					if got := string(read(t, target)); got != tt.kept {
 						t.Errorf("plugin = %q, want %q", got, tt.kept)
 					}
 				} else if !missing(target) {
 					t.Error("the plugin stayed")
+				}
+				if !missing(filepath.Join(opts.Adapter.ConfigDir(), "bushi", "engram-server.json")) {
+					t.Error("the server file stayed")
 				}
 				if name == "uninstall" && tt.kept == "" && !missing(filepath.Dir(target)) {
 					t.Error("uninstall left the plugins directory it created")

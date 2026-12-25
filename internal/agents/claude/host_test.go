@@ -65,18 +65,6 @@ func TestSessionStartDescribesTheRuntimeOfTheEvent(t *testing.T) {
 	}
 }
 
-func TestSessionStartLeavesMemoryOutOnARuntimeWithoutIt(t *testing.T) {
-	withBushiConfig(t)
-	engramIndex = func(string, int, time.Duration) string { return "index" }
-	t.Cleanup(func() { engramIndex = defaultEngramIndex })
-	host := *otherHost
-	host.NoMemory = true
-	d, err := OnSessionStart(agents.Event{Name: agents.SessionStart, Cwd: repoOnBranch(t, "feat/x"), SessionID: "s", Source: "startup", StateDir: t.TempDir(), Host: &host})
-	if err != nil || d.Context != "" {
-		t.Errorf("context %q, %v; want none", d.Context, err)
-	}
-}
-
 func TestAHandlerLogsInTheStateDirectoryOfTheEvent(t *testing.T) {
 	configured, other := t.TempDir(), t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", configured)

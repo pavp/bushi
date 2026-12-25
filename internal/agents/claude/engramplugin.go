@@ -69,6 +69,9 @@ func (a Adapter) EngramPluginShipsMCP() bool {
 // EngramPluginFile is empty: Claude Code installs the plugin itself.
 func (a Adapter) EngramPluginFile(string, string) (string, []string, string) { return "", nil, "" }
 
+// EngramServerFile is empty for the same reason.
+func (a Adapter) EngramServerFile(string) (string, string) { return "", "" }
+
 // EngramPluginUninstall removes the plugin but keeps its data, which plain uninstall would delete.
 func (a Adapter) EngramPluginUninstall() []string {
 	return []string{"claude", "plugin", "uninstall", engramPluginKey, "--keep-data"}

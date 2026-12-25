@@ -14,7 +14,7 @@ const (
 	// RuntimeID names OpenCode in install records and on the command line.
 	RuntimeID = "opencode"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 5
+	RenderVersion = 6
 )
 
 // Adapter describes Bushi for OpenCode; core plans, writes and records.
@@ -30,13 +30,12 @@ type Adapter struct {
 // What an install or its result tells the user about Bushi on OpenCode.
 const (
 	RestartNote      = "Restart OpenCode: a running one does not load Bushi until then."
-	ExperimentalNote = "Bushi on OpenCode is experimental: Engram memory does not run there yet."
+	ExperimentalNote = "Bushi on OpenCode is experimental."
 )
 
 // Host is what the hook handlers need to know of OpenCode.
 var Host = agents.Host{
 	OwnEfforts:       true,
-	NoMemory:         true,
 	Product:          "OpenCode",
 	Install:          "bushi install --runtime " + RuntimeID,
 	BackgroundOption: "background",
@@ -59,9 +58,8 @@ func (a Adapter) RenderVersion() int { return RenderVersion }
 
 func (a Adapter) InstallCommand() string { return Host.Install }
 
-// Features leaves Engram out: its plugin is not proven on OpenCode v2.
 func (a Adapter) Features() content.Features {
-	return content.Features{NoMemory: true, OwnEfforts: true, Vocabulary: vocabulary}
+	return content.Features{OwnEfforts: true, Vocabulary: vocabulary}
 }
 
 // PermissionMode is zero: OpenCode allows every tool by default and has no permission mode setting.

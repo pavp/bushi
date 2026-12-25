@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,13 +39,40 @@ func TestAnOpenCodeSessionStartsWithItsTask(t *testing.T) {
 				t.Errorf("%s: context lacks %q:\n%s", source, want, a.Context)
 			}
 		}
-		if strings.Contains(a.Context, "memory tools") {
-			t.Errorf("%s: context speaks of memory:\n%s", source, a.Context)
-		}
 	}
 	in["parentID"], in["agent"] = "s0", "general"
 	if a := sessionAnswer(t, "session-start", in); a.Context != "" {
 		t.Errorf("a subagent got %q", a.Context)
+	}
+}
+
+func TestAnOpenCodeSessionStartsWithItsDecisions(t *testing.T) {
+	repo, dir := hookRepo(t, nil)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/project/current" {
+			io.WriteString(w, `{"project":"demo"}`)
+			return
+		}
+		io.WriteString(w, `[{"id":7,"type":"decision","title":"CSV only","created_at":"2026-12-26"}]`)
+	}))
+	defer server.Close()
+	t.Setenv("ENGRAM_URL", server.URL)
+	in := map[string]any{"sessionID": "s1", "cwd": repo, "configDir": dir, "source": "startup"}
+	for _, source := range []string{"startup", "resume", "compact"} {
+		in["source"] = source
+		if a := sessionAnswer(t, "session-start", in); !strings.Contains(a.Context, "#7 CSV only") || !strings.Contains(a.Context, "This instance's OpenCode config directory is "+dir) {
+			t.Errorf("%s: context %q", source, a.Context)
+		}
+	}
+	cfg := config.Config{}
+	if err := cfg.SetOptOut(config.OptOutEngram, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(dir, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if a := sessionAnswer(t, "session-start", in); strings.Contains(a.Context, "CSV only") {
+		t.Errorf("opted out: context %q", a.Context)
 	}
 }
 

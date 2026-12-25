@@ -9,8 +9,8 @@ import (
 
 func TestTheInstructionsNameOpenCodesTools(t *testing.T) {
 	f := Adapter{}.Features()
-	if !f.NoMemory {
-		t.Error("Features keeps the memory rules, which need Engram")
+	if f.NoMemory {
+		t.Error("Features leaves the memory rules out")
 	}
 	v := f.Vocabulary
 	want := content.Vocabulary{Product: "OpenCode", Agent: "subagent", Skill: "skill", Shell: "shell", Ask: "question", FileEdit: "edit, write, patch", GeneralAgent: "general"}

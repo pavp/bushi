@@ -36,14 +36,20 @@ func engramFindings(opts Options) []check.Finding {
 			b = d
 		}
 	}
-	out := []check.Finding{b.Finding()}
+	found := b.Finding()
+	found.Remedy = strings.Replace(found.Remedy, "run bushi install again", "run "+opts.Adapter.InstallCommand()+" again", 1)
+	out := []check.Finding{found}
 	pluginFile, _, _ := opts.Adapter.EngramPluginFile("", "")
 	if b.Status == engram.Current || b.Status == engram.BelowFloor {
 		if pluginFile == "" {
 			out = append(out, modeFinding(ctx, opts, b.Path))
 		}
 		if opts.Engram.Server != nil {
-			out = append(out, opts.Engram.Server.Finding(ctx, b.Version))
+			f := opts.Engram.Server.Finding(ctx, b.Version)
+			if product := opts.Adapter.Features().Vocabulary.Product; product != "" {
+				f.Message, f.Remedy = strings.ReplaceAll(f.Message, "Claude Code", product), strings.ReplaceAll(f.Remedy, "Claude Code", product)
+			}
+			out = append(out, f)
 		}
 	}
 	out = append(out, pluginFinding(opts, pluginFile))

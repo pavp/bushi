@@ -32,6 +32,20 @@ function addDocs(servers, docs) {
   servers.set(docs.name, { type: 'remote', url: docs.url, oauth: false, codemode: false })
 }
 
+// addEngram registers the server Engram's own setup named, unless the user did. Its tools need codemode: false for the
+// reason above, also on the user's server when they chose neither.
+function addEngram(servers, configDir) {
+  const own = servers.list().find(([name]) => name === 'engram')?.[1]
+  if (own) return servers.set('engram', { ...own, codemode: own.codemode ?? false })
+  let command
+  try {
+    command = JSON.parse(readFileSync(path.join(configDir, 'bushi', 'engram-server.json'), 'utf8')).mcp.engram.command
+  } catch {
+    // Without Engram the session works, only without memory; doctor says why.
+  }
+  if (command) servers.set('engram', { type: 'local', command, codemode: false })
+}
+
 // answerTimeout bounds how long a bushi that hangs holds a command, in milliseconds.
 const answerTimeout = 5000
 
@@ -396,6 +410,7 @@ export default {
     await attempt(() => keepTasks(ctx, settings))
     await attempt(() => checkTurns(ctx, settings, sentBack, waiting))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
+    if (settings.engram) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addEngram(servers, settings.configDir))))
     await attempt(() => recordStart(settings.configDir, ctx.app.version, complete))
   },
 }
