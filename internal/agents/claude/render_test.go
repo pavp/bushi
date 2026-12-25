@@ -202,7 +202,7 @@ func TestRenderNeverSetsThePermissionModeOrAPreToolUseHookBesidesTheCommitChecks
 	}
 	want := []string{
 		`settings.hooks.PreToolUse.Bash {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-bash","timeout":5,"type":"command"}],"matcher":"Bash"}`,
-		`settings.hooks.PreToolUse.Agent {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-agent","timeout":5,"type":"command"}],"matcher":"Agent"}`,
+		`settings.hooks.PreToolUse.Agent {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-agent","timeout":5,"type":"command"}],"matcher":"Agent|SendMessage"}`,
 		`settings.hooks.PreToolUse.Edit {"hooks":[{"command":"/opt/bin/bushi hook pre-tool-use-edit","timeout":5,"type":"command"}],"matcher":"Edit|Write|NotebookEdit"}`,
 	}
 	if !slices.Equal(pre, want) {
