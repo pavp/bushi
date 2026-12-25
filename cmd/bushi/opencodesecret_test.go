@@ -1,0 +1,92 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const secretReason = "Bushi's list of secret files"
+
+// openCodeCall asks OpenCode's hook event about a call with input, from a child session when child is set.
+func openCodeCall(t *testing.T, event, dir, cwd string, input map[string]any, child bool) openCodeAnswer {
+	t.Helper()
+	in := map[string]any{"sessionID": "s1", "agent": "build", "callID": "c1", "cwd": cwd, "configDir": dir, "input": input}
+	if child {
+		in["sessionID"], in["parentID"], in["agent"] = "s2", "s1", "bushi-explorer"
+	}
+	var got openCodeAnswer
+	if out := hookOut(t, jsonOf(t, in), "--runtime", "opencode", event); json.Unmarshal([]byte(out), &got) != nil {
+		t.Fatalf("%s gave no answer: %q", event, out)
+	}
+	return got
+}
+
+// secretRepo is hookRepo with a home of its own, and links that lead to a secret file and to a secret directory.
+func secretRepo(t *testing.T, controls map[string]string) (repo, dir, home string) {
+	t.Helper()
+	repo, dir = hookRepo(t, controls)
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	writeFile(t, filepath.Join(home, ".ssh", "id_test"), "x\n")
+	writeFile(t, filepath.Join(repo, ".env"), "x\n")
+	for link, target := range map[string]string{"link.txt": ".env", "keys": filepath.Join(home, ".ssh")} {
+		if err := os.Symlink(target, filepath.Join(repo, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return repo, dir, home
+}
+
+func TestOpenCodeRefusesToReadOrChangeASecretFile(t *testing.T) {
+	repo, dir, home := secretRepo(t, nil)
+	for _, child := range []bool{false, true} {
+		for _, path := range []string{
+			".env", "sub/.env", ".ENV", ".env.local", filepath.Join(repo, ".env"), "link.txt", "keys/id_test",
+			"~/.ssh/id_test", "~/.ssh", filepath.Join(home, ".ssh", "new"), "~/.credentials/a/b", "~/Library/Keychains/x",
+			"~/.aws/credentials", "~/.config/gh/hosts.yml", "server.pem", "sub/a.key", "secrets/db.txt", "sub/secrets/a/b.txt", "secrets/.env.example",
+		} {
+			for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
+				if got := openCodeCall(t, event, dir, repo, map[string]any{"path": path}, child); !got.Deny || !strings.Contains(got.Reason, secretReason) || !strings.Contains(got.Reason, "ask the user") {
+					t.Errorf("child %v, %s of %s: got %+v", child, event, path, got)
+				}
+			}
+		}
+		patch := map[string]any{"patchText": "*** Begin Patch\n*** Add File: ok.txt\n+a\n*** Update File: a.txt\n*** Move to: secrets/a.txt\n*** End Patch"}
+		if got := openCodeCall(t, "pre-tool-use-edit", dir, repo, patch, child); !got.Deny || !strings.Contains(got.Reason, filepath.Join("secrets", "a.txt")) {
+			t.Errorf("child %v, patch: got %+v", child, got)
+		}
+		for _, path := range []string{"a.txt", ".env.example", "sub/.env.sample", "env.go", ".envrc", "secrets.go", "key", "pem/a.txt", "~/.aws/config", "~/.sshrc", "."} {
+			for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
+				if got := openCodeCall(t, event, dir, repo, map[string]any{"path": path}, child); got != (openCodeAnswer{}) {
+					t.Errorf("child %v, %s of %s: got %+v, want silence", child, event, path, got)
+				}
+			}
+		}
+	}
+	if got := openCodeCall(t, "pre-tool-use-read", dir, repo, map[string]any{}, false); got != (openCodeAnswer{}) {
+		t.Errorf("a read without a path: got %+v", got)
+	}
+}
+
+func TestTheSecretFilesLevelIsTheUsers(t *testing.T) {
+	for level, want := range map[string]openCodeAnswer{"notice": {Context: secretReason}, "off": {}} {
+		repo, dir, _ := secretRepo(t, map[string]string{"secret-files": level})
+		for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
+			got := openCodeCall(t, event, dir, repo, map[string]any{"path": ".env"}, false)
+			if got.Deny || !strings.Contains(got.Context, want.Context) || (want.Context == "") != (got.Context == "") {
+				t.Errorf("%s at %s: got %+v", event, level, got)
+			}
+		}
+	}
+}
+
+// Claude Code's own permission list does this there, and it is the user's to edit.
+func TestClaudeCodeLeavesSecretFilesToItsPermissions(t *testing.T) {
+	repo, _, _ := secretRepo(t, map[string]string{"secret-files": "block"})
+	if got := claudeCodeEdit(t, repo, filepath.Join(repo, ".env")); got != "" {
+		t.Errorf("Claude Code's hook answers %q", got)
+	}
+}

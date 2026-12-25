@@ -45,7 +45,7 @@ var ControlRules = []string{
 	"commit-risk-trailer", "commit-secrets", "commit-slice-budget", "commit-staged-first", "commit-subject",
 	"commit-test-weakened", "commit-tests-unstaged", "git-clean-bushi", "git-discard-uncommitted", "launch-contradiction",
 	"launch-prompt", "launch-stale-document", "launch-surfaces", "merge-unverified", "plan-changed", "plan-gate", "publish-unverified", "push-delete-branch", "push-scope",
-	"stop-risk-line", "stop-substack", "stop-verifier-bound", "task-document-invalid", "verifier-recheck-limit", "writer-surfaces",
+	"secret-files", "stop-risk-line", "stop-substack", "stop-verifier-bound", "task-document-invalid", "verifier-recheck-limit", "writer-surfaces",
 }
 
 // PermissionModes are the values Claude Code takes for permissions.defaultMode; its manual alias for

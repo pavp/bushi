@@ -12,8 +12,10 @@ var claudeHost = agents.Host{
 	Product:          "Claude Code",
 	Install:          "bushi install",
 	BackgroundOption: "run_in_background",
-	RenderVersion:    RenderVersion,
-	SessionWarnings:  sessionWarnings,
+	// Its own permission list keeps secret files out of reach.
+	Unserved:        []string{string(ruleSecretFiles)},
+	RenderVersion:   RenderVersion,
+	SessionWarnings: sessionWarnings,
 }
 
 func hostOf(input agents.Event) agents.Host {

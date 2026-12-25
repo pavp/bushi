@@ -224,10 +224,23 @@ test('a bushi that cannot answer after an edit leaves the result alone and is re
   assert.match(h.told[0].text, /bushi doctor --runtime opencode/)
 })
 
-test('a tool that writes nothing is not put to bushi', async () => {
+test('a read is put to bushi before it runs, and its notice follows the result', async () => {
+  const refusing = fakeBushi(`echo '{"deny":true,"reason":"a secret"}'`)
+  const read = shellCall({ tool: 'read', input: { path: '.env' } })
+  await assert.rejects((await started(refusing)).hooks['execute.before'](read), { message: 'a secret' })
+  assert.equal(refusing.args(), 'hook --runtime opencode pre-tool-use-read')
+  assert.deepEqual(refusing.asked().input, { path: '.env' })
+  const h = await started(fakeBushi(`echo '{"context":"a secret"}'`))
+  await h.hooks['execute.before'](read)
+  const after = { ...read, status: 'completed', result: { content: [] } }
+  await h.hooks['execute.after'](after)
+  assert.deepEqual(after.result.content, [{ type: 'text', text: 'a secret' }])
+})
+
+test('a tool that touches no file is not put to bushi', async () => {
   const bushi = fakeBushi('echo {}')
   const h = await started(bushi)
-  await h.hooks['execute.before'](shellCall({ tool: 'read', input: { path: 'a' } }))
+  await h.hooks['execute.before'](shellCall({ tool: 'webfetch', input: { url: 'https://example.com' } }))
   assert.equal(bushi.ran(), false)
 })
 

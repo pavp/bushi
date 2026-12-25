@@ -748,6 +748,7 @@ func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
 			settleOutside(input.Cwd, home)
 		}
 	}
+	secret := secretFiles()
 	var notices []problem
 	for _, check := range []func(input agents.Event, path, home string) problem{
 		// The session's own state needs no git call per file, which finding another repository's may.
@@ -759,6 +760,9 @@ func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
 		},
 		func(input agents.Event, path, _ string) problem {
 			return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)}
+		},
+		func(input agents.Event, path, _ string) problem {
+			return secretProblem(secret, input.Cwd, path)
 		},
 		func(input agents.Event, path, _ string) problem {
 			return problem{ruleWriterSurfaces, surfaceRefusal(input, path)}
