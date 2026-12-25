@@ -459,6 +459,26 @@ var openCodeHooks = map[string]func(io.Reader) (dir string, d agents.Decision, e
 		d, err := claude.GuardEdits(events)
 		return dir, d, err
 	},
+	"post-tool-use": func(in io.Reader) (string, agents.Decision, error) {
+		dir, events, err := opencode.DecodeEdits(agents.PostToolUse, in)
+		if err != nil {
+			return dir, agents.Decision{}, err
+		}
+		var found []string
+		for _, e := range events {
+			d, err := claude.AfterEdit(e)
+			if err != nil {
+				return dir, agents.Decision{}, err
+			}
+			for _, text := range []string{d.BlockReason, d.Context} {
+				if text != "" {
+					found = append(found, text)
+				}
+			}
+		}
+		// The call has run, so what would block on Claude Code is a report too.
+		return dir, agents.Decision{Context: strings.Join(found, "\n\n")}, nil
+	},
 }
 
 // runOpenCodeHook logs an error in the config directory the payload names, or the environment's when it cannot be read.

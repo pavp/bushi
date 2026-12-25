@@ -31,7 +31,6 @@ const missingChecks = `
 
 These Bushi checks do not run on OpenCode yet, so do their part yourself:
 
-- Task document format: run ` + "`" + `bushi task check` + "`" + ` after every write to a task document, and fix what it reports before anything else.
 - Plan approval: nothing holds the work back, so when a plan waits for approval, wait for the user's typed approval yourself before the first source write or writer launch.
 - Context zones: no context zone notices arrive, so update the task document at each unit boundary and read every rule for zone high as not reached.
 - Verification record: a ` + "`" + `bushi-verifier` + "`" + `'s verdict is not recorded and no hook asks for one, so launch it when the rules above call for it and report its verdict to the user.
