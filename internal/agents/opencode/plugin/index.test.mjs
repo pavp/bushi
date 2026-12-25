@@ -22,7 +22,7 @@ async function load(settings = {}) {
 }
 
 // host is the part of OpenCode's plugin context the plugin uses, over plain maps.
-function host({ agents = {}, servers = {}, parents = {}, history = {}, models = [] } = {}) {
+function host({ agents = {}, servers = {}, parents = {}, roles = {}, history = {}, models = [] } = {}) {
   const hooks = {}
   const told = []
   const editor = (items) => ({
@@ -40,7 +40,7 @@ function host({ agents = {}, servers = {}, parents = {}, history = {}, models = 
       app: { version: '2.6.7' },
       location: { directory: '/repo' },
       session: {
-        get: async ({ sessionID }) => ({ id: sessionID, parentID: parents[sessionID] }),
+        get: async ({ sessionID }) => ({ id: sessionID, parentID: parents[sessionID], agent: roles[sessionID] }),
         synthetic: async (message) => { told.push(message) },
         context: async ({ sessionID }) => history[sessionID] ?? [],
         hook: async (name, run) => { hooks[name] = run },
@@ -375,6 +375,28 @@ test("a prompt the user did not type in the main session is not put to bushi", a
     await h.hooks.prompt(event)
     assert.equal(bushi.ran(), false)
   }
+})
+
+const child = { parents: { s2: 's1' }, roles: { s2: 'bushi-writer' } }
+
+test("a writer's prompt is put to bushi with its parent", async () => {
+  const bushi = fakeBushi('echo {}')
+  const h = await started(bushi, child)
+  await h.hooks.prompt(typed({ sessionID: 's2', prompt: { text: 'build T1' } }))
+  assert.equal(bushi.args(), 'hook --runtime opencode subagent-start')
+  assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's2', parentID: 's1', agent: 'bushi-writer', cwd: '/repo', prompt: 'build T1' })
+  assert.deepEqual(h.told, [])
+})
+
+test("a bushi that cannot answer never stops a writer's prompt, and its parent is told once", async () => {
+  const h = await started(fakeBushi('exit 3'), child)
+  await h.hooks.prompt(typed({ sessionID: 's2' }))
+  await h.hooks.prompt(typed({ sessionID: 's2' }))
+  assert.equal(h.told.length, 1)
+  assert.equal(h.told[0].sessionID, 's1')
+  assert.equal(h.told[0].resume, false)
+  assert.match(h.told[0].text, /did not see what a subagent was asked/)
+  assert.match(h.told[0].text, /bushi doctor --runtime opencode/)
 })
 
 test('a bushi that cannot answer never stops a prompt, and the session is told once', async () => {

@@ -1234,9 +1234,13 @@ func listCommits(commits []riskCommit, prefix string) string {
 }
 
 // OnSubagentStart records HEAD as a bushi-verifier starts, foreground or background, with the other repositories
-// its session's launch named; other agents pass. It never writes output.
+// its session's launch named, and a bushi-writer's edit surfaces when the runtime gives its prompt; other agents
+// pass. It never writes output.
 func OnSubagentStart(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
+	if input.AgentType == "bushi-writer" {
+		return agents.Decision{}, recordSurfaces(input)
+	}
 	if file, outside, ok := verifierHome(input); ok && input.AgentType == "bushi-verifier" {
 		if outside {
 			recordSessionStart(file, input.AgentID)

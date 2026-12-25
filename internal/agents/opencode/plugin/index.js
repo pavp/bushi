@@ -151,26 +151,31 @@ async function guardCalls(ctx, { bin, configDir }) {
   })
 }
 
-// relayPrompts gives bushi what the user types in a main session, which answers a plan that waits, and takes a session
-// out of sentBack at each prompt. An error in the hook would make OpenCode drop the prompt, so none may leave it.
+// relayPrompts gives bushi what the user types in a main session, which answers a plan that waits, and what a writer is
+// asked, which names the paths it may edit; it takes a session out of sentBack at each prompt. An error in the hook would make OpenCode drop the prompt, so none may leave it.
 async function relayPrompts(ctx, { bin, configDir }, sentBack) {
   const warned = new Set()
   await ctx.session.hook('prompt', async ({ sessionID, prompt, metadata }) => {
     try {
-      // Another session's message carries its origin, and a subagent's prompt has a parent; a session that cannot be
-      // looked up may be a subagent's.
+      // Another session's message carries its origin; a session that cannot be looked up may be a subagent's.
       sentBack.delete(sessionID)
       if (metadata?.sessionOrigin) return
       const session = await ctx.session.get({ sessionID })
-      if (!session || session.parentID) return
-      if (await ask(bin, 'user-prompt-submit', { configDir, sessionID, cwd: ctx.location.directory, prompt: prompt.text })) return
+      if (!session) return
+      const { parentID, agent } = session
+      if (parentID && agent !== 'bushi-writer') return
+      const event = { configDir, sessionID, cwd: ctx.location.directory, prompt: prompt.text }
+      if (await (parentID ? ask(bin, 'subagent-start', { ...event, parentID, agent }) : ask(bin, 'user-prompt-submit', event))) return
       if (warned.has(sessionID)) return
       warned.add(sessionID)
+      const missed = parentID
+        ? 'Bushi did not see what a subagent was asked, so its edits may not be held to the paths it was given: check them yourself.'
+        : "Bushi did not see the user's message, so a plan that waits for their reply still waits."
       // Not awaited: OpenCode may hold the session until this hook returns.
       ctx.session.synthetic({
-        sessionID,
+        sessionID: parentID ?? sessionID,
         description: 'Bushi did not see a message',
-        text: "Bushi did not see the user's message, so a plan that waits for their reply still waits. Tell the user, and ask them to run bushi doctor --runtime opencode.",
+        text: missed + ' Tell the user, and ask them to run bushi doctor --runtime opencode.',
         resume: false,
       }).catch(() => {})
     } catch {

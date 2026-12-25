@@ -492,6 +492,14 @@ var openCodeHooks = map[string]func(io.Reader) (dir string, d agents.Decision, e
 		d, err := claude.OnPrompt(e)
 		return e.StateDir, d, err
 	},
+	"subagent-start": func(in io.Reader) (string, agents.Decision, error) {
+		e, err := opencode.DecodeEvent(agents.SubagentStart, in)
+		if err != nil {
+			return e.StateDir, agents.Decision{}, err
+		}
+		d, err := claude.OnSubagentStart(e)
+		return e.StateDir, d, err
+	},
 	"session-start": func(in io.Reader) (string, agents.Decision, error) {
 		e, err := opencode.DecodeEvent(agents.SessionStart, in)
 		if err != nil {
