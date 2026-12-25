@@ -29,7 +29,7 @@ func taskRules() string {
 // look like the first, so then only the command that creates the document gets them. Call it once nothing can keep
 // its result from being sent.
 func firstTaskRules(input agents.Event) string {
-	if hostOf(input).TaskRulesInText || input.AgentType != "" || input.StateDir == "" || input.SessionID == "" {
+	if input.AgentType != "" || input.StateDir == "" || input.SessionID == "" {
 		return ""
 	}
 	first, err := sessionstate.Claim(input.StateDir, taskRulesState, input.SessionID, time.Now())
@@ -42,7 +42,7 @@ func firstTaskRules(input agents.Event) string {
 // withTaskRules puts the rules before an announcement that names an active document, cutting the announcement to
 // keep both within max bytes.
 func withTaskRules(input agents.Event, text string, max int) string {
-	if hostOf(input).TaskRulesInText || !strings.Contains(text, activeDocument) {
+	if !strings.Contains(text, activeDocument) {
 		return limitTo(text, max)
 	}
 	if input.StateDir != "" && input.SessionID != "" {

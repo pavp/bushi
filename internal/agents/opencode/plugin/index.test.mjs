@@ -403,6 +403,60 @@ test('a first step bushi has nothing to say on stays as it was', async () => {
   assert.deepEqual(await step(await started(fakeBushi('echo {}'))), [])
 })
 
+const compacted = (id, status = 'completed') => ({ type: 'compaction', id, status })
+
+test('a session that was compacted is told its task again, once for each compaction', async () => {
+  const bushi = fakeBushi(`echo '{"context":"TASK"}'`)
+  const history = { s1: [] }
+  const h = await started(bushi, { history })
+  await step(h)
+  for (const [messages, told] of [
+    [[{ type: 'user' }, compacted('c0', 'running')], 0], [[compacted('c0', 'failed')], 0], [[compacted('c1')], 1], [[compacted('c1'), { type: 'user' }], 0], [[compacted('c2')], 1],
+  ]) {
+    history.s1 = messages
+    assert.equal((await step(h)).length, told)
+    if (told) assert.equal(bushi.asked().source, 'compact')
+  }
+  // A server that starts on a compacted session resumes it.
+  const again = await started(bushi, { history })
+  await step(again)
+  assert.equal(bushi.asked().source, 'resume')
+  assert.deepEqual(await step(again), [])
+})
+
+test('a summary is asked to keep what bushi names, in a main session only', async () => {
+  const bushi = fakeBushi(`echo '{"text":"KEEP"}'`)
+  const h = await started(bushi, { parents: { s2: 's1' } })
+  const summary = async (sessionID) => {
+    const event = { sessionID, system: [{ type: 'text', text: 'THEIRS' }] }
+    await h.hooks.compaction(event)
+    return event.system
+  }
+  assert.deepEqual(await summary('s2'), [{ type: 'text', text: 'THEIRS' }])
+  assert.equal(bushi.ran(), false)
+  assert.deepEqual(await summary('s1'), [{ type: 'text', text: 'THEIRS' }, { type: 'text', text: 'KEEP' }])
+  assert.equal(bushi.args(), 'hook --runtime opencode pre-compact')
+  assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's1', cwd: '/repo' })
+})
+
+test('a bushi that cannot answer never stops a compaction, and the session is told once', async () => {
+  for (const bushi of [{ bin: '/no/bushi', configDir: tempDir() }, fakeBushi('exit 3'), unrunnable()]) {
+    const h = await started(bushi)
+    h.ctx.session.synthetic = (message) => { h.told.push(message); return new Promise(() => {}) }
+    for (let i = 0; i < 2; i++) {
+      const event = { sessionID: 's1', system: [] }
+      await h.hooks.compaction(event)
+      assert.deepEqual(event.system, [])
+    }
+    assert.equal(h.told.length, 1)
+    assert.equal(h.told[0].resume, false)
+    assert.match(h.told[0].text, /read the branch's task document/)
+  }
+  const h = await started(fakeBushi('echo {}'))
+  h.ctx.session.get = async () => { throw new Error('gone') }
+  await h.hooks.compaction({ sessionID: 's1', system: [] })
+})
+
 test("a subagent's session, or one that cannot be looked up, is not announced", async () => {
   const bushi = fakeBushi('echo {}')
   const h = await started(bushi, { parents: { s2: 's1' } })

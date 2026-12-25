@@ -121,6 +121,16 @@ func TestTheInstructionsEndWithWhatDoesNotRunOnOpenCode(t *testing.T) {
 	}
 }
 
+func TestTheInstructionsLeaveTheTaskDocumentRulesToTheHooks(t *testing.T) {
+	rules, err := content.TaskDocumentRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := instructions(t, render(t, desiredState(t, Adapter{}.Features()))); strings.Contains(got, rules) || !strings.Contains(got, "Bushi sends the rules for keeping the document") {
+		t.Error("the instructions carry the rules, or do not say that Bushi sends them")
+	}
+}
+
 func TestRenderNamesNoClaudeCodeTool(t *testing.T) {
 	for _, d := range render(t, desiredState(t, Adapter{}.Features())) {
 		for _, claude := range []string{"Claude Code", "Agent tool", "Skill tool", "Bash", "AskUserQuestion", "Edit, Write", "general-purpose"} {

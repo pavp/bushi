@@ -38,8 +38,8 @@ func jsonOf(t *testing.T, v any) string {
 }
 
 type openCodeAnswer struct {
-	Deny                    bool
-	Reason, Notice, Context string
+	Deny                          bool
+	Reason, Notice, Context, Text string
 }
 
 // onOpenCode asks OpenCode's hook about command, from a child session when child is set.

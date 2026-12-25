@@ -1,8 +1,8 @@
 ### Task document
 
 - For large authorized work, before the first source write or writer launch: call the {{.Vocab.Skill}} tool with `bushi-slice-plan`; create the document without asking with `bushi task new <name> --test "<suite command>"`, or write `.bushi/tasks/<name>.md` yourself when that call is denied, and fill `forecast` and `slices`; then show the user the forecast per task. Plan one slice unless the total exceeds `budget` or the user asked for deliverables kept apart; a one-slice plan is shown, never asked. Show a plan of two or more slices asking once, in plain text, for approval and Stacked or Chain, end the turn there and wait; the build is not authorized until the user answers. An approval naming neither takes the one you recommended. What the user then asks to add is approved: tell the delta and build; only growth you propose waits. Otherwise name the document by its plain title, each spec's check kind below, and continue.
-{{if .TaskRulesInText}}{{template "taskdoc-rules.md.tmpl" .}}{{else}}- Bushi sends the rules for keeping the document once it exists, and again after compaction; follow them.
-{{end}}- When you add or change a command, option or message, update its help text and docs in the same task.
+- Bushi sends the rules for keeping the document once it exists, and again after compaction; follow them.
+- When you add or change a command, option or message, update its help text and docs in the same task.
 
 ### Commits and closing
 

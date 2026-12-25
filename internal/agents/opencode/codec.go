@@ -20,7 +20,7 @@ type wireEvent struct {
 	CallID   string `json:"callID"`
 	Cwd      string `json:"cwd"`
 	Prompt   string `json:"prompt"`
-	// Source says how the session started: startup or resume.
+	// Source says what a session start follows: startup, resume or compact.
 	Source string `json:"source"`
 	Input  struct {
 		Command    string `json:"command"`
@@ -39,9 +39,10 @@ type wireDecision struct {
 	Notice  string   `json:"notice,omitempty"`
 	Context string   `json:"context,omitempty"`
 	Omit    []string `json:"omit,omitempty"`
+	Text    string   `json:"text,omitempty"`
 }
 
-// DecodeEvent reads one shell call, prompt or session start the plugin relays as the neutral event named name. With an error, the event
+// DecodeEvent reads one shell call, prompt or session event the plugin relays as the neutral event named name. With an error, the event
 // still holds the StateDir when the payload named one, so the error can be logged there.
 func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 	w, e, err := decode(name, in)
@@ -130,5 +131,5 @@ func expandHome(dir string) (string, error) {
 // EncodeDecision writes d as the plugin reads it. The zero decision writes an empty object, so the plugin can tell
 // an answer from a hook that failed, which writes nothing.
 func EncodeDecision(d agents.Decision, out io.Writer) error {
-	return json.NewEncoder(out).Encode(wireDecision{Deny: d.Deny, Reason: d.DenyReason, Notice: d.UserMessage, Context: d.Context, Omit: d.Omit})
+	return json.NewEncoder(out).Encode(wireDecision{Deny: d.Deny, Reason: d.DenyReason, Notice: d.UserMessage, Context: d.Context, Omit: d.Omit, Text: d.Text})
 }
