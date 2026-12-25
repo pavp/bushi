@@ -16,6 +16,8 @@ func TestModelCatalogChecksOverrides(t *testing.T) {
 		{name: "every alias takes every level", model: "fable", effort: "xhigh"},
 		{name: "alias needs an effort", model: "sonnet", wantErr: "needs an effort"},
 		{name: "full ID with a 1M suffix", model: "claude-opus-5-5[1m]", effort: "max"},
+		{name: "Opus 5.6 takes every level", model: "claude-opus-5-6", effort: "xhigh"},
+		{name: "Sonnet 5.6 takes every level", model: "claude-sonnet-5-6", effort: "max"},
 		{name: "Opus 4.6 lacks xhigh", model: "claude-opus-4-6", effort: "xhigh", wantWarn: "runs as high"},
 		{name: "Haiku 4.5 has no effort", model: "claude-haiku-4-5", effort: "low", wantWarn: "does not support effort"},
 		{name: "dated ID is not in the catalog", model: "claude-sonnet-4-5-20250929", effort: "high", wantWarn: "not in the catalog"},
