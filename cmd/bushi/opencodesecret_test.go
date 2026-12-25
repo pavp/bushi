@@ -50,13 +50,18 @@ func secretRepo(t *testing.T, controls map[string]string) (repo, dir, home strin
 
 func TestOpenCodeRefusesToReadOrChangeASecretFile(t *testing.T) {
 	repo, dir, home := secretRepo(t, nil)
+	var alias []string
+	// Only a disk that folds case, as on macOS, takes this for ~/.ssh.
+	if _, err := os.Stat(filepath.Join(home, ".\u017fsh", "id_test")); err == nil {
+		alias = []string{"~/.\u017fsh/id_test"}
+	}
 	for _, child := range []bool{false, true} {
-		for _, path := range []string{
+		for _, path := range append([]string{
 			".env", "sub/.env", ".ENV", ".env.local", filepath.Join(repo, ".env"), "link.txt", "keys/id_test",
 			"~/.ssh/id_test", "~/.ssh", filepath.Join(home, ".ssh", "new"), "~/.credentials/a/b", "~/Library/Keychains/x",
 			"~/.aws/credentials", "~/.config/gh/hosts.yml", "server.pem", "sub/a.key", "secrets/db.txt", "sub/secrets/a/b.txt", "secrets/.env.example",
-			"missing.txt", "missing2.txt", "hop.txt", "up.txt", "up2.txt", "missingdir/a.txt", "\u017fecrets/db.txt", "~/.\u017fsh/id_test", "server.\u212aey",
-		} {
+			"missing.txt", "missing2.txt", "hop.txt", "up.txt", "up2.txt", "missingdir/a.txt", "\u017fecrets/db.txt", "server.\u212aey",
+		}, alias...) {
 			for _, event := range []string{"pre-tool-use-read", "pre-tool-use-edit"} {
 				if got := openCodeCall(t, event, dir, repo, map[string]any{"path": path}, child); !got.Deny || !strings.Contains(got.Reason, secretReason) || !strings.Contains(got.Reason, "ask the user") {
 					t.Errorf("child %v, %s of %s: got %+v", child, event, path, got)
