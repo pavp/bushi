@@ -58,12 +58,16 @@ var definitionRules = map[string][2]definitionRule{
 // or its edit surfaces, one whose last edit-surfaces section lists no path without saying none, or holds
 // an entry covering every file ("." or "*") or an absolute path, and, from zone high on, one whose task document is older than the last source
 // edit, and while the branch's plan waits for the user, as the edit gate refuses edits; for bushi-verifier
-// also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers, and a
+// also a recheck after verifierRechecks blocked verdicts in a row on the branch until the user answers, whether it
+// launches a verifier or resumes one with a message (see guardResume), and a
 // launch it lets run snapshots the other repositories its prompt names (see recordVerifierLaunch). A built-in
 // agent's launch gets its configured model and effort (see fillOverride). Other agents pass.
 // Each deny is also written to the zone log.
 func GuardAgent(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
+	if input.Tool.To != "" {
+		return guardResume(input)
+	}
 	agent := input.Tool.SubagentType
 	if slices.Contains(config.BuiltinAgents, agent) {
 		return fillOverride(input, agent), nil
@@ -118,6 +122,24 @@ func GuardAgent(input agents.Event) (agents.Decision, error) {
 	return deny(input, "pre-tool-use-agent", rulesOf(problems), refusal(reason))
 }
 
+// guardResume refuses a message to a bushi-verifier that already gave a verdict in cwd's repository while
+// recheckProblem holds its branch. Messages to any other agent pass.
+func guardResume(input agents.Event) (agents.Decision, error) {
+	file, ok := verifierFile(input.Cwd)
+	if !ok || input.StateDir == "" || !slices.ContainsFunc(loadVerifier(file).Verdicts, func(v verdict) bool { return v.Agent == input.Tool.To }) {
+		return agents.Decision{}, nil
+	}
+	p := recheckProblem(input.Cwd, input.SessionID, input.StateDir)
+	if p == "" {
+		return agents.Decision{}, nil
+	}
+	problems, notices := byLevel(input.StateDir, []problem{{ruleVerifierRecheckLimit, p}})
+	if len(problems) == 0 {
+		return agents.Decision{Context: notify(input, "pre-tool-use-agent", notices)}, nil
+	}
+	return deny(input, "pre-tool-use-agent", rulesOf(problems), refusal(stamp("this message to the bushi-verifier was not sent:\n- %s", joinProblems(problems, "\n- "))))
+}
+
 // fillOverride rewrites a built-in agent's launch to carry the configured model and effort the call does not
 // name; a value the call names wins. It leaves the permission decision to the user's rules, and lets the call
 // run unchanged when the config is unreadable or adds nothing.
@@ -146,7 +168,7 @@ func fillOverride(input agents.Event, agent string) agents.Decision {
 	return agents.Decision{UpdatedInput: tool}
 }
 
-// recheckProblem refuses a bushi-verifier launch while cwd's branch has verifierRechecks or more blocked verdicts
+// recheckProblem refuses a recheck while cwd's branch has verifierRechecks or more blocked verdicts
 // since its last pass and the prompt the user last typed in the session is not newer than the last of them; that
 // time keeps whole seconds, so a prompt in the verdict's own second waits for the next one.
 func recheckProblem(cwd, session, dir string) string {
@@ -162,7 +184,7 @@ func recheckProblem(cwd, session, dir string) string {
 	if lastTyped(dir, session).After(run[len(run)-1].At) {
 		return ""
 	}
-	return fmt.Sprintf("the bushi-verifier blocked %d times in a row on %s since its last pass, so the open blockers go to the user: ask the user in one line how to go on, then launch again after they answer", len(run), branch)
+	return fmt.Sprintf("the bushi-verifier blocked %d times in a row on %s since its last pass, so the open blockers go to the user: ask the user in one line how to go on, and recheck only after they answer", len(run), branch)
 }
 
 // promptProblems names the fix for each element a writer prompt lacks; without a task document, or for

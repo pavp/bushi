@@ -52,7 +52,7 @@ func ledgerRules(t *testing.T, config string) string {
 	return string(data)
 }
 
-func TestThirdBlockedRecheckGoesToTheUser(t *testing.T) {
+func TestSixthBlockedRecheckGoesToTheUser(t *testing.T) {
 	config := withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	commitFile(t, repo, "a.go", "package x\n", "feat: add a\n\nRisk: none")
@@ -79,9 +79,22 @@ func TestThirdBlockedRecheckGoesToTheUser(t *testing.T) {
 	if got := verifierNotice(t, repo); !strings.Contains(got.SystemMessage, "blocked 3 times in a row on feat/x") || !strings.Contains(got.SystemMessage, "TestA fails a third time") {
 		t.Errorf("third blocked verdict: %q", got.SystemMessage)
 	}
+	verifierReported(t, repo, "agent_1", blockedReport("S1: unmet: a fourth time"))
+	if got := verifierNotice(t, repo).SystemMessage; !strings.Contains(got, "rethinks the cause") || !strings.Contains(got, "6 in a row") {
+		t.Errorf("fourth blocked verdict: %q", got)
+	}
+	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); got != "" {
+		t.Fatalf("a launch below the limit was refused: %q", got)
+	}
+	for range 2 {
+		verifierReported(t, repo, "agent_1", blockedReport("S1: unmet: again"))
+	}
+	if got := verifierNotice(t, repo); !strings.Contains(got.SystemMessage, "waits for your reply") {
+		t.Errorf("sixth blocked verdict: %q", got.SystemMessage)
+	}
 	got4 := launchDecision(t, repo, "bushi-verifier", verifierLaunch)
-	if !strings.Contains(got4, "blocked 3 times in a row on feat/x") || !strings.Contains(got4, "ask the user") || !strings.Contains(got4, "after they answer") {
-		t.Errorf("fourth launch after a prompt older than the verdict: %q", got4)
+	if !strings.Contains(got4, "blocked 6 times in a row on feat/x") || !strings.Contains(got4, "ask the user") || !strings.Contains(got4, "after they answer") {
+		t.Errorf("launch at the limit after a prompt older than the verdict: %q", got4)
 	}
 	if !strings.Contains(ledgerRules(t, config), `"rule":"verifier-recheck-limit"`) {
 		t.Errorf("the refusal is not in the ledger: %s", ledgerRules(t, config))
@@ -109,18 +122,19 @@ func TestAPassBetweenBlockedVerdictsRestartsTheCount(t *testing.T) {
 	if got := verifierNotice(t, repo); got.SystemMessage != "" {
 		t.Errorf("blocked, pass, blocked told the user: %q", got.SystemMessage)
 	}
-	verifierReported(t, repo, "agent_4", blockedReport("S1: unmet"))
-	verifierReported(t, repo, "agent_5", blockedReport("S1: unmet"))
+	for _, id := range []string{"agent_4", "agent_5", "agent_6", "agent_7", "agent_8"} {
+		verifierReported(t, repo, id, blockedReport("S1: unmet"))
+	}
 	ageVerdicts(t, repo)
-	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 3 times in a row") {
-		t.Errorf("three blocked verdicts after the pass, no prompt since: %q", got)
+	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 6 times in a row") {
+		t.Errorf("six blocked verdicts after the pass, no prompt since: %q", got)
 	}
 }
 
 func TestBlockedVerdictsOnAnotherBranchStaySilent(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/other")
-	for _, id := range []string{"agent_1", "agent_2", "agent_3"} {
+	for _, id := range []string{"agent_1", "agent_2", "agent_3", "agent_4", "agent_5", "agent_6"} {
 		verifierReported(t, repo, id, blockedReport("S1: unmet"))
 	}
 	gitIn(t, repo, "switch", "-q", "-c", "feat/x", "main")
@@ -132,19 +146,19 @@ func TestBlockedVerdictsOnAnotherBranchStaySilent(t *testing.T) {
 	}
 }
 
-func TestANewerPromptLetsTheFourthLaunchThrough(t *testing.T) {
+func TestANewerPromptLetsALaunchPastTheLimitThrough(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
-	for _, id := range []string{"agent_1", "agent_2", "agent_3"} {
+	for _, id := range []string{"agent_1", "agent_2", "agent_3", "agent_4", "agent_5", "agent_6"} {
 		verifierReported(t, repo, id, blockedReport("S1: unmet"))
 	}
 	ageVerdicts(t, repo)
 	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); got == "" {
-		t.Fatal("the fourth launch ran before any prompt")
+		t.Fatal("the launch past the limit ran before any prompt")
 	}
 	userPrompt(t, repo)
 	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); got != "" {
-		t.Errorf("the fourth launch after the user's answer was refused: %q", got)
+		t.Errorf("the launch past the limit after the user's answer was refused: %q", got)
 	}
 }
 
@@ -157,7 +171,7 @@ func TestVerdictsWithoutATimeLoadAsOld(t *testing.T) {
 	}
 	head := shortHead(t, repo)
 	old := `{"passed":[],"verdicts":[`
-	for i := range 3 {
+	for i := range 6 {
 		if i > 0 {
 			old += ","
 		}
@@ -181,13 +195,13 @@ func TestVerdictsWithoutATimeLoadAsOld(t *testing.T) {
 func TestATaskNotificationTurnDoesNotLiftTheRecheckLimit(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
-	for _, id := range []string{"agent_1", "agent_2", "agent_3"} {
+	for _, id := range []string{"agent_1", "agent_2", "agent_3", "agent_4", "agent_5", "agent_6"} {
 		verifierReported(t, repo, id, blockedReport("S1: unmet"))
 	}
 	ageVerdicts(t, repo)
 	for _, prompt := range []string{"<task-notification>agent finished</task-notification>", "  \n<system-reminder>x</system-reminder>"} {
 		runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1", "cwd": repo, "prompt": prompt})
-		if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 3 times in a row") {
+		if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 6 times in a row") {
 			t.Fatalf("a turn Claude Code started (%q) lifted the refusal: %q", prompt, got)
 		}
 	}
@@ -200,7 +214,7 @@ func TestATaskNotificationTurnDoesNotLiftTheRecheckLimit(t *testing.T) {
 func TestAnAgentSessionPromptLiftsTheRecheckLimit(t *testing.T) {
 	config := withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
-	for _, id := range []string{"agent_1", "agent_2", "agent_3"} {
+	for _, id := range []string{"agent_1", "agent_2", "agent_3", "agent_4", "agent_5", "agent_6"} {
 		verifierReported(t, repo, id, blockedReport("S1: unmet"))
 	}
 	ageVerdicts(t, repo)
@@ -216,13 +230,50 @@ func TestAnAgentSessionPromptLiftsTheRecheckLimit(t *testing.T) {
 func TestASubagentPromptDoesNotLiftTheRecheckLimit(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
-	for _, id := range []string{"agent_1", "agent_2", "agent_3"} {
+	for _, id := range []string{"agent_1", "agent_2", "agent_3", "agent_4", "agent_5", "agent_6"} {
 		verifierReported(t, repo, id, blockedReport("S1: unmet"))
 	}
 	ageVerdicts(t, repo)
 	runHook(t, UserPromptSubmit, map[string]any{"session_id": "s1", "cwd": repo, "agent_type": "my-agent", "agent_id": "a1", "prompt": "go on"})
-	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 3 times in a row") {
+	if got := launchDecision(t, repo, "bushi-verifier", verifierLaunch); !strings.Contains(got, "blocked 6 times in a row") {
 		t.Errorf("a subagent's prompt lifted the refusal: %q", got)
+	}
+}
+
+// resumeDecision runs the launch guard on a message to an agent and returns its deny reason, or "" when it is sent.
+func resumeDecision(t *testing.T, repo, to string) string {
+	t.Helper()
+	got := runHook(t, PreToolUseAgent, map[string]any{"session_id": "s1", "cwd": repo, "tool_name": "SendMessage", "tool_input": map[string]any{"to": to, "message": "Recheck the fix"}})
+	if got.HookSpecificOutput == nil {
+		return ""
+	}
+	return got.HookSpecificOutput.PermissionDecisionReason
+}
+
+func TestAResumedVerifierMeetsTheRecheckLimit(t *testing.T) {
+	config := withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for range 5 {
+		verifierReported(t, repo, "agent_1", blockedReport("S1: unmet"))
+	}
+	ageVerdicts(t, repo)
+	if got := resumeDecision(t, repo, "agent_1"); got != "" {
+		t.Fatalf("a recheck below the limit was refused: %q", got)
+	}
+	verifierReported(t, repo, "agent_1", blockedReport("S1: unmet"))
+	ageVerdicts(t, repo)
+	if got := resumeDecision(t, repo, "agent_1"); !strings.HasPrefix(got, "bushi dev: ") || !strings.Contains(got, "was not sent") || !strings.Contains(got, "blocked 6 times in a row on feat/x") || !strings.Contains(got, "ask the user") {
+		t.Errorf("a resumed recheck at the limit: %q", got)
+	}
+	if !strings.Contains(ledgerRules(t, config), `"rule":"verifier-recheck-limit"`) {
+		t.Errorf("the refusal is not in the ledger: %s", ledgerRules(t, config))
+	}
+	if got := resumeDecision(t, repo, "writer_1"); got != "" {
+		t.Errorf("a message to another agent was refused: %q", got)
+	}
+	userPrompt(t, repo)
+	if got := resumeDecision(t, repo, "agent_1"); got != "" {
+		t.Errorf("the recheck after the user's answer was refused: %q", got)
 	}
 }
 

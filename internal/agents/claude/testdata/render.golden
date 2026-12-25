@@ -4,7 +4,7 @@
     "Kind": "file",
     "File": "/cfg/output-styles/bushi.md",
     "Match": "",
-    "Hash": "79b3fb668707d8a074d700e9fe7833f524a1dec0af532b3ca929d8eab6857b72",
+    "Hash": "9f50491b75dfe471d8ac0a2b6c9d32745a65b139fcbb9ccf62a64c5259bbb82c",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -310,13 +310,13 @@
     "Kind": "json-element",
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook pre-tool-use-agent",
-    "Hash": "cf4bf7d15a36feb46151347fc968b3f17b1ad965f25435b37830157232767487",
+    "Hash": "5426e6611b858d4faa3801db5bc91c5a378ee26c1799f522b5c798a27ed56245",
     "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PreToolUse"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent\"}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook pre-tool-use-agent\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Agent|SendMessage\"}"
   },
   {
     "ID": "settings.hooks.PreToolUse.Edit",

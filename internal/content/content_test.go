@@ -367,9 +367,10 @@ func TestCorrectionsContinueWhileThereIsProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"one correction batch fixing them all, then one recheck of those blockers only",
+		"one correction batch fixing them all, then one recheck of only those",
 		"Repeat while a round closes a blocker or tries a new cause, from the second on fixing every case of its kind",
-		"otherwise, or after three blocked verdicts in a row, open blockers go to the user as one decision",
+		"After three blocked verdicts in a row, rethink the cause and prefer the simpler design instead of patching, without asking",
+		"Ask the user, as one decision, only when the fix changes scope or accepts a limit, nothing new is left, or six in a row blocked",
 	} {
 		if !strings.Contains(style, want) {
 			t.Errorf("style lacks %q", want)

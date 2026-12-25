@@ -22,8 +22,10 @@ import (
 
 const (
 	verifierBound = 3
-	// verifierRechecks is how many blocked verdicts in a row on a branch send the next verifier launch to the user.
-	verifierRechecks = 3
+	// verifierRethink is how many blocked verdicts in a row on a branch make the model, by its instructions, rethink the cause.
+	verifierRethink = 3
+	// verifierRechecks is how many of them send the next recheck, launched or resumed, to the user.
+	verifierRechecks = 6
 	// blockersKept bounds the blocking lines a verdict keeps, each cut to blockerWidth characters.
 	blockersKept = 5
 	blockerWidth = 160
@@ -89,6 +91,8 @@ type verdict struct {
 	Pass bool   `json:"pass"`
 	// Branch is the branch the verifier ran on; empty for verdicts recorded before it existed.
 	Branch string `json:"branch,omitempty"`
+	// Agent is the verifier's agent ID, so a message that resumes it is known as a recheck; empty for verdicts recorded before it existed.
+	Agent string `json:"agent,omitempty"`
 	// At is when the verdict was recorded; zero, so older than any prompt, for verdicts recorded before it existed.
 	At time.Time `json:"at,omitzero"`
 	// Blockers holds the report lines a blocked verdict named as blocking, so Stop can tell the user.
@@ -402,9 +406,9 @@ func recordOwnVerdict(cwd, file, id, report string) []foreignVerdict {
 			blockers = reportBlockers(report)
 		}
 		for i := range foreign {
-			foreign[i].v.Pass, foreign[i].v.At, foreign[i].v.Blockers = pass, at, blockers
+			foreign[i].v.Pass, foreign[i].v.At, foreign[i].v.Blockers, foreign[i].v.Agent = pass, at, blockers, id
 		}
-		v.Pass, v.At, v.Blockers = pass, at, blockers
+		v.Pass, v.At, v.Blockers, v.Agent = pass, at, blockers, id
 		branch, _ := gitOutput(cwd, "rev-parse", "--abbrev-ref", "HEAD")
 		addVerdict(&st, cwd, v, why, branch)
 		pruneBranchState(&st, cwd)

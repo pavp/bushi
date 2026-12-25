@@ -207,9 +207,12 @@ func blockedNotice(root string) string {
 	}
 	st.Told[branch] = last.At
 	saveVerifier(file, st)
-	next := "one more blocked recheck hands the next bushi-verifier launch to you"
-	if len(run) >= verifierRechecks {
-		next = "the next bushi-verifier launch on it waits for your reply on how to go on"
+	next := fmt.Sprintf("at %d in a row the agent rethinks the cause instead of patching", verifierRethink)
+	switch {
+	case len(run) >= verifierRechecks:
+		next = "the next recheck on it waits for your reply on how to go on"
+	case len(run) >= verifierRethink:
+		next = fmt.Sprintf("the agent rethinks the cause instead of patching, and at %d in a row the next recheck waits for your reply", verifierRechecks)
 	}
 	blockers := "- the report named none Bushi could read; ask for its blocking findings\n"
 	if len(last.Blockers) > 0 {

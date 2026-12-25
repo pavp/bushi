@@ -70,6 +70,8 @@ type ToolInput struct {
 	RunInBackground bool
 	SubagentType    string
 	Prompt          string
+	// To is the agent a message resumes.
+	To string
 }
 
 // Handler answers one event, whichever runtime sent it.

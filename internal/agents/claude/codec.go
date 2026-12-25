@@ -66,6 +66,7 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 		RunInBackground bool   `json:"run_in_background"`
 		SubagentType    string `json:"subagent_type"`
 		Prompt          string `json:"prompt"`
+		To              string `json:"to"`
 	}
 	if w.ToolInput != nil {
 		raw, _ := json.Marshal(w.ToolInput)
@@ -78,7 +79,7 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 		TranscriptPath: w.TranscriptPath, ToolUseID: w.ToolUseID, Source: w.Source, Prompt: w.Prompt,
 		Tool: agents.ToolInput{
 			FilePath: tool.FilePath, NotebookPath: tool.NotebookPath, Command: tool.Command,
-			RunInBackground: tool.RunInBackground, SubagentType: tool.SubagentType, Prompt: tool.Prompt,
+			RunInBackground: tool.RunInBackground, SubagentType: tool.SubagentType, Prompt: tool.Prompt, To: tool.To,
 		},
 		RawTool: w.ToolInput,
 	}
