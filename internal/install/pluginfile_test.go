@@ -148,6 +148,28 @@ func TestANewerEngramRenewsThePluginBushiAdded(t *testing.T) {
 	}
 }
 
+func TestAServerFileChangedByHandStays(t *testing.T) {
+	t.Parallel()
+	opts, fake, target := onOpenCode(t)
+	mustInstall(t, opts)
+	server := filepath.Join(opts.Adapter.ConfigDir(), "bushi", "engram-server.json")
+	if err := os.WriteFile(server, []byte("mine now"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake.version = "3.10.0"
+	out := mustInstall(t, opts)
+	if got := string(read(t, server)); got != "mine now" || !strings.Contains(out, "warning: "+server+" was changed by hand, so it stays as it is") {
+		t.Errorf("server file = %q, output:\n%s", got, out)
+	}
+	if got := string(read(t, target)); got != "plugin of 3.10.0" {
+		t.Errorf("plugin = %q", got)
+	}
+	opts.NoEngram = true
+	if out := mustInstall(t, opts); string(read(t, server)) != "mine now" || !strings.Contains(out, "keep             engram.server") {
+		t.Errorf("opted out, output:\n%s", out)
+	}
+}
+
 func TestUninstallAndTheOptOutRemoveOnlyThePluginBushiAdded(t *testing.T) {
 	t.Parallel()
 	leave := map[string]func(Options) error{
@@ -193,6 +215,9 @@ func TestUninstallAndTheOptOutRemoveOnlyThePluginBushiAdded(t *testing.T) {
 				}
 				if err := run(opts); err != nil {
 					t.Fatal(err)
+				}
+				if tt.after != "" && name == "opt-out" && !strings.Contains(opts.Out.(*bytes.Buffer).String(), tt.line) {
+					t.Errorf("the opt-out does not name what it keeps:\n%s", opts.Out)
 				}
 				if tt.kept != "" {
 					if got := string(read(t, target)); got != tt.kept {

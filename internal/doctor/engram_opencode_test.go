@@ -34,6 +34,11 @@ func TestEngramFindingsOnOpenCodeAskOnlyForWhatItUses(t *testing.T) {
 	if f := findingsByID(engramFindings(opts))["engram-plugin"]; f.Level != check.Warn || !strings.Contains(f.Message, "not installed in "+dir) || f.Remedy != "run bushi install --runtime opencode" {
 		t.Errorf("without the plugin: %+v", f)
 	}
+	gone := opts
+	gone.Engram = engramWorld{missing: map[string]bool{"engram": true}}.deps()
+	if f := findingsByID(engramFindings(gone))["engram-version"]; !strings.HasPrefix(f.Remedy, "run bushi install --runtime opencode again") {
+		t.Errorf("without engram: %+v", f)
+	}
 	os.MkdirAll(filepath.Dir(target), 0o755)
 	if err := os.WriteFile(target, []byte("plugin"), 0o644); err != nil {
 		t.Fatal(err)

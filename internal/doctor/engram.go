@@ -36,7 +36,9 @@ func engramFindings(opts Options) []check.Finding {
 			b = d
 		}
 	}
-	out := []check.Finding{b.Finding()}
+	found := b.Finding()
+	found.Remedy = strings.Replace(found.Remedy, "run bushi install again", "run "+opts.Adapter.InstallCommand()+" again", 1)
+	out := []check.Finding{found}
 	pluginFile, _, _ := opts.Adapter.EngramPluginFile("", "")
 	if b.Status == engram.Current || b.Status == engram.BelowFloor {
 		if pluginFile == "" {

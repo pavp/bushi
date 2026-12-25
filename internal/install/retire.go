@@ -28,6 +28,11 @@ func retireEngram(opts Options, memory bool, m *manifest.Manifest, record *globa
 		return
 	}
 	fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", "retire", "engram", "opted out; the engram binary stays")
+	for _, e := range m.Engram.Keys {
+		if e.Kind == manifest.KindFile && keyAction(e) == "keep" {
+			fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", "keep", e.ID, e.File)
+		}
+	}
 	if pluginOK, _ := releaseEngram(opts, m, record); pluginOK {
 		m.Engram = nil
 	} else {

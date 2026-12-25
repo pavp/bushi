@@ -61,7 +61,7 @@ func planPluginFile(opts Options, target string, b engram.Binary, m *manifest.Ma
 func ensurePluginFile(ctx context.Context, opts Options, target string, b engram.Binary, m *manifest.Manifest) {
 	action, err := pluginFileAction(opts, target, b, m)
 	if err == nil && action == "keep" {
-		fmt.Fprintf(opts.Out, "warning: %s was changed by hand, so it stays as it is; delete it and run %s to get the one of engram %s\n", target, opts.Adapter.InstallCommand(), b.Version)
+		warnChangedByHand(opts, target, b)
 	}
 	if err == nil && (action == "" || action == "keep") {
 		return
@@ -72,7 +72,14 @@ func ensurePluginFile(ctx context.Context, opts Options, target string, b engram
 	}
 	// The plugin comes last: a running OpenCode loads its plugins again as soon as it appears.
 	serverTarget, _ := opts.Adapter.EngramServerFile("")
-	if err == nil {
+	keepServer := false
+	if obs, _ := observe(manifest.Entry{Kind: manifest.KindFile, File: serverTarget}); obs.Present {
+		owned := ownedEngramFile(m, serverFileID)
+		keepServer = owned == nil || owned.Hash != obs.Hash
+	}
+	if err == nil && keepServer {
+		warnChangedByHand(opts, serverTarget, b)
+	} else if err == nil {
 		err = writeOwnedFile(serverTarget, server)
 	}
 	if err == nil {
@@ -87,7 +94,13 @@ func ensurePluginFile(ctx context.Context, opts Options, target string, b engram
 	}
 	m.Engram.SetupVersion = b.Version
 	claimEngramFile(m, pluginFileID, target, plugin)
-	claimEngramFile(m, serverFileID, serverTarget, server)
+	if !keepServer {
+		claimEngramFile(m, serverFileID, serverTarget, server)
+	}
+}
+
+func warnChangedByHand(opts Options, file string, b engram.Binary) {
+	fmt.Fprintf(opts.Out, "warning: %s was changed by hand, so it stays as it is; delete it and run %s to get the one of engram %s\n", file, opts.Adapter.InstallCommand(), b.Version)
 }
 
 func claimEngramFile(m *manifest.Manifest, id, target string, content []byte) {
