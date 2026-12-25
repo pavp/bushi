@@ -468,6 +468,14 @@ var openCodeHooks = map[string]func(io.Reader) (dir string, d agents.Decision, e
 		d, err := claude.GuardReads(events)
 		return dir, d, err
 	},
+	"pre-tool-use-agent": func(in io.Reader) (string, agents.Decision, error) {
+		e, err := opencode.DecodeEvent(agents.PreToolUse, in)
+		if err != nil {
+			return e.StateDir, agents.Decision{}, err
+		}
+		d, err := claude.GuardAgent(e)
+		return e.StateDir, d, err
+	},
 	"post-tool-use-search": func(in io.Reader) (string, agents.Decision, error) {
 		dir, events, err := opencode.DecodeEdits(agents.PostToolUse, in)
 		if err != nil {

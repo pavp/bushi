@@ -39,6 +39,10 @@ type wireEvent struct {
 		PatchText  string `json:"patchText"`
 		// Paths are the files a finished search found.
 		Paths []string `json:"paths"`
+		// Agent, Prompt and SessionID are a subagent launch's; SessionID is set when it continues a child session.
+		Agent     string `json:"agent"`
+		Prompt    string `json:"prompt"`
+		SessionID string `json:"sessionID"`
 	} `json:"input"`
 }
 
@@ -52,14 +56,14 @@ type wireDecision struct {
 	Text    string   `json:"text,omitempty"`
 }
 
-// DecodeEvent reads one shell call, prompt or session event the plugin relays as the neutral event named name. With an error, the event
+// DecodeEvent reads one shell call, subagent launch, prompt or session event the plugin relays as the neutral event named name. With an error, the event
 // still holds the StateDir when the payload named one, so the error can be logged there.
 func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 	w, e, err := decode(name, in)
 	if err != nil {
 		return e, err
 	}
-	e.Tool = agents.ToolInput{Command: w.Input.Command, RunInBackground: w.Input.Background}
+	e.Tool = agents.ToolInput{Command: w.Input.Command, RunInBackground: w.Input.Background, SubagentType: w.Input.Agent, Prompt: w.Input.Prompt, To: w.Input.SessionID}
 	e.Cwd, err = callPath(w.Cwd, w.Input.Workdir)
 	return e, err
 }

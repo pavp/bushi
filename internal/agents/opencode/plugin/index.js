@@ -36,7 +36,7 @@ function addDocs(servers, docs) {
 const answerTimeout = 5000
 
 // guards are the tools whose calls bushi judges before they run, with the hook that judges each.
-const guards = new Map([['shell', 'pre-tool-use-bash'], ['read', 'pre-tool-use-read'], ['grep', 'pre-tool-use-read'], ['glob', 'pre-tool-use-read'], ['edit', 'pre-tool-use-edit'], ['write', 'pre-tool-use-edit'], ['patch', 'pre-tool-use-edit']])
+const guards = new Map([['shell', 'pre-tool-use-bash'], ['read', 'pre-tool-use-read'], ['grep', 'pre-tool-use-read'], ['glob', 'pre-tool-use-read'], ['edit', 'pre-tool-use-edit'], ['write', 'pre-tool-use-edit'], ['patch', 'pre-tool-use-edit'], ['subagent', 'pre-tool-use-agent']])
 
 // reports are the tools whose finished calls bushi looks at, with the hook that does.
 const reports = new Map([['shell', 'post-tool-use-bash'], ['edit', 'post-tool-use'], ['write', 'post-tool-use'], ['patch', 'post-tool-use']])
@@ -118,7 +118,7 @@ async function guardCalls(ctx, { bin, configDir }) {
     if (answer) return answer
     if (!warned.has(sessionID)) {
       warned.add(sessionID)
-      await tell(sessionID, 'Bushi did not check a call', 'Bushi did not check a shell command, a read, a search or a file edit, so it ran without all of its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
+      await tell(sessionID, 'Bushi did not check a call', 'Bushi did not check a shell command, a read, a search, a file edit or a subagent launch, so it ran without all of its guards, and later ones may too. Tell the user, and ask them to run bushi doctor --runtime opencode.')
     }
     return {}
   }

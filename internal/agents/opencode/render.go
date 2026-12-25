@@ -25,9 +25,12 @@ type docsServer struct {
 	URL  string `json:"url"`
 }
 
-// missingChecks closes the instructions: the shared text counts on checks that have no hook on OpenCode.
-const missingChecks = `
+// onOpenCode closes the instructions with what the shared text does not say of OpenCode: how its subagents work, and
+// the checks that have no hook there.
+const onOpenCode = `
 ## On OpenCode
+
+Subagents always run in the background: the call returns at once, and the report comes later as a message. To answer one, correct it or grant it a path, call subagent again with its sessionID.
 
 These Bushi checks do not run on OpenCode yet, so do their part yourself:
 
@@ -48,7 +51,7 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	// The plugin comes after the files it reads: a running OpenCode loads it as soon as it appears.
 	dir := a.pluginDir()
 	out := []plan.Desired{
-		file("instructions", filepath.Join(dir, "instructions.md"), state.OutputStyle+missingChecks),
+		file("instructions", filepath.Join(dir, "instructions.md"), state.OutputStyle+onOpenCode),
 		file("plugin.settings", filepath.Join(dir, "settings.json"), string(settingsJSON)+"\n"),
 		file("plugin", filepath.Join(dir, "index.js"), plugin),
 	}
