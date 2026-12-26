@@ -16,7 +16,7 @@ func planRetire(opts Options, memory bool, m *manifest.Manifest, record *globalr
 		return
 	}
 	fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", "retire", "engram", "opted out; the engram binary stays")
-	planEngramUninstall(opts, m, record)
+	planEngramUninstall(opts, m, record, false)
 }
 
 // retireEngram undoes what Bushi's setup did in this config directory when the user opts out of Engram,

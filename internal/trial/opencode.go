@@ -32,14 +32,15 @@ type openCodeMessage struct {
 	Error                                        json.RawMessage
 	Tokens                                       *struct {
 		Input, Output *int
-		Reasoning     int
+		Reasoning     *int
 		Cache         struct{ Read, Write *int }
 	}
 	Content *[]struct {
 		Type, Text, ID, Name string
 		State                struct {
-			Status   string
-			Input    map[string]any
+			Status string
+			// Input is text while the call is still being written.
+			Input    any
 			Error    struct{ Message string }
 			Content  []struct{ Text string }
 			Metadata struct {
@@ -68,14 +69,13 @@ var (
 // entries returns r unchanged for a Claude Code transcript, and an OpenCode export as the entries Claude Code
 // would have written for it, so that both are measured by the same code. A subagent's export joins the session
 // already read, whatever subagent launched it.
-func (a *analyzer) entries(r io.ReadSeeker) (io.Reader, error) {
+func (a *analyzer) entries(r io.Reader) (io.Reader, error) {
 	var s openCodeSession
-	err := json.NewDecoder(r).Decode(&s)
-	if _, serr := r.Seek(0, io.SeekStart); serr != nil {
-		return nil, serr
-	}
+	// A pipe cannot be read twice, so what the first value took is kept.
+	var taken bytes.Buffer
+	err := json.NewDecoder(io.TeeReader(r, &taken)).Decode(&s)
 	if s.Info == nil && s.Messages == nil {
-		return r, nil
+		return io.MultiReader(&taken, r), nil
 	}
 	switch {
 	case err != nil:
@@ -92,7 +92,9 @@ func (a *analyzer) entries(r io.ReadSeeker) (io.Reader, error) {
 	id, dir := s.Info.ID, s.Info.Location.Directory
 	if a.agent != "" {
 		a.meta[a.agent] = meta{AgentType: s.Info.Agent}
-		id = a.sessions[0].ID
+		if len(a.sessions) > 0 {
+			id = a.sessions[0].ID
+		}
 	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
@@ -137,16 +139,23 @@ func (a *analyzer) entries(r io.ReadSeeker) (io.Reader, error) {
 	return &out, nil
 }
 
-// check names the first field the measures need and m lacks. A reply that failed before the model answered
-// has no tokens and counts as no call.
+// check names the first field the measures need and m lacks. A reply that failed may have no tokens: it counts
+// as no call, and the tools it ran before still count.
 func (m openCodeMessage) check() error {
 	switch {
 	case m.Type == "":
 		return errors.New("no type")
 	case m.Time.Created == 0:
 		return errors.New("no time.created")
-	case m.Type != "assistant" || m.failed():
+	case m.Type == "idle" && m.Outcome == "":
+		return errors.New("no outcome")
+	case m.Type == "compaction" && m.Status == "":
+		return errors.New("no status")
+	case m.Type != "assistant":
 		return nil
+	case m.Content == nil:
+		return errors.New("no content")
+	case m.failed():
 	case m.Model.ID == "":
 		return errors.New("no model.id")
 	case m.Tokens == nil:
@@ -155,12 +164,12 @@ func (m openCodeMessage) check() error {
 		return errors.New("no tokens.input")
 	case m.Tokens.Output == nil:
 		return errors.New("no tokens.output")
+	case m.Tokens.Reasoning == nil:
+		return errors.New("no tokens.reasoning")
 	case m.Tokens.Cache.Read == nil:
 		return errors.New("no tokens.cache.read")
 	case m.Tokens.Cache.Write == nil:
 		return errors.New("no tokens.cache.write")
-	case m.Content == nil:
-		return errors.New("no content")
 	}
 	for _, c := range *m.Content {
 		if c.Type != "tool" {
@@ -171,7 +180,7 @@ func (m openCodeMessage) check() error {
 			return errors.New("no content.name")
 		case c.State.Status == "":
 			return errors.New("no content.state.status")
-		case c.Name == "shell" && c.State.Input["command"] == nil:
+		case c.Name == "shell" && c.State.Status == "completed" && !hasCommand(c.State.Input):
 			return errors.New("no content.state.input.command")
 		}
 	}
@@ -180,17 +189,24 @@ func (m openCodeMessage) check() error {
 
 func (m openCodeMessage) failed() bool { return m.Tokens == nil && present(m.Error) }
 
+func hasCommand(input any) bool {
+	fields, _ := input.(map[string]any)
+	_, ok := fields["command"].(string)
+	return ok
+}
+
 // put writes a reply: its text, then each call followed by its result, all with the reply's id so that its
 // tokens count once.
 func (m openCodeMessage) put(put func(string, map[string]any), dir string) {
-	if m.failed() {
-		return
-	}
 	reply := func(branch string, content ...map[string]any) {
-		put("assistant", map[string]any{"madeBy": "model", "gitBranch": branch, "message": map[string]any{
-			"id": m.ID, "model": strings.TrimPrefix(m.Model.ProviderID+"/"+m.Model.ID, "/"), "content": content,
-			"usage": map[string]any{"input_tokens": *m.Tokens.Input, "cache_creation_input_tokens": *m.Tokens.Cache.Write,
-				"cache_read_input_tokens": *m.Tokens.Cache.Read, "output_tokens": *m.Tokens.Output + m.Tokens.Reasoning}}})
+		message := map[string]any{"id": m.ID, "model": strings.TrimPrefix(m.Model.ProviderID+"/"+m.Model.ID, "/"), "content": content}
+		madeBy := "failed"
+		if !m.failed() {
+			madeBy = "model"
+			message["usage"] = map[string]any{"input_tokens": *m.Tokens.Input, "cache_creation_input_tokens": *m.Tokens.Cache.Write,
+				"cache_read_input_tokens": *m.Tokens.Cache.Read, "output_tokens": *m.Tokens.Output + *m.Tokens.Reasoning}
+		}
+		put("assistant", map[string]any{"madeBy": madeBy, "gitBranch": branch, "message": message})
 	}
 	var text string
 	for _, c := range *m.Content {
@@ -204,7 +220,8 @@ func (m openCodeMessage) put(put func(string, map[string]any), dir string) {
 			continue
 		}
 		input := map[string]any{}
-		for k, v := range c.State.Input {
+		fields, _ := c.State.Input.(map[string]any)
+		for k, v := range fields {
 			input[cmp(openCodeInputs[k], k)] = v
 		}
 		if p, ok := input["file_path"].(string); ok && !filepath.IsAbs(p) {
@@ -219,10 +236,16 @@ func (m openCodeMessage) put(put func(string, map[string]any), dir string) {
 			branch = named[1]
 		}
 		name := cmp(openCodeTools[c.Name], c.Name)
+		if name == "Bash" && !hasCommand(c.State.Input) {
+			name = c.Name // its input never became a command, so none ran
+		}
 		if child, ok := input["sessionID"].(string); ok && child != "" && name == "Agent" {
 			name, input = "SendMessage", map[string]any{"to": child}
 		}
 		reply(branch, map[string]any{"type": "tool_use", "id": c.ID, "name": name, "input": input})
+		if c.State.Status != "completed" && c.State.Status != "error" {
+			continue
+		}
 		result := map[string]any{"toolUseResult": map[string]any{"agentId": c.State.Metadata.SessionID}, "message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": c.ID,
 			"content": output, "is_error": c.State.Status == "error" || c.State.Metadata.Exit != 0}}}}
 		if c.State.Status == "error" && refusalRe.MatchString(output) {

@@ -610,7 +610,7 @@ func (m Model) statusPanel(w int, oneLine, agents bool) string {
 	var lines []string
 	if onOpenCode && agents {
 		name := strings.TrimSpace(product(m.status.Runtime) + " " + m.status.RuntimeVersion)
-		lines = append(lines, line("Runtime", s.ink.Render(name)+"  "+s.warn.Render("experimental")))
+		lines = append(lines, line("Runtime", s.ink.Render(name)))
 	}
 	lines = append(lines, line("Target", state))
 	if sh := m.status.ShellDir; m.statusErr == nil && sh != "" && sh != m.status.ConfigDir {

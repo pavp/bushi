@@ -425,7 +425,7 @@ Status: decided.
 
 ## OpenCode
 
-Status: experimental (2026-12-24). Reverses the OpenCode part of the dropped "OpenCode / Kilo specifics": the user asked for it, and a run on OpenCode v2.6.7 showed that its native rules let `git -C . push` through.
+Status: supported (2026-12-26), experimental from 2026-12-24 until the same work ran three times on each runtime with a real model (Sonnet 5.6): in all six runs the plan waited for the typed reply, the commits followed the rules, the irreversible change got a passing independent check, the next session recalled the decision and the compacted session finished the task. No guard had to refuse anything in those runs; refusals are covered by tests and by one real call, a force push. Other models were not tried. `bushi trial analyze` and `compare` read what `opencode session export` writes. Reverses the OpenCode part of the dropped "OpenCode / Kilo specifics": the user asked for it, and a run on OpenCode v2.6.7 showed that its native rules let `git -C . push` through.
 
 - Chosen by flag: `--runtime opencode` on install, uninstall, doctor and config; without it every command acts on Claude Code as before. The menu asks which runtime to install for only when both are possible. Upgrade converges each recorded install with its own runtime.
 - Versions: install refuses OpenCode below 2.6, a missing binary and a version it cannot read before it writes anything, and warns above the last tested minor.

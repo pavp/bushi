@@ -9,7 +9,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/pavp/bushi/internal/agents/opencode"
 	"github.com/pavp/bushi/internal/config"
 	"github.com/pavp/bushi/internal/install"
 	"github.com/pavp/bushi/internal/plan"
@@ -193,12 +192,6 @@ func (m Model) viewSummary() string {
 	title := m.title(m.running, "")
 	if m.running == "install" {
 		warns = append(warns, m.installNotes(done, p.counts(done, false) != "")...)
-		if done && m.status.Runtime == opencode.RuntimeID {
-			// Without room for the mark, the title is cut as any other and the warning below still says it.
-			if h, mark := m.heading(m.running), s.warn.Render("experimental"); lipgloss.Width(h)+2+lipgloss.Width(mark) <= m.contentWidth() {
-				title = spread(m.contentWidth(), h, mark)
-			}
-		}
 	}
 	if !done {
 		warns = append(warns, styledLine{s.accent.Bold(true), m.question})

@@ -170,6 +170,24 @@ func TestAServerFileChangedByHandStays(t *testing.T) {
 	}
 }
 
+func TestUninstallSaysAChangedServerFileGoes(t *testing.T) {
+	t.Parallel()
+	opts, _, _ := onOpenCode(t)
+	mustInstall(t, opts)
+	server := filepath.Join(opts.Adapter.ConfigDir(), "bushi", "engram-server.json")
+	if err := os.WriteFile(server, []byte("mine now"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := &bytes.Buffer{}
+	opts.Out = out
+	if err := Uninstall(opts); err != nil {
+		t.Fatal(err)
+	}
+	if want := "remove           engram.server                " + server + " (changed by hand)\n"; !missing(server) || !strings.Contains(out.String(), want) || strings.Contains(out.String(), "keep ") {
+		t.Errorf("file there %v, want %q in:\n%s", !missing(server), want, out)
+	}
+}
+
 func TestUninstallAndTheOptOutRemoveOnlyThePluginBushiAdded(t *testing.T) {
 	t.Parallel()
 	leave := map[string]func(Options) error{
