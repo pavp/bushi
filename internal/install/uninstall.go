@@ -95,7 +95,7 @@ func Uninstall(opts Options) error {
 		}
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", action, e.ID, e.File)
 	}
-	planEngramUninstall(opts, m, record)
+	planEngramUninstall(opts, m, record, true)
 	planBushiDir(opts)
 	if opts.DryRun {
 		return nil

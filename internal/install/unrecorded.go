@@ -18,7 +18,7 @@ func uninstallUnrecorded(opts Options) error {
 	if record == nil || !record.Has(opts.Adapter.ConfigDir()) {
 		return reportUnrecorded(opts)
 	}
-	planEngramUninstall(opts, manifest.New(""), record)
+	planEngramUninstall(opts, manifest.New(""), record, true)
 	if opts.DryRun {
 		return reportUnrecorded(opts)
 	}

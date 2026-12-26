@@ -38,11 +38,11 @@ func modeToRestore(opts Options, record *globalrecord.Record) (string, bool) {
 	return prev, ok
 }
 
-func planEngramUninstall(opts Options, m *manifest.Manifest, record *globalrecord.Record) {
+func planEngramUninstall(opts Options, m *manifest.Manifest, record *globalrecord.Record, leaving bool) {
 	if ownsPlugin(opts, m) {
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", "uninstall", "engram.plugin", strings.Join(opts.Adapter.EngramPluginUninstall(), " "))
 	}
-	planSetupKeys(opts, m)
+	planSetupKeys(opts, m, leaving)
 	planRestoreMode(opts, record)
 	planRemoveEngram(opts, m, record)
 }

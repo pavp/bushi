@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -120,12 +121,17 @@ func keyAction(e manifest.Entry) string {
 	return "remove"
 }
 
-func planSetupKeys(opts Options, m *manifest.Manifest) {
+// planSetupKeys names what happens to each key; with leaving, Bushi's own directory goes whole, changed files included.
+func planSetupKeys(opts Options, m *manifest.Manifest, leaving bool) {
 	if opts.Engram.Run == nil || m.Engram == nil {
 		return
 	}
 	for _, e := range m.Engram.Keys {
-		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", keyAction(e), e.ID, e.File)
+		action, file := keyAction(e), e.File
+		if leaving && action == "keep" && filepath.Dir(file) == filepath.Dir(manifest.Path(opts.Adapter.ConfigDir())) {
+			action, file = "remove", file+" (changed by hand)"
+		}
+		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", action, e.ID, file)
 	}
 	if m.Engram.MCP != nil {
 		fmt.Fprintf(opts.Out, "%-16s %-28s %s\n", keyAction(*m.Engram.MCP), m.Engram.MCP.ID, m.Engram.MCP.File)
