@@ -96,6 +96,50 @@ func TestAnExportedOpenCodeSessionIsMeasured(t *testing.T) {
 	}
 }
 
+func TestAnUnfinishedReplyCountsOnlyWhatFinished(t *testing.T) {
+	running := called("shell", map[string]any{"command": "git commit -m 'feat: running'"}, map[string]any{"status": "running"})
+	streaming := map[string]any{"type": "tool", "id": "c9", "name": "shell", "state": map[string]any{"status": "streaming", "input": "{\"comm"}}
+	unparsed := refused("shell", map[string]any{}, "invalid input")
+	s := session(t, exported(t, "/repo",
+		said("user", "go"),
+		map[string]any{"type": "assistant", "error": map[string]any{"message": "aborted"}, "content": []any{shell("git commit -m 'feat: done'", "[feat/x 1234567] feat: done", 0), unparsed}},
+		reply(10, running, streaming)))
+	if len(s.Commits) != 1 || s.Commits[0].Subject != "feat: done" || s.Spend.Calls != 1 || len(s.Blocks) != 0 {
+		t.Errorf("commits %+v, calls %d, blocks %v; want the finished commit, the call with usage and no block", s.Commits, s.Spend.Calls, s.Blocks)
+	}
+}
+
+func TestATranscriptIsReadFromAPipe(t *testing.T) {
+	for name, path := range map[string]string{"Claude Code": transcript(t, stop(t)), "OpenCode": exported(t, "/repo", said("user", "go"), idle("succeeded"))} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { w.Write(raw); w.Close() }()
+		s, err := Analyze(fmt.Sprintf("/dev/fd/%d", r.Fd()))
+		r.Close()
+		if err != nil || len(s) != 1 || s[0].Stops != 1 {
+			t.Errorf("%s: sessions %+v, error %v, want one stop", name, s, err)
+		}
+	}
+}
+
+func TestAnEmptyExportBesideSubagentsIsNoPanic(t *testing.T) {
+	path := exported(t, "/repo", map[string]any{"type": "model-switched"})
+	raw, err := os.ReadFile(exported(t, "/repo", reply(1, shell("ls", "", 0)), idle("succeeded")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-x.jsonl"), string(raw))
+	if s := session(t, path); s.SubagentSpend.Calls != 1 {
+		t.Errorf("session %+v, want the subagent's call", s)
+	}
+}
+
 func TestAnExportedSessionCountsItsSubagents(t *testing.T) {
 	launch := func(agent, child string) map[string]any {
 		return called("subagent", map[string]any{"agent": agent, "description": child, "prompt": "a quick map"}, map[string]any{"metadata": map[string]any{"sessionID": child}})
@@ -158,15 +202,18 @@ func TestAnExportWithoutAnExpectedFieldNamesIt(t *testing.T) {
 		return map[string]any{"info": map[string]any{"id": "ses_1", "location": map[string]any{"directory": "/repo"}},
 			"messages": []any{map[string]any{"id": "msg_a", "type": "assistant", "time": map[string]any{"created": 1}, "model": map[string]any{"id": "m", "providerID": "p"},
 				"content": []any{map[string]any{"type": "tool", "id": "c", "name": "shell", "state": map[string]any{"status": "completed", "input": map[string]any{"command": "ls"}}}},
-				"tokens":  map[string]any{"input": 1, "output": 1, "cache": map[string]any{"read": 0, "write": 0}}}}}
+				"tokens":  map[string]any{"input": 1, "output": 1, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}}},
+				map[string]any{"id": "msg_b", "type": "idle", "time": map[string]any{"created": 2}, "outcome": "succeeded"},
+				map[string]any{"id": "msg_c", "type": "compaction", "time": map[string]any{"created": 3}, "status": "completed"}}}
 	}
-	for _, field := range []string{"info", "info.id", "info.location.directory", "messages", "type", "time.created", "model.id", "content", "tokens", "tokens.input", "tokens.output", "tokens.cache.read", "tokens.cache.write",
+	holder := map[string]int{"outcome": 1, "status": 2}
+	for _, field := range []string{"info", "info.id", "info.location.directory", "messages", "type", "time.created", "model.id", "content", "tokens", "tokens.input", "tokens.output", "tokens.reasoning", "outcome", "status", "tokens.cache.read", "tokens.cache.write",
 		"content.name", "content.state.status", "content.state.input.command"} {
 		t.Run(field, func(t *testing.T) {
 			doc := good()
 			at := doc
 			if field != "messages" && !strings.HasPrefix(field, "info") {
-				at = doc["messages"].([]any)[0].(map[string]any)
+				at = doc["messages"].([]any)[holder[field]].(map[string]any)
 			}
 			keys := strings.Split(field, ".")
 			for _, k := range keys[:len(keys)-1] {
