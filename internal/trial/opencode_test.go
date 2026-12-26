@@ -2,6 +2,7 @@ package trial
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -89,6 +90,63 @@ func TestAnExportedOpenCodeSessionIsMeasured(t *testing.T) {
 		Memory:      map[string]int{"decision": 1},
 		Compactions: 1, Edited: 1, Read: 1, Named: 1, Matched: 1,
 		Spend: spend, ByModel: map[string]Spend{"claude-agent/sonnet": spend}, ActiveMs: 15000,
+	}
+	if !reflect.DeepEqual(s, want) {
+		t.Errorf("got  %+v\nwant %+v", s, want)
+	}
+}
+
+func TestAnExportedSessionCountsItsSubagents(t *testing.T) {
+	launch := func(agent, child string) map[string]any {
+		return called("subagent", map[string]any{"agent": agent, "description": child, "prompt": "a quick map"}, map[string]any{"metadata": map[string]any{"sessionID": child}})
+	}
+	back := "<background-result kind=\"subagent\" sessionID=\"ses_x\" state=\"completed\" description=\"map\">\n/repo/p.go:3 has it, see ~/.claude/a.md\n</background-result>"
+	report := said("synthetic", back)
+	report["description"] = "map"
+	path := exported(t, "/repo",
+		said("user", "map it"),
+		reply(10, launch("bushi-explorer", "ses_x"), launch("bushi-verifier", "ses_v")),
+		idle("succeeded"),
+		report,
+		reply(20, called("read", map[string]any{"path": "p.go"}, map[string]any{"content": []map[string]any{{"text": "12345678"}}})),
+		reply(30, called("subagent", map[string]any{"agent": "bushi-explorer", "prompt": "and the tests?", "sessionID": "ses_x"}, nil)),
+		idle("succeeded"))
+	child := func(id, agent, parent string, messages ...map[string]any) {
+		from := exported(t, "/repo", messages...)
+		raw, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-"+id+".jsonl"),
+			strings.Replace(strings.ReplaceAll(strings.TrimSpace(string(raw)), `"msg_`, `"msg_`+id), `"id":"ses_1"`, `"id":"`+id+`","agent":"`+agent+`","parentID":"`+parent+`"`, 1))
+	}
+	child("ses_x", "bushi-explorer", "ses_1", said("user", "a quick map"),
+		reply(100, shell("head -5 a.txt", "abcd", 0), called("read", map[string]any{"path": "p.go", "limit": 5}, nil)),
+		reply(200, map[string]any{"type": "text", "text": "found"}), idle("succeeded"))
+	child("ses_v", "bushi-verifier", "ses_1", reply(1000, shell("git commit -m 'fix: no'", "[feat/x 1234567] fix: no", 0)),
+		reply(1100, refused("shell", map[string]any{"command": "rm x"}, "bushi dev: no")), idle("succeeded"))
+	child("ses_n", "bushi-explorer", "ses_v", reply(5, map[string]any{"type": "text", "text": "nested"}), idle("succeeded"))
+
+	s := session(t, path)
+	if len(s.Explorers) != 1 {
+		t.Fatalf("explorers %+v, want one", s.Explorers)
+	}
+	explorer := map[string]Spend{"claude-agent/sonnet": {Calls: 2, Input: 300, CacheWrite: 600, CacheRead: 4000, Output: 100}}
+	want := Session{
+		ID:      "ses_1",
+		Commits: []Commit{{At: "2026-01-01T10:00:00Z", Branch: "feat/x", Subject: "fix: no", Conventional: true, Subagent: true, Tokens: 3300}},
+		Stops:   2, Unknown: 2,
+		Blocks: []Block{{"PreToolUse", "nothing"}}, Firings: map[string]int{"PreToolUse": 1}, FiringsSub: 1,
+		Launches: map[string]map[string]int{"bushi-explorer": {"": 1}, "bushi-verifier": {"": 1}}, Verifiers: 1,
+		Memory:        map[string]int{},
+		Spend:         Spend{Calls: 3, Input: 60, CacheWrite: 900, CacheRead: 6000, Output: 150},
+		SubagentSpend: Spend{Calls: 5, Input: 2405, CacheWrite: 1500, CacheRead: 10000, Output: 250},
+		ByModel:       map[string]Spend{"claude-agent/sonnet": {Calls: 8, Input: 2465, CacheWrite: 2400, CacheRead: 16000, Output: 400}},
+		ActiveMs:      5000,
+		Explorers: []Launch{{ID: s.Explorers[0].ID, Agent: "ses_x", Requests: 2, MultiCall: 1, PeakContext: 2500, PromptChars: 11, OutputTokens: 1, RangedReads: 2,
+			HandoffTokens: len(back) / 4, Resumes: 1, Breadth: true, ByModel: explorer}},
+		Untied:       1,
+		ReReadTokens: 2,
 	}
 	if !reflect.DeepEqual(s, want) {
 		t.Errorf("got  %+v\nwant %+v", s, want)
