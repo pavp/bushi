@@ -1,5 +1,5 @@
-// Package trial measures, from a Claude Code transcript, how a trial session followed the
-// working rules. It is experimental: the transcript format belongs to Claude Code.
+// Package trial measures, from a Claude Code transcript or an OpenCode session export, how a trial session
+// followed the working rules. It is experimental: both formats belong to their runtimes.
 package trial
 
 import (
@@ -294,7 +294,7 @@ var (
 	pathRe = regexp.MustCompile(`(?:/|\b)(?:[\w.-]+/)+[\w-]+(?:\.[\w-]+)*\.[A-Za-z]\w*`)
 )
 
-// Analyze reads the transcript at path and the subagent transcripts Claude Code keeps beside it, in
+// Analyze reads the transcript, or the OpenCode export, at path and the subagent transcripts Claude Code keeps beside it, in
 // <session>/subagents/. A model entry without token counts, or a Bash call without a command, fails
 // naming the field: a format change must not read as zero.
 func Analyze(path string) ([]Session, error) {
@@ -320,7 +320,10 @@ func Analyze(path string) ([]Session, error) {
 		if err != nil {
 			return nil, err
 		}
-		err = a.read(f)
+		in, err := entries(f)
+		if err == nil {
+			err = a.read(in)
+		}
 		f.Close()
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Base(p), err)
@@ -860,14 +863,14 @@ func (st *state) checkpoints(text string) int {
 }
 
 // commits keeps the commits made in the session repository on the task document's branch or one of
-// its slice branches (any branch while the document names none), then reads their risk from git: the Risk
+// its slice branches (any branch while the document names none, and those of unknownBranch), then reads their risk from git: the Risk
 // trailer together with the declaration stored for the commit. A store that cannot be read leaves the
 // trailers, since the report guards nothing. An amend rewrites a commit already counted, so it adds none.
 func (st *state) commits() []Commit {
 	branch := taskdoc.FrontmatterValue([]byte(st.doc), "branch")
 	var out []Commit
 	for _, p := range st.made {
-		if within(p.dir, st.repo) && (branch == "" || branch == "HEAD" || taskdoc.Owns(branch, p.c.Branch)) {
+		if within(p.dir, st.repo) && (branch == "" || branch == "HEAD" || p.c.Branch == unknownBranch || taskdoc.Owns(branch, p.c.Branch)) {
 			out = append(out, p.c)
 		}
 	}
