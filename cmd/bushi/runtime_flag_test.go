@@ -52,9 +52,9 @@ func TestTheRuntimeFlagInstallsChecksAndUninstallsOpenCodeAlone(t *testing.T) {
 		t.Errorf("dry run exit %d changed the directory or asks for a restart:\n%s", code, out)
 	}
 	out, code = bushi("install", "--runtime", "opencode")
-	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "Bushi on OpenCode is experimental.", "bushi doctor --runtime opencode"} {
-		if code != 0 || !strings.Contains(out, want) {
-			t.Errorf("install exit %d lacks %q:\n%s", code, want, out)
+	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "bushi doctor --runtime opencode"} {
+		if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "experimental") {
+			t.Errorf("install exit %d lacks %q or calls OpenCode experimental:\n%s", code, want, out)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "plugins", "bushi", "index.js")); err != nil {
@@ -127,7 +127,7 @@ func TestTheRuntimeFlagRefusesWhatItCannotDo(t *testing.T) {
 
 func TestTheHelpNamesEveryInstallFlagOpenCodeTakes(t *testing.T) {
 	out, _ := bushi("install", "--help")
-	if got := strings.Join(strings.Fields(out), " "); !strings.Contains(got, "takes every flag but --permission-mode;") {
+	if got := strings.Join(strings.Fields(out), " "); !strings.Contains(got, "opencode, which needs OpenCode 2.6 or later and takes every flag but --permission-mode;") {
 		t.Errorf("the help does not name them:\n%s", out)
 	}
 }

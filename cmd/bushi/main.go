@@ -82,8 +82,8 @@ Commands:
                                 change made by hand, or to the mode --permission-mode chose (default,
                                 acceptEdits, plan, auto, dontAsk or bypassPermissions), which later
                                 installs keep; uninstall restores the value from before the first install;
-                                --runtime is claude-code (the default) or opencode, which is
-                                experimental, needs OpenCode 2.6 or later and takes every flag but
+                                --runtime is claude-code (the default) or opencode, which
+                                needs OpenCode 2.6 or later and takes every flag but
                                 --permission-mode; the same flag points the commands below at that
                                 runtime
   uninstall [--dry-run] [--yes] [--remove-engram] [--runtime <runtime>]
@@ -638,7 +638,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	}
 	code := runOperation("install", operations.Install, install.Options{RuntimeID: runtimeID, DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, out, stderr)
 	if code == 0 && !flags["--dry-run"] && tui.Changed(output.String()) {
-		fmt.Fprintf(stdout, "%s\n%s\nAfter the restart, bushi doctor --runtime opencode says whether the plugin has started.\n", opencode.RestartNote, opencode.ExperimentalNote)
+		fmt.Fprintf(stdout, "%s\nAfter the restart, bushi doctor --runtime opencode says whether the plugin has started.\n", opencode.RestartNote)
 	}
 	return code
 }

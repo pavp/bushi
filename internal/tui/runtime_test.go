@@ -107,7 +107,7 @@ func TestOpeningAnInstallSelectsItsRuntime(t *testing.T) {
 	view := plain(m)
 	for _, want := range []string{
 		"bushi 0.16.0 · OpenCode",
-		"Runtime       OpenCode 2.6.7  experimental",
+		"Runtime       OpenCode 2.6.7",
 		"Target        ~/.config/opencode  ● installed, current",
 		"Agents        writer    claude-agent/sonnet",
 		"              explorer  opencode/deepseek·low",
@@ -118,8 +118,8 @@ func TestOpeningAnInstallSelectsItsRuntime(t *testing.T) {
 			t.Errorf("home lacks %q:\n%s", want, view)
 		}
 	}
-	if s := m.(Model).st; !strings.Contains(m.View().Content, s.pinned.Render("claude-agent/sonnet")) || !strings.Contains(m.View().Content, s.warn.Render("experimental")) {
-		t.Error("home does not use the board's colours for the model and the experimental mark")
+	if s := m.(Model).st; !strings.Contains(m.View().Content, s.pinned.Render("claude-agent/sonnet")) || strings.Contains(view, "experimental") {
+		t.Errorf("home does not use the board's colour for the model, or calls OpenCode experimental:\n%s", view)
 	}
 	rest := strings.Replace(view, "Repair Bushi in ~/.config/opencode, or install it for Claude Code", "", 1)
 	if rest == view || strings.Contains(rest, "Claude Code") || strings.Contains(view, "general-purpose") {

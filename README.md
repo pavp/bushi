@@ -1,6 +1,6 @@
 # Bushi
 
-An engineering harness for AI coding agents. Targets Claude Code first; OpenCode support is experimental.
+An engineering harness for AI coding agents. Works with Claude Code and with OpenCode 2.6 or later.
 
 ## Install
 
@@ -22,7 +22,7 @@ The script installs to `~/.local/bin` (`BUSHI_INSTALL_DIR` changes it), verifies
 bushi install
 ```
 
-### OpenCode (experimental)
+### OpenCode
 
 ```sh
 bushi install --runtime opencode

@@ -29,7 +29,7 @@ func TestInstallAsksForTheRuntimeWhenBothArePossible(t *testing.T) {
 		t.Fatal("Install planned before the runtime was chosen")
 	}
 	hasAll(t, "question", plain(m), "Install choose where", "Install Bushi for", "Claude Code /u/.claude ● installed, current · repairs it",
-		"▸ OpenCode /u/opencode not installed · OpenCode 2.6.7 · experimental",
+		"▸ OpenCode /u/opencode not installed · OpenCode 2.6.7",
 		"Each runtime has its own skills, agents and models. Installing in one changes nothing in the other.", "↑/↓ move • enter show the plan • esc back")
 
 	plan, cmd := press(t, m, "enter")
@@ -48,8 +48,11 @@ func TestInstallAsksForTheRuntimeWhenBothArePossible(t *testing.T) {
 	}
 	done, cmd := press(t, plan, "y")
 	done = settle(t, done, cmd)
-	hasAll(t, "result", plain(done), "Install OpenCode · /u/opencode", "experimental", "✓ Install finished", "1 file created in /u/opencode.", "Restart OpenCode: a running one does not load Bushi until then.",
-		"● Bushi on OpenCode is experimental.", "After the restart, Doctor says whether the plugin has started.")
+	hasAll(t, "result", plain(done), "Install OpenCode · /u/opencode", "✓ Install finished", "1 file created in /u/opencode.", "Restart OpenCode: a running one does not load Bushi until then.",
+		"After the restart, Doctor says whether the plugin has started.")
+	if strings.Contains(plain(m)+plain(done), "experimental") {
+		t.Errorf("OpenCode is still called experimental:\n%s\n%s", plain(m), plain(done))
+	}
 	home, _ := press(t, done, "enter")
 	hasAll(t, "home after the install", plain(home), "OpenCode 2.6.7", "or install it for Claude Code")
 }
@@ -137,6 +140,6 @@ func TestTheInstallQuestionFitsShortTerminals(t *testing.T) {
 		if !fits || !strings.HasSuffix(strings.TrimSpace(view), "esc back") {
 			t.Errorf("%v: the question does not fit:\n%s", size, view)
 		}
-		hasAll(t, "short", view, "Claude Code", "installed, current", "▸ OpenCode", "2.6.7", "experimental")
+		hasAll(t, "short", view, "Claude Code", "installed, current", "▸ OpenCode", "2.6.7")
 	}
 }

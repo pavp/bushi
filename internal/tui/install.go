@@ -109,7 +109,7 @@ func (m Model) installTargetState(t ops.InstallTarget) (string, lipgloss.Style) 
 	case t.Installed:
 		return "● installed · written by an older bushi · updates it", s.warn
 	case t.Runtime == opencode.RuntimeID:
-		return "not installed · " + strings.TrimSpace(product(t.Runtime)+" "+t.Version) + " · experimental", s.dim
+		return "not installed · " + strings.TrimSpace(product(t.Runtime)+" "+t.Version), s.dim
 	}
 	return "not installed", s.dim
 }
@@ -183,8 +183,6 @@ func (m Model) installNotes(done, changed bool) []styledLine {
 		return []styledLine{
 			{},
 			{s.ink, opencode.RestartNote},
-			{},
-			warning(opencode.ExperimentalNote),
 			{s.dim, "After the restart, Doctor says whether the plugin has started."},
 		}
 	}
