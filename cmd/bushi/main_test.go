@@ -733,6 +733,14 @@ func TestTrialAnalyze(t *testing.T) {
 		t.Errorf("good transcript: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
+	export := filepath.Join(dir, "export.json")
+	if err := os.WriteFile(export, []byte(`{"info":{"id":"s1","location":{"directory":"/repo"}},"messages":[{"id":"m","type":"user","time":{"created":1},"text":"hi"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"trial", "analyze", export}, &stdout, &stderr); code != 0 || stdout.String() != want {
+		t.Errorf("OpenCode export: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
 	if code := run([]string{"trial", "analyze", bad}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "message.usage") {
 		t.Errorf("unknown field: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}

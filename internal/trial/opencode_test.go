@@ -1,0 +1,129 @@
+package trial
+
+import (
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/pavp/bushi/internal/commitmsg"
+)
+
+// exported writes a session as opencode session export gives it, one message a second from 10:00 on.
+func exported(t *testing.T, repo string, messages ...map[string]any) string {
+	t.Helper()
+	for i, m := range messages {
+		m["id"] = "msg_" + string(rune('a'+i))
+		m["time"] = map[string]any{"created": 1767261600000 + int64(i)*1000}
+	}
+	path := filepath.Join(t.TempDir(), "transcript.jsonl")
+	write(t, path, line(t, map[string]any{"info": map[string]any{"id": "ses_1", "location": map[string]any{"directory": repo}}, "messages": messages}))
+	return path
+}
+
+func reply(input int, content ...map[string]any) map[string]any {
+	return map[string]any{"type": "assistant", "model": map[string]any{"id": "sonnet", "providerID": "claude-agent"}, "content": content,
+		"tokens": map[string]any{"input": input, "output": 40, "reasoning": 10, "cache": map[string]any{"read": 2000, "write": 300}}}
+}
+
+func called(name string, input, state map[string]any) map[string]any {
+	s := map[string]any{"status": "completed", "input": input}
+	for k, v := range state {
+		s[k] = v
+	}
+	return map[string]any{"type": "tool", "id": fmt.Sprint(name, input), "name": name, "state": s}
+}
+
+func shell(command, output string, exit int) map[string]any {
+	return called("shell", map[string]any{"command": command}, map[string]any{"content": []map[string]any{{"type": "text", "text": output}}, "metadata": map[string]any{"exit": exit}})
+}
+
+func refused(name string, input map[string]any, message string) map[string]any {
+	return called(name, input, map[string]any{"status": "error", "error": map[string]any{"message": message}})
+}
+
+func said(kind, text string) map[string]any { return map[string]any{"type": kind, "text": text} }
+
+func idle(outcome string) map[string]any { return map[string]any{"type": "idle", "outcome": outcome} }
+
+func TestAnExportedOpenCodeSessionIsMeasured(t *testing.T) {
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "-b", "feat/x", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	gitCommit(t, repo, "2026-01-01T10:00:03Z", "feat: one\n\nRisk: item 2 (security)")
+	gitCommit(t, repo, "2026-01-01T10:00:05Z", "fix: quiet")
+	doc := "---\nbranch: feat/x\n---\n## Tasks\n\n- [x] T1 S1 a: b. Route: inline.\n- [ ] T2 S1 c: d. Route: inline.\n"
+	sentBack := map[string]any{"type": "synthetic", "description": "Bushi sent the agent back to finish this turn", "text": "bushi dev: add the Risk line"}
+	s := session(t, exported(t, repo,
+		said("user", "build it"),
+		reply(1000, called("write", map[string]any{"path": ".bushi/tasks/x.md", "content": doc}, nil)),
+		reply(2000, refused("shell", map[string]any{"command": "git add . && git commit -m wip"}, "bushi dev: this command was not run:\n- "+commitmsg.StagedFirst)),
+		reply(3000, shell("git diff --cached --stat", "", 0), shell("git commit -m 'feat: one'", "[feat/x 1234567] feat: one\n", 0)),
+		reply(4000, shell("git commit -m 'fix: lost'", "nothing to commit", 1), refused("read", map[string]any{"path": "none"}, "File not found: none")),
+		reply(5000, shell("git commit -qm 'fix: quiet'", "(no output, exit code 0)", 0)),
+		reply(5100, map[string]any{"type": "text", "text": "done"}),
+		sentBack,
+		reply(5200, map[string]any{"type": "text", "text": "Risk: none"}),
+		idle("succeeded"),
+		said("user", "go on"),
+		map[string]any{"type": "compaction", "status": "completed"},
+		reply(100, called("read", map[string]any{"path": ".bushi/tasks/x.md"}, nil)),
+		reply(200, map[string]any{"type": "text", "text": "T2 is next"}, called("edit", map[string]any{"path": "a.go", "oldString": "a", "newString": "b"}, nil)),
+		reply(300, called("engram_mem_save", map[string]any{"type": "decision"}, nil)),
+		map[string]any{"type": "assistant", "content": []any{}, "error": map[string]any{"message": "ECONNREFUSED"}},
+		idle("failed"),
+	))
+	spend := Spend{Calls: 10, Input: 25900, CacheWrite: 3000, CacheRead: 20000, Output: 500}
+	want := Session{
+		ID: "ses_1",
+		Commits: []Commit{
+			{At: "2026-01-01T10:00:03Z", Branch: "feat/x", Subject: "feat: one", Conventional: true, Inspected: true, Measured: true, Tokens: 5300, Risk: []int{2}, InGit: true},
+			{At: "2026-01-01T10:00:05Z", Branch: "?", Subject: "fix: quiet", Conventional: true, Tokens: 7300, InGit: true},
+		},
+		Stops: 2, Open: 2,
+		Blocks:      []Block{{StagedFirstBlock, "Bash: git diff --cached --stat"}, {"Stop", "Read"}},
+		Firings:     map[string]int{"PreToolUse": 1, "Stop": 1},
+		Memory:      map[string]int{"decision": 1},
+		Compactions: 1, Edited: 1, Read: 1, Named: 1, Matched: 1,
+		Spend: spend, ByModel: map[string]Spend{"claude-agent/sonnet": spend}, ActiveMs: 15000,
+	}
+	if !reflect.DeepEqual(s, want) {
+		t.Errorf("got  %+v\nwant %+v", s, want)
+	}
+}
+
+func TestAnExportWithoutAnExpectedFieldNamesIt(t *testing.T) {
+	good := func() map[string]any {
+		return map[string]any{"info": map[string]any{"id": "ses_1", "location": map[string]any{"directory": "/repo"}},
+			"messages": []any{map[string]any{"id": "msg_a", "type": "assistant", "time": map[string]any{"created": 1}, "model": map[string]any{"id": "m", "providerID": "p"},
+				"content": []any{map[string]any{"type": "tool", "id": "c", "name": "shell", "state": map[string]any{"status": "completed", "input": map[string]any{"command": "ls"}}}},
+				"tokens":  map[string]any{"input": 1, "output": 1, "cache": map[string]any{"read": 0, "write": 0}}}}}
+	}
+	for _, field := range []string{"info", "info.id", "info.location.directory", "messages", "type", "time.created", "model.id", "content", "tokens", "tokens.input", "tokens.output", "tokens.cache.read", "tokens.cache.write",
+		"content.name", "content.state.status", "content.state.input.command"} {
+		t.Run(field, func(t *testing.T) {
+			doc := good()
+			at := doc
+			if field != "messages" && !strings.HasPrefix(field, "info") {
+				at = doc["messages"].([]any)[0].(map[string]any)
+			}
+			keys := strings.Split(field, ".")
+			for _, k := range keys[:len(keys)-1] {
+				if list, ok := at[k].([]any); ok {
+					at = list[0].(map[string]any)
+				} else {
+					at = at[k].(map[string]any)
+				}
+			}
+			delete(at, keys[len(keys)-1])
+			path := filepath.Join(t.TempDir(), "s.json")
+			write(t, path, line(t, doc))
+			if s, err := Analyze(path); err == nil || !strings.Contains(err.Error(), "no "+field) {
+				t.Errorf("sessions %+v, error %v, want one naming %s", s, err, field)
+			}
+		})
+	}
+}
