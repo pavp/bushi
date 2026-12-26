@@ -179,7 +179,9 @@ Commands:
                                 opencode session export writes, where a commit whose output names
                                 no branch shows ?, a patch counts as an edit of no named file and
                                 instruction files are not checked; compare takes it too, with --runs
-                                as transcript.jsonl
+                                as transcript.jsonl; its subagents' exports are read from
+                                <name>/subagents/agent-<session id>.jsonl beside <name>.jsonl, and
+                                a report at the step limit is not told from a whole one
   trial compare <a.jsonl> <b.jsonl>
                                 Experimental: print each analyze number summed over a transcript's
                                 sessions, for a and b, and the change from a to b (shares of

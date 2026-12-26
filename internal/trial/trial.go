@@ -285,7 +285,7 @@ var (
 	taskIDRe   = regexp.MustCompile(`\bT\d+\b`)
 	editTools  = map[string]bool{"Edit": true, "Write": true, "NotebookEdit": true, "MultiEdit": true}
 	segmentRe  = regexp.MustCompile(`\|\|?|&&|;|\n`)
-	handbackRe = regexp.MustCompile(`<agent-message from="([^"]+)">`)
+	handbackRe = regexp.MustCompile(`<(?:agent-message from|background-result kind="subagent" sessionID)="([^"]+)"`)
 	notifiedRe = regexp.MustCompile(`(?s)<task-id>([^<]+)</task-id>.*<result>`)
 	partialRe  = regexp.MustCompile(`stopped at its \d+-turn limit`)
 	breadthRe  = regexp.MustCompile(`(?i)\b(?:quick|medium|thorough)\b`)
@@ -301,7 +301,7 @@ func Analyze(path string) ([]Session, error) {
 	a := &analyzer{config: filepath.Dir(filepath.Dir(filepath.Dir(path))), index: map[string]*Session{}, threads: map[string]*thread{}, pending: map[string]pending{}, state: map[string]*state{}, spent: map[string]bool{},
 		calls: map[string]*call{}, agentOf: map[string]string{}, meta: map[string]meta{}, runs: map[string]*run{},
 		handoff: map[string]int{}, partials: map[string]int{}, resumes: map[string]int{}, afterPartial: map[string]int{}, named: map[string]map[string]bool{}, reread: map[string]bool{}, rereadChars: map[string]int{}}
-	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-*.jsonl"))
+	subs, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(path, filepath.Ext(path)), "subagents", "agent-*.jsonl"))
 	agentID := func(p string) string {
 		return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "agent-"), ".jsonl")
 	}
@@ -320,7 +320,7 @@ func Analyze(path string) ([]Session, error) {
 		if err != nil {
 			return nil, err
 		}
-		in, err := entries(f)
+		in, err := a.entries(f)
 		if err == nil {
 			err = a.read(in)
 		}
@@ -383,7 +383,8 @@ func (a *analyzer) explorers() {
 }
 
 // handback records a subagent's report arriving on the main thread: an agent-message entry, or a
-// task-notification that carries the result inline (one without a result repeats an agent-message).
+// task-notification that carries the result inline (one without a result repeats an agent-message); on
+// OpenCode a background-result.
 // Only a bushi-explorer's report names files for the parent's re-reads.
 func (a *analyzer) handback(session, text string) {
 	m := handbackRe.FindStringSubmatch(text)

@@ -17,6 +17,7 @@ import (
 type openCodeSession struct {
 	Info *struct {
 		ID       string `json:"id"`
+		Agent    string `json:"agent"`
 		Location struct {
 			Directory string `json:"directory"`
 		} `json:"location"`
@@ -41,7 +42,10 @@ type openCodeMessage struct {
 			Input    map[string]any
 			Error    struct{ Message string }
 			Content  []struct{ Text string }
-			Metadata struct{ Exit int }
+			Metadata struct {
+				Exit      int
+				SessionID string
+			}
 		}
 	}
 }
@@ -57,13 +61,14 @@ var (
 	committedRe = regexp.MustCompile(`(?m)^\[(\S+) (?:\(root-commit\) )?[0-9a-f]{7,}\] `)
 	// openCodeTools names OpenCode's tools as Claude Code does. A patch names its files in its text, so it
 	// counts as an edit of none.
-	openCodeTools  = map[string]string{"shell": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "patch": "Edit", "grep": "Grep", "glob": "Glob"}
-	openCodeInputs = map[string]string{"path": "file_path", "oldString": "old_string", "newString": "new_string"}
+	openCodeTools  = map[string]string{"shell": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "patch": "Edit", "grep": "Grep", "glob": "Glob", "subagent": "Agent"}
+	openCodeInputs = map[string]string{"path": "file_path", "oldString": "old_string", "newString": "new_string", "agent": "subagent_type"}
 )
 
 // entries returns r unchanged for a Claude Code transcript, and an OpenCode export as the entries Claude Code
-// would have written for it, so that both are measured by the same code.
-func entries(r io.ReadSeeker) (io.Reader, error) {
+// would have written for it, so that both are measured by the same code. A subagent's export joins the session
+// already read, whatever subagent launched it.
+func (a *analyzer) entries(r io.ReadSeeker) (io.Reader, error) {
 	var s openCodeSession
 	err := json.NewDecoder(r).Decode(&s)
 	if _, serr := r.Seek(0, io.SeekStart); serr != nil {
@@ -84,6 +89,11 @@ func entries(r io.ReadSeeker) (io.Reader, error) {
 	case s.Messages == nil:
 		return nil, errors.New("export has no messages")
 	}
+	id, dir := s.Info.ID, s.Info.Location.Directory
+	if a.agent != "" {
+		a.meta[a.agent] = meta{AgentType: s.Info.Agent}
+		id = a.sessions[0].ID
+	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	var began int64
@@ -92,7 +102,8 @@ func entries(r io.ReadSeeker) (io.Reader, error) {
 			return nil, fmt.Errorf("message %s: %w", m.ID, err)
 		}
 		put := func(kind string, fields map[string]any) {
-			fields["type"], fields["sessionId"], fields["cwd"] = kind, s.Info.ID, s.Info.Location.Directory
+			fields["type"], fields["sessionId"], fields["cwd"] = kind, id, dir
+			fields["isSidechain"], fields["agentId"] = a.agent != "", a.agent
 			fields["timestamp"] = time.UnixMilli(m.Time.Created).UTC().Format(time.RFC3339)
 			_ = enc.Encode(fields)
 		}
@@ -106,6 +117,8 @@ func entries(r io.ReadSeeker) (io.Reader, error) {
 			if m.Description == sentBack {
 				put("user", map[string]any{"message": map[string]any{"content": "Stop hook feedback:\n" + m.Text}})
 				put("system", map[string]any{"subtype": "stop_hook_summary"})
+			} else {
+				put("user", map[string]any{"isMeta": true, "message": map[string]any{"content": m.Text}})
 			}
 		case "compaction":
 			if m.Status == "completed" {
@@ -118,7 +131,7 @@ func entries(r io.ReadSeeker) (io.Reader, error) {
 			put("system", map[string]any{"subtype": "turn_duration", "durationMs": m.Time.Created - began})
 			began = 0
 		case "assistant":
-			m.put(put, s.Info.Location.Directory)
+			m.put(put, dir)
 		}
 	}
 	return &out, nil
@@ -205,8 +218,12 @@ func (m openCodeMessage) put(put func(string, map[string]any), dir string) {
 		if named := committedRe.FindStringSubmatch(output); named != nil {
 			branch = named[1]
 		}
-		reply(branch, map[string]any{"type": "tool_use", "id": c.ID, "name": cmp(openCodeTools[c.Name], c.Name), "input": input})
-		result := map[string]any{"message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": c.ID,
+		name := cmp(openCodeTools[c.Name], c.Name)
+		if child, ok := input["sessionID"].(string); ok && child != "" && name == "Agent" {
+			name, input = "SendMessage", map[string]any{"to": child}
+		}
+		reply(branch, map[string]any{"type": "tool_use", "id": c.ID, "name": name, "input": input})
+		result := map[string]any{"toolUseResult": map[string]any{"agentId": c.State.Metadata.SessionID}, "message": map[string]any{"content": []map[string]any{{"type": "tool_result", "tool_use_id": c.ID,
 			"content": output, "is_error": c.State.Status == "error" || c.State.Metadata.Exit != 0}}}}
 		if c.State.Status == "error" && refusalRe.MatchString(output) {
 			result["permissionDecision"] = map[string]any{"decision": "reject", "source": "hook", "reasonCode": "hook:PreToolUse"}
