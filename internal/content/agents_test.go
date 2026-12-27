@@ -136,6 +136,22 @@ func TestVerifierRecheckStaysOnBlockersAndTheirFix(t *testing.T) {
 	}
 }
 
+func TestVerifierChecksOnlyWhatChangedAfterAPass(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{
+		"When the prompt names a range a verifier already passed, judge only what came or changed after it",
+		"When unsure whether an item is touched, judge it",
+		"is `passed before`, with no new probe, and counts as met",
+		"resumed after your own pass",
+		"Commits that a merge of the default branch brought in are outside the target",
+		"what the merge itself changed is inside it",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+}
+
 func TestVerifierShowsThatAProvingTestCanFail(t *testing.T) {
 	if want := "name the test that asserts it and show it failing without the change"; !strings.Contains(agentByName(t, "bushi-verifier").Body, want) {
 		t.Errorf("verifier body lacks %q", want)
