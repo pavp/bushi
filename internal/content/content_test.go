@@ -367,9 +367,9 @@ func TestTheParentCompletesAVerifierWithoutRelaunchingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"any pass of the whole suite on that commit with a clean tree",
-		"run yourself the commands it reports unverified and resume it with their output",
-		"Its info findings never relaunch it, unless the commit fixing one names a high-risk item: reread a wording fix; fix a small defect with a test that failed first, or log it",
+		"any whole-suite pass on that commit with a clean tree",
+		"run the commands it reports unverified and resume it with their output",
+		"Info findings relaunch it only when their fix names a high-risk item: reread a wording fix; fix a small defect test-first, or log it",
 	} {
 		if !strings.Contains(style, want) {
 			t.Errorf("style lacks %q", want)

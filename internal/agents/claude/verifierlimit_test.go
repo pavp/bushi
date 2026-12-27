@@ -118,7 +118,7 @@ func TestAnIncompleteReportIsNoBlockedVerdict(t *testing.T) {
 	repo := repoOnBranch(t, "feat/x")
 	commitFile(t, repo, "a.go", "package x\n", "feat: add a\n\nRisk: none")
 	verifierReported(t, repo, "agent_1", blockedReport("S1: unmet"))
-	verifierReported(t, repo, "agent_1", "S1: met\nS2: unverified: needs the network\n\nVerdict: incomplete")
+	verifierReported(t, repo, "agent_1", "S1: met, output:\n```\nVerdict: blocked\n```\nS2: unverified: needs the network\n\nVerdict: incomplete")
 	if got := verifierNotice(t, repo).SystemMessage; got != "" {
 		t.Errorf("an incomplete report counted as a blocked verdict: %q", got)
 	}
