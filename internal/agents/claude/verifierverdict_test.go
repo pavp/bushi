@@ -23,6 +23,7 @@ func TestAVerdictThatIsNotAPassLeavesTheCommitsUnverified(t *testing.T) {
 	for _, tt := range []struct{ name, report string }{
 		{"blocked verdict", "S1: unmet: go test ./... failed\nS2: met\n\nVerdict: blocked"},
 		{"no verdict line", "S1: met\nS2: met"},
+		{"incomplete verdict", "S1: met\nS2: unverified: needs the network\n\nVerdict: incomplete"},
 		{"pass only quoted mid-report", "The writer claimed Verdict: pass.\nS1: unmet\n\nVerdict: blocked"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

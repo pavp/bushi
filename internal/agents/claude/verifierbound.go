@@ -294,7 +294,7 @@ var (
 	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked)[ \t*_`.]*\r?$")
 	verifiedLine = regexp.MustCompile("(?im)^[ \t*_`]*verified:[ \t*_`]*(?:([0-9a-f]{7,40})\\.\\.)?([0-9a-f]{7,40})[ \t*_`.]*\r?$")
 	// blockingLine matches a report line that blocks: a spec item not met, or a finding of blocking severity.
-	blockingLine = regexp.MustCompile("(?im)^[ \t*_`-]*(?:\\d+[.)][ \t*_`]*)?(?:S\\d+[*_`]*:[ \t*_`]*(?:unmet|not implemented|unverified)\\b|.*\\bblocking\\b).*$")
+	blockingLine = regexp.MustCompile("(?im)^[ \t*_`-]*(?:\\d+[.)][ \t*_`]*)?(?:S\\d+[*_`]*:[ \t*_`]*(?:unmet|not implemented)\\b|.*\\bblocking\\b).*$")
 	// notBlocking matches a line the report marks as not blocking, so it is never named as a blocker.
 	notBlocking = regexp.MustCompile(`(?i)\b(?:not?|non-?)[ \t]*blocking\b|\binfo\b|\bpre-existing\b`)
 	listMarker  = regexp.MustCompile(`^(?:[-*+]|\d+[.)])[ \t]+`)

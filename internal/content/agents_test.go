@@ -68,6 +68,59 @@ func TestVerifierLeavesPublishStepsNotYetDue(t *testing.T) {
 	}
 }
 
+func TestVerifierReusesASuitePassOnItsCommit(t *testing.T) {
+	if want := "names a passing run of the project's whole suite on the HEAD you recorded, with a clean tree, never run the whole suite again"; !strings.Contains(agentByName(t, "bushi-verifier").Body, want) {
+		t.Errorf("verifier body lacks %q", want)
+	}
+}
+
+func TestVerifierReturnsWhatItCouldNotCheck(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{"A check you can run is never unverified", "`Verdict: incomplete` when only unverified items stand between it and a pass", "resumed with the output of a command you reported unverified"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+	if gone := "counts as unmet"; strings.Contains(body, gone) {
+		t.Errorf("verifier body still holds %q", gone)
+	}
+}
+
+func TestVerifierBlocksOnHarmNotOnRarity(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{
+		"fails in ordinary work: name who reaches it and doing what",
+		"data is lost, a secret leaks, a branch is destroyed or work halts, however rare",
+		"a guard fails open because of the environment (a slow or hanging tool, load) or an ordinary command an agent writes",
+		"the user's own words name the case",
+		"it is a deviation from a `### Placement` line",
+		"state the unusual step that reaches it and its smallest fix, and count its spec item as met",
+		"In doubt, block when the failure would be silent or irreversible",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+	if gone := "Severity is blocking for an introduced defect, an unmet spec item or"; strings.Contains(body, gone) {
+		t.Errorf("verifier body still holds %q", gone)
+	}
+}
+
+func TestVerifierRecheckStaysOnBlockersAndTheirFix(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{"run only the probes behind your open blockers and what the fix's diff touches", "also their sibling cases", "a new finding outside the fix blocks only under 2 or 3", "`<base>` stays the baseline of that first report"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+}
+
+func TestVerifierShowsThatAProvingTestCanFail(t *testing.T) {
+	if want := "name the test that asserts it and show it failing without the change"; !strings.Contains(agentByName(t, "bushi-verifier").Body, want) {
+		t.Errorf("verifier body lacks %q", want)
+	}
+}
+
 func TestWriterReachesOldCodeThroughABaseCopy(t *testing.T) {
 	body := agentByName(t, "bushi-writer").Body
 	for _, want := range []string{"an assertion and never a build error", "reach the old code through a copy of the base commit, never by stashing or reverting the checkout"} {

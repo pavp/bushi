@@ -113,6 +113,25 @@ func TestTwoBlockedVerdictsReachTheUserWhenStopBlocks(t *testing.T) {
 	}
 }
 
+func TestAnIncompleteReportIsNoBlockedVerdict(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "a.go", "package x\n", "feat: add a\n\nRisk: none")
+	verifierReported(t, repo, "agent_1", blockedReport("S1: unmet"))
+	verifierReported(t, repo, "agent_1", "S1: met\nS2: unverified: needs the network\n\nVerdict: incomplete")
+	if got := verifierNotice(t, repo).SystemMessage; got != "" {
+		t.Errorf("an incomplete report counted as a blocked verdict: %q", got)
+	}
+	verifierReported(t, repo, "agent_1", blockedReport("S1: unmet: still\nS3: unverified: needs the network"))
+	got := verifierNotice(t, repo).SystemMessage
+	if !strings.Contains(got, "blocked 2 times in a row on feat/x") || !strings.Contains(got, "S1: unmet: still") {
+		t.Errorf("the blocked verdict before the incomplete report no longer counts: %q", got)
+	}
+	if strings.Contains(got, "S3: unverified") {
+		t.Errorf("an unverified item was named as a blocker: %q", got)
+	}
+}
+
 func TestAPassBetweenBlockedVerdictsRestartsTheCount(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
