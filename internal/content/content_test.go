@@ -361,6 +361,22 @@ func TestOutputStyleTimesTheVerifierByRisk(t *testing.T) {
 	}
 }
 
+func TestTheParentCompletesAVerifierWithoutRelaunchingIt(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"any whole-suite pass on that commit with a clean tree",
+		"run the commands it reports unverified and resume it with their output",
+		"Info findings relaunch it only when their fix names a high-risk item: reread a wording fix; fix a small defect test-first, or log it",
+	} {
+		if !strings.Contains(style, want) {
+			t.Errorf("style lacks %q", want)
+		}
+	}
+}
+
 func TestCorrectionsContinueWhileThereIsProgress(t *testing.T) {
 	style, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {

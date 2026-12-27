@@ -68,6 +68,98 @@ func TestVerifierLeavesPublishStepsNotYetDue(t *testing.T) {
 	}
 }
 
+func TestVerifierReusesASuitePassOnItsCommit(t *testing.T) {
+	if want := "names a passing run of the project's whole suite on the HEAD you recorded, with a clean tree, never run the whole suite again"; !strings.Contains(agentByName(t, "bushi-verifier").Body, want) {
+		t.Errorf("verifier body lacks %q", want)
+	}
+}
+
+func TestVerifierReturnsWhatItCouldNotCheck(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{"A check you can run is never unverified", "`Verdict: incomplete` when only unverified items stand between it and a pass", "resumed with the output of a command you reported unverified", "Write each on its own line, with no number, bullet or other words"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+	if gone := "counts as unmet"; strings.Contains(body, gone) {
+		t.Errorf("verifier body still holds %q", gone)
+	}
+}
+
+func TestVerifierBlocksOnHarmNotOnRarity(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{
+		"what the change exists to do, or what worked at the baseline, fails in ordinary work, by a wrong result or a stop: name who reaches it and doing what",
+		"data is lost, a secret leaks, access is wrongly granted, a branch is destroyed or work halts",
+		"a guard fails open because of the environment (a slow or hanging tool, load) or an ordinary command an agent writes",
+		"the user's own words, not the spec's sentence, name the case",
+		"it is a deviation from a `### Placement` line",
+		"state the unusual step that reaches it or what makes it minor, and its smallest fix, and count its spec item as met, naming the limit on its line",
+		"by input the program accepts, without absurd sizes or names",
+		"a secondary detail of the request that fails where the person sees it and can get past it",
+		"A defect the baseline has too blocks only when the request asks for that very behavior or its fix",
+		"a command an agent would write only to defeat a guard against its own mistakes",
+		"In doubt, block when the failure would be silent or irreversible",
+		"a `test` spec no test proves (Report), and an unexpected change to the workspace (Boundaries)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+	if gone := "Severity is blocking for an introduced defect, an unmet spec item or"; strings.Contains(body, gone) {
+		t.Errorf("verifier body still holds %q", gone)
+	}
+}
+
+func TestVerifierDerivesProbesFromTheDiffToo(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{
+		"for each input form, option or state the diff adds or rewrites, run it through every operation the changed code allows or refuses",
+		"cross at least the riskiest pair of conditions no test covers together",
+		"Name the pairs you did not run",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+	if gone := "a route built to defeat a check"; strings.Contains(body, gone) {
+		t.Errorf("verifier body still holds %q", gone)
+	}
+}
+
+func TestVerifierRecheckStaysOnBlockersAndTheirFix(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{"run only the probes behind your open blockers and what the fix's diff touches", "also their sibling cases", "a new finding outside the fix blocks only under 2 or 3", "`<base>` stays the baseline of that first report"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+}
+
+func TestVerifierChecksOnlyWhatChangedAfterAPass(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{
+		"When the prompt names a range a verifier already passed, judge only what came or changed after it",
+		"When unsure whether an item is touched, judge it",
+		"is `passed before`, with no new probe, and counts as met",
+		"resumed after your own pass",
+		"Commits that a merge of the default branch brought in are outside the target, and a difference they cause by themselves is no finding",
+		"code of the branch that they break is one",
+		"of the commits above the baseline you were given, those that are new or that `git range-diff` against the passed range shows as changed",
+		"what the merge itself changed is inside it",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+}
+
+func TestVerifierShowsThatAProvingTestCanFail(t *testing.T) {
+	if want := "name the test that asserts it and show it failing without the change"; !strings.Contains(agentByName(t, "bushi-verifier").Body, want) {
+		t.Errorf("verifier body lacks %q", want)
+	}
+}
+
 func TestWriterReachesOldCodeThroughABaseCopy(t *testing.T) {
 	body := agentByName(t, "bushi-writer").Body
 	for _, want := range []string{"an assertion and never a build error", "reach the old code through a copy of the base commit, never by stashing or reverting the checkout"} {
