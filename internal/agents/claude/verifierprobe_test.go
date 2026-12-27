@@ -13,6 +13,8 @@ func TestVerdictFormsOnlyAFinalPassVerifies(t *testing.T) {
 		verified     bool
 	}{
 		{"bold pass", "S1: met\n\n**Verdict: pass**", true},
+		{"italic pass", "S1: met\n\n_Verdict: pass_", true},
+		{"underscore bold pass", "S1: met\n\nVerdict: __pass__", true},
 		{"upper case pass", "S1: met\n\nVERDICT: PASS", true},
 		{"crlf pass", "S1: met\r\n\r\nVerdict: pass\r\n", true},
 		{"bold blocked", "S1: unmet\n\n**Verdict: blocked**", false},

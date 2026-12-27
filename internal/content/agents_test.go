@@ -94,7 +94,7 @@ func TestVerifierBlocksOnHarmNotOnRarity(t *testing.T) {
 		"a guard fails open because of the environment (a slow or hanging tool, load) or an ordinary command an agent writes",
 		"the user's own words, not the spec's sentence, name the case",
 		"it is a deviation from a `### Placement` line",
-		"state what makes it rare or minor and its smallest fix, and count its spec item as met, naming the limit on its line",
+		"state the unusual step that reaches it or what makes it minor, and its smallest fix, and count its spec item as met, naming the limit on its line",
 		"by input the program accepts, without absurd sizes or names",
 		"a secondary detail of the request that fails where the person sees it and can get past it",
 		"A defect the baseline has too blocks only when the request asks for that very behavior or its fix",

@@ -291,7 +291,7 @@ func worktreeHeads(cwd, head string) []string {
 
 var (
 	promptPath   = regexp.MustCompile("(?:^|[\\s\"'`(\\[=:<])(/[^\\s\"'`()<>\\[\\]]+)")
-	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked|incomplete)\\b(.*?)\r?$")
+	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked|incomplete)(?:\\b|_)(.*?)\r?$")
 	verifiedLine = regexp.MustCompile("(?im)^[ \t*_`]*verified:[ \t*_`]*(?:([0-9a-f]{7,40})\\.\\.)?([0-9a-f]{7,40})[ \t*_`.]*\r?$")
 	// blockingLine matches a report line that blocks: a spec item not met, or a finding of blocking severity.
 	blockingLine = regexp.MustCompile("(?im)^[ \t*_`-]*(?:\\d+[.)][ \t*_`]*)?(?:S\\d+[*_`]*:[ \t*_`]*(?:unmet|not implemented)\\b|.*\\bblocking\\b).*$")

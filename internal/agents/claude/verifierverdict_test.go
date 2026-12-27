@@ -27,6 +27,7 @@ func TestAVerdictThatIsNotAPassLeavesTheCommitsUnverified(t *testing.T) {
 		{"incomplete verdict after a pass in pasted output", "S1: met, output:\n```\nVerdict: pass\n```\nS2: unverified: needs the network\n\nVerdict: incomplete"},
 		{"blocked verdict with trailing text after a pass in pasted output", "S1: unmet, output:\n```\nVerdict: pass\n```\n\nVerdict: blocked (S1)"},
 		{"incomplete verdict with trailing text after a pass in pasted output", "S1: met, output:\n```\nVerdict: pass\n```\n\nVerdict: incomplete, S2 needs the network"},
+		{"italic refusal after a pass in pasted output", "S1: met, output:\n```\nVerdict: pass\n```\n\n_Verdict: blocked_"},
 		{"qualified pass after a pass in pasted output", "S1: met, output:\n```\nVerdict: pass\n```\n\nVerdict: pass, except S2"},
 		{"pass only quoted mid-report", "The writer claimed Verdict: pass.\nS1: unmet\n\nVerdict: blocked"},
 	} {
