@@ -90,11 +90,13 @@ func TestVerifierBlocksOnHarmNotOnRarity(t *testing.T) {
 	body := agentByName(t, "bushi-verifier").Body
 	for _, want := range []string{
 		"fails in ordinary work: name who reaches it and doing what",
-		"data is lost, a secret leaks, a branch is destroyed or work halts, however rare",
+		"data is lost, a secret leaks, a branch is destroyed or work halts, by a route someone could take without looking for it",
 		"a guard fails open because of the environment (a slow or hanging tool, load) or an ordinary command an agent writes",
-		"the user's own words name the case",
+		"the user's own words, not the spec's sentence, name the case",
 		"it is a deviation from a `### Placement` line",
 		"state the unusual step that reaches it and its smallest fix, and count its spec item as met",
+		"a broken sentence of the spec whose effect is small and recoverable",
+		"a route built to defeat a check or needing absurd sizes or names",
 		"In doubt, block when the failure would be silent or irreversible",
 	} {
 		if !strings.Contains(body, want) {

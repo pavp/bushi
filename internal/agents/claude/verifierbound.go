@@ -291,7 +291,7 @@ func worktreeHeads(cwd, head string) []string {
 
 var (
 	promptPath   = regexp.MustCompile("(?:^|[\\s\"'`(\\[=:<])(/[^\\s\"'`()<>\\[\\]]+)")
-	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(pass|blocked|incomplete)[ \t*_`.]*\r?$")
+	verdictLine  = regexp.MustCompile("(?im)^[ \t*_`]*verdict:[ \t*_`]*(?:(pass)[ \t*_`.]*|(blocked|incomplete)\\b.*)\r?$")
 	verifiedLine = regexp.MustCompile("(?im)^[ \t*_`]*verified:[ \t*_`]*(?:([0-9a-f]{7,40})\\.\\.)?([0-9a-f]{7,40})[ \t*_`.]*\r?$")
 	// blockingLine matches a report line that blocks: a spec item not met, or a finding of blocking severity.
 	blockingLine = regexp.MustCompile("(?im)^[ \t*_`-]*(?:\\d+[.)][ \t*_`]*)?(?:S\\d+[*_`]*:[ \t*_`]*(?:unmet|not implemented)\\b|.*\\bblocking\\b).*$")
@@ -335,17 +335,18 @@ func blockedRun(st verifierState, branch string) []verdict {
 }
 
 // finalVerdict returns the last verdict line of a bushi-verifier report: pass, blocked, or empty when there is none
-// or it says incomplete, which must still win over a verdict line quoted earlier in the report.
+// or it says incomplete, which must still win over a verdict line quoted earlier in the report. Only a pass must stand
+// alone on its line, so words after a refusal never let a quoted pass decide.
 func finalVerdict(report string) string {
 	m := verdictLine.FindAllStringSubmatch(report, -1)
 	if len(m) == 0 {
 		return ""
 	}
-	last := strings.ToLower(m[len(m)-1][1])
-	if last == "incomplete" {
+	last := m[len(m)-1]
+	if strings.EqualFold(last[2], "incomplete") {
 		return ""
 	}
-	return last
+	return strings.ToLower(last[1] + last[2])
 }
 
 // recordVerdict closes the verifier's start and records a passing or blocked verdict over the range its last

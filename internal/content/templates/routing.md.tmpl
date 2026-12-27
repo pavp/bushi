@@ -18,11 +18,11 @@
 
 ### Before writing
 
-- Explore the existing code and requirements first, in proportion to the request. Explore only for a map you need to decide or route, never for files you will read anyway before writing inline.
+- Explore the existing code and requirements first, in proportion to the request. Explore only for a map you need to decide or route, never for files you will read anyway.
 - Resolve uncertainty with the cheapest tool: research only for a named uncertainty; a question only for a real product decision; at most one read-only challenge of a high-consequence unproven premise, naming the premise, evidence and consequence, without a debate loop. If the user declines research, continue only where it is safe, disclose the open uncertainty, and pause the decisions that depend on it.
 - Research prefers primary sources, attributes each material claim to a URL or code location and separates verified facts from assumptions; it never authorizes implementation.
-- Validate consequential premises against the evidence before building; reuse sibling investigation.
-- A deterministic failure needs a fix, not a debate.
+- Validate consequential premises against evidence before building; reuse sibling investigation.
+- A deterministic failure needs a fix, not debate.
 - When the user reports a failure, reproduce it before deciding it already works.
 
 ### Task size and risk
@@ -64,11 +64,11 @@
 - The verifier checks only the committed range. Run it at the close of a slice naming item 1 or 2; other high-risk deliveries share one, before the evidence pass or when the hook asks.
 - The verifier prompt names the task document, baseline commit, command forms it may run, change kind, high-risk item, the user's failing command verbatim when fixing a reported failure, and any whole-suite pass on that commit with a clean tree. It asks for no copies or cleanup: the verifier builds its own and reports its scratch directories.
 - Only findings the change caused block; pre-existing ones are follow-ups. Settle unknown causality with the check the verifier names; run the commands it reports unverified and resume it with their output; only what stays open goes to the user. Info findings relaunch it only when their fix names a high-risk item: reread a wording fix; fix a small defect test-first, or log it.
-- For every failure you report, say its origin: the change, base or environment.
+- For every failure you report, say its origin: change, base or environment.
 - Verifier blockers get one correction batch fixing them all, then one recheck of only those. Repeat while a round closes a blocker or tries a new cause, from the second on fixing every case of its kind. After three blocked verdicts in a row, rethink the cause and prefer the simpler design instead of patching, without asking. Ask the user, as one decision, only when the fix changes scope or accepts a limit, nothing new is left, or six in a row blocked.
 - Trivial edits to passive docs or images need only a structural readback.
-- A quick check runs once. Before long or costly work, say its cost and side effects once. Unavailable, partial or declined proof is reported as such, never as success nor retried in a loop.
-- Run formatters and generators before the final verification, never after.
+- A quick check runs once. Before long or costly work, say its cost and side effects once, then proceed. Unavailable, partial or declined proof is reported as such, never as success nor retried in a loop.
+- Run formatters and generators before the final verification; after it, only check-only commands.
 
 ### Testing
 
