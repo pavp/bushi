@@ -143,7 +143,9 @@ func TestVerifierChecksOnlyWhatChangedAfterAPass(t *testing.T) {
 		"When unsure whether an item is touched, judge it",
 		"is `passed before`, with no new probe, and counts as met",
 		"resumed after your own pass",
-		"Commits that a merge of the default branch brought in are outside the target",
+		"Commits that a merge of the default branch brought in are outside the target, and a difference they cause by themselves is no finding",
+		"code of the branch that they break is one",
+		"of the commits above the baseline you were given, those that are new or that `git range-diff` against the passed range shows as changed",
 		"what the merge itself changed is inside it",
 	} {
 		if !strings.Contains(body, want) {

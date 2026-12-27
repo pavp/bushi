@@ -1061,7 +1061,7 @@ func verifierDue(cwd string) string {
 
 // verifierTiming is when to commit, resume and start a bushi-verifier: a pass credits only commits at or below a
 // worktree's HEAD when it started or resumed, and a base off the branch's history credits nothing.
-const verifierTiming = "commit before starting or resuming a bushi-verifier and name that commit in its prompt; resume the same verifier to recheck its own blockers after a fix, to give it the output of a command it reported unverified, or after its pass to check only what changed since, and launch a fresh one for a new base or a new scope. After a pass, name the passed range and, as baseline, the one `bushi risk --unverified` prints, never a commit a rewrite left behind."
+const verifierTiming = "commit before starting or resuming a bushi-verifier and name that commit in its prompt; resume the same verifier to recheck its own blockers after a fix, to give it the output of a command it reported unverified, or after its pass to check only what changed since, and launch a fresh one for a different base branch or a new scope. After a pass, name the passed range and, as baseline, the one `bushi risk --unverified` prints, never a commit a rewrite left behind."
 
 func firstLine(s string) string {
 	first, _, _ := strings.Cut(s, "\n")
