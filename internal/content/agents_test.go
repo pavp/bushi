@@ -76,7 +76,7 @@ func TestVerifierReusesASuitePassOnItsCommit(t *testing.T) {
 
 func TestVerifierReturnsWhatItCouldNotCheck(t *testing.T) {
 	body := agentByName(t, "bushi-verifier").Body
-	for _, want := range []string{"A check you can run is never unverified", "`Verdict: incomplete` when only unverified items stand between it and a pass", "resumed with the output of a command you reported unverified"} {
+	for _, want := range []string{"A check you can run is never unverified", "`Verdict: incomplete` when only unverified items stand between it and a pass", "resumed with the output of a command you reported unverified", "Write each on its own line, with no number, bullet or other words"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("verifier body lacks %q", want)
 		}
@@ -89,21 +89,40 @@ func TestVerifierReturnsWhatItCouldNotCheck(t *testing.T) {
 func TestVerifierBlocksOnHarmNotOnRarity(t *testing.T) {
 	body := agentByName(t, "bushi-verifier").Body
 	for _, want := range []string{
-		"fails in ordinary work: name who reaches it and doing what",
-		"data is lost, a secret leaks, a branch is destroyed or work halts, by a route someone could take without looking for it",
+		"what the change exists to do, or what worked at the baseline, fails in ordinary work, by a wrong result or a stop: name who reaches it and doing what",
+		"data is lost, a secret leaks, access is wrongly granted, a branch is destroyed or work halts",
 		"a guard fails open because of the environment (a slow or hanging tool, load) or an ordinary command an agent writes",
 		"the user's own words, not the spec's sentence, name the case",
 		"it is a deviation from a `### Placement` line",
-		"state the unusual step that reaches it and its smallest fix, and count its spec item as met",
-		"a broken sentence of the spec whose effect is small and recoverable",
-		"a route built to defeat a check or needing absurd sizes or names",
+		"state what makes it rare or minor and its smallest fix, and count its spec item as met, naming the limit on its line",
+		"by input the program accepts, without absurd sizes or names",
+		"a secondary detail of the request that fails where the person sees it and can get past it",
+		"A defect the baseline has too blocks only when the request asks for that very behavior or its fix",
+		"a command an agent would write only to defeat a guard against its own mistakes",
 		"In doubt, block when the failure would be silent or irreversible",
+		"a `test` spec no test proves (Report), and an unexpected change to the workspace (Boundaries)",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("verifier body lacks %q", want)
 		}
 	}
 	if gone := "Severity is blocking for an introduced defect, an unmet spec item or"; strings.Contains(body, gone) {
+		t.Errorf("verifier body still holds %q", gone)
+	}
+}
+
+func TestVerifierDerivesProbesFromTheDiffToo(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{
+		"for each input form, option or state the diff adds or rewrites, run it through every operation the changed code allows or refuses",
+		"cross at least the riskiest pair of conditions no test covers together",
+		"Name the pairs you did not run",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+	if gone := "a route built to defeat a check"; strings.Contains(body, gone) {
 		t.Errorf("verifier body still holds %q", gone)
 	}
 }
