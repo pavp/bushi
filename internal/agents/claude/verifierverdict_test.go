@@ -36,6 +36,8 @@ func TestAVerdictThatIsNotAPassLeavesTheCommitsUnverified(t *testing.T) {
 			repo := repoOnBranch(t, "feat/x")
 			threeHighRiskCommits(t, repo)
 			verifierReported(t, repo, "agent_1", tt.report)
+			// Stop asks nothing about a rejected HEAD until the next commit.
+			commitFile(t, repo, "a.go", "package x\n", "fix: a")
 			if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits since the last passing bushi-verifier verdict") {
 				t.Errorf("Stop after the report: reason = %q", got)
 			}

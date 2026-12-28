@@ -272,9 +272,9 @@ func TestStopWaitsForAVerifierRunningOnHead(t *testing.T) {
 	if got := runStop(t, background); got.Decision != "" {
 		t.Errorf("asked for a verifier while one runs on HEAD: %+v", got)
 	}
-	subagentCall(t, SubagentStop, map[string]any{"cwd": repo, "session_id": "s1", "agent_id": "agent_1", "agent_type": "bushi-verifier", "last_assistant_message": "S1: unmet\n\nVerdict: blocked"})
+	subagentCall(t, SubagentStop, map[string]any{"cwd": repo, "session_id": "s1", "agent_id": "agent_1", "agent_type": "bushi-verifier", "last_assistant_message": "S1: unverified\n\nVerdict: incomplete"})
 	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") {
-		t.Errorf("a blocked verdict after the wait: reason = %q", got)
+		t.Errorf("no verdict after the wait: reason = %q", got)
 	}
 }
 

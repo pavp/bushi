@@ -341,7 +341,7 @@ func TestTheReplyStopAskedForDeclaresWorkDoneAfterTheBlock(t *testing.T) {
 	}
 }
 
-func TestStopInAFolderRemindsAfterABlockedVerdictHoweverManyWereWorkedInSince(t *testing.T) {
+func TestStopInAFolderRemindsAfterAnIncompleteReportHoweverManyWereWorkedInSince(t *testing.T) {
 	parent, app, _ := folderSession(t)
 	commitOutside(t, parent, app, "internal/auth/a.go")
 	verifierLaunchedIn(t, parent, "Verify the change in "+app+" from baseline main.")
@@ -356,9 +356,9 @@ func TestStopInAFolderRemindsAfterABlockedVerdictHoweverManyWereWorkedInSince(t 
 			t.Errorf("while it runs: %+v", got)
 		}
 	}
-	verifierStoppedIn(t, parent, "agent_1", "Verified: "+shortHead(t, app)+"\nVerdict: blocked")
+	verifierStoppedIn(t, parent, "agent_1", "Verified: "+shortHead(t, app)+"\nVerdict: incomplete")
 	if got := endTurn(t, parent, "s1", riskLineOf); got.Decision != "block" || !strings.Contains(got.Reason, "in "+app+", 1 high-risk") {
-		t.Errorf("after the blocked verdict: %+v, want app's reminder", got)
+		t.Errorf("after the incomplete report: %+v, want app's reminder", got)
 	}
 }
 
