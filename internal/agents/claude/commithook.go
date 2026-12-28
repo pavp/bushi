@@ -884,7 +884,7 @@ func shellCommandsIn(command, cwd string, inherited map[string]string, whole boo
 			}
 			sc.words = nil
 		case shells[filepath.Base(words[0])]:
-			if script, ok := shellScript(words[1:]); ok {
+			if script, _ := shellInput(words); script != "" {
 				inner := shellCommandsIn(script, at, env, whole)
 				for i := range inner {
 					inner[i].background = inner[i].background || seg.background
@@ -962,25 +962,42 @@ func unwrapCommand(words []string, dir string) ([]string, string, []string) {
 	return words, dir, assigned
 }
 
-// shellScript returns the script a shell runs with -c, alone or in a cluster such as -lc.
-func shellScript(args []string) (string, bool) {
-	script := false
-	i := 0
-	for ; i < len(args) && (strings.HasPrefix(args[i], "-") || strings.HasPrefix(args[i], "+")) && args[i] != "--"; i++ {
-		switch a := args[i]; {
-		case a == "-o" || a == "+o" || a == "-O" || a == "+O":
-			i++
-		case !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.Contains(a, "c"):
-			script = true
+// shellInput returns what the shell command words runs: the script it takes with -c, or else the file it names. With
+// neither, it runs its standard input.
+func shellInput(words []string) (script, file string) {
+	name := filepath.Base(words[0])
+	attaches := name == "zsh" || name == "ksh"
+	command, input := false, false
+	i := 1
+	for ; i < len(words) && (strings.HasPrefix(words[i], "-") || strings.HasPrefix(words[i], "+")) && words[i] != "--"; i++ {
+		a := words[i]
+		if strings.HasPrefix(a, "--") {
+			continue
 		}
+		// zsh and ksh take an option's name in the same word too, as in -opipefail, where bash reads more options.
+		if at := strings.Index(a, "o"); attaches && at > 0 {
+			if at == len(a)-1 {
+				i++
+			}
+			a = a[:at]
+		} else if !attaches {
+			i += strings.Count(a, "o") + strings.Count(a, "O")
+		}
+		command = command || a[0] == '-' && strings.Contains(a, "c")
+		input = input || a[0] == '-' && strings.Contains(a, "s")
 	}
-	if i < len(args) && args[i] == "--" {
+	if i < len(words) && words[i] == "--" {
 		i++
 	}
-	if !script || i >= len(args) {
-		return "", false
+	switch {
+	case i >= len(words):
+		return "", ""
+	case command:
+		return words[i], ""
+	case input || words[i] == "/dev/stdin":
+		return "", ""
 	}
-	return args[i], true
+	return "", words[i]
 }
 
 // publishProblems returns the problems of each git push, git clean and gh pr merge in a Bash

@@ -3,6 +3,7 @@ package claude
 import (
 	"cmp"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,7 +37,7 @@ var valueOptions = map[string]map[string]bool{
 	"diff":  setOf("-x -I -L -U -C --exclude --label"),
 	"tar":   setOf("--exclude"),
 	// curl and wget name files only in these.
-	"curl": setOf("-T -o --upload-file --output"),
+	"curl": setOf("-T -o -K --upload-file --output --config"),
 	"wget": setOf("-O -i --output-document --input-file --post-file --body-file"),
 }
 
@@ -45,6 +46,12 @@ var fileOptions = setOf("--file --from-file --files-from --target-directory")
 
 // sentFile is the file a curl option such as -d @file or -F name=@file;type=text/plain sends.
 var sentFile = regexp.MustCompile(`(?:^|=|^-[dF])[@<]([^;]+)`)
+
+// namedSentFile are the curl options that send a file as name@file, where an = before the @ makes it plain text.
+var namedSentFile = setOf("--data-urlencode --url-query --variable")
+
+// curlValues are curl's short options that take the rest of their word, or else the next one, as their value.
+const curlValues = "AbcCdDeEFHKmoPQrtTuUwxXyYz"
 
 // runners are the commands that run a command among their own words.
 var runners = setOf("sudo doas xargs timeout nice nohup exec stdbuf env command builtin time")
@@ -61,9 +68,6 @@ func setOf(words string) map[string]bool {
 // deletion of the whole home or disk. A script that opens a file itself, or a search that comes across one, is not
 // seen, so this is a tripwire, not a boundary.
 func secretShellProblems(command, cwd string) (out []problem) {
-	if isUnserved(ruleSecretFiles) && isUnserved(ruleDestructiveCommand) {
-		return nil
-	}
 	home, _ := os.UserHomeDir()
 	s := &shellReader{secret: secretFiles(cwd), home: home, seen: map[string]bool{}}
 	// The other guards still judge a command the parser panics on.
@@ -105,7 +109,31 @@ func (p *shellPlace) inner() *shellPlace {
 
 // fields are words as the shell expands them, but for globs; what only running the command would tell stays as $name.
 func (p *shellPlace) fields(words ...*syntax.Word) []string {
-	cfg := &expand.Config{
+	cfg := p.expansion()
+	var out []string
+	for _, w := range words {
+		if fields, err := expand.Fields(cfg, w); err == nil {
+			out = append(out, fields...)
+		}
+	}
+	return out
+}
+
+// stdin is the text a here-document or a here-string of stmt gives its command.
+func (p *shellPlace) stdin(stmt *syntax.Stmt) (text string) {
+	for _, r := range stmt.Redirs {
+		switch {
+		case r.Op == syntax.WordHdoc:
+			text = strings.Join(p.fields(r.Word), " ")
+		case r.Hdoc != nil:
+			text, _ = expand.Document(p.expansion(), r.Hdoc)
+		}
+	}
+	return text
+}
+
+func (p *shellPlace) expansion() *expand.Config {
+	return &expand.Config{
 		Env: expand.FuncEnviron(func(name string) string {
 			if v, ok := p.vars[name]; ok {
 				return v
@@ -128,13 +156,6 @@ func (p *shellPlace) fields(words ...*syntax.Word) []string {
 		},
 		ProcSubst: func(*syntax.ProcSubst) (string, error) { return "/dev/fd/63", nil },
 	}
-	var out []string
-	for _, w := range words {
-		if fields, err := expand.Fields(cfg, w); err == nil {
-			out = append(out, fields...)
-		}
-	}
-	return out
 }
 
 func (s *shellReader) script(text string, at *shellPlace) {
@@ -145,14 +166,17 @@ func (s *shellReader) script(text string, at *shellPlace) {
 		}
 	}
 	for _, sc := range shellCommands(text, at.dir) {
-		s.command(sc.words, &shellPlace{sc.dir, at.home, at.vars, at.last})
+		s.command(sc.words, "", &shellPlace{sc.dir, at.home, at.vars, at.last})
 		s.files(sc.writes, sc.dir)
 	}
 }
 
 func (s *shellReader) walk(node syntax.Node, at *shellPlace) {
+	stdin := ""
 	syntax.Walk(node, func(n syntax.Node) bool {
 		switch n := n.(type) {
+		case *syntax.Stmt:
+			stdin = at.stdin(n)
 		case *syntax.Subshell:
 			s.statements(n.Stmts, at.inner())
 			return false
@@ -190,7 +214,7 @@ func (s *shellReader) walk(node syntax.Node, at *shellPlace) {
 				s.files(at.fields(n.Word), at.dir)
 			}
 		case *syntax.CallExpr:
-			s.command(at.fields(n.Args...), at)
+			s.command(at.fields(n.Args...), stdin, at)
 		}
 		return s.commands < readLimit
 	})
@@ -204,8 +228,8 @@ func (s *shellReader) statements(stmts []*syntax.Stmt, at *shellPlace) {
 	}
 }
 
-// command judges one command, or follows it when it changes directory or runs another.
-func (s *shellReader) command(words []string, at *shellPlace) {
+// command judges one command, given stdin, or follows it when it changes directory or runs another.
+func (s *shellReader) command(words []string, stdin string, at *shellPlace) {
 	s.commands++
 	for len(words) > 0 && runners[filepath.Base(words[0])] {
 		i := slices.IndexFunc(words[1:], func(w string) bool {
@@ -224,8 +248,11 @@ func (s *shellReader) command(words []string, at *shellPlace) {
 	case name == "eval":
 		s.script(strings.Join(words[1:], " "), at)
 	case shells[name]:
-		if script, ok := shellScript(words[1:]); ok {
-			s.script(script, at.inner())
+		script, file := shellInput(words)
+		if file != "" {
+			s.files([]string{file}, at.dir)
+		} else {
+			s.script(cmp.Or(script, stdin), at.inner())
 		}
 	case name == "cd" || name == "pushd":
 		to := slices.DeleteFunc(slices.Clone(words[1:]), func(w string) bool { return strings.HasPrefix(w, "-") })
@@ -292,7 +319,9 @@ func namedFiles(words []string) []string {
 		if !ok {
 			return nil
 		}
-		files := namedFiles(append([]string{reader}, args...))
+		files := slices.DeleteFunc(namedFiles(append([]string{reader}, args...)), func(w string) bool {
+			return strings.HasPrefix(w, ":!") || strings.HasPrefix(w, ":^") || strings.HasPrefix(w, ":(exclude")
+		})
 		for i, f := range files {
 			files[i] = joinDir(dir, f)
 		}
@@ -309,7 +338,13 @@ func namedFiles(words []string) []string {
 	for i := 1; i < len(words); i++ {
 		w, opt := words[i], words[i]
 		short := len(w) > 2 && w[0] == '-' && w[1] != '-'
-		if short {
+		if at := strings.IndexAny(w, curlValues); short && name == "curl" && at > 0 {
+			w = "-" + w[at:]
+			opt, short = w[:2], len(w) > 2
+			if short {
+				opt = ""
+			}
+		} else if short {
 			opt = "-" + w[len(w)-1:]
 		}
 		key, value, assigned := strings.Cut(w, "=")
@@ -318,6 +353,13 @@ func namedFiles(words []string) []string {
 		case name == "curl" || name == "wget":
 			if m := sentFile.FindStringSubmatch(w); m != nil && name == "curl" {
 				files = append(files, m[1])
+				for _, f := range strings.Split(m[1], ",") {
+					files = append(files, strings.Trim(f, `"`))
+				}
+			} else if local, err := url.Parse(strings.TrimPrefix(w, "--url=")); err == nil && local.Scheme == "file" && name == "curl" {
+				files = append(files, local.Path)
+			} else if before, file, sent := strings.Cut(next, "@"); sent && name == "curl" && namedSentFile[w] && !strings.Contains(before, "=") {
+				files = append(files, file)
 			} else if short && values[w[:2]] {
 				files = append(files, w[2:])
 			} else if values[opt] {

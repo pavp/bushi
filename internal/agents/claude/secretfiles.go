@@ -146,7 +146,7 @@ func matchesAll(patterns, parts []string) bool {
 
 // secretProblem refuses a call that reads or changes path when it is a secret file.
 func secretProblem(secret func(string) bool, cwd, path string) problem {
-	if path == "" || isUnserved(ruleSecretFiles) || !secret(joinDir(cwd, path)) {
+	if path == "" || !secret(joinDir(cwd, path)) {
 		return problem{}
 	}
 	return secretRefusal(path)

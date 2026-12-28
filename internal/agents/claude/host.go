@@ -12,8 +12,9 @@ var claudeHost = agents.Host{
 	Product:          "Claude Code",
 	Install:          "bushi install",
 	BackgroundOption: "run_in_background",
-	// Its own permission list does what these do.
-	Unserved:        []string{string(ruleSecretFiles), string(ruleDestructiveCommand)},
+	// Its own permission list does what this does.
+	Unserved:        []string{string(ruleDestructiveCommand)},
+	OwnFileRules:    true,
 	RenderVersion:   RenderVersion,
 	SessionWarnings: sessionWarnings,
 }
