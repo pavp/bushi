@@ -141,6 +141,12 @@ func OnSessionStart(input agents.Event) (agents.Decision, error) {
 			offer = evidenceOffer(s)
 		}
 	}
+	if input.Source == "startup" || input.Source == "resume" {
+		if s := copyLocalFiles(input, input.Cwd); s != "" {
+			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
+			offer += s + localFilesRule
+		}
+	}
 	line := instanceLine(host, input.StateDir)
 	announcement, err := announce(input, len(line)+len(offer))
 	if err != nil {

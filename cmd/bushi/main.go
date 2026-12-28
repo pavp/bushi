@@ -71,10 +71,13 @@ Run bushi with no command in a terminal to open the menu.
 
 Commands:
   install [--dry-run] [--no-context7] [--no-engram] [--permission-mode <mode>]
-          [--no-plan-gate] [--runtime <runtime>]
+          [--no-plan-gate] [--no-worktree-files] [--runtime <runtime>]
                                 Install or converge Bushi in the Claude Code config directory;
                                 --no-context7 skips the Context7 docs server, --no-engram
-                                skips Engram memory and --no-plan-gate lets edits, writer
+                                skips Engram memory, --no-worktree-files stops the copy of the
+                                main checkout's ignored .env* files, or of what its
+                                .worktreeinclude lists, into a linked worktree where a
+                                session starts, and --no-plan-gate lets edits, writer
                                 launches and commits run before the user approves the task's
                                 plan or answers whether to deliver a finished substack now or
                                 later, and each choice is kept; every install sets
@@ -628,7 +631,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 		i++
 		mode = args[i]
 	}
-	flags, ok := parseFlags("install", rest, stderr, "--dry-run", "--no-context7", "--no-engram", "--no-plan-gate")
+	flags, ok := parseFlags("install", rest, stderr, "--dry-run", "--no-context7", "--no-engram", "--no-plan-gate", "--no-worktree-files")
 	if !ok {
 		return 2
 	}
@@ -637,7 +640,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	if runtimeID == opencode.RuntimeID {
 		out = io.MultiWriter(stdout, &output)
 	}
-	code := runOperation("install", operations.Install, install.Options{RuntimeID: runtimeID, DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], PermissionMode: mode}, out, stderr)
+	code := runOperation("install", operations.Install, install.Options{RuntimeID: runtimeID, DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], NoWorktreeFiles: flags["--no-worktree-files"], PermissionMode: mode}, out, stderr)
 	if code == 0 && !flags["--dry-run"] && tui.Changed(output.String()) {
 		fmt.Fprintf(stdout, "%s\nAfter the restart, bushi doctor --runtime opencode says whether the plugin has started.\n", opencode.RestartNote)
 	}

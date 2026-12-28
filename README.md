@@ -32,6 +32,10 @@ It needs OpenCode 2.6 or later and adds to its config directory Bushi's instruct
 
 `--runtime opencode` also points `bushi doctor`, `bushi uninstall` and `bushi config` at OpenCode; without it they act on Claude Code. Each keeps its own agent models: `bushi config set verifier --runtime opencode --model provider/model#variant`.
 
+### Local files in worktrees
+
+A new git worktree lacks the files git ignores, such as `.env.local`. When a session starts in a linked worktree, on either runtime and whoever made the worktree, Bushi copies there the `.env*` files that the main checkout has and git ignores; the agent is told their names, never their contents. A `.worktreeinclude` in the main checkout, in `.gitignore` syntax, decides instead when there is one: use it to copy other ignored files, fewer, or none (an empty one). A file is copied only when both checkouts ignore it and it is not there yet, and without a `.worktreeinclude` the directories git ignores whole, such as `node_modules/`, are left out. `bushi install --no-worktree-files` turns the copy off.
+
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 
 To show command output in a pull request as an image, `bushi capture term --out out.png -- <command>` draws it as a terminal card (`--file <saved>` with `--command` or `--title` draws output saved earlier instead), and `bushi capture diff` draws a before and an after with the changed lines marked; both print a JSON line with the files and their alt text. With `--command`, a saved file that already starts with a `$ ` command line is refused, since `--command` draws that line. Each card keeps its alt text in the PNG, and `bushi capture check pr-block.md` reports every image of an evidence block whose alt text is not the one printed. `bushi capture html pr-block.md --out evidence.html` writes the same block as one inert HTML page, images embedded, for a pull request's Artifacts tab; it refuses a block outside the evidence format or a page over 8 MiB.

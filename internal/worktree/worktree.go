@@ -41,7 +41,7 @@ func CopyIgnored(dir string) ([]string, error) {
 	}
 	paths = slices.DeleteFunc(paths, func(p string) bool {
 		_, err := os.Lstat(filepath.Join(worktree, p))
-		return err == nil || !realDirs(worktree, path.Dir(p), false)
+		return err == nil || !realDirs("", worktree, path.Dir(p))
 	})
 	for _, checkout := range []string{root, worktree} {
 		if paths, err = ignored(checkout, paths); err != nil {
@@ -79,6 +79,10 @@ func mainCheckout(worktree string) string {
 	a, errA := os.Stat(root)
 	b, errB := os.Stat(worktree)
 	if errA != nil || errB != nil || os.SameFile(a, b) {
+		return ""
+	}
+	// With --separate-git-dir git lists the git directory first, not a checkout.
+	if inside, err := git(root, "", "rev-parse", "--is-inside-work-tree"); err != nil || inside != "true\n" {
 		return ""
 	}
 	return root
@@ -134,7 +138,7 @@ func copyNew(root, worktree, rel string) (bool, error) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return false, err
 	}
-	if !realDirs(worktree, path.Dir(rel), true) {
+	if !realDirs(root, worktree, path.Dir(rel)) {
 		return false, nil
 	}
 	in, err := os.Open(src)
@@ -161,18 +165,22 @@ func copyNew(root, worktree, rel string) (bool, error) {
 }
 
 // realDirs reports whether the directories of dir under worktree are real ones, since a branch may commit a symlink
-// that leads outside; it makes the missing ones when asked to.
-func realDirs(worktree, dir string, create bool) bool {
-	at := worktree
+// that leads outside. Given root, it makes the missing ones with the mode they have there.
+func realDirs(root, worktree, dir string) bool {
+	at := ""
 	for _, part := range strings.Split(dir, "/") {
 		at = filepath.Join(at, part)
-		if create {
-			if err := os.Mkdir(at, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		if root != "" {
+			from, err := os.Stat(filepath.Join(root, at))
+			if err != nil {
+				return false
+			}
+			if err := os.Mkdir(filepath.Join(worktree, at), from.Mode().Perm()); err != nil && !errors.Is(err, os.ErrExist) {
 				return false
 			}
 		}
-		fi, err := os.Lstat(at)
-		if !create && errors.Is(err, os.ErrNotExist) {
+		fi, err := os.Lstat(filepath.Join(worktree, at))
+		if root == "" && errors.Is(err, os.ErrNotExist) {
 			return true
 		}
 		if err != nil || !fi.IsDir() {
