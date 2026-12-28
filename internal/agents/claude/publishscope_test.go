@@ -223,3 +223,16 @@ func TestAMergeLookupThatAnswersIsUsed(t *testing.T) {
 		t.Errorf("answer = %q", got)
 	}
 }
+
+func TestADocumentCountsOnlyForWhatItsCommitDeclares(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "docs/permissions.md", "a\n", "docs: permissions")
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); got != "" {
+		t.Errorf("a guide named permissions.md: %q", got)
+	}
+	commitFile(t, repo, "docs/permissions.md", "b\n", "docs: permissions again\n\nRisk: item 2 (steps)")
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); !strings.Contains(got, "1 high-risk work-unit commit") || !strings.Contains(got, "permissions again (item 2)") {
+		t.Errorf("a guide declared item 2: %q", got)
+	}
+}

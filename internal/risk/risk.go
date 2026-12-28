@@ -24,12 +24,23 @@ var (
 	authName      = regexp.MustCompile(`^(auth|authn|authz|oauth|rbac|acl|security|permissions?)([_.-]|$)`)
 	ciPaths       = regexp.MustCompile(`^(\.github/workflows/|\.circleci/|\.buildkite/)|(^|/)(\.gitlab-ci\.ya?ml|Jenkinsfile|azure-pipelines\.ya?ml)$`)
 	manifests     = regexp.MustCompile(`^(go\.(mod|sum)|package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|requirements[\w.-]*\.txt|pyproject\.toml|poetry\.lock|Pipfile(\.lock)?|Gemfile(\.lock)?|pom\.xml|build\.gradle(\.kts)?|composer\.(json|lock))$`)
+	proseFile     = regexp.MustCompile(`(?i)\.(md|markdown|rst|adoc)$`)
+	agentText     = regexp.MustCompile(`(^|/)((CLAUDE\.local|GEMINI|copilot-instructions)\.md$|(agents|skills|prompts|commands|output-styles|\.claude|\.cursor|\.github)/)`)
 )
 
-// Classify returns one finding per path that falls in a narrow high-risk class.
+// passiveDoc reports whether path is documentation no program or agent follows, by its name alone. A .txt file is
+// left out, since it often holds data.
+func passiveDoc(path string) bool {
+	return proseFile.MatchString(path) && !IsInstructionText(path) && !agentText.MatchString(path)
+}
+
+// Classify returns one finding per path that falls in a narrow high-risk class; passive documentation never does.
 func Classify(paths []string) []Finding {
 	var out []Finding
 	for _, p := range paths {
+		if passiveDoc(p) {
+			continue
+		}
 		segs := strings.Split(p, "/")
 		base := path.Base(p)
 		switch {

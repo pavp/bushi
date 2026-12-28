@@ -159,8 +159,9 @@ Commands:
                                 with "schema": 8 and the rule ids denials.log beside it uses
   risk [--base <ref>] [--unverified]
                                 Name the high-risk items the changed paths raise (migrations, auth,
-                                CI, dependency manifests) since the base-commit of the branch's task
-                                document, found in any worktree, or the merge-base with the default branch;
+                                CI, dependency manifests; never a documentation page) since the base-commit
+                                of the branch's task document, found in any worktree, or the merge-base with
+                                the default branch;
                                 --unverified prints instead the baseline a bushi-verifier takes and the
                                 high-risk commits since it that no passing verdict covers, then any open verifier blocker
   trial analyze <transcript.jsonl>
