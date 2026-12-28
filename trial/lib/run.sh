@@ -7,7 +7,8 @@
 # either way), TRIAL_ROOT (default ~/bushi-trials/<scenario>), TRIAL_CONFIG_DIR (default ~/.claude-bushi-trial, logged in
 # once; it serves one trial root, recorded in its bushi-trial-root, and TRIAL_CONFIG_REBIND=1 moves it to another),
 # TURN_TIMEOUT seconds per turn (default 600), TRIAL_EFFORT effort for Bushi's agents (default medium),
-# TRIAL_ANY_MODEL=1 to allow a model other than Sonnet or Haiku.
+# TRIAL_ANY_MODEL=1 to allow a model other than Sonnet or Haiku, TRIAL_ENV space-separated NAME=value variables for
+# claude, recorded in the run's key.
 # claude's Bash runs /bin/bash with the driver's PATH (--check prints shell), so the user's ~/.zshrc aliases (ls=eza,
 # which waits on stdin) stay out of the session: Claude Code sources ~/.zshrc for zsh whatever ZDOTDIR says, and only
 # ~/.bashrc for bash. A turn ends when the terminal status leaves working or, since a Bash call moved to the
@@ -100,7 +101,7 @@ check=0
 if [[ ${1:-} == --check ]]; then check=1; shift; fi
 scenario=${1:-} arm=${2:-} slot=${3:-} model=${4:-}
 if [[ ! $scenario =~ ^[a-z0-9-]+$ || ! $arm =~ ^[a-z0-9.-]+$ || ! $slot =~ ^[0-9]{1,2}$ || -z $model ]]; then
-  sed -n '3,22p' "$0" >&2
+  sed -n '3,23p' "$0" >&2
   exit 2
 fi
 
@@ -169,6 +170,10 @@ fi
 root=${TRIAL_ROOT:-$HOME/bushi-trials/$scenario}
 config=${TRIAL_CONFIG_DIR:-$HOME/.claude-bushi-trial}
 turn_timeout=${TURN_TIMEOUT:-600}
+read -ra extra_env <<<"${TRIAL_ENV:-}"
+for v in ${extra_env[@]+"${extra_env[@]}"}; do
+  [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "TRIAL_ENV: $v is not NAME=value"
+done
 effort=${TRIAL_EFFORT:-medium}
 port=$((7500 + slot))
 session_shell=/bin/bash
@@ -196,7 +201,7 @@ if ((check)); then
     seed "$seed" compaction "$compaction" answers "${answers[*]-}" drops "${drops[*]-}" \
     turns "$(grep -c '[^[:space:]]' "$here/turns.txt")" shell "$session_shell" \
     model "$model" effort "$effort" root "$root" config "$config" port "$port" fixture "$fixture" \
-    settings "$(memory_settings "$(physical "$root")/runs")"
+    env "${extra_env[*]-}" settings "$(memory_settings "$(physical "$root")/runs")"
   exit 0
 fi
 
@@ -276,7 +281,7 @@ hook_from=$(if [[ -f $config/bushi/hook.log ]]; then wc -l <"$config/bushi/hook.
 say "launch $name slot $slot, settings $settings"
 hcx run --bg --no-parent --name "$name" --cwd "$work" \
   env CLAUDE_CONFIG_DIR="$config" BUSHI_HOME="$BUSHI_HOME" ENGRAM_DATA_DIR="$ENGRAM_DATA_DIR" ENGRAM_PORT="$port" \
-  ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_SHELL="$session_shell" PATH="$PATH" \
+  ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_SHELL="$session_shell" PATH="$PATH" ${extra_env[@]+"${extra_env[@]}"} \
   claude --model "$model" --settings "$settings" --allowedTools "$tools" >/dev/null
 
 stuck() { screen >"$run/blocked-screen.txt"; die "turn $turn: $1, screen in $run/blocked-screen.txt"; }
@@ -417,8 +422,8 @@ jq -n --arg scenario "$scenario" --arg workdir "$workdir" --arg base "$base" --a
 
 jq -n --arg run "$id" --arg scenario "$scenario" --arg arm "$arm" --arg model "$model" --argjson slot "$slot" --argjson port "$port" \
   --arg claude "$(claude --version)" --arg commit "$commit" --arg head "$head" \
-  --arg started "$started" --arg ended "$ended" --argjson permissions "$permissions" --arg config "$config_hash" --arg config_dir "$config" \
+  --arg started "$started" --arg ended "$ended" --argjson permissions "$permissions" --arg config "$config_hash" --arg config_dir "$config" --arg env "${extra_env[*]-}" \
   --argjson questions "$(printf '%s\n' ${questions[@]+"${questions[@]}"} | jq -s 'map(select(. != null))')" \
   '{run: $run, scenario: $scenario, arm: $arm, model: $model, slot: $slot, port: $port, claude: $claude, bushi_commit: $commit, head: $head,
-    config_hash: $config, config_dir: $config_dir, started: $started, ended: $ended, permissions: $permissions, questions: $questions}' >"$root/keys/$id.json"
+    config_hash: $config, config_dir: $config_dir, env: $env, started: $started, ended: $ended, permissions: $permissions, questions: $questions}' >"$root/keys/$id.json"
 say "done: $run"
