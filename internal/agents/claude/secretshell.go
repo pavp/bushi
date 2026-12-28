@@ -248,12 +248,11 @@ func (s *shellReader) command(words []string, stdin string, at *shellPlace) {
 	case name == "eval":
 		s.script(strings.Join(words[1:], " "), at)
 	case shells[name]:
-		if script, ok := shellScript(words[1:]); ok {
-			s.script(script, at.inner())
-		} else if file := scriptFile(words[1:]); file != "" {
+		script, file := shellInput(words)
+		if file != "" {
 			s.files([]string{file}, at.dir)
 		} else {
-			s.script(stdin, at.inner())
+			s.script(cmp.Or(script, stdin), at.inner())
 		}
 	case name == "cd" || name == "pushd":
 		to := slices.DeleteFunc(slices.Clone(words[1:]), func(w string) bool { return strings.HasPrefix(w, "-") })
@@ -274,22 +273,6 @@ func (s *shellReader) command(words []string, stdin string, at *shellPlace) {
 			}
 		}
 	}
-}
-
-// scriptFile returns the file a shell without -c runs, empty when it runs its input.
-func scriptFile(args []string) string {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "/dev/stdin", !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.Contains(a, "s"):
-			return ""
-		case !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "+"):
-			return a
-		case namesShellOption(a):
-			i++
-		}
-	}
-	return ""
 }
 
 // files refuses those of files, as a command in dir names them, that are secret.
@@ -336,10 +319,9 @@ func namedFiles(words []string) []string {
 		if !ok {
 			return nil
 		}
-		args = slices.DeleteFunc(slices.Clone(args), func(w string) bool {
+		files := slices.DeleteFunc(namedFiles(append([]string{reader}, args...)), func(w string) bool {
 			return strings.HasPrefix(w, ":!") || strings.HasPrefix(w, ":^") || strings.HasPrefix(w, ":(exclude")
 		})
-		files := namedFiles(append([]string{reader}, args...))
 		for i, f := range files {
 			files[i] = joinDir(dir, f)
 		}
