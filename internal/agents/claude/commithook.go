@@ -169,6 +169,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 	defer func() {
 		if decision != "deny" {
 			startSessionCommand(input)
+			startCommandWindow(input)
 			for _, c := range calls {
 				recordPreCheck(c.dir, !c.known || c.unread())
 			}

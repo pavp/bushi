@@ -29,6 +29,8 @@ const (
 // The use comes from the event when it holds one, else from the transcript. A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the zones.
 func AfterBatch(input agents.Event) (agents.Decision, error) {
+	// A command that fails has no PostToolUse, so its window ends here, with the batch it ran in.
+	endCommandWindows(input, func(_, agent string) bool { return agent == input.AgentID })
 	if input.AgentType != "" {
 		return agents.Decision{}, nil
 	}

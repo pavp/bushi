@@ -57,7 +57,7 @@ func TestAHandWrittenBushiHookIsTakenOverAndRestoredOnUninstall(t *testing.T) {
 	if err := Install(opts); err != nil {
 		t.Fatal(err)
 	}
-	if got := postEntry(t, path); !reflect.DeepEqual(got, decode(t, `{"matcher":"Write|Edit","hooks":[{"type":"command","command":"`+postCommand+`","timeout":5}]}`)) {
+	if got := postEntry(t, path); !reflect.DeepEqual(got, decode(t, `{"matcher":"Edit|Write|NotebookEdit","hooks":[{"type":"command","command":"`+postCommand+`","timeout":5}]}`)) {
 		t.Errorf("install did not take the entry over: %v", got)
 	}
 	if got := hookCommands(t, opts.Adapter.ConfigDir(), "PostToolUse"); len(slices.DeleteFunc(slices.Clone(got), func(c string) bool { return c != postCommand })) != 1 {

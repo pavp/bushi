@@ -305,8 +305,8 @@ func undeclaredRisk(root, base string, input agents.Event) (block, notice string
 	if err != nil {
 		return "", "", nil, err
 	}
-	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
-	uncommitted = slices.DeleteFunc(uncommitted, func(p string) bool { return !slices.Contains(edits, filepath.Join(root, unquoted(p))) })
+	mine := ownChange(input)
+	uncommitted = slices.DeleteFunc(uncommitted, func(p string) bool { return !mine(filepath.Join(root, unquoted(p))) })
 	replyItems, replyFound := risk.Declared(input.LastMessage)
 	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
 	var committed []string
