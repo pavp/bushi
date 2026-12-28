@@ -2,6 +2,10 @@ package claude
 
 import (
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/agents"
@@ -56,16 +60,78 @@ func AfterWorktree(input agents.Event) (agents.Decision, error) {
 	return agents.Decision{Context: toldFiles(copyLocalFiles(input, input.Cwd))}, nil
 }
 
-// copyIntoAdded does it for each worktree a shell command that ended added.
-func copyIntoAdded(input agents.Event) []string {
-	var msgs []string
+// treesBefore keeps, for each running command that may add a worktree, the linked worktrees each repository it names
+// had, or no repository when Bushi cannot tell which one it adds to.
+const treesBefore = "worktrees-before"
+
+// noteWorktrees records them before the command runs: afterwards neither its text, which may hold variables or a loop,
+// nor the directory Claude Code reports, where the command ended, says which worktree is new.
+func noteWorktrees(input agents.Event) {
+	if input.ToolUseID == "" || !strings.Contains(input.Tool.Command, "worktree") {
+		return
+	}
+	dirs := []string{input.Cwd}
+	unknown := false
 	for _, sc := range shellCommands(input.Tool.Command, input.Cwd) {
 		words := withoutKeywords(sc.words)
-		if len(words) == 0 || words[0] != "git" {
+		if len(words) == 0 || filepath.Base(words[0]) != "git" {
 			continue
 		}
-		if sub, args, dir := gitSubcommand(words[1:], sc.dir); sub == "worktree" {
-			if s := toldFiles(copyLocalFiles(input, createdDir(sub, args, dir))); s != "" {
+		if sub, args, dir := gitSubcommand(words[1:], sc.dir); sub == "worktree" && len(args) > 0 && args[0] == "add" {
+			dirs = append(dirs, dir)
+			_, err := commonDir(dir)
+			unknown = unknown || err != nil
+		}
+	}
+	var lines []string
+	for _, dir := range dirs {
+		if common, err := commonDir(dir); err == nil {
+			had := slices.Sorted(maps.Keys(linkedWorktrees(common)))
+			lines = append(lines, strings.Join([]string{input.ToolUseID, common, strings.Join(had, "/")}, "\t"))
+		}
+	}
+	if unknown {
+		lines = append(lines, input.ToolUseID+"\t\t")
+	}
+	slices.Sort(lines)
+	addSessionLines(input.StateDir, treesBefore, input.SessionID, slices.Compact(lines)...)
+}
+
+// linkedWorktrees maps the linked worktrees of a repository to their directories. The key holds when git wrote a file
+// it never rewrites, since a worktree removed and added again keeps its name.
+func linkedWorktrees(common string) map[string]string {
+	trees := map[string]string{}
+	entries, _ := os.ReadDir(filepath.Join(common, "worktrees"))
+	for _, e := range entries {
+		admin := filepath.Join(common, "worktrees", e.Name())
+		made, err := os.Stat(filepath.Join(admin, "commondir"))
+		link, linkErr := os.ReadFile(filepath.Join(admin, "gitdir"))
+		if err != nil || linkErr != nil {
+			continue
+		}
+		trees[fmt.Sprintf("%s@%d", e.Name(), made.ModTime().UnixNano())] = filepath.Dir(joinDir(admin, strings.TrimSpace(string(link))))
+	}
+	return trees
+}
+
+// copyIntoAdded brings the files into each worktree the commands that ended, whose ids calls holds, added.
+func copyIntoAdded(input agents.Event, calls []string) []string {
+	var msgs []string
+	for _, line := range takeSessionLines(input.StateDir, treesBefore, input.SessionID, calls) {
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		if f[1] == "" {
+			msgs = append(msgs, "Bushi could not tell which repository the command adds a worktree to, so it copied no local files there. They arrive when a session starts in that worktree. Never copy them yourself; if the project needs them now, tell the user.\n")
+			continue
+		}
+		now, had := linkedWorktrees(f[1]), strings.Split(f[2], "/")
+		for _, key := range slices.Sorted(maps.Keys(now)) {
+			if slices.Contains(had, key) {
+				continue
+			}
+			if s := toldFiles(copyLocalFiles(input, now[key])); s != "" {
 				msgs = append(msgs, s)
 			}
 		}

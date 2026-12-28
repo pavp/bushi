@@ -322,7 +322,7 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 	if warn := closeCommand(input.Tool.Command, input.Cwd, input.ToolUseID); warn != "" {
 		msgs = append(msgs, warn)
 	}
-	msgs = append(msgs, copyIntoAdded(input)...)
+	msgs = append(msgs, copyIntoAdded(input, []string{input.ToolUseID})...)
 	s, landed := postCheck(input.Cwd)
 	if s != "" {
 		msgs = append(msgs, s)

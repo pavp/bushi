@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,13 +122,35 @@ func TestASessionSaysWhyNoFilesWereCopied(t *testing.T) {
 	}
 }
 
-// afterCommand reports a shell command that ended to the runtime's hook and returns what the agent is told.
-func afterCommand(t *testing.T, runtime, dir, cwd, command string) string {
+// runCommand runs a shell command in cwd between the hooks the runtime runs around it, and returns what the agent is told.
+func runCommand(t *testing.T, runtime, dir, cwd, command string) string {
 	t.Helper()
+	opencode := map[string]any{"sessionID": "s1", "callID": command, "agent": "build", "cwd": cwd, "configDir": dir, "tool": "shell", "input": map[string]any{"command": command}}
+	claude := map[string]any{"session_id": "s1", "tool_use_id": command, "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": command}}
 	if runtime == "opencode" {
-		return sessionAnswer(t, "post-tool-use-bash", map[string]any{"sessionID": "s1", "callID": "c1", "agent": "build", "cwd": cwd, "configDir": dir, "tool": "shell", "input": map[string]any{"command": command}}).Context
+		sessionAnswer(t, "pre-tool-use-bash", opencode)
+	} else {
+		claudeContext(t, "pre-tool-use-bash", claude)
 	}
-	return claudeContext(t, "post-tool-use-bash", map[string]any{"session_id": "s1", "tool_use_id": "t1", "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+	ended := filepath.Join(t.TempDir(), "ended")
+	cmd := exec.Command("bash", "-c", "trap 'pwd > "+ended+"' EXIT\n"+command)
+	cmd.Dir = cwd
+	err := cmd.Run()
+	if runtime == "opencode" {
+		return sessionAnswer(t, "post-tool-use-bash", opencode).Context
+	}
+	// Claude Code names the directory the command ended in, and tells only the batch of one that failed.
+	at, readErr := os.ReadFile(ended)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	claude["cwd"] = strings.TrimSpace(string(at))
+	if err == nil {
+		return claudeContext(t, "post-tool-use-bash", claude)
+	}
+	transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
+	writeFile(t, transcript, "")
+	return claudeContext(t, "post-tool-batch", map[string]any{"session_id": "s1", "cwd": claude["cwd"], "transcript_path": transcript, "tool_calls": []any{map[string]any{"tool_use_id": command}}})
 }
 
 func claudeContext(t *testing.T, hook string, in map[string]any) string {
@@ -147,30 +168,54 @@ func claudeContext(t *testing.T, hook string, in map[string]any) string {
 
 func TestAWorktreeACommandAddsGetsTheIgnoredEnvFiles(t *testing.T) {
 	for _, runtime := range []string{"claude-code", "opencode"} {
-		repo, wt, dir := envRepo(t)
-		for _, command := range []string{
-			"git worktree add -b feat/z %s", "cd " + repo + " && git worktree add --detach %s HEAD && ls %[1]s", "git -C " + repo + " worktree add -B feat/w %s",
-		} {
-			added := filepath.Join(t.TempDir(), "added")
-			command = fmt.Sprintf(command, added)
-			if out, err := exec.Command("bash", "-c", "cd "+repo+" && "+command).CombinedOutput(); err != nil {
-				t.Fatalf("%s: %v %s", command, err, out)
+		t.Run(runtime, func(t *testing.T) {
+			repo, wt, dir := envRepo(t)
+			at := t.TempDir()
+			t.Setenv("AT", at)
+			writeFile(t, filepath.Join(repo, "sub", "f"), "x")
+			for _, c := range []struct {
+				from, command string
+				added         []string
+			}{
+				{repo, "git worktree add -b feat/a " + at + "/a", []string{"a"}},
+				{at, "git -C " + repo + " worktree add -B feat/b " + at + "/b", []string{"b"}},
+				{at, "cd " + repo + " && git worktree add --detach " + at + "/c HEAD && ls " + at + "/c", []string{"c"}},
+				{repo, "git worktree add .worktrees/d -b feat/d && ln -s $PWD/.worktrees/d $AT/d && cd .worktrees/d && pwd", []string{"d"}},
+				{filepath.Join(repo, "sub"), "cd .. && git worktree add .worktrees/e -b feat/e && ln -s $PWD/.worktrees/e $AT/e", []string{"e"}},
+				{repo, `W=$AT/f; git worktree add "$W" -b feat/f`, []string{"f"}},
+				{repo, `for b in g h; do git worktree add "$AT/$b" -b feat/$b; done`, []string{"g", "h"}},
+				{repo, "git worktree add -b feat/i $AT/i && cd $AT/i && false", []string{"i"}},
+				{repo, "git worktree remove --force $AT/a && git worktree add $AT/a feat/a", []string{"a"}},
+			} {
+				said := runCommand(t, runtime, dir, c.from, c.command)
+				for _, name := range c.added {
+					if got, err := os.ReadFile(filepath.Join(at, name, ".env.local")); err != nil || string(got) != "KEY="+envValue+"\n" {
+						t.Errorf("%s: %s/.env.local = %q, %v", c.command, name, got, err)
+					}
+				}
+				if strings.Count(said, "Bushi copied .env.local") != len(c.added) || strings.Contains(said, envValue) {
+					t.Errorf("%s: the agent is told %q", c.command, said)
+				}
 			}
-			said := afterCommand(t, runtime, dir, repo, command)
-			if got, err := os.ReadFile(filepath.Join(added, ".env.local")); err != nil || string(got) != "KEY="+envValue+"\n" {
-				t.Errorf("%s, %s: .env.local = %q, %v", runtime, command, got, err)
+			for _, command := range []string{"git worktree list", "git status", "echo git worktree add " + wt, "git worktree add -b feat/z " + wt + " || true", "git worktree add -b feat/z " + wt} {
+				if said := runCommand(t, runtime, dir, repo, command); strings.Contains(said, "Bushi copied") {
+					t.Errorf("%s: told %q", command, said)
+				}
 			}
-			if !strings.Contains(said, "Bushi copied .env.local") || !strings.Contains(said, added) || strings.Contains(said, envValue) {
-				t.Errorf("%s, %s: the agent is told %q", runtime, command, said)
+			if _, err := os.Stat(filepath.Join(wt, ".env.local")); !os.IsNotExist(err) {
+				t.Errorf("a worktree no command added got the file: %v", err)
 			}
-		}
-		for _, command := range []string{"git worktree list", "git status", "echo git worktree add " + wt} {
-			if said := afterCommand(t, runtime, dir, repo, command); strings.Contains(said, "Bushi copied") {
-				t.Errorf("%s, %s: told %q", runtime, command, said)
-			}
-		}
-		if _, err := os.Stat(filepath.Join(wt, ".env.local")); !os.IsNotExist(err) {
-			t.Errorf("%s: a worktree no command added got the file: %v", runtime, err)
+		})
+	}
+}
+
+func TestTheAgentHearsOfAWorktreeBushiCannotFind(t *testing.T) {
+	for _, runtime := range []string{"claude-code", "opencode"} {
+		repo, _, dir := envRepo(t)
+		at := t.TempDir()
+		said := runCommand(t, runtime, dir, at, "R="+repo+`; git -C "$R" worktree add `+at+"/a -b feat/a; true")
+		if !strings.Contains(said, "could not tell which repository") {
+			t.Errorf("%s: told %q", runtime, said)
 		}
 	}
 }
