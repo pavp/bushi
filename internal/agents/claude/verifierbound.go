@@ -664,7 +664,7 @@ func lastN[T any](s []T, n int) []T {
 }
 
 type riskCommit struct {
-	short, subject string
+	sha, short, subject string
 	// key is the author and time that tell whose session made the commit (see sessionCommits).
 	key   string
 	items []int
@@ -691,6 +691,11 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 // unverifiedFor is unverified; publishing, it also counts the own commits that only the local default branch
 // holds, measured against the remotes' copies of it (see aheadDefault), since a push or merge publishes them.
 func unverifiedFor(root string, st verifierState, ref string, publishing bool) (boundary string, commits []riskCommit, blocker string) {
+	return unverifiedAt(root, st, ref, publishing, 0)
+}
+
+// unverifiedAt is unverifiedFor for the depth-th commit whose content is compared with ref's (see sameContent).
+func unverifiedAt(root string, st verifierState, ref string, publishing bool, depth int) (boundary string, commits []riskCommit, blocker string) {
 	stored := loadStored(root)
 	all := st.verdicts()
 	inRef := historyOf(root, ref)
@@ -727,6 +732,7 @@ func unverifiedFor(root string, st verifierState, ref string, publishing bool) (
 	inFrom := historyOf(root, from)
 	covered := map[string]bool{}
 	var moved []string
+	var passed []passedCommit
 	for _, v := range all {
 		// A head in both histories has every commit of its range at or below from, outside ref's own commits,
 		// and is not moved; from need not be in ref's history (taskBase), hence both.
@@ -740,6 +746,7 @@ func unverifiedFor(root string, st verifierState, ref string, publishing bool) (
 		if out, err := gitOutput(root, span...); err == nil {
 			for _, sha := range strings.Fields(out) {
 				covered[sha] = true
+				passed = append(passed, passedCommit{sha, v.Head})
 			}
 			if !inRef.holds(v.Head) {
 				moved = append(moved, strings.Fields(out)...)
@@ -792,13 +799,29 @@ func unverifiedFor(root string, st verifierState, ref string, publishing bool) (
 		for _, item := range slices.Concat(declared, storedItems) {
 			items[item] = true
 		}
-		c := riskCommit{short, subject, commitKey(author, when), slices.Sorted(maps.Keys(items)), nil}
+		c := riskCommit{full, short, subject, commitKey(author, when), slices.Sorted(maps.Keys(items)), nil}
 		if stored.err != nil && !c.due() {
 			c.unread = &stored
 		}
 		if len(items) > 0 || c.unread != nil {
 			commits = append(commits, c)
 			counted[full] = true
+		}
+	}
+	if len(commits) > 0 && blocker == "" && depth < maxContentDepth {
+		start, _ := gitOutput(root, "merge-base", ref, taskdoc.BranchRef(root, def))
+		if len(landed) > 0 {
+			start = from
+		}
+		if same := sameContent(root, st, ref, start, commits[0].sha, lastN(passed, contentsKept), depth); same != "" {
+			held := historyOf(root, same)
+			commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return held.holds(c.sha) })
+			maps.DeleteFunc(counted, func(sha string, _ bool) bool { return held.holds(sha) })
+			above := slices.IndexFunc(carried, held.holds)
+			if above < 0 {
+				above = len(carried)
+			}
+			carried = slices.Insert(carried, above, same)
 		}
 	}
 	return carriedBoundary(root, boundary, carried, counted), commits, blocker

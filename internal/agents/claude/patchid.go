@@ -24,7 +24,7 @@ func patchIDFile(dir string) (string, bool) {
 	return filepath.Join(filepath.Dir(file), "patch-ids-v3.json"), ok
 }
 
-// patchIDs returns the patch-id of each of shas (full SHAs) that has one: git patch-id --verbatim over the lines it
+// patchIDs returns the patch-id of each of shas (a full SHA, or base..head for all that changed between two) that has one: git patch-id --verbatim over the lines it
 // adds and removes, without the lines around them, so a rebase that only moves those keeps it while a whitespace-only
 // or binary change gives a new one. A merge's is that of what its resolution changed. An empty commit, a clean
 // merge and a commit git cannot read have none, so they never match another.
@@ -76,12 +76,37 @@ func patchIDs(root string, shas []string) map[string]string {
 
 // computePatchIDs returns the patch-id of each of shas with a change of its own; it fails when git cannot read one of them.
 func computePatchIDs(root string, shas []string) (map[string]string, error) {
-	ids, err := patchIDsOf(root, shas, "--no-merges")
+	var commits, spans []string
+	for _, sha := range shas {
+		if base, head, span := strings.Cut(sha, ".."); span {
+			spans = append(spans, head+" "+base)
+		} else {
+			commits = append(commits, sha)
+		}
+	}
+	ids := map[string]string{}
+	if len(spans) > 0 {
+		whole, err := patchIDsOf(root, spans, "diff-tree")
+		if err != nil {
+			return nil, err
+		}
+		for _, span := range spans {
+			head, base, _ := strings.Cut(span, " ")
+			if id := whole[head]; id != "" {
+				ids[base+".."+head] = id
+			}
+		}
+	}
+	if len(commits) == 0 {
+		return ids, nil
+	}
+	own, err := patchIDsOf(root, commits, "log", "--no-walk=unsorted", "--format=commit %H", "--no-merges")
 	if err != nil {
 		return nil, err
 	}
+	maps.Copy(ids, own)
 	// git before 2.36 has no --remerge-diff: its merges get no patch-id, so a rewritten one counts again.
-	if merges, err := patchIDsOf(root, shas, "--merges", "--remerge-diff"); err == nil {
+	if merges, err := patchIDsOf(root, commits, "log", "--no-walk=unsorted", "--format=commit %H", "--merges", "--remerge-diff"); err == nil {
 		maps.Copy(ids, merges)
 	}
 	return ids, nil
@@ -91,15 +116,16 @@ func computePatchIDs(root string, shas []string) (map[string]string, error) {
 // of the conflict markers, and the lines that say why a path conflicts.
 var mergeLabels = regexp.MustCompile(`(?m)^remerge .*\n|^([-+](?:<{7,}|>{7,}|\|{7,})) .*$`)
 
-// patchIDsOf runs git patch-id --verbatim over the diffs of the shas that kind, git log options, selects. The diff
-// options are pinned so a user's configuration never changes an id: submodule ignore settings would hide a submodule
+// patchIDsOf runs git patch-id --verbatim over the diffs that kind, git log or diff-tree with its options, reads for
+// shas; for diff-tree each is a commit and the one to compare it with. The diff options are pinned so a user's configuration never changes an id: submodule ignore settings would hide a submodule
 // pointer change, and replace refs or grafts would lend one commit another's diff, giving two different changes one id.
 func patchIDsOf(root string, shas []string, kind ...string) (map[string]string, error) {
 	log := exec.Command("git", "--no-replace-objects", "-C", root, "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
-		"-c", "log.showRoot=true", "log", "--stdin", "--no-walk=unsorted", "-p", "--binary",
-		"--no-color", "--no-ext-diff", "--ignore-submodules=none", "--submodule=short", "--no-textconv", "--no-renames", "--diff-algorithm=myers",
-		"-U0", "--inter-hunk-context=0", "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H")
+		"-c", "log.showRoot=true")
 	log.Args = append(log.Args, kind...)
+	log.Args = append(log.Args, "--stdin", "-p", "--binary",
+		"--no-color", "--no-ext-diff", "--ignore-submodules=none", "--submodule=short", "--no-textconv", "--no-renames", "--diff-algorithm=myers",
+		"-U0", "--inter-hunk-context=0", "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/")
 	log.Env = append(os.Environ(), "GIT_GRAFT_FILE="+os.DevNull)
 	log.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
 	diffs, err := log.Output()
