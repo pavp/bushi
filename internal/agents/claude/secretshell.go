@@ -279,16 +279,14 @@ func (s *shellReader) command(words []string, stdin string, at *shellPlace) {
 // scriptFile returns the file a shell without -c runs, empty when it runs its input.
 func scriptFile(args []string) string {
 	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "-o" || a == "+o" || a == "-O" || a == "+O":
-			i++
-		case a == "-" || strings.HasPrefix(a, "--") || strings.HasPrefix(a, "+"):
-		case strings.HasPrefix(a, "-"):
-			if strings.Contains(a, "s") {
-				return ""
-			}
-		default:
+		a := args[i]
+		switch {
+		case a == "/dev/stdin", !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.Contains(a, "s"):
+			return ""
+		case !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "+"):
 			return a
+		case namesShellOption(a):
+			i++
 		}
 	}
 	return ""
@@ -338,6 +336,9 @@ func namedFiles(words []string) []string {
 		if !ok {
 			return nil
 		}
+		args = slices.DeleteFunc(slices.Clone(args), func(w string) bool {
+			return strings.HasPrefix(w, ":!") || strings.HasPrefix(w, ":^") || strings.HasPrefix(w, ":(exclude")
+		})
 		files := namedFiles(append([]string{reader}, args...))
 		for i, f := range files {
 			files[i] = joinDir(dir, f)
@@ -370,6 +371,9 @@ func namedFiles(words []string) []string {
 		case name == "curl" || name == "wget":
 			if m := sentFile.FindStringSubmatch(w); m != nil && name == "curl" {
 				files = append(files, m[1])
+				for _, f := range strings.Split(m[1], ",") {
+					files = append(files, strings.Trim(f, `"`))
+				}
 			} else if local, err := url.Parse(strings.TrimPrefix(w, "--url=")); err == nil && local.Scheme == "file" && name == "curl" {
 				files = append(files, local.Path)
 			} else if before, file, sent := strings.Cut(next, "@"); sent && name == "curl" && namedSentFile[w] && !strings.Contains(before, "=") {

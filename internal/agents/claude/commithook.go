@@ -967,11 +967,12 @@ func shellScript(args []string) (string, bool) {
 	script := false
 	i := 0
 	for ; i < len(args) && (strings.HasPrefix(args[i], "-") || strings.HasPrefix(args[i], "+")) && args[i] != "--"; i++ {
-		switch a := args[i]; {
-		case a == "-o" || a == "+o" || a == "-O" || a == "+O":
-			i++
-		case !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.Contains(a, "c"):
+		a := args[i]
+		if !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.Contains(a, "c") {
 			script = true
+		}
+		if namesShellOption(a) {
+			i++
 		}
 	}
 	if i < len(args) && args[i] == "--" {
@@ -981,6 +982,11 @@ func shellScript(args []string) (string, bool) {
 		return "", false
 	}
 	return args[i], true
+}
+
+// namesShellOption reports whether the word after a shell's argument is the name of an option, as in -euo pipefail.
+func namesShellOption(arg string) bool {
+	return !strings.HasPrefix(arg, "--") && (strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "+")) && strings.ContainsAny(arg, "oO")
 }
 
 // publishProblems returns the problems of each git push, git clean and gh pr merge in a Bash
