@@ -144,7 +144,7 @@ func OnSessionStart(input agents.Event) (agents.Decision, error) {
 	if input.Source == "startup" || input.Source == "resume" {
 		if s := copyLocalFiles(input, input.Cwd); s != "" {
 			d.UserMessage = strings.TrimPrefix(d.UserMessage+"\n"+s, "\n")
-			offer += s + localFilesRule
+			offer += toldFiles(s)
 		}
 	}
 	line := instanceLine(host, input.StateDir)
@@ -322,6 +322,7 @@ func AfterBash(input agents.Event) (agents.Decision, error) {
 	if warn := closeCommand(input.Tool.Command, input.Cwd, input.ToolUseID); warn != "" {
 		msgs = append(msgs, warn)
 	}
+	msgs = append(msgs, copyIntoAdded(input)...)
 	s, landed := postCheck(input.Cwd)
 	if s != "" {
 		msgs = append(msgs, s)

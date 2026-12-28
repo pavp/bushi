@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -84,6 +86,14 @@ func TestASessionCopiesNoFilesWhenItShouldNot(t *testing.T) {
 					}()
 					return startSession(t, runtime, dir, wt, "startup")
 				},
+				// Whether the user opted out cannot be read here.
+				"broken config": func() (string, string) {
+					for _, d := range []string{dir, os.Getenv("CLAUDE_CONFIG_DIR")} {
+						writeFile(t, config.Path(d), `{"schema": 1, "optOuts": ["worktree-files"], "unknown": 1}`)
+						defer os.Remove(config.Path(d))
+					}
+					return startSession(t, runtime, dir, wt, "startup")
+				},
 			} {
 				if context, notice := start(); strings.Contains(context+notice, "Bushi copied") {
 					t.Errorf("%s: told %q %q", name, context, notice)
@@ -103,8 +113,76 @@ func TestASessionSaysWhyNoFilesWereCopied(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(repo, ".worktreeinclude"), ".env*\n")
 	for _, runtime := range []string{"claude-code", "opencode"} {
-		if _, notice := startSession(t, runtime, dir, wt, "startup"); !strings.Contains(notice, "copied no local files") || !strings.Contains(notice, ".worktreeinclude") {
+		context, notice := startSession(t, runtime, dir, wt, "startup")
+		if !strings.Contains(notice, "copied no local files") || !strings.Contains(notice, ".worktreeinclude") {
 			t.Errorf("%s: the user is told %q", runtime, notice)
 		}
+		if !strings.Contains(context, "copied no local files") || !strings.Contains(context, "tell the user") {
+			t.Errorf("%s: the agent is told %q", runtime, context)
+		}
+	}
+}
+
+// afterCommand reports a shell command that ended to the runtime's hook and returns what the agent is told.
+func afterCommand(t *testing.T, runtime, dir, cwd, command string) string {
+	t.Helper()
+	if runtime == "opencode" {
+		return sessionAnswer(t, "post-tool-use-bash", map[string]any{"sessionID": "s1", "callID": "c1", "agent": "build", "cwd": cwd, "configDir": dir, "tool": "shell", "input": map[string]any{"command": command}}).Context
+	}
+	return claudeContext(t, "post-tool-use-bash", map[string]any{"session_id": "s1", "tool_use_id": "t1", "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+}
+
+func claudeContext(t *testing.T, hook string, in map[string]any) string {
+	t.Helper()
+	var got struct {
+		HookSpecificOutput struct{ AdditionalContext string }
+	}
+	if out := hookOut(t, jsonOf(t, in), hook); out != "" {
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	return got.HookSpecificOutput.AdditionalContext
+}
+
+func TestAWorktreeACommandAddsGetsTheIgnoredEnvFiles(t *testing.T) {
+	for _, runtime := range []string{"claude-code", "opencode"} {
+		repo, wt, dir := envRepo(t)
+		for _, command := range []string{
+			"git worktree add -b feat/z %s", "cd " + repo + " && git worktree add --detach %s HEAD && ls %[1]s", "git -C " + repo + " worktree add -B feat/w %s",
+		} {
+			added := filepath.Join(t.TempDir(), "added")
+			command = fmt.Sprintf(command, added)
+			if out, err := exec.Command("bash", "-c", "cd "+repo+" && "+command).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v %s", command, err, out)
+			}
+			said := afterCommand(t, runtime, dir, repo, command)
+			if got, err := os.ReadFile(filepath.Join(added, ".env.local")); err != nil || string(got) != "KEY="+envValue+"\n" {
+				t.Errorf("%s, %s: .env.local = %q, %v", runtime, command, got, err)
+			}
+			if !strings.Contains(said, "Bushi copied .env.local") || !strings.Contains(said, added) || strings.Contains(said, envValue) {
+				t.Errorf("%s, %s: the agent is told %q", runtime, command, said)
+			}
+		}
+		for _, command := range []string{"git worktree list", "git status", "echo git worktree add " + wt} {
+			if said := afterCommand(t, runtime, dir, repo, command); strings.Contains(said, "Bushi copied") {
+				t.Errorf("%s, %s: told %q", runtime, command, said)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(wt, ".env.local")); !os.IsNotExist(err) {
+			t.Errorf("%s: a worktree no command added got the file: %v", runtime, err)
+		}
+	}
+}
+
+func TestAWorktreeClaudeCodeEntersGetsTheIgnoredEnvFiles(t *testing.T) {
+	_, wt, _ := envRepo(t)
+	in := map[string]any{"session_id": "s1", "tool_use_id": "t1", "cwd": wt, "tool_name": "EnterWorktree", "tool_input": map[string]any{"name": "wt"}}
+	said := claudeContext(t, "post-tool-use-worktree", in)
+	if got, err := os.ReadFile(filepath.Join(wt, ".env.local")); err != nil || string(got) != "KEY="+envValue+"\n" {
+		t.Errorf(".env.local = %q, %v", got, err)
+	}
+	if !strings.Contains(said, "Bushi copied .env.local") || strings.Contains(said, envValue) {
+		t.Errorf("the agent is told %q", said)
 	}
 }

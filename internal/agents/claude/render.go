@@ -17,7 +17,7 @@ const (
 	styleName = "Bushi"
 	RuntimeID = "claude-code"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 15
+	RenderVersion = 16
 )
 
 // Adapter describes Bushi's desired state in Claude Code's formats and locations; core writes it.
@@ -80,6 +80,14 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	bashEntry, err := json.Marshal(map[string]any{
 		"matcher": "Bash",
 		"hooks":   []map[string]any{{"type": "command", "command": bashCommand, "timeout": 5}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	worktreeCommand := bushiPath + " hook post-tool-use-worktree"
+	worktreeEntry, err := json.Marshal(map[string]any{
+		"matcher": "EnterWorktree",
+		"hooks":   []map[string]any{{"type": "command", "command": worktreeCommand, "timeout": 5}},
 	})
 	if err != nil {
 		return nil, err
@@ -188,6 +196,10 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
+	entered, err := jsonEntry("settings.hooks.PostToolUse.EnterWorktree", manifest.KindJSONElement, settings, []string{"hooks", "PostToolUse"}, worktreeCommand, worktreeEntry)
+	if err != nil {
+		return nil, err
+	}
 	commit, err := jsonEntry("settings.hooks.PreToolUse.Bash", manifest.KindJSONElement, settings, []string{"hooks", "PreToolUse"}, commitCommand, commitEntry)
 	if err != nil {
 		return nil, err
@@ -224,11 +236,11 @@ func Render(root Root, state content.DesiredState, bushiPath string) ([]plan.Des
 	if err != nil {
 		return nil, err
 	}
-	for _, h := range []*plan.Desired{&hook, &post, &bash, &commit, &launch, &gate, &verifierStart, &verifierStop, &batch, &stop, &prompt, &compact} {
+	for _, h := range []*plan.Desired{&hook, &post, &bash, &entered, &commit, &launch, &gate, &verifierStart, &verifierStop, &batch, &stop, &prompt, &compact} {
 		h.OnForeign = plan.OverwriteIf
 		h.Overwritable = onlyBushiHooks
 	}
-	out = append(out, style, attribution, hook, post, bash, commit, launch, gate, verifierStart, verifierStop, batch, stop, prompt, compact)
+	out = append(out, style, attribution, hook, post, bash, entered, commit, launch, gate, verifierStart, verifierStop, batch, stop, prompt, compact)
 	var deny []string
 	for _, c := range state.Deny.Commands {
 		deny = append(deny, "Bash("+c+")")
