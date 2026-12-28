@@ -127,7 +127,7 @@ func TestBackstopReplaysARealSessionWithSyntheticEntriesAndACompaction(t *testin
 		if strings.HasPrefix(line, `{"type":"assistant"`) && !strings.Contains(line, `"model":"<synthetic>"`) && !strings.Contains(line, `"isSidechain":true`) {
 			compacted = false
 		}
-		u, ok, err := lastUsage(path)
+		u, ok, err := lastUsage(path, false)
 		if err != nil {
 			t.Fatalf("line %d: %v", i+1, err)
 		}

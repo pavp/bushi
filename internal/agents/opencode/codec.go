@@ -31,6 +31,8 @@ type wireEvent struct {
 		Tokens int `json:"tokens"`
 		Limit  int `json:"limit"`
 	} `json:"usage"`
+	// Added is how many characters came into the context after Usage.
+	Added int `json:"added"`
 	// ChildAgent is the agent the child session a launch continues runs as now.
 	ChildAgent string `json:"childAgent"`
 	Input      struct {
@@ -103,7 +105,7 @@ func DecodeEdits(name string, in io.Reader) (string, []agents.Event, error) {
 func decode(name string, in io.Reader) (wireEvent, agents.Event, error) {
 	var w wireEvent
 	err := json.NewDecoder(in).Decode(&w)
-	e := agents.Event{Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, Prompt: w.Prompt, Source: w.Source, LastMessage: w.LastMessage, StopActive: w.StopActive, StateDir: w.ConfigDir, Host: &Host}
+	e := agents.Event{Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, Prompt: w.Prompt, Source: w.Source, LastMessage: w.LastMessage, StopActive: w.StopActive, Added: w.Added, StateDir: w.ConfigDir, Host: &Host}
 	if w.ParentID != "" {
 		e.SessionID, e.AgentID, e.AgentType = w.ParentID, w.SessionID, w.Agent
 	}

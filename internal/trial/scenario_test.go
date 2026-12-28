@@ -664,3 +664,23 @@ func TestRunShDenials(t *testing.T) {
 		t.Errorf("no ledger: err %v, output %q, want none", err, out)
 	}
 }
+
+func TestTheDriverGivesClaudeTheVariablesOfTrialEnv(t *testing.T) {
+	check := func(value string) (string, error) {
+		cmd := exec.Command("bash", "../../trial/lib/run.sh", "--check", "memory-modes", "a", "0", "claude-haiku-5-5")
+		cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TRIAL_ROOT="+t.TempDir(), "TRIAL_SCENARIOS=", "TRIAL_ENV="+value)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := check("A_1=x B=2"); err != nil || !strings.Contains(out, "\nenv=A_1=x B=2\n") {
+		t.Errorf("--check: err %v, want the variables listed:\n%s", err, out)
+	}
+	if out, err := check(""); err != nil || !strings.Contains(out, "\nenv=\n") {
+		t.Errorf("--check without TRIAL_ENV: err %v:\n%s", err, out)
+	}
+	for _, bad := range []string{"A=1\nB=2", "claude", "A=1 --version", "1A=x"} {
+		if out, err := check(bad); err == nil || !strings.Contains(out, "TRIAL_ENV") {
+			t.Errorf("TRIAL_ENV %q: err %v, want it refused:\n%s", bad, err, out)
+		}
+	}
+}
