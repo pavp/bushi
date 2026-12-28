@@ -10,6 +10,9 @@ import (
 	"github.com/pavp/bushi/internal/plan"
 )
 
+//go:embed plugin/tui.js
+var tuiPlugin string
+
 //go:embed plugin/index.js
 var plugin string
 
@@ -53,6 +56,7 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	out := []plan.Desired{
 		file("instructions", filepath.Join(dir, "instructions.md"), state.OutputStyle+onOpenCode),
 		file("plugin.settings", filepath.Join(dir, "settings.json"), string(settingsJSON)+"\n"),
+		file("plugin.tui", filepath.Join(dir, "tui.js"), tuiPlugin),
 		file("plugin", filepath.Join(dir, "index.js"), plugin),
 	}
 	for _, agent := range state.Agents {

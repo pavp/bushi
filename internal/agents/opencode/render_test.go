@@ -48,6 +48,7 @@ func TestRenderWritesThePluginEveryAgentAndEverySkillFile(t *testing.T) {
 		filepath.Join("/cfg", "plugins", "bushi", "instructions.md"): "instructions",
 		filepath.Join("/cfg", "plugins", "bushi", "settings.json"):   "plugin.settings",
 		filepath.Join("/cfg", "plugins", "bushi", "index.js"):        "plugin",
+		filepath.Join("/cfg", "plugins", "bushi", "tui.js"):          "plugin.tui",
 	}
 	for _, a := range state.Agents {
 		want[filepath.Join("/cfg", "agents", a.Name+".md")] = "agent." + a.Name

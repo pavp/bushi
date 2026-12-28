@@ -32,7 +32,7 @@ It needs OpenCode 2.6 or later and adds to its config directory Bushi's instruct
 
 `--runtime opencode` also points `bushi doctor`, `bushi uninstall` and `bushi config` at OpenCode; without it they act on Claude Code. Each keeps its own agent models: `bushi config set verifier --runtime opencode --model provider/model#variant`.
 
-OpenCode shows the agent a message you send while it works once the running command ends. Bushi asks the agent to run commands over 30 seconds in the background, so that wait stays short; when one still holds your message, Ctrl+B moves it to the background without stopping it.
+OpenCode shows the agent a message you send while it works once the running command ends. Bushi asks the agent to run commands over 30 seconds in the background, and when one still holds your message it does what Ctrl+B does: the command goes on in the background and the agent reads you at once. A command that makes a commit keeps your message waiting until it ends, since Bushi checks the commit then. To leave a message for when all the work is done, press Ctrl+X and then Enter.
 
 ### Secret files
 

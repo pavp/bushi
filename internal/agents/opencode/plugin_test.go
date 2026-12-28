@@ -20,12 +20,12 @@ func TestThePlugin(t *testing.T) {
 		t.Skipf("node is needed: %q, %v", out, err)
 	}
 	// Reading the files makes them inputs of Go's test cache, which does not see what node reads.
-	for _, name := range []string{"plugin/index.js", "plugin/index.test.mjs"} {
+	for _, name := range []string{"plugin/index.js", "plugin/index.test.mjs", "plugin/tui.js", "plugin/tui.test.mjs"} {
 		if _, err := os.ReadFile(name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("node", "--test", "--test-reporter=tap", "plugin/index.test.mjs")
+	cmd := exec.Command("node", "--test", "--test-reporter=tap", "plugin/index.test.mjs", "plugin/tui.test.mjs")
 	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("%v\n%s", err, out)
@@ -44,6 +44,9 @@ func renderedSettings(t *testing.T, f content.Features) map[string]any {
 	}
 	if string(at("index.js")) != plugin {
 		t.Error("the installed plugin differs from the one Bushi ships")
+	}
+	if string(at("tui.js")) != tuiPlugin {
+		t.Error("the installed TUI plugin differs from the one Bushi ships")
 	}
 	var settings map[string]any
 	if err := json.Unmarshal(at("settings.json"), &settings); err != nil {
