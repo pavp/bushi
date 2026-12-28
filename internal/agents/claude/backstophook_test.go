@@ -42,6 +42,7 @@ func runBatch(t *testing.T, input map[string]any) (string, error) {
 }
 
 func TestZoneHighIsDeliveredOncePerCrossing(t *testing.T) {
+	t.Setenv(counterEnv, "0")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	under := transcript(t, `{"type":"user"}`, assistant(1, 1000, 100_000))
 	normal := transcript(t, `{"type":"user"}`, assistant(1, 1000, 10_000))
@@ -151,6 +152,7 @@ func TestBackstopReplaysARealSessionWithSyntheticEntriesAndACompaction(t *testin
 }
 
 func TestBackstopIgnoresAZeroReading(t *testing.T) {
+	t.Setenv(counterEnv, "0")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	over := transcript(t, assistant(2, 2000, 150_000))
 	zero := transcript(t, assistant(2, 2000, 150_000), `{"type":"user"}`, assistant(0, 0, 0))
@@ -237,6 +239,7 @@ func TestAnUnsetBackstopFollowsTheCachedAutoWindow(t *testing.T) {
 }
 
 func TestUnsetBackstopFollowsAKnownWindow(t *testing.T) {
+	t.Setenv(counterEnv, "0")
 	cached := `{"cachedGrowthBookFeatures": {"tengu_glimmering_blanket": {"windows": {"claude-opus-5-5": 400000}}}}`
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
 	for _, tt := range []struct {
@@ -285,6 +288,7 @@ func TestUnsetBackstopFollowsAKnownWindow(t *testing.T) {
 }
 
 func TestZoneHighIsDeliveredAgainAfterADrop(t *testing.T) {
+	t.Setenv(counterEnv, "0")
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	t.Setenv("CLAUDE_PROJECT_DIR", "")

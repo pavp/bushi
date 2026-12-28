@@ -26,7 +26,7 @@ const (
 	maxTail  = 16 << 20
 )
 
-// counterEnv turns the context counter on when it is 1.
+// counterEnv turns the context counter off when it is 0.
 const counterEnv = "BUSHI_CONTEXT_COUNTER"
 
 // compactionReserve is how far below its auto-compact window Claude Code compacts: near 367K on 400K, 967K on 1M.
@@ -45,7 +45,7 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	// never ends: what changed after it may be anyone's.
 	endCommandWindows(input, input.EndedCalls)
 	copied := strings.Join(copyIntoAdded(input, input.EndedCalls), "\n")
-	counting := os.Getenv(counterEnv) == "1" && input.Usage == nil
+	counting := os.Getenv(counterEnv) != "0" && input.Usage == nil
 	if counting {
 		awaitReply(input)
 	}

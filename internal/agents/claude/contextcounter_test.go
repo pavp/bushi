@@ -21,10 +21,11 @@ func TestTheContextCounterTellsWhatIsLeftAfterEachBatch(t *testing.T) {
 		}
 		return got
 	}
+	t.Setenv(counterEnv, "0")
 	if got := batch(path); got != "" {
-		t.Errorf("off by default: %q", got)
+		t.Errorf("turned off: %q", got)
 	}
-	t.Setenv(counterEnv, "1")
+	t.Setenv(counterEnv, "")
 	want := "Context: about 267K tokens left before compaction. For your planning only; do not mention it."
 	for range 2 {
 		if got := batch(path); got != want {
@@ -56,10 +57,11 @@ func TestTheContextCounterReadsASubagentsOwnTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := map[string]any{"session_id": "s1", "transcript_path": parent, "agent_type": "bushi-verifier", "agent_id": "a1"}
+	t.Setenv(counterEnv, "0")
 	if got, err := runBatch(t, in); got != "" || err != nil {
-		t.Errorf("off by default: %q, %v", got, err)
+		t.Errorf("turned off: %q, %v", got, err)
 	}
-	t.Setenv(counterEnv, "1")
+	t.Setenv(counterEnv, "")
 	if got, err := runBatch(t, in); got != "Context: about 340K tokens left before compaction. For your planning only; do not mention it." || err != nil {
 		t.Errorf("subagent told %q, %v", got, err)
 	}
@@ -71,7 +73,7 @@ func TestTheContextCounterReadsASubagentsOwnTranscript(t *testing.T) {
 func TestTheContextCounterCountsWhatTheBatchAdded(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000")
-	t.Setenv(counterEnv, "1")
+	t.Setenv(counterEnv, "")
 	call := func(id string, response any) any { return map[string]any{"tool_use_id": id, "tool_response": response} }
 	entry := func(id string, tokens, output int) string {
 		return fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":%q}],"usage":{"input_tokens":%d,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":%d}}}`, id, tokens, output)

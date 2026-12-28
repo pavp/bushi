@@ -36,6 +36,7 @@ func zoneLog(t *testing.T, dir string) []zones.Observation {
 }
 
 func TestPostToolBatchRecordsZoneChangesAndDeliversHighAtOnce(t *testing.T) {
+	t.Setenv(counterEnv, "0")
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
