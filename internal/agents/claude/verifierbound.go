@@ -1051,8 +1051,8 @@ func inBranchLog(root, branch, head string) bool {
 
 // verifierReason asks for a bushi-verifier once the high-risk commits of session since the last passing verdict
 // reach the bound, or at once when one names item 1 or 2, once per session and branch until its next pass. With
-// background tasks pending it waits for a verifier started on HEAD, without spending that reminder, so a blocked
-// verdict still asks at the next Stop.
+// background tasks pending it waits for a verifier started on HEAD, without spending that reminder. Commits a blocked
+// verdict on HEAD covers wait for the next commit, since checking them again would find the same.
 func verifierReason(root string, input agents.Event) string {
 	dir, session := input.StateDir, input.SessionID
 	file, ok := verifierFile(root)
@@ -1074,12 +1074,13 @@ func verifierReason(root string, input agents.Event) string {
 		}
 	}
 	own, reminded := sessionLines(dir, sessionCommits, session), sessionLines(dir, sessionReminded, session)
+	rejected := rejectedAtHead(root, st)
 	var boundary string
 	var commits []riskCommit
 	var keys []string
 	due := func() bool {
 		boundary, commits, _ = unverified(root, st, "HEAD")
-		commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return !slices.Contains(own, c.key) })
+		commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return !slices.Contains(own, c.key) || rejected(c.sha) })
 		keys = nil
 		for _, c := range commits {
 			keys = append(keys, stretch+" "+c.key)
@@ -1107,6 +1108,17 @@ func verifierReason(root string, input agents.Event) string {
 		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
 	}
 	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
+}
+
+// rejectedAtHead tells the commits that the last verdict on root's HEAD, a blocked one, covers.
+func rejectedAtHead(root string, st verifierState) func(sha string) bool {
+	head, err := gitOutput(root, "rev-parse", "HEAD")
+	for _, v := range slices.Backward(st.Verdicts) {
+		if err == nil && v.Head == head {
+			return func(sha string) bool { return !v.Pass && (v.Base == "" || !isAncestor(root, sha, v.Base)) }
+		}
+	}
+	return func(string) bool { return false }
 }
 
 // verifierRunning says whether a background verifier started on root's HEAD.
