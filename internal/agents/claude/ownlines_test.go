@@ -284,3 +284,60 @@ func TestABlockedCommitIsNeverHiddenByEqualContent(t *testing.T) {
 		})
 	}
 }
+
+func TestAVerificationNamesEachChangedCommitWithTheVersionThatPassed(t *testing.T) {
+	s := newAuthStack(t)
+	was1, was3 := shortRef(t, s.repo, "s1"), shortHead(t, s.repo)
+	old := fullRef(t, s.repo, "s1")
+	gitIn(t, s.repo, "switch", "-q", "s1")
+	s.amend("login", 10, "one, reviewed")
+	gitIn(t, s.repo, "rebase", "-q", "--onto", "s1", old, "feat/x")
+	s.amend("login", 20, "three, reviewed")
+	s.commit("token", 30, "new", "NEW")
+	s1, s3, last, main := shortRef(t, s.repo, "s1"), shortRef(t, s.repo, "HEAD^"), shortHead(t, s.repo), shortRef(t, s.repo, "main")
+	lines := func(prefix string, all ...string) string {
+		return prefix + strings.Join(all, "\n"+prefix) + "\n"
+	}
+	first := s1 + " S1 (item 2), changed since " + was1 + ", which passed"
+	third := s3 + " S3 (item 2), changed since " + was3 + ", which passed"
+	fresh := last + " NEW (item 2)"
+	report := func() string {
+		t.Helper()
+		got, err := UnverifiedReport(s.repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if want := "baseline " + main + "\n" + lines("", first, third, fresh); report() != want {
+		t.Errorf("report = %q, want %q", report(), want)
+	}
+	if got := unverifiedProblem(s.repo, "HEAD"); !strings.Contains(got, lines("  - ", first, third, fresh)+"Its range: baseline "+main+", HEAD "+last+".\n") {
+		t.Errorf("refusal = %q", got)
+	}
+	s.verdict("HEAD~2", "HEAD", "pass")
+	if want := "baseline " + main + "\n" + lines("", first); report() != want {
+		t.Errorf("after a pass above the first commit: report = %q, want %q", report(), want)
+	}
+	s.verdict("main", "s1", "pass")
+	if got := report(); !strings.HasPrefix(got, "no unverified high-risk commits") {
+		t.Errorf("after both passes: report = %q", got)
+	}
+	s.amend("token", 30, "newer")
+	if want := "baseline " + shortRef(t, s.repo, "HEAD^") + "\n" + shortHead(t, s.repo) + " NEW (item 2), changed since " + last + ", which passed\n"; report() != want {
+		t.Errorf("after amending the last commit: report = %q, want %q", report(), want)
+	}
+}
+
+func TestTheReminderAtTheEndOfATurnNamesTheRange(t *testing.T) {
+	s := newAuthStack(t)
+	was, base := shortHead(t, s.repo), shortRef(t, s.repo, "HEAD^")
+	runSessionStart(t, map[string]any{"session_id": "s1", "cwd": s.repo, "source": "startup"})
+	s.amend("login", 20, "three, reviewed")
+	ownWork(t, s.repo, "s1")
+	got := runStop(t, map[string]any{"session_id": "s1", "cwd": s.repo, "last_assistant_message": "Done.\n\nRisk: security [R2] (auth)"}).Reason
+	want := " S3 (item 2), changed since " + was + ", which passed\nIts range: baseline " + base + ", HEAD " + shortHead(t, s.repo) + "."
+	if !strings.Contains(got, want) {
+		t.Errorf("reminder = %q, want it to contain %q", got, want)
+	}
+}

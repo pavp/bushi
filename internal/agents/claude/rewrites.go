@@ -116,6 +116,37 @@ func carry(root string, own, moved []string, covered map[string]bool) []string {
 	return carried
 }
 
+// namePassed sets, on each of commits, the commit of passed it rewrites: one with its author and time that ref left
+// behind and whose change ref no longer holds, each naming one, first those that share a subject, since two commits
+// can be made in the same second.
+func namePassed(root string, commits []riskCommit, passed []passedCommit, inRef *history, w *rewrites) {
+	var left []string
+	for _, p := range passed {
+		if !inRef.holds(p.sha) {
+			left = append(left, p.sha)
+		}
+	}
+	if len(commits) == 0 || len(left) == 0 {
+		return
+	}
+	out, _ := gitInput(root, strings.Join(left, "\n")+"\n", "log", "--stdin", "--no-walk=unsorted", "--format=%H%x09%h%x09%ae%x09%at%x09%s")
+	named := map[string]bool{}
+	for _, sameSubject := range []bool{true, false} {
+		for i := range commits {
+			c := &commits[i]
+			for _, line := range slices.Backward(strings.Split(out, "\n")) {
+				f := strings.SplitN(line, "\t", 5)
+				if c.was != "" || len(f) != 5 || named[f[0]] || sameSubject != (f[4] == c.subject) {
+					continue
+				}
+				if at, _ := strconv.ParseInt(f[3], 10, 64); commitKey(f[2], at) == c.key && w.find(f[0]) == "" {
+					c.was, named[f[0]] = f[1], true
+				}
+			}
+		}
+	}
+}
+
 // commitKeys returns the commitKey of each of shas, which a rebase or amend keeps.
 func commitKeys(root string, shas []string) map[string]string {
 	keys := map[string]string{}

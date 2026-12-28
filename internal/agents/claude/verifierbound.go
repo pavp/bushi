@@ -668,6 +668,8 @@ type riskCommit struct {
 	// key is the author and time that tell whose session made the commit (see sessionCommits).
 	key   string
 	items []int
+	// was is the short sha of the passed commit this one rewrites with other lines, empty for a new one.
+	was string
 	// unread is the store that could not be read, set when the commit names neither item 1 nor 2 by what could be
 	// read: the store may declare one for it, whatever its trailer says.
 	unread *storedRisk
@@ -799,7 +801,7 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 		for _, item := range slices.Concat(declared, storedItems) {
 			items[item] = true
 		}
-		c := riskCommit{full, short, subject, commitKey(author, when), slices.Sorted(maps.Keys(items)), nil}
+		c := riskCommit{full, short, subject, commitKey(author, when), slices.Sorted(maps.Keys(items)), "", nil}
 		if stored.err != nil && !c.due() {
 			c.unread = &stored
 		}
@@ -817,6 +819,7 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 			held := historyOf(root, same)
 			commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return held.holds(c.sha) })
 			maps.DeleteFunc(counted, func(sha string, _ bool) bool { return held.holds(sha) })
+			maps.Copy(covered, held.set)
 			above := slices.IndexFunc(carried, held.holds)
 			if above < 0 {
 				above = len(carried)
@@ -824,7 +827,36 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 			carried = slices.Insert(carried, above, same)
 		}
 	}
-	return carriedBoundary(root, boundary, carried, counted), commits, blocker
+	if depth == 0 {
+		namePassed(root, commits, lastN(passed, contentsKept), inRef, &rewrites{root: root, ref: ref, from: from})
+	}
+	return pendingStart(root, carriedBoundary(root, boundary, carried, counted), commits, covered), commits, blocker
+}
+
+// pendingStart returns the parent of the oldest of commits, the pending ones, when every commit from boundary up to
+// it is covered, or when boundary has a pending commit in its history, which a range from there would leave out;
+// else boundary.
+func pendingStart(root, boundary string, commits []riskCommit, covered map[string]bool) string {
+	if len(commits) == 0 {
+		return boundary
+	}
+	start, err := gitOutput(root, "rev-parse", "--verify", "--quiet", commits[0].sha+"^")
+	if err != nil {
+		return boundary
+	}
+	pendingIn := func(sha string) bool {
+		h := historyOf(root, sha)
+		return slices.ContainsFunc(commits, func(c riskCommit) bool { return h.holds(c.sha) })
+	}
+	if pendingIn(start) {
+		return boundary
+	}
+	between, err := gitOutput(root, "rev-list", boundary+".."+start)
+	uncovered := func(sha string) bool { return !covered[sha] }
+	if pendingIn(boundary) || err == nil && isAncestor(root, boundary, start) && !slices.ContainsFunc(strings.Fields(between), uncovered) {
+		return start
+	}
+	return boundary
 }
 
 // mergePaths maps each merge among the commits of args (git log arguments) to the paths its own change touches:
@@ -1015,10 +1047,11 @@ func verifierReason(root string, input agents.Event) string {
 		}
 	}
 	own, reminded := sessionLines(dir, sessionCommits, session), sessionLines(dir, sessionReminded, session)
+	var boundary string
 	var commits []riskCommit
 	var keys []string
 	due := func() bool {
-		_, commits, _ = unverified(root, st, "HEAD")
+		boundary, commits, _ = unverified(root, st, "HEAD")
 		commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return !slices.Contains(own, c.key) })
 		keys = nil
 		for _, c := range commits {
@@ -1041,7 +1074,7 @@ func verifierReason(root string, input agents.Event) string {
 	if changed && !due() || !addSessionLines(dir, sessionReminded, session, keys...) {
 		return ""
 	}
-	timingLine += cure + "\n"
+	timingLine = rangeLine(root, boundary, "HEAD") + timingLine + cure + "\n"
 	if len(commits) < verifierBound {
 		plural := map[bool]string{true: "s", false: ""}[len(commits) > 1]
 		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
@@ -1089,7 +1122,7 @@ func verifierDue(cwd string) string {
 
 // verifierTiming is when to commit, resume and start a bushi-verifier: a pass credits only commits at or below a
 // worktree's HEAD when it started or resumed, and a base off the branch's history credits nothing.
-const verifierTiming = "commit before starting or resuming a bushi-verifier and name that commit in its prompt; resume the same verifier to recheck its own blockers after a fix, to give it the output of a command it reported unverified, or after its pass to check only what changed since, and launch a fresh one for a different base branch or a new scope. After a pass, name the passed range and, as baseline, the one `bushi risk --unverified` prints, never a commit a rewrite left behind."
+const verifierTiming = "commit before starting or resuming a bushi-verifier and name that commit in its prompt; resume the same verifier to recheck its own blockers after a fix, to give it the output of a command it reported unverified, or after its pass to check only what changed since, and launch a fresh one for a different base branch or a new scope. After a pass, name in its prompt the passed range, and the baseline and commits `bushi risk --unverified` prints, each with its passed version when it has one, and ask it to check only those; the baseline is never a commit a rewrite left behind."
 
 func firstLine(s string) string {
 	first, _, _ := strings.Cut(s, "\n")
@@ -1182,11 +1215,11 @@ func unverifiedProblem(dir, ref string) string {
 		return ""
 	}
 	st := loadVerifier(file)
-	_, commits, blocker := unverifiedFor(root, st, ref, true)
+	boundary, commits, blocker := unverifiedFor(root, st, ref, true)
 	if len(commits) == 0 {
 		return blocker
 	}
-	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase or amend keeps a verified commit covered only while its patch stays the same: a rewrite that changes a commit's patch makes it count again):\n%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), strings.TrimSuffix("Before launching, "+verifierTiming+"\n"+uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
+	return fmt.Sprintf("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, unverified: launch a bushi-verifier on them and fix what it blocks, then publish again (a rebase, amend or squash that leaves the lines a commit adds and removes keeps its pass: a rewrite that changes a commit's patch makes it count again):\n%s%s%s", len(commits), pluralS(len(commits)), listCommits(commits, "  - "), rangeLine(root, boundary, ref), strings.TrimSuffix("Before launching, "+verifierTiming+"\n"+uncreditedHint(st)+blockerLine(blocker)+unreadLine(commits), "\n"))
 }
 
 // UnverifiedReport describes, for HEAD of dir's repository and without writing any state, the baseline a
@@ -1210,6 +1243,16 @@ func UnverifiedReport(dir string) (string, error) {
 		return "no unverified high-risk commits since " + short + "\n", nil
 	}
 	return "baseline " + short + "\n" + listCommits(commits, "") + blockerLine(blocker), nil
+}
+
+// rangeLine names the range that holds every pending commit of ref.
+func rangeLine(root, boundary, ref string) string {
+	base, err1 := gitOutput(root, "rev-parse", "--short", boundary)
+	head, err2 := gitOutput(root, "rev-parse", "--short", ref)
+	if err1 != nil || err2 != nil {
+		return ""
+	}
+	return fmt.Sprintf("Its range: baseline %s, HEAD %s.\n", base, head)
 }
 
 func pluralS(n int) string {
@@ -1263,7 +1306,11 @@ func listCommits(commits []riskCommit, prefix string) string {
 		case c.unread != nil:
 			what = "possibly item 1 or 2 in the risk declarations that could not be read"
 		}
-		fmt.Fprintf(&b, "%s%s %s (%s)\n", prefix, c.short, c.subject, what)
+		fmt.Fprintf(&b, "%s%s %s (%s)", prefix, c.short, c.subject, what)
+		if c.was != "" {
+			fmt.Fprintf(&b, ", changed since %s, which passed", c.was)
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }
