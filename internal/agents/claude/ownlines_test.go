@@ -107,6 +107,24 @@ func (s authStack) conflicting(args ...string) {
 	}
 }
 
+// squash commits what the working tree holds over base as one commit.
+func (s authStack) squash(base, subject string) {
+	s.t.Helper()
+	gitIn(s.t, s.repo, "reset", "-q", "--soft", base)
+	gitIn(s.t, s.repo, "commit", "-q", "-m", subject)
+}
+
+// fold moves the last commit, fix, into the commit named into.
+func (s authStack) fold(fix, into string) {
+	s.t.Helper()
+	gitIn(s.t, s.repo, "commit", "-q", "--amend", "-m", "fixup! "+into)
+	cmd := exec.Command("git", "-C", s.repo, "-c", "user.email=t@e", "-c", "user.name=t", "rebase", "-q", "-i", "--autosquash", "main")
+	cmd.Env = append(os.Environ(), "GIT_SEQUENCE_EDITOR=true")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		s.t.Fatalf("folding %s: %v %s", fix, err, out)
+	}
+}
+
 func TestARewriteAsksOnlyForTheCommitsWhoseOwnLinesChanged(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -177,6 +195,53 @@ func TestARewriteAsksOnlyForTheCommitsWhoseOwnLinesChanged(t *testing.T) {
 			s.onMain("token", 23, "near")
 			gitIn(s.t, s.repo, "rebase", "-q", "main")
 		}, nil},
+		{"squashed into one", func(s authStack) { s.squash("main", "ALL") }, nil},
+		{"squashed into one after the base moved beside the lines", func(s authStack) {
+			s.onMain("login", 13, "near")
+			gitIn(s.t, s.repo, "rebase", "-q", "main")
+			s.squash("main", "ALL")
+		}, nil},
+		{"squashed, then a new high-risk commit", func(s authStack) {
+			s.squash("main", "ALL")
+			s.commit("token", 30, "new", "NEW")
+		}, []string{"NEW"}},
+		{"squashed twice, with a commit passed in between", func(s authStack) {
+			s.squash("main", "ALL")
+			s.commit("token", 30, "new", "NEW")
+			s.verdict("HEAD^", "HEAD", "pass")
+			s.squash("main", "ALL AGAIN")
+		}, nil},
+		{"squashed with one more change inside", func(s authStack) {
+			s.edit("token", 30, "hidden")
+			s.squash("main", "ALL")
+		}, []string{"ALL"}},
+		{"a commit split in two", func(s authStack) {
+			s.commit("token", 20, "four", "S4")
+			s.edit("login", 30, "five")
+			gitIn(s.t, s.repo, "commit", "-q", "--amend", "--no-edit")
+			s.verdict("HEAD^", "HEAD", "pass")
+			gitIn(s.t, s.repo, "reset", "-q", "HEAD^")
+			gitIn(s.t, s.repo, "add", "internal/auth/login.go")
+			gitIn(s.t, s.repo, "commit", "-q", "-m", "S4 login")
+			gitIn(s.t, s.repo, "add", "-A")
+			gitIn(s.t, s.repo, "commit", "-q", "-m", "S4 token")
+		}, nil},
+		{"a passed fix folded into the commit it fixes", func(s authStack) {
+			s.commit("login", 10, "one, fixed", "FIX")
+			s.verdict("HEAD^", "HEAD", "pass")
+			s.fold("FIX", "S1")
+		}, nil},
+		{"a blocked commit's passed fix folded into it", func(s authStack) {
+			s.commit("token", 20, "bad", "BAD")
+			s.verdict("HEAD^", "HEAD", "blocked")
+			s.commit("token", 20, "good", "FIX")
+			s.verdict("HEAD~2", "HEAD", "pass")
+			s.fold("FIX", "BAD")
+		}, nil},
+		{"a passed commit reverted and brought back", func(s authStack) {
+			gitIn(s.t, s.repo, "revert", "--no-edit", "HEAD")
+			gitIn(s.t, s.repo, "revert", "--no-edit", "HEAD")
+		}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newAuthStack(t)
@@ -188,6 +253,33 @@ func TestARewriteAsksOnlyForTheCommitsWhoseOwnLinesChanged(t *testing.T) {
 			}
 			if strings.Join(asked, "; ") != strings.Join(c.want, "; ") || c.want == nil && got != "" {
 				t.Errorf("asks for %q, want %q\n%s", asked, c.want, got)
+			}
+		})
+	}
+}
+
+func TestABlockedCommitIsNeverHiddenByEqualContent(t *testing.T) {
+	block := func(s authStack) {
+		s.commit("token", 20, "bad", "BAD")
+		s.verdict("HEAD^", "HEAD", "blocked")
+		s.commit("token", 20, "good", "FIX")
+		s.verdict("HEAD~2", "HEAD", "pass")
+	}
+	for name, do := range map[string]func(s authStack){
+		"the fix dropped":                    func(s authStack) { gitIn(s.t, s.repo, "reset", "-q", "--hard", "HEAD^") },
+		"seen from a branch below the fix":   func(s authStack) { gitIn(s.t, s.repo, "switch", "-q", "-c", "below", "HEAD^") },
+		"the fix dropped, the rest squashed": func(s authStack) { gitIn(s.t, s.repo, "reset", "-q", "--hard", "HEAD^"); s.squash("main", "ALL") },
+		"below the fix, squashed": func(s authStack) {
+			gitIn(s.t, s.repo, "switch", "-q", "-c", "below", "HEAD^")
+			s.squash("main", "ALL")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newAuthStack(t)
+			block(s)
+			do(s)
+			if got := unverifiedProblem(s.repo, "HEAD"); !strings.Contains(got, "blocker found") && !strings.Contains(got, " ALL (item 2)") {
+				t.Errorf("problem = %q", got)
 			}
 		})
 	}

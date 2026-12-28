@@ -1,9 +1,13 @@
 package claude
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/pavp/bushi/internal/taskdoc"
 )
 
 // rewrites finds, by patch-id, the commit of ref's own history since from that holds a commit a rebase or amend
@@ -123,6 +127,56 @@ func commitKeys(root string, shas []string) map[string]string {
 		}
 	}
 	return keys
+}
+
+// maxContentDepth bounds how many passed contents one after another sameContent follows: a squash of a branch that
+// already held a squash. contentsKept bounds the commits it compares on each side, since each is a diff to read.
+const (
+	maxContentDepth = 3
+	contentsKept    = 100
+)
+
+// passedCommit is a commit of a passing verdict's range, whose head is head.
+type passedCommit struct{ sha, head string }
+
+// sameContent returns the newest commit of ref from oldest on whose whole change since start is the whole change
+// since the default branch of one of passed, or "" when none is: a squash, a split or a reorder of passed commits. The
+// one it equals must have had nothing pending itself, so a commit blocked then, or one below its fix, never counts.
+func sameContent(root string, st verifierState, ref, start, oldest string, passed []passedCommit, depth int) string {
+	out, err := gitOutput(root, "rev-list", "--topo-order", "--ancestry-path", fmt.Sprintf("--max-count=%d", contentsKept), oldest+".."+ref)
+	if start == "" || err != nil || len(passed) == 0 {
+		return ""
+	}
+	mine := append(strings.Fields(out), oldest)
+	names := map[string]string{}
+	for _, sha := range mine {
+		names[sha] = start + ".." + sha
+	}
+	def := taskdoc.BranchRef(root, taskdoc.DefaultBranch(root))
+	bases := map[string]string{}
+	for _, p := range passed {
+		if names[p.sha] != "" {
+			continue
+		}
+		if _, known := bases[p.head]; !known {
+			bases[p.head], _ = gitOutput(root, "merge-base", p.head, def)
+		}
+		if bases[p.head] != "" {
+			names[p.sha] = bases[p.head] + ".." + p.sha
+		}
+	}
+	ids := patchIDs(root, slices.Collect(maps.Values(names)))
+	for _, sha := range mine {
+		for _, p := range passed {
+			if id := ids[names[sha]]; p.sha == sha || id == "" || ids[names[p.sha]] != id {
+				continue
+			}
+			if _, pending, blocker := unverifiedAt(root, st, p.sha, false, depth+1); len(pending) == 0 && blocker == "" {
+				return sha
+			}
+		}
+	}
+	return ""
 }
 
 // sameChange returns the first of shas with the patch-id of one of others, or "" when none has it.
