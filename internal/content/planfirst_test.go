@@ -44,7 +44,7 @@ func TestThePlanStopFollowsTheSliceCount(t *testing.T) {
 	}
 	taskdoc := section(t, style, "### Task document")
 	for _, w := range []string{
-		"Plan one slice unless the total exceeds `budget` or the user asked for deliverables kept apart; a one-slice plan is shown, never asked.",
+		"Plan one slice unless the total exceeds `budget` or the user asked for deliverables kept apart; a one-slice plan is shown, and only its open decisions are asked.",
 		"Show a plan of two or more slices asking once, in plain text, for approval and Stacked or Chain",
 		"An approval naming neither takes the one you recommended.",
 		"What the user then asks to add is approved: tell the delta and build; only growth you propose waits.",
@@ -56,7 +56,7 @@ func TestThePlanStopFollowsTheSliceCount(t *testing.T) {
 	for _, w := range []string{
 		"a slice plan that waits for approval,",
 		"or a plan of two or more slices, before the user confirms its slice plan",
-		"Ask at most one question of your own at a time, then stop and wait for the answer; a menu you relay and a plan's approval stop keep every question they hold.",
+		"Ask at most one question of your own at a time, then stop and wait for the answer; a menu you relay, a plan's approval stop and a message of open decisions keep every question they hold.",
 	} {
 		if !strings.Contains(style, w) {
 			t.Errorf("output style lacks %q", w)
