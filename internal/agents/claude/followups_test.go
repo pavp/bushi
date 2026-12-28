@@ -41,33 +41,6 @@ func TestParallelIdenticalGitQueriesRunOnceInAHookCall(t *testing.T) {
 	}
 }
 
-func TestAGitTemplateDoesNotMarkDocs(t *testing.T) {
-	withBushiConfig(t)
-	repo := docsRepo(t)
-	template := func(pattern string) string {
-		tpl := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(tpl, "info"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(tpl, "info", "attributes"), []byte(pattern+" linguist-documentation\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return tpl
-	}
-	t.Setenv("GIT_TEMPLATE_DIR", template("tpl/**"))
-	global := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(global, []byte("[init]\n\ttemplateDir = "+template("glob/**")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", global)
-	for _, c := range []struct{ branch, path string }{{"env", "tpl/p.md"}, {"global", "glob/p.md"}} {
-		before, after := contextRebase(t, repo, c.branch, c.path, nil)
-		if ids := patchIDs(repo, []string{before, after}); ids[before] == "" || ids[before] == ids[after] {
-			t.Errorf("%s marked only by a git template: patch-ids %q and %q, want two", c.path, ids[before], ids[after])
-		}
-	}
-}
-
 func TestTheLateCommitNoticeIgnoresAVerifierStartedOverAnHourAgo(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")

@@ -3,9 +3,12 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pavp/bushi/internal/atomicfile"
@@ -15,17 +18,16 @@ import (
 const patchIDsKept = 2000
 
 // patchIDFile caches each commit's patch-id beside verifier.json, shared by every worktree; a commit's patch-id never changes.
-// The file is not patch-ids.json: those ids held passive docs paths' context, which these do not.
+// The name changes with what an id holds: v2 ids held the lines around code changes.
 func patchIDFile(dir string) (string, bool) {
 	file, ok := verifierFile(dir)
-	return filepath.Join(filepath.Dir(file), "patch-ids-v2.json"), ok
+	return filepath.Join(filepath.Dir(file), "patch-ids-v3.json"), ok
 }
 
-// patchIDs returns the patch-id of each of shas (full SHAs) that has one: git patch-id --verbatim over a
-// --binary diff, so a whitespace-only or binary change gives a new one. A commit touching passive docs (see
-// docsPaths) joins the patch-id of its other paths with that of its docs paths taken without context, so a
-// rebase that only moves the lines around a docs change keeps it. A merge or an empty commit has none,
-// and neither has a commit git cannot read, so such a commit never matches another.
+// patchIDs returns the patch-id of each of shas (full SHAs) that has one: git patch-id --verbatim over the lines it
+// adds and removes, without the lines around them, so a rebase that only moves those keeps it while a whitespace-only
+// or binary change gives a new one. A merge's is that of what its resolution changed. An empty commit, a clean
+// merge and a commit git cannot read have none, so they never match another.
 func patchIDs(root string, shas []string) map[string]string {
 	file, ok := patchIDFile(root)
 	cache := map[string]string{}
@@ -51,7 +53,7 @@ func patchIDs(root string, shas []string) map[string]string {
 		return ids
 	}
 	for _, sha := range missing {
-		// An empty id records a merge or an empty commit, so it is not computed again.
+		// An empty id records an empty commit or a clean merge, so it is not computed again.
 		cache[sha] = computed[sha]
 		if computed[sha] != "" {
 			ids[sha] = computed[sha]
@@ -72,32 +74,15 @@ func patchIDs(root string, shas []string) map[string]string {
 	return ids
 }
 
-// computePatchIDs runs git patch-id --verbatim over the diffs of shas, with the diff options pinned so a
-// user's configuration never changes an id: submodule ignore settings would hide a submodule pointer change and
-// replace refs or grafts would lend one commit another's diff, giving two different changes one id; it fails when git
-// cannot read one of them.
+// computePatchIDs returns the patch-id of each of shas with a change of its own; it fails when git cannot read one of them.
 func computePatchIDs(root string, shas []string) (map[string]string, error) {
-	docs := docsPaths(root, shas)
-	if len(docs) == 0 {
-		return patchIDsOf(root, shas, "-U3")
-	}
-	code := []string{"--", "."}
-	only := []string{"--"}
-	for _, p := range docs {
-		code = append(code, ":(exclude,literal)"+p)
-		only = append(only, ":(literal)"+p)
-	}
-	codeIDs, err := patchIDsOf(root, shas, "-U3", code...)
+	ids, err := patchIDsOf(root, shas, "--no-merges")
 	if err != nil {
 		return nil, err
 	}
-	docIDs, err := patchIDsOf(root, shas, "-U0", only...)
-	if err != nil {
-		return nil, err
-	}
-	ids := codeIDs
-	for sha, d := range docIDs {
-		ids[sha] = codeIDs[sha] + "+docs:" + d
+	// git before 2.36 has no --remerge-diff: its merges get no patch-id, so a rewritten one counts again.
+	if merges, err := patchIDsOf(root, shas, "--merges", "--remerge-diff"); err == nil {
+		maps.Copy(ids, merges)
 	}
 	return ids, nil
 }
@@ -183,14 +168,19 @@ func sourceAttrs(root, source string, paths []string) (string, error) {
 	return string(out), err
 }
 
-// patchIDsOf runs git patch-id --verbatim over the diffs of shas with context lines of the given -U option,
-// limited to pathspec when it is not empty; a commit with no change there has no patch-id.
-func patchIDsOf(root string, shas []string, context string, pathspec ...string) (map[string]string, error) {
+// mergeLabels are the parts of a --remerge-diff that name commits, so they change with every rewrite: the labels
+// of the conflict markers, and the lines that say why a path conflicts.
+var mergeLabels = regexp.MustCompile(`(?m)^remerge .*\n|^([-+](?:<{7,}|>{7,}|\|{7,})) .*$`)
+
+// patchIDsOf runs git patch-id --verbatim over the diffs of the shas that kind, git log options, selects. The diff
+// options are pinned so a user's configuration never changes an id: submodule ignore settings would hide a submodule
+// pointer change, and replace refs or grafts would lend one commit another's diff, giving two different changes one id.
+func patchIDsOf(root string, shas []string, kind ...string) (map[string]string, error) {
 	log := exec.Command("git", "--no-replace-objects", "-C", root, "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
-		"-c", "log.showRoot=true", "log", "--stdin", "--no-walk=unsorted", "--no-merges", "-p", "--binary",
-		"--no-color", "--no-ext-diff", "--ignore-submodules=none", "--submodule=short", "--no-textconv", "--no-renames", "--diff-algorithm=myers", context,
-		"--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H")
-	log.Args = append(log.Args, pathspec...)
+		"-c", "log.showRoot=true", "log", "--stdin", "--no-walk=unsorted", "-p", "--binary",
+		"--no-color", "--no-ext-diff", "--ignore-submodules=none", "--submodule=short", "--no-textconv", "--no-renames", "--diff-algorithm=myers",
+		"-U0", "--inter-hunk-context=0", "--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H")
+	log.Args = append(log.Args, kind...)
 	log.Env = append(os.Environ(), "GIT_GRAFT_FILE="+os.DevNull)
 	log.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
 	diffs, err := log.Output()
@@ -198,6 +188,9 @@ func patchIDsOf(root string, shas []string, context string, pathspec ...string) 
 		return nil, err
 	}
 	patchID := exec.Command("git", "-C", root, "patch-id", "--verbatim")
+	if slices.Contains(kind, "--remerge-diff") {
+		diffs = mergeLabels.ReplaceAll(diffs, []byte("$1"))
+	}
 	patchID.Stdin = bytes.NewReader(diffs)
 	out, err := patchID.Output()
 	if err != nil {

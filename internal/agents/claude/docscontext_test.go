@@ -63,20 +63,13 @@ func TestARebaseThatChangesOnlyPassiveDocsContextKeepsThePatchID(t *testing.T) {
 	}
 }
 
-func TestCodeInstructionAndUnmarkedPathsKeepTheirContextInThePatchID(t *testing.T) {
+func TestARebaseThatMovesTheLinesAroundAChangeKeepsThePatchIDWhateverThePath(t *testing.T) {
 	withBushiConfig(t)
-	repo := docsRepo(t)
-	for _, c := range []struct{ branch, path string }{
-		{"code", "internal/x/b.go"},
-		{"go-in-docs", "docs/tool.go"},
-		{"skill-in-docs", "docs/skills/x/SKILL.md"},
-		{"agent-in-docs", "docs/agents/verifier.md"},
-		{"test-in-docs", "docs/tests/case.md"},
-		{"unmarked", "notes/plan.md"},
-	} {
+	repo := repoOnBranch(t, "feat/x")
+	for _, c := range []struct{ branch, path string }{{"code", "internal/x/b.go"}, {"skill", "docs/skills/x/SKILL.md"}, {"guide", "notes/plan.md"}} {
 		before, after := contextRebase(t, repo, c.branch, c.path, nil)
-		if ids := patchIDs(repo, []string{before, after}); ids[before] == "" || ids[before] == ids[after] {
-			t.Errorf("%s: patch-ids %q and %q, want two", c.path, ids[before], ids[after])
+		if ids := patchIDs(repo, []string{before, after}); ids[before] == "" || ids[before] != ids[after] {
+			t.Errorf("%s: patch-ids %q and %q, want one", c.path, ids[before], ids[after])
 		}
 	}
 }
@@ -88,38 +81,6 @@ func TestADocsContentChangeStillChangesThePatchID(t *testing.T) {
 	two := sideCommit(t, repo, "two", "docs/a.md", "second\n")
 	if ids := patchIDs(repo, []string{one, two}); ids[one] == "" || ids[one] == ids[two] {
 		t.Errorf("patch-ids %q and %q, want two", ids[one], ids[two])
-	}
-}
-
-func TestWithoutAttributesOnTheDefaultBranchDocsContextStaysStrict(t *testing.T) {
-	withBushiConfig(t)
-	repo := repoOnBranch(t, "feat/x")
-	before, after := contextRebase(t, repo, "docs-plain", "docs/guide.md", nil)
-	if ids := patchIDs(repo, []string{before, after}); ids[before] == "" || ids[before] == ids[after] {
-		t.Errorf("patch-ids %q and %q, want two", ids[before], ids[after])
-	}
-}
-
-func TestLocalAttributeFilesDoNotMarkDocs(t *testing.T) {
-	withBushiConfig(t)
-	repo := docsRepo(t)
-	info, _ := gitOutput(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes")
-	if err := os.MkdirAll(filepath.Dir(info), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(info, []byte("notes/** linguist-documentation\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	global := filepath.Join(t.TempDir(), "attributes")
-	if err := os.WriteFile(global, []byte("more/** linguist-documentation\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitIn(t, repo, "config", "core.attributesFile", global)
-	for _, c := range []struct{ branch, path string }{{"info", "notes/p.md"}, {"global", "more/p.md"}} {
-		before, after := contextRebase(t, repo, c.branch, c.path, nil)
-		if ids := patchIDs(repo, []string{before, after}); ids[before] == "" || ids[before] == ids[after] {
-			t.Errorf("%s marked only by a local attribute file: patch-ids %q and %q, want two", c.path, ids[before], ids[after])
-		}
 	}
 }
 
@@ -141,7 +102,7 @@ func TestABlockedVerdictFollowsADocsContextRebaseAndIdsUseTheNewCacheFile(t *tes
 		t.Errorf("the blocked verdict does not follow the rebased commit %s: %q", head, got)
 	}
 	file, _ := patchIDFile(repo)
-	if filepath.Base(file) != "patch-ids-v2.json" {
+	if filepath.Base(file) != "patch-ids-v3.json" {
 		t.Errorf("patch-ids cache file = %s", file)
 	}
 	if _, err := os.Stat(file); err != nil {

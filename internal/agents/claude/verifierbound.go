@@ -753,11 +753,11 @@ func unverifiedFor(root string, st verifierState, ref string, publishing bool) (
 			ownArgs = append(ownArgs, "^"+r)
 		}
 	}
-	carried := carry(root, ownArgs, moved, covered)
+	withMerges := slices.DeleteFunc(slices.Clone(ownArgs), func(arg string) bool { return arg == "--no-merges" })
+	carried := carry(root, withMerges, moved, covered)
 	blocker = openBlocker(root, all, ref, from, def, inRef)
 	own := ownEmail(root)
 	counted := map[string]bool{}
-	withMerges := slices.DeleteFunc(slices.Clone(ownArgs), func(arg string) bool { return arg == "--no-merges" })
 	out, err := gitOutput(root, append([]string{"log", "--reverse", "--format=%x00%H%x09%h%x09%ae%x09%at%x09%P%x09%s%x1f%B%x1e", "--name-only"}, withMerges...)...)
 	if err != nil {
 		return boundary, nil, blocker
@@ -910,8 +910,13 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 		resolved := slices.ContainsFunc(all[i+1:], func(p verdict) bool {
 			// The pass descends from the blocked commit, or from ref's commit holding it when the pass came after a rewrite.
 			start := b.Head
-			if !p.Pass || !isAncestor(root, start, p.Head) && (at == b.Head || !isAncestor(root, at, p.Head)) {
+			if !p.Pass {
 				return false
+			}
+			if !isAncestor(root, start, p.Head) && (at == b.Head || !isAncestor(root, at, p.Head)) {
+				// A second rewrite left the pass behind too: it still holds while ref has all it checked from the blocked commit on.
+				start = sameChange(root, verdictCommits(root, p), verdictCommits(root, b))
+				return start != "" && w.holdsAll(commitsAbove(root, start, p.Head))
 			}
 			if !isAncestor(root, start, p.Head) {
 				start = at
@@ -920,7 +925,7 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 				fix = p.Head
 			}
 			// Every commit from the blocked one up to the pass, the fix among them, must still be in ref.
-			return inRef.holds(p.Head) || w.holdsAll(verdictCommits(root, verdict{Base: start, Head: p.Head}))
+			return inRef.holds(p.Head) || w.holdsAll(commitsAbove(root, start, p.Head))
 		})
 		if resolved {
 			continue
