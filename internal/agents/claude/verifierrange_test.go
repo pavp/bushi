@@ -151,7 +151,7 @@ func TestEveryRefBetweenABlockerAndItsFixIsRefusedThroughThePublishGuard(t *test
 		}
 	}
 	gitIn(t, repo, "switch", "-q", "s2")
-	for _, cmd := range []string{"git push", "gh pr create"} {
+	for _, cmd := range []string{"git push origin HEAD:main", "gh pr merge"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, want) {
 			t.Errorf("%s on the blocked slice: %q", cmd, got)
 		}
@@ -267,7 +267,7 @@ func TestABlockerTheDefaultBranchHoldsLeavesOtherBranchesAlone(t *testing.T) {
 	gitIn(t, repo, "merge", "-q", "--no-ff", "-m", "Merge feat/a", "feat/a")
 	gitIn(t, repo, "switch", "-q", "-c", "feat/b")
 	commitFile(t, repo, "README.md", "hi\n", "docs: readme")
-	for _, cmd := range []string{"git push", "gh pr create"} {
+	for _, cmd := range []string{"git push origin HEAD:main", "gh pr merge"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s on an unrelated branch: %q", cmd, got)
 		}
@@ -287,7 +287,7 @@ func TestABlockerOnlyOriginsDefaultBranchHoldsLeavesOtherBranchesAlone(t *testin
 	gitIn(t, repo, "reset", "-q", "--hard", old)
 	gitIn(t, repo, "switch", "-q", "-c", "feat/b", merged)
 	commitFile(t, repo, "README.md", "hi\n", "docs: readme")
-	if got := runPreToolUseBash(t, repo, "git push", ""); got != "" {
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); got != "" {
 		t.Errorf("git push on an unrelated branch: %q", got)
 	}
 }
@@ -300,7 +300,7 @@ func TestABranchStackedOnAnUnmergedBlockerIsRefused(t *testing.T) {
 	verifierReported(t, repo, "a1", "Verified: "+h+"\nVerdict: blocked")
 	gitIn(t, repo, "switch", "-q", "-c", "feat/b")
 	commitFile(t, repo, "README.md", "hi\n", "docs: readme")
-	for _, cmd := range []string{"git push", "gh pr create"} {
+	for _, cmd := range []string{"git push origin HEAD:main", "gh pr merge"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "blocker found at "+h+" and no passing verdict covers a fix yet") {
 			t.Errorf("%s on a branch stacked on an unmerged blocker: %q", cmd, got)
 		}

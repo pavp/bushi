@@ -37,7 +37,7 @@ func TestAPushIsJudgedByTheDefaultBranchOriginNamesNow(t *testing.T) {
 	withDefaultLevels(t)
 	repo := staleHeadRepo(t)
 	calls := originAnswers(t, "trunk", nil)
-	for _, cmd := range []string{"git push origin feat/x", "gh pr create --fill", "gh pr merge", "git push origin feat/x:release && git push -f origin feat/x:main"} {
+	for _, cmd := range []string{"git push origin feat/x", "gh pr merge", "git push origin feat/x:release && git push -f origin feat/x:main"} {
 		*calls = 0
 		if out := bashAs(t, repo, "s1", cmd); out != "" || *calls != 1 {
 			t.Errorf("%s: %d questions, %s; want silence after one", cmd, *calls, out)
@@ -49,7 +49,7 @@ func TestAPushIsJudgedByTheDefaultBranchOriginNamesNow(t *testing.T) {
 			t.Errorf("%s: %s; want a refusal under the real name", cmd, out)
 		}
 	}
-	if out := bashAs(t, repo, "s1", "git push origin feat/x"); !strings.Contains(out, "feat(auth): b") || strings.Contains(out, "feat(auth): a") {
+	if out := bashAs(t, repo, "s1", "git push origin feat/x:trunk"); !strings.Contains(out, "feat(auth): b") || strings.Contains(out, "feat(auth): a") {
 		t.Errorf("own commit: %s; want b alone", out)
 	}
 }
@@ -106,7 +106,7 @@ func TestAnUnansweredQuestionKeepsTheRefusalAndNamesTheCure(t *testing.T) {
 		err          error
 	}{{"", setHead, errors.New("no route")}, {"next", "git fetch origin && " + setHead, nil}} {
 		originAnswers(t, c.branch, c.err)
-		for _, cmd := range []string{"git push origin feat/x", "gh pr merge"} {
+		for _, cmd := range []string{"git push origin feat/x:main", "gh pr merge"} {
 			// The hook's JSON escapes &.
 			out := strings.ReplaceAll(bashAs(t, repo, "s1", cmd), "\\u0026", "&")
 			if !refusedCall(out) || !strings.Contains(out, c.cure) {
@@ -115,7 +115,7 @@ func TestAnUnansweredQuestionKeepsTheRefusalAndNamesTheCure(t *testing.T) {
 		}
 	}
 	calls := originAnswers(t, "main", nil)
-	if out := bashAs(t, repo, "s1", "git push origin feat/x"); !refusedCall(out) || strings.Contains(out, setHead) || *calls != 1 {
+	if out := bashAs(t, repo, "s1", "git push origin feat/x:main"); !refusedCall(out) || strings.Contains(out, setHead) || *calls != 1 {
 		t.Errorf("origin still on main: %d questions, %s", *calls, out)
 	}
 }
@@ -203,8 +203,8 @@ func TestWaitingForOriginDoesNotSpendTheTimeToReadSecrets(t *testing.T) {
 		time.Sleep(secretBudget)
 		return "", errors.New("no answer")
 	}
-	if out := bashAs(t, repo, "s1", "git push origin feat/x"); refusedCall(out) || !strings.Contains(out, "feat(auth): b") {
-		t.Errorf("a plain push while origin is slow: %s; want a notice", out)
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); out != "" {
+		t.Errorf("a plain push while origin is slow: %s; want silence", out)
 	}
 }
 
@@ -231,8 +231,8 @@ func TestAPushIsReadForSecretsOnceWhenOriginIsAsked(t *testing.T) {
 		secretBudget = 0 // a second reading would find no time left
 		return "main", nil
 	}
-	if out := bashAs(t, repo, "s1", "git push origin feat/x"); refusedCall(out) || !strings.Contains(out, "feat(auth): b") {
-		t.Errorf("a plain push: %s; want a notice", out)
+	if out := bashAs(t, repo, "s1", "git push origin feat/x"); out != "" {
+		t.Errorf("a plain push: %s; want silence", out)
 	}
 	secretBudget = budget
 	commitFile(t, repo, "creds.txt", secretValue+"\n", "feat: creds")

@@ -25,7 +25,7 @@ func TestAnAmendThatChangesABlockedCommitKeepsTheBlocker(t *testing.T) {
 	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, want) {
 		t.Errorf("after the amend: problem = %q, want it to contain %q", got, want)
 	}
-	if push := runPreToolUseBash(t, repo, "git push", ""); !strings.Contains(push, want) {
+	if push := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); !strings.Contains(push, want) {
 		t.Errorf("push = %q", push)
 	}
 }

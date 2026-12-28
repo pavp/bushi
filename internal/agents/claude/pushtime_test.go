@@ -54,8 +54,8 @@ func TestASlowBranchCheckDoesNotSpendTheTimeToReadSecrets(t *testing.T) {
 			originAnswers(t, "main", nil)
 			setPushTimes(t, time.Minute, time.Minute, 2*time.Second)
 			slowScan(t, "2.2", true)
-			if out := bashAs(t, repo, "s1", strings.ReplaceAll(cmd, "SHA", shortRef(t, repo, "feat/x"))); refusedCall(out) || !strings.Contains(out, "feat(auth): c") {
-				t.Errorf("%s; want a notice", out)
+			if out := bashAs(t, repo, "s1", strings.ReplaceAll(cmd, "SHA", shortRef(t, repo, "feat/x"))); out != "" {
+				t.Errorf("%s; want silence", out)
 			}
 		})
 	}
@@ -89,8 +89,8 @@ func TestSeveralPushesInOneCommandReadTheirCommitsOnce(t *testing.T) {
 	}
 	for _, cmd := range []string{"git push origin feat/x && git push origin feat/y", "git push origin feat/x && git push"} {
 		secretBudget = budget
-		if out := bashAs(t, repo, "s1", cmd); secretBudget != 0 || refusedCall(out) || !strings.Contains(out, "feat(auth): c") {
-			t.Errorf("%s: %s; want a notice", cmd, out)
+		if out := bashAs(t, repo, "s1", cmd); secretBudget != 0 || out != "" {
+			t.Errorf("%s: %s; want silence", cmd, out)
 		}
 	}
 	secretBudget = budget

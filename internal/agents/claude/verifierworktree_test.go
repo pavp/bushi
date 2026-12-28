@@ -31,7 +31,7 @@ func TestAPassNamingTheWorktreeHeadVerifiesTheWorktree(t *testing.T) {
 	repo, wt := mainAndWorktree(t)
 	verifierStartedIn(t, repo, "agent_1")
 	verifierStoppedIn(t, repo, "agent_1", "S1: met\n\nVerified: "+shortHead(t, wt)+"\nVerdict: pass")
-	if got := runPreToolUseBash(t, wt, "git push", ""); got != "" {
+	if got := runPreToolUseBash(t, wt, "git push origin HEAD:main", ""); got != "" {
 		t.Errorf("push from the verified worktree: %q", got)
 	}
 }
@@ -42,7 +42,7 @@ func TestAVerifiedCommitMadeWhileTheVerifierRanDoesNotCount(t *testing.T) {
 	verifierStartedIn(t, repo, "agent_1")
 	commitFile(t, wt, "internal/auth/b.go", "x\n", "fix(auth): b\n\nRisk: item 2 (auth)")
 	verifierStoppedIn(t, repo, "agent_1", "Verified: "+shortHead(t, wt)+"\nVerdict: pass")
-	if got := runPreToolUseBash(t, wt, "git push", ""); !strings.Contains(got, "4 high-risk work-unit commits") || !strings.Contains(got, "made while it ran") || strings.Contains(got, "different commits") {
+	if got := runPreToolUseBash(t, wt, "git push origin HEAD:main", ""); !strings.Contains(got, "4 high-risk work-unit commits") || !strings.Contains(got, "made while it ran") || strings.Contains(got, "different commits") {
 		t.Errorf("a Verified line naming a commit made during the run: %q", got)
 	}
 }
@@ -52,11 +52,11 @@ func TestAPassWithoutAVerifiedLineAcrossWorktreesCreditsNothing(t *testing.T) {
 	repo, wt := mainAndWorktree(t)
 	verifierStartedIn(t, repo, "agent_1")
 	verifierStoppedIn(t, repo, "agent_1", "S1: met\n\nVerdict: pass")
-	got := runPreToolUseBash(t, wt, "git push", "")
+	got := runPreToolUseBash(t, wt, "git push origin HEAD:main", "")
 	if !strings.Contains(got, "3 high-risk work-unit commits") || !strings.Contains(got, "credited no commit") || !strings.Contains(got, "Verified: <sha>") {
 		t.Errorf("a pass naming no commit with worktrees at different commits: %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, "git push", ""); got != "" {
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); got != "" {
 		t.Errorf("the main checkout has no high-risk commits: %q", got)
 	}
 }

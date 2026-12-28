@@ -84,7 +84,7 @@ func TestPublishGuardStillCoversAScratchRepository(t *testing.T) {
 	session, scratch := scratchPair(t)
 	stage(t, scratch, "auth.go", "package x\n")
 	gitIn(t, scratch, "commit", "-q", "-m", "feat: auth", "-m", "Risk: item 2 (auth)")
-	if got := runPreToolUseBash(t, session, "git -C "+scratch+" push origin feat/probe", ""); !strings.Contains(got, "verifier") {
+	if got := runPreToolUseBash(t, session, "git -C "+scratch+" push origin feat/probe:main", ""); !strings.Contains(got, "verifier") {
 		t.Errorf("a push of unverified item 2 work from a scratch repository: %q", got)
 	}
 }

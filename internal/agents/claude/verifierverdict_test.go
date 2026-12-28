@@ -39,7 +39,7 @@ func TestAVerdictThatIsNotAPassLeavesTheCommitsUnverified(t *testing.T) {
 			if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits since the last passing bushi-verifier verdict") {
 				t.Errorf("Stop after the report: reason = %q", got)
 			}
-			if got := runPreToolUseBash(t, repo, "git push", ""); !strings.Contains(got, "3 high-risk work-unit commits since the last passing bushi-verifier verdict, unverified") {
+			if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); !strings.Contains(got, "3 high-risk work-unit commits since the last passing bushi-verifier verdict, unverified") {
 				t.Errorf("push after the report: reason = %q", got)
 			}
 		})
@@ -63,7 +63,7 @@ func TestOnlyABushiVerifierThatStartedUnderTheHookCounts(t *testing.T) {
 				subagentCall(t, SubagentStart, map[string]any{"cwd": repo, "agent_id": "agent_1", "agent_type": tt.agent})
 			}
 			subagentCall(t, SubagentStop, map[string]any{"cwd": repo, "agent_id": "agent_1", "agent_type": tt.agent, "last_assistant_message": "Verdict: pass"})
-			if got := runPreToolUseBash(t, repo, "git push", ""); !strings.Contains(got, "3 high-risk work-unit commits") {
+			if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); !strings.Contains(got, "3 high-risk work-unit commits") {
 				t.Errorf("push after the pass: reason = %q", got)
 			}
 		})
@@ -77,7 +77,7 @@ func TestAPassingVerdictAfterABlockedOneVerifiesTheCorrection(t *testing.T) {
 	verifierReported(t, repo, "agent_1", "S1: unmet\n\nVerdict: blocked")
 	commitFile(t, repo, "internal/auth/b.go", "x\n", "fix(auth): correct the blocker\n\nRisk: item 2 (auth)")
 	verifierReported(t, repo, "agent_2", "S1: met\n\nVerdict: pass")
-	if got := runPreToolUseBash(t, repo, "git push", ""); got != "" {
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); got != "" {
 		t.Errorf("push after the passing recheck: %q", got)
 	}
 }

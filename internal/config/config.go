@@ -44,12 +44,12 @@ var ControlRules = []string{
 	"bushi-state", "commit-conflict-markers", "commit-default-branch", "commit-default-branch-risk", "commit-identity",
 	"commit-risk-trailer", "commit-secrets", "commit-slice-budget", "commit-staged-first", "commit-subject",
 	"commit-test-weakened", "commit-tests-unstaged", "destructive-command", "git-clean-bushi", "git-discard-uncommitted", "launch-contradiction",
-	"launch-prompt", "launch-stale-document", "launch-surfaces", "merge-unverified", "plan-changed", "plan-gate", "publish-unverified", "push-scope",
+	"launch-prompt", "launch-stale-document", "launch-surfaces", "merge-unverified", "plan-changed", "plan-gate", "push-scope",
 	"secret-files", "stop-risk-line", "stop-substack", "stop-verifier-bound", "task-document-invalid", "verifier-recheck-limit", "writer-surfaces",
 }
 
 // retiredRules are ids of rules Bushi no longer has: a config that sets one stays valid, without effect.
-var retiredRules = []string{"push-delete-branch"}
+var retiredRules = []string{"publish-unverified", "push-delete-branch"}
 
 // PermissionModes are the values Claude Code takes for permissions.defaultMode; its manual alias for
 // default is left out because Claude Code before 2.1.200 does not know it.

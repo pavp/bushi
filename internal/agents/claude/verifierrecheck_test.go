@@ -36,7 +36,7 @@ func TestAResumedRecheckKeepsTheFirstBaselineToCreditTheBlockedCommits(t *testin
 				line = "Verified: " + fix
 			}
 			verifierReported(t, repo, "agent_1", "S1: met\n\n"+line+"\nVerdict: pass")
-			if got := runPreToolUseBash(t, repo, "git push", ""); (got == "") != tt.wantClean {
+			if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); (got == "") != tt.wantClean {
 				t.Fatalf("push refusal %q, want refused: %v", got, !tt.wantClean)
 			}
 		})

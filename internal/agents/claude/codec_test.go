@@ -3,7 +3,6 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -57,10 +56,7 @@ func TestDecodeEventWithoutToolInput(t *testing.T) {
 // A field only the stop events use must not switch the guards off when its type is not the expected one.
 func TestAWrongTypedStopFieldLeavesTheGuardsOn(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	repo := t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", "-b", "main", repo).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
-	}
+	repo := repoOnBranch(t, "feat/x")
 	usedBy := map[string][]string{
 		`"stop_hook_active":"x"`:     {agents.Stop},
 		`"background_tasks":{}`:      {agents.Stop},

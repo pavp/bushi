@@ -15,10 +15,15 @@ func TestAVerdictOnOpenCodeDecidesWhatIsPublished(t *testing.T) {
 	head := gitIn(t, repo, "rev-parse", "HEAD")
 	held := func(when string, want bool) {
 		t.Helper()
-		for _, command := range []string{"git push -u origin feat/x", "gh pr create --fill"} {
+		for _, command := range []string{"git push origin feat/x:main", "gh pr merge"} {
 			got := onOpenCode(t, dir, repo, command, false)
 			if got.Deny != want || want && !strings.Contains(got.Reason, "launch a bushi-verifier") {
 				t.Errorf("%s, %s: %+v, want refused %v", when, command, got, want)
+			}
+		}
+		for _, command := range []string{"git push -u origin feat/x", "gh pr create --fill"} {
+			if got := onOpenCode(t, dir, repo, command, false); got != (openCodeAnswer{}) {
+				t.Errorf("%s, %s: %+v, want silence", when, command, got)
 			}
 		}
 	}

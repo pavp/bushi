@@ -26,6 +26,15 @@ func TestClassify(t *testing.T) {
 		{"go.mod", content.RiskDelivery, "dependency manifest"},
 		{"web/package-lock.json", content.RiskDelivery, "dependency manifest"},
 		{"requirements-dev.txt", content.RiskDelivery, "dependency manifest"},
+		{"security/allowlist.txt", content.RiskSecurity, "auth"},
+		{"docs/auth.html", content.RiskSecurity, "auth"},
+		{"internal/auth/CLAUDE.md", content.RiskSecurity, "auth"},
+		{"auth/GEMINI.md", content.RiskSecurity, "auth"},
+		{"skills/security/SKILL.md", content.RiskSecurity, "auth"},
+		{"agents/security.md", content.RiskSecurity, "auth"},
+		{".claude/commands/permissions.md", content.RiskSecurity, "auth"},
+		{"templates/auth.md.tmpl", content.RiskSecurity, "auth"},
+		{".github/workflows/triage.md", content.RiskDelivery, "CI"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
@@ -38,7 +47,8 @@ func TestClassify(t *testing.T) {
 }
 
 func TestClassifyLeavesOrdinaryPathsAlone(t *testing.T) {
-	for _, p := range []string{"internal/render/text.go", "docs/authoring.md", "cmd/main.go", "README.md", "migrations.md"} {
+	for _, p := range []string{"internal/render/text.go", "docs/authoring.md", "cmd/main.go", "README.md", "migrations.md",
+		"SECURITY.md", "docs/permissions.md", "docs/auth-guide.md", "docs/security/README.markdown", "docs/migrations/2026.rst", "internal/auth/notes.adoc"} {
 		if got := Classify([]string{p}); len(got) != 0 {
 			t.Errorf("Classify(%q) = %+v, want none", p, got)
 		}

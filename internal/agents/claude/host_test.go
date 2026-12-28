@@ -27,7 +27,7 @@ func TestTheRefusalsNameTheRuntimeOfTheEvent(t *testing.T) {
 		}
 		return d.DenyReason
 	}
-	if got := bash("git push", false); !strings.Contains(got, "high-risk") {
+	if got := bash("git push origin HEAD:main", false); !strings.Contains(got, "high-risk") {
 		t.Errorf("the push refusal names no high-risk commit: %q", got)
 	}
 	if got := bash("git commit -m 'feat: x' &", false); !strings.Contains(got, "in the background") || strings.Contains(got, "run_in_background") {

@@ -40,7 +40,7 @@ func TestAPureRebaseKeepsAPassingVerdict(t *testing.T) {
 	if got := unverifiedProblem(repo, "HEAD"); got != "" {
 		t.Errorf("after a pure rebase: problem = %q", got)
 	}
-	if got := runPreToolUseBash(t, repo, "git push", ""); strings.Contains(got, "unverified") {
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); strings.Contains(got, "unverified") {
 		t.Errorf("push after a pure rebase: reason = %q", got)
 	}
 }
@@ -305,7 +305,7 @@ func TestACarriedCommitKeepsALaterBlocker(t *testing.T) {
 	if !strings.Contains(got, "blocker found at "+shortHead(t, repo)) {
 		t.Errorf("problem = %q", got)
 	}
-	if push := runPreToolUseBash(t, repo, "git push", ""); !strings.Contains(push, "blocker found") {
+	if push := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); !strings.Contains(push, "blocker found") {
 		t.Errorf("push = %q", push)
 	}
 }

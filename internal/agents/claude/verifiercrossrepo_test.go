@@ -44,7 +44,7 @@ func TestAVerifierLaunchedFromAnotherRepoNamingThisOneVerifiesIt(t *testing.T) {
 	verifierLaunchedIn(t, a, "Verify the change in "+b+" from baseline main.")
 	verifierStartedInSession(t, a, "agent_1")
 	verifierStoppedIn(t, a, "agent_1", "S1: met\n\nVerified: "+shortHead(t, b)+"\nVerdict: pass")
-	if got := runPreToolUseBash(t, b, "git push", ""); got != "" {
+	if got := runPreToolUseBash(t, b, "git push origin HEAD:main", ""); got != "" {
 		t.Errorf("push from the repository the verifier passed: %q", got)
 	}
 }
@@ -56,7 +56,7 @@ func TestACommitMadeInTheOtherRepoWhileTheVerifierRanDoesNotCount(t *testing.T) 
 	verifierStartedInSession(t, a, "agent_1")
 	commitFile(t, b, "internal/auth/b.go", "x\n", "fix(auth): b\n\nRisk: item 2 (auth)")
 	verifierStoppedIn(t, a, "agent_1", "Verified: "+shortHead(t, b)+"\nVerdict: pass")
-	if got := runPreToolUseBash(t, b, "git push", ""); !strings.Contains(got, "4 high-risk work-unit commits") || !strings.Contains(got, "made while it ran") {
+	if got := runPreToolUseBash(t, b, "git push origin HEAD:main", ""); !strings.Contains(got, "4 high-risk work-unit commits") || !strings.Contains(got, "made while it ran") {
 		t.Errorf("a Verified line naming a commit made during the run: %q", got)
 	}
 }
@@ -70,10 +70,10 @@ func TestAPassOnARepoThePromptDoesNotNameCreditsNothingAndSaysWhy(t *testing.T) 
 	verifierLaunchedIn(t, a, "Verify the change from baseline main.")
 	verifierStartedInSession(t, a, "agent_1")
 	verifierStoppedIn(t, a, "agent_1", "Verified: "+shortHead(t, b)+"\nVerdict: pass")
-	if got := runPreToolUseBash(t, b, "git push", ""); !strings.Contains(got, "3 high-risk work-unit commits") {
+	if got := runPreToolUseBash(t, b, "git push origin HEAD:main", ""); !strings.Contains(got, "3 high-risk work-unit commits") {
 		t.Errorf("push from a repository the prompt did not name: %q", got)
 	}
-	got := runPreToolUseBash(t, a, "git push", "")
+	got := runPreToolUseBash(t, a, "git push origin HEAD:main", "")
 	if !strings.Contains(got, "3 high-risk work-unit commits") || !strings.Contains(got, "another repository") || strings.Contains(got, "made while it ran") {
 		t.Errorf("push from the session's repository after a pass naming another one's commit: %q", got)
 	}
@@ -107,7 +107,7 @@ func TestASymlinkedPathToTheOtherRepoCreditsItOnce(t *testing.T) {
 	if vs := verdictsIn(t, b); len(vs) != 1 || !vs[0].Pass {
 		t.Errorf("verdicts in the verified repository: %+v", vs)
 	}
-	if got := runPreToolUseBash(t, b, "git push", ""); got != "" {
+	if got := runPreToolUseBash(t, b, "git push origin HEAD:main", ""); got != "" {
 		t.Errorf("push from the repository the verifier passed: %q", got)
 	}
 }
@@ -122,7 +122,7 @@ func TestAVerifierNamingItsOwnRepoStillVerifiesItOnce(t *testing.T) {
 	if vs := verdictsIn(t, a); len(vs) != 1 || !vs[0].Pass || vs[0].Branch != "feat/a" {
 		t.Errorf("verdicts in the session's repository: %+v", vs)
 	}
-	if got := runPreToolUseBash(t, a, "git push", ""); got != "" {
+	if got := runPreToolUseBash(t, a, "git push origin HEAD:main", ""); got != "" {
 		t.Errorf("push from the verified repository: %q", got)
 	}
 }

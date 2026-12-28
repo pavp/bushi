@@ -16,7 +16,7 @@ func TestAnUnknownDefaultBranchIsToldOnceAndRefusesNothing(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	gitIn(t, repo, "branch", "-m", "main", "develop")
-	for i, cmd := range []string{"echo \"Risk: none\" && git commit --allow-empty -m 'feat: b'", "git push origin feat/x", "gh pr create --fill"} {
+	for i, cmd := range []string{"echo \"Risk: none\" && git commit --allow-empty -m 'feat: b'", "git push origin feat/x", "gh pr merge"} {
 		session := "s" + string(rune('a'+i))
 		if out := bashAs(t, repo, session, cmd); refusedCall(out) || !strings.Contains(out, "git config init.defaultBranch") {
 			t.Errorf("%s without origin: %s", cmd, out)

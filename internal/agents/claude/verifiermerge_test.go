@@ -51,7 +51,7 @@ func TestAMergeResolvingAConflictOnAHighRiskPathCounts(t *testing.T) {
 	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, want) {
 		t.Errorf("problem = %q, want it to list %q", got, want)
 	}
-	if push := runPreToolUseBash(t, repo, "git push", ""); !strings.Contains(push, want) {
+	if push := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); !strings.Contains(push, want) {
 		t.Errorf("push = %q", push)
 	}
 }
