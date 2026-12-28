@@ -21,17 +21,20 @@ func toldFiles(said string) string {
 	return said + " Never read or copy such files yourself; if the project needs one that is missing, tell the user.\n"
 }
 
+// filesOff reports whether the user turned the copy off, or may have: a config that cannot be read may hold the opt-out.
+func filesOff(input agents.Event) bool {
+	if input.StateDir == "" {
+		return false
+	}
+	cfg, err := loadConfig(input.StateDir)
+	return err != nil || cfg.OptedOut(config.OptOutWorktreeFiles)
+}
+
 // copyLocalFiles brings the main checkout's ignored local files into the linked worktree that holds dir, and says
 // which, by name only, or why it could not. It is "" when there was nothing to copy.
 func copyLocalFiles(input agents.Event, dir string) string {
-	if dir == "" {
+	if dir == "" || filesOff(input) {
 		return ""
-	}
-	if input.StateDir != "" {
-		// A config that cannot be read may hold the opt-out.
-		if cfg, err := loadConfig(input.StateDir); err != nil || cfg.OptedOut(config.OptOutWorktreeFiles) {
-			return ""
-		}
 	}
 	copied, err := worktree.CopyIgnored(dir)
 	if top, topErr := gitOutput(dir, "rev-parse", "--show-toplevel"); topErr == nil {
@@ -117,13 +120,14 @@ func linkedWorktrees(common string) map[string]string {
 // copyIntoAdded brings the files into each worktree the commands that ended, whose ids calls holds, added.
 func copyIntoAdded(input agents.Event, calls []string) []string {
 	var msgs []string
+	unknown := false
 	for _, line := range takeSessionLines(input.StateDir, treesBefore, input.SessionID, calls) {
 		f := strings.SplitN(line, "\t", 3)
 		if len(f) != 3 {
 			continue
 		}
 		if f[1] == "" {
-			msgs = append(msgs, "Bushi could not tell which repository the command adds a worktree to, so it copied no local files there. They arrive when a session starts in that worktree. Never copy them yourself; if the project needs them now, tell the user.\n")
+			unknown = true
 			continue
 		}
 		now, had := linkedWorktrees(f[1]), strings.Split(f[2], "/")
@@ -135,6 +139,9 @@ func copyIntoAdded(input agents.Event, calls []string) []string {
 				msgs = append(msgs, s)
 			}
 		}
+	}
+	if unknown && len(msgs) == 0 && !filesOff(input) {
+		msgs = append(msgs, "Bushi could not tell which repository the command adds a worktree to, so it copied no local files there. They arrive when a session starts in that worktree. Never copy them yourself; if the project needs them now, tell the user.\n")
 	}
 	return msgs
 }

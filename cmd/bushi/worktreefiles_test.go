@@ -217,6 +217,31 @@ func TestTheAgentHearsOfAWorktreeBushiCannotFind(t *testing.T) {
 		if !strings.Contains(said, "could not tell which repository") {
 			t.Errorf("%s: told %q", runtime, said)
 		}
+		if said := runCommand(t, runtime, dir, repo, "R="+repo+`; git -C "$R" worktree add `+at+"/b -b feat/b"); strings.Contains(said, "could not tell") || !strings.Contains(said, "Bushi copied .env.local") {
+			t.Errorf("%s, in the session's own repository: told %q", runtime, said)
+		}
+		for _, d := range []string{dir, os.Getenv("CLAUDE_CONFIG_DIR")} {
+			writeFile(t, config.Path(d), jsonOf(t, config.Config{Schema: config.SchemaVersion, OptOuts: []string{config.OptOutWorktreeFiles}}))
+		}
+		if said := runCommand(t, runtime, dir, at, "R="+repo+`; git -C "$R" worktree add `+at+"/c -b feat/c; true"); strings.Contains(said, "could not tell") {
+			t.Errorf("%s, opted out: told %q", runtime, said)
+		}
+	}
+}
+
+func TestAFailedCommandsCopyIsToldWithoutATranscript(t *testing.T) {
+	repo, _, _ := envRepo(t)
+	command := "git worktree add " + filepath.Join(t.TempDir(), "a") + " -b feat/a"
+	in := map[string]any{"session_id": "s1", "tool_use_id": "t1", "cwd": repo, "tool_name": "Bash", "tool_input": map[string]any{"command": command}}
+	claudeContext(t, "pre-tool-use-bash", in)
+	cmd := exec.Command("bash", "-c", command)
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	batch := map[string]any{"session_id": "s1", "cwd": repo, "transcript_path": filepath.Join(repo, "none.jsonl"), "tool_calls": []any{map[string]any{"tool_use_id": "t1"}}}
+	if said := claudeContext(t, "post-tool-batch", batch); !strings.Contains(said, "Bushi copied .env.local") {
+		t.Errorf("told %q", said)
 	}
 }
 

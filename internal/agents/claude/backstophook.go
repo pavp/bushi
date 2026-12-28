@@ -38,6 +38,11 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{Context: copied}, nil
 	}
 	zone, err := readZone(input, "post-tool-batch")
+	if err != nil && copied != "" {
+		// Returned, the error would drop what the agent must be told.
+		_ = hooklog.Append(input.StateDir, time.Now(), "post-tool-batch", err.Error())
+		err = nil
+	}
 	if err != nil || !zone.AtLeast(zones.High) {
 		return agents.Decision{Context: copied}, err
 	}
