@@ -481,13 +481,36 @@ func TestAForkBehindUpstreamAsksForTheRevertOfWhatLandedThere(t *testing.T) {
 			}
 		})
 	}
+	quiet := func(t *testing.T, s authStack, cmds ...string) {
+		t.Helper()
+		for _, cmd := range cmds {
+			if got := runPreToolUseBash(t, s.repo, cmd, ""); got != "" {
+				t.Errorf("%s = %q, want nothing", cmd, got)
+			}
+		}
+	}
 	t.Run("passed work squashed is still not asked for", func(t *testing.T) {
 		s := fork(t)
 		gitIn(t, s.repo, "update-ref", "refs/remotes/upstream/main", "main")
 		s.squash("main", "ALL")
+		quiet(t, s, publish...)
+	})
+	t.Run("passed work squash-merged on upstream is not asked for from the next branch", func(t *testing.T) {
+		s := fork(t)
+		gitIn(t, s.repo, "switch", "-q", "-c", "landed")
+		s.squash("main", "ALL (#1)")
+		gitIn(t, s.repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+		quiet(t, s, "git push origin upstream/main:main")
+		gitIn(t, s.repo, "switch", "-q", "--no-track", "-c", "next", "upstream/main")
+		commitFile(t, s.repo, "README.md", "next\n", "docs: next")
+		quiet(t, s, publish...)
+		s.commit("token", 30, "four", "S4")
+		s.verdict("HEAD^", "HEAD", "pass")
+		quiet(t, s, publish...)
+		s.commit("token", 35, "five", "S5")
 		for _, cmd := range publish {
-			if got := runPreToolUseBash(t, s.repo, cmd, ""); got != "" {
-				t.Errorf("%s = %q, want nothing", cmd, got)
+			if got := runPreToolUseBash(t, s.repo, cmd, ""); !strings.Contains(got, " S5 (item 2)") || strings.Contains(got, " ALL (#1)") {
+				t.Errorf("%s = %q, want S5 alone", cmd, got)
 			}
 		}
 	})
