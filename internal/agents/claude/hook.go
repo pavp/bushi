@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,11 +47,11 @@ type hookOutput struct {
 	HookSpecificOutput *hookSpecific `json:"hookSpecificOutput,omitempty"`
 }
 
-// AfterEdit keeps the edited file as the session's work and validates a task document after a Write or Edit; any
+// AfterEdit keeps the edited file as the session's work and validates a task document after an Edit, Write or NotebookEdit; any
 // other file produces no output.
 func AfterEdit(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	path := input.Tool.FilePath
+	path := cmp.Or(input.Tool.FilePath, input.Tool.NotebookPath)
 	if path != "" && !filepath.IsAbs(path) {
 		path = filepath.Join(input.Cwd, path)
 	}
@@ -302,6 +303,7 @@ func announceRoot(input agents.Event, root string) (string, error) {
 // a commit landed.
 func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
+	endCommandWindows(input, []string{input.ToolUseID})
 	found := settleShellWrite(input.Cwd, input.SessionID)
 	if !strings.Contains(input.Tool.Command, "git") {
 		if found {

@@ -115,7 +115,7 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 		t.Error("SessionStart hook missing")
 	}
 	post, _, _ := jsonedit.Get(settings, []string{"hooks", "PostToolUse"})
-	if !bytes.Contains(post, []byte(`"matcher": "Write|Edit"`)) || !bytes.Contains(post, []byte(`"/opt/bin/bushi hook post-tool-use"`)) || !bytes.Contains(post, []byte(`"timeout": 5`)) {
+	if !bytes.Contains(post, []byte(`"matcher": "Edit|Write|NotebookEdit"`)) || !bytes.Contains(post, []byte(`"/opt/bin/bushi hook post-tool-use"`)) || !bytes.Contains(post, []byte(`"timeout": 5`)) {
 		t.Errorf("PostToolUse hook = %s", post)
 	}
 	if start, _, _ := jsonedit.Get(settings, []string{"hooks", "SessionStart"}); !bytes.Contains(start, []byte(`"timeout": 10`)) {

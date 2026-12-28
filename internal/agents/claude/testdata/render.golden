@@ -271,13 +271,13 @@
     "Kind": "json-element",
     "File": "/cfg/settings.json",
     "Match": "/opt/bin/bushi hook post-tool-use",
-    "Hash": "c33ee6247362a230b3f71cad5069f1c2c733d6b3d17012d9a1fda41812b8f4ab",
+    "Hash": "e3a3e6f1f2b09fa1673838029d0fa53a0c035c0062e9a99129507dc0539d6d6a",
     "OnForeign": "overwrite-if",
     "JSONPath": [
       "hooks",
       "PostToolUse"
     ],
-    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Write|Edit\"}"
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Edit|Write|NotebookEdit\"}"
   },
   {
     "ID": "settings.hooks.PostToolUse.Bash",

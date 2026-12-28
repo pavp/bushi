@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -36,6 +38,11 @@ const (
 	// commitOwner keeps, by sha, the session whose command first saw a commit land, so another session whose longer
 	// command was running in the same worktree does not take it for its own.
 	commitOwner = "commit-owner"
+	// sessionRunning is the Bash calls that have not ended, and sessionWindows when each ended one started and ended.
+	sessionRunning = "running"
+	sessionWindows = "windows"
+	// editOwner keeps, by editKey, the session whose edit tool last changed a file, and when.
+	editOwner = "edit-owner"
 )
 
 func sessionLines(dir, kind, session string) []string {
@@ -65,6 +72,8 @@ func addSessionLines(dir, kind, session string, lines ...string) bool {
 func addSessionEdit(dir, session, path string) {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		addSessionLines(dir, sessionEdits, session, real)
+		now := time.Now()
+		_ = sessionstate.Put(dir, editOwner, editKey(real), fmt.Sprintf("%s\t%d", session, now.UnixNano()), now)
 		reachTrees(dir, session, repositoryAbove(filepath.Dir(real)))
 	}
 }
@@ -264,10 +273,10 @@ func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, 
 		return nil, nil, nil
 	}
 	// An edit already committed is about that commit, which may be verified or on the default branch by now.
-	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
+	changed := ownChange(input)
 	uncommitted, _ := risk.ChangedPaths(root, "HEAD")
 	for _, p := range uncommitted {
-		if slices.Contains(edits, filepath.Join(root, unquoted(p))) {
+		if changed(filepath.Join(root, unquoted(p))) {
 			files = append(files, p)
 		}
 	}
@@ -287,4 +296,73 @@ func undeclaredCommits(root string, input agents.Event) (ds []risk.Declaration, 
 		ds = append(ds, risk.Declaration{SHA: f[0], Email: f[2], Time: at, Items: []int{}})
 	}
 	return ds, files, declared
+}
+
+// clockSlack covers a file system whose clock runs a few milliseconds behind time.Now.
+const clockSlack = 10 * time.Millisecond
+
+// startCommandWindow marks when a Bash call starts, so the files that change while it runs can be told from the rest.
+func startCommandWindow(input agents.Event) {
+	if input.ToolUseID == "" {
+		return
+	}
+	addSessionLines(input.StateDir, sessionRunning, input.SessionID, fmt.Sprintf("%s\t%d", input.ToolUseID, time.Now().UnixNano()))
+}
+
+// endCommandWindows ends the windows of the Bash calls whose ids calls holds.
+func endCommandWindows(input agents.Event, calls []string) {
+	dir, session := input.StateDir, input.SessionID
+	if dir == "" || session == "" || len(calls) == 0 {
+		return
+	}
+	now := time.Now()
+	var windows, running []string
+	func() {
+		defer lockState(filepath.Join(dir, "bushi", "session-work"))()
+		for _, line := range sessionLines(dir, sessionRunning, session) {
+			call, start, _ := strings.Cut(line, "\t")
+			switch {
+			case start == "":
+			case slices.Contains(calls, call):
+				windows = append(windows, fmt.Sprintf("%s\t%d", start, now.UnixNano()))
+			default:
+				running = append(running, line)
+			}
+		}
+		if len(windows) > 0 {
+			_ = sessionstate.Put(dir, sessionRunning, session, strings.Join(running, "\n"), now)
+		}
+	}()
+	addSessionLines(dir, sessionWindows, session, windows...)
+}
+
+func editKey(path string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(path))) }
+
+// ownChange returns whether the session made the last change of an uncommitted file: with an edit tool, or while one
+// of its Bash calls ran and no other session's edit tool did. A deleted file holds no time, so only an edited one counts.
+func ownChange(input agents.Event) func(path string) bool {
+	edits := sessionLines(input.StateDir, sessionEdits, input.SessionID)
+	windows := sessionLines(input.StateDir, sessionWindows, input.SessionID)
+	return func(path string) bool {
+		if slices.Contains(edits, path) {
+			return true
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return false
+		}
+		at := changedAt(info).UnixNano()
+		if !slices.ContainsFunc(windows, func(w string) bool {
+			from, to, _ := strings.Cut(w, "\t")
+			start, err1 := strconv.ParseInt(from, 10, 64)
+			end, err2 := strconv.ParseInt(to, 10, 64)
+			return err1 == nil && err2 == nil && start-int64(clockSlack) <= at && at <= end
+		}) {
+			return false
+		}
+		owner, _, _ := sessionstate.Get(input.StateDir, editOwner, editKey(path))
+		who, when, _ := strings.Cut(owner, "\t")
+		edited, _ := strconv.ParseInt(when, 10, 64)
+		return who == "" || who == input.SessionID || edited < at
+	}
 }

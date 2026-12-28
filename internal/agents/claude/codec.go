@@ -33,6 +33,7 @@ type wireEvent struct {
 	StopHookActive       json.RawMessage            `json:"stop_hook_active"`
 	LastAssistantMessage json.RawMessage            `json:"last_assistant_message"`
 	BackgroundTasks      json.RawMessage            `json:"background_tasks"`
+	ToolCalls            json.RawMessage            `json:"tool_calls"`
 }
 
 // DecodeEvent reads one Claude Code hook payload as the neutral event named name.
@@ -94,6 +95,16 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 			if err := json.Unmarshal(*raw, field); err != nil {
 				return agents.Event{}, err
 			}
+		}
+	}
+	if name == agents.PostToolBatch {
+		var calls []struct {
+			ID string `json:"tool_use_id"`
+		}
+		// Calls that cannot be read only leave a failed command's files unattributed.
+		_ = json.Unmarshal(w.ToolCalls, &calls)
+		for _, c := range calls {
+			e.EndedCalls = append(e.EndedCalls, c.ID)
 		}
 	}
 	e.StateDir = stateDir

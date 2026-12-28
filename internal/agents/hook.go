@@ -26,9 +26,11 @@ type Event struct {
 	AgentType      string
 	TranscriptPath string
 	ToolUseID      string
-	Source         string
-	Prompt         string
-	Tool           ToolInput
+	// EndedCalls are the ids of the tool calls a finished batch held, empty when the runtime does not name them.
+	EndedCalls []string
+	Source     string
+	Prompt     string
+	Tool       ToolInput
 	// RawTool is the whole tool input as the runtime sent it, for a decision that replaces it.
 	RawTool map[string]json.RawMessage
 	// Usage is the session's context use, nil on a runtime whose transcript gives it.
