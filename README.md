@@ -32,6 +32,8 @@ It needs OpenCode 2.6 or later and adds to its config directory Bushi's instruct
 
 `--runtime opencode` also points `bushi doctor`, `bushi uninstall` and `bushi config` at OpenCode; without it they act on Claude Code. Each keeps its own agent models: `bushi config set verifier --runtime opencode --model provider/model#variant`.
 
+OpenCode shows the agent a message you send while it works once the running command ends. Bushi asks the agent to run commands over 30 seconds in the background, and when one still holds your message it does what Ctrl+B does: the command goes on in the background and the agent reads you at once. A command that makes a commit keeps your message waiting until it ends, since Bushi checks the commit then. To leave a message for when all the work is done, press Ctrl+X and then Enter.
+
 ### Secret files
 
 On both runtimes, a shell command that names a secret file (`.env`, `~/.ssh`, `*.pem`, `*.key`, `secrets/` and the like, but not a template such as `.env.example`) to read, load, send or write it is refused, such as `source .env`, `bash -c 'cat .env'` or `curl -d @.env`; one that only hands it to a program, such as `node --env-file=.env`, runs. On Claude Code this adds to its `permissions.deny`, and holds even when you took the file out of that list. A script that opens the file itself and a recursive search such as `grep -r` are not caught. To get a notice instead, or nothing, set `"controls": {"secret-files": "notice"}`, or `"off"`, in Bushi's `config.json`.

@@ -44,7 +44,7 @@ func versionFinding(v version) check.Finding {
 
 func (a Adapter) pluginFinding() check.Finding {
 	const id = "opencode-plugin"
-	for _, name := range []string{"index.js", "settings.json", "instructions.md"} {
+	for _, name := range []string{"index.js", "tui.js", "settings.json", "instructions.md"} {
 		if _, err := os.Stat(filepath.Join(a.pluginDir(), name)); err != nil {
 			return finding(id, check.Fail, fmt.Sprintf("Bushi's plugin is incomplete, %s is missing: %v", name, err), reinstall)
 		}

@@ -48,6 +48,7 @@ func TestRenderWritesThePluginEveryAgentAndEverySkillFile(t *testing.T) {
 		filepath.Join("/cfg", "plugins", "bushi", "instructions.md"): "instructions",
 		filepath.Join("/cfg", "plugins", "bushi", "settings.json"):   "plugin.settings",
 		filepath.Join("/cfg", "plugins", "bushi", "index.js"):        "plugin",
+		filepath.Join("/cfg", "plugins", "bushi", "tui.js"):          "plugin.tui",
 	}
 	for _, a := range state.Agents {
 		want[filepath.Join("/cfg", "agents", a.Name+".md")] = "agent." + a.Name
@@ -105,6 +106,10 @@ func TestTheInstructionsEndWithWhatIsDifferentOnOpenCode(t *testing.T) {
 		"`OPENCODE_CONFIG_DIR`",
 		"always run in the background",
 		"call subagent again with its sessionID",
+		"reaches you only when the running call ends",
+		"over 30 seconds",
+		"`background: true` and no `timeout`",
+		"Never put a commit in it",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the block does not say %q", want)

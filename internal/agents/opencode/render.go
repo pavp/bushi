@@ -10,6 +10,9 @@ import (
 	"github.com/pavp/bushi/internal/plan"
 )
 
+//go:embed plugin/tui.js
+var tuiPlugin string
+
 //go:embed plugin/index.js
 var plugin string
 
@@ -27,11 +30,13 @@ type docsServer struct {
 }
 
 // onOpenCode closes the instructions with what the shared text does not say of OpenCode: how its subagents
-// work and how to isolate a run.
+// work, how to stay reachable while a command runs and how to isolate a run.
 const onOpenCode = `
 ## On OpenCode
 
 Subagents always run in the background: the call returns at once, and the report comes later as a message. To answer one, correct it or grant it a path, call subagent again with its sessionID.
+
+A message the user types while you work reaches you only when the running call ends. Run a command you expect to take over 30 seconds, such as a test suite, a build or a wait for CI or a release, as a shell call of its own with ` + "`background: true` and no `timeout`" + `, which there would stop it. Never put a commit in it: commit first, in the foreground. Then do what does not depend on the result, or end the turn: the result comes as a message, and until it does the check has not passed.
 
 ` + "`" + `OPENCODE_CONFIG_DIR` + "`" + ` is the variable that redirects OpenCode's configuration.
 `
@@ -51,6 +56,7 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	out := []plan.Desired{
 		file("instructions", filepath.Join(dir, "instructions.md"), state.OutputStyle+onOpenCode),
 		file("plugin.settings", filepath.Join(dir, "settings.json"), string(settingsJSON)+"\n"),
+		file("plugin.tui", filepath.Join(dir, "tui.js"), tuiPlugin),
 		file("plugin", filepath.Join(dir, "index.js"), plugin),
 	}
 	for _, agent := range state.Agents {

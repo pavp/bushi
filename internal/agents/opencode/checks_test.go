@@ -122,6 +122,7 @@ func TestDoctorReportsAPluginThatCannotDoItsPart(t *testing.T) {
 		edited   bool
 	}{
 		{"missing", "opencode-plugin", func(t *testing.T, dir string) { remove(t, filepath.Join(dir, "index.js")) }, check.Fail, "missing", false},
+		{"missing TUI plugin", "opencode-plugin", func(t *testing.T, dir string) { remove(t, filepath.Join(dir, "tui.js")) }, check.Fail, "missing", false},
 		{"without a file it reads", "opencode-plugin", func(t *testing.T, dir string) { remove(t, filepath.Join(dir, "instructions.md")) }, check.Fail, "instructions.md", false},
 		{"changed", "opencode-plugin", func(t *testing.T, dir string) { put(t, filepath.Join(dir, "index.js"), "export default {}") }, check.Warn, "differs", true},
 		{"unreadable settings", "opencode-bushi-binary", func(t *testing.T, dir string) { put(t, filepath.Join(dir, "settings.json"), "{") }, check.Fail, "settings.json", true},
