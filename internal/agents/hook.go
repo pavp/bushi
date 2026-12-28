@@ -63,6 +63,9 @@ type Host struct {
 	// Unserved are the ids of the rules that are off on the runtime: its adapter lacks a hook they need, or the runtime
 	// does their part itself.
 	Unserved []string
+	// OwnFileRules is set when the runtime's own permission list keeps its file tools off secret files. It does not keep
+	// shell commands off them, which the guards still judge.
+	OwnFileRules bool
 	// OwnEfforts is the adapter's content.Features.OwnEfforts, for reading the Bushi config.
 	OwnEfforts bool
 	// RenderVersion is the version of what the runtime's adapter renders.

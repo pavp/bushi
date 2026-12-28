@@ -765,6 +765,9 @@ func GuardEdits(inputs []agents.Event) (agents.Decision, error) {
 			return problem{ruleBushiState, editStateRefusal(input.Cwd, input.StateDir, path)}
 		},
 		func(input agents.Event, path, _ string) problem {
+			if hostOf(input).OwnFileRules {
+				return problem{}
+			}
 			return secretProblem(secret, input.Cwd, path)
 		},
 		func(input agents.Event, path, _ string) problem {
