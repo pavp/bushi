@@ -41,31 +41,32 @@ func TestAnOpenCodeSessionIsToldItsContextZoneOnce(t *testing.T) {
 	}
 }
 
-func TestTheContextCounterReachesOpenCodeSessionsAndSubagents(t *testing.T) {
+func TestAnOpenCodeAgentIsToldWhatIsLeftOfItsContextWithoutChangingTheZone(t *testing.T) {
 	repo, dir := hookRepo(t, nil)
-	tell := func(parent string, tokens int) (string, string) {
+	t.Setenv("BUSHI_CONTEXT_COUNTER", "1")
+	tell := func(hook, parent string, tokens int) (string, string) {
 		t.Helper()
-		event := map[string]any{"sessionID": "s1", "cwd": repo, "configDir": dir, "usage": map[string]int{"tokens": tokens, "limit": 100_000}}
+		event := map[string]any{"sessionID": "s1", "cwd": repo, "configDir": dir, "agent": "build", "usage": map[string]int{"tokens": tokens, "limit": 100_000}, "added": 5_000}
 		if parent != "" {
 			event["sessionID"], event["parentID"], event["agent"] = "child", parent, "bushi-writer"
 		}
-		a := sessionAnswer(t, "post-tool-batch", event)
+		a := sessionAnswer(t, hook, event)
 		return a.Context, a.Notice
 	}
-	if got, _ := tell("s1", 10_000); got != "" {
-		t.Errorf("off by default: %q", got)
-	}
-	t.Setenv("BUSHI_CONTEXT_COUNTER", "1")
-	for parent, want := range map[string]string{"": "Context: about 74K tokens left before compaction. For your planning only; do not mention it.", "s1": "Context: about 14K tokens left before compaction. For your planning only; do not mention it."} {
-		tokens := 10_000
-		if parent != "" {
-			tokens = 70_000
-		}
-		if got, notice := tell(parent, tokens); got != want || notice != "" {
-			t.Errorf("parent %q: agent told %q, user %q; want %q and nothing", parent, got, notice, want)
+	const rest = "K tokens left before compaction. For your planning only; do not mention it."
+	for _, c := range []struct {
+		parent string
+		tokens int
+		want   string
+	}{{"", 10_000, "Context: about 72" + rest}, {"s1", 70_000, "Context: about 12" + rest}, {"", 90_000, "Context: about 0" + rest}, {"", 0, ""}} {
+		if got, notice := tell("context-left", c.parent, c.tokens); got != c.want || notice != "" {
+			t.Errorf("%d tokens, parent %q: agent told %q, user %q; want %q and nothing", c.tokens, c.parent, got, notice, c.want)
 		}
 	}
-	if got, _ := tell("", 50_000); !strings.Contains(got, "context zone high") {
-		t.Errorf("a subagent's use changed its parent's zone: %q", got)
+	if got, _ := tell("post-tool-batch", "", 10_000); got != "" {
+		t.Errorf("the zone's step carries %q too", got)
+	}
+	if got, _ := tell("post-tool-batch", "", 50_000); !strings.Contains(got, "context zone high") {
+		t.Errorf("the zone after the counts: %q", got)
 	}
 }

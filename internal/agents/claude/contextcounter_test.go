@@ -1,16 +1,18 @@
 package claude
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTheContextCounterTellsWhatIsLeftAfterEachBatch(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000")
-	path := transcript(t, assistant(0, 1000, 99_000))
+	path := transcript(t, assistant(0, 1000, 98_900))
 	batch := func(path string) string {
 		t.Helper()
 		got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path})
@@ -49,7 +51,7 @@ func TestTheContextCounterReadsASubagentsOwnTranscript(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(own), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	line := strings.Replace(assistant(0, 1000, 26_000), `{"type"`, `{"isSidechain":true,"type"`, 1)
+	line := strings.Replace(assistant(0, 1000, 25_900), `{"type"`, `{"isSidechain":true,"type"`, 1)
 	if err := os.WriteFile(own, []byte(line+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -63,5 +65,40 @@ func TestTheContextCounterReadsASubagentsOwnTranscript(t *testing.T) {
 	}
 	if got, _ := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": parent}); !strings.Contains(got, "context zone high") {
 		t.Errorf("the parent's zone after a subagent's batch: %q", got)
+	}
+}
+
+func TestTheContextCounterCountsWhatTheBatchAdded(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000")
+	t.Setenv(counterEnv, "1")
+	call := func(id string, response any) any { return map[string]any{"tool_use_id": id, "tool_response": response} }
+	entry := func(id string, tokens, output int) string {
+		return fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":%q}],"usage":{"input_tokens":%d,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":%d}}}`, id, tokens, output)
+	}
+	path := transcript(t, entry("t1", 100_000, 7_000))
+	image := map[string]any{"type": "image", "source": map[string]any{"data": strings.Repeat("x", 90_000)}}
+	calls := []any{call("t0", strings.Repeat("x", 50_000)), call("t1", []any{map[string]any{"type": "text", "text": strings.Repeat("x", 25_000)}, image})}
+	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path, "tool_calls": calls}); err != nil || !strings.HasPrefix(got, "Context: about 230K") {
+		t.Errorf("after 7K of reply and 75,000 characters of results: %q, %v; want 230K left", got, err)
+	}
+
+	// Claude Code may write the reply that made the calls after the hook starts.
+	late := time.AfterFunc(80*time.Millisecond, func() {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err == nil {
+			_, err = f.WriteString(entry("t2", 160_000, 1_000) + "\n")
+			f.Close()
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	defer late.Stop()
+	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path, "tool_calls": []any{call("t2", "")}}); err != nil || !strings.HasPrefix(got, "Context: about 206K") {
+		t.Errorf("a reply written late: %q, %v; want 206K left", got, err)
+	}
+	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path, "tool_calls": []any{call("never", "")}}); err != nil || !strings.HasPrefix(got, "Context: about 206K") {
+		t.Errorf("a reply that never comes: %q, %v; want the last reading", got, err)
 	}
 }

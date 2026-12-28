@@ -231,15 +231,42 @@ async function contextUse(ctx, history) {
   return { tokens: last.tokens.input + last.tokens.cache.read + last.tokens.cache.write, limit: input && context ? Math.min(input, context) : input || context }
 }
 
+const lengthOf = (content = []) => content.reduce((total, { text = '' }) => total + text.length, 0)
+
+// lengthAfter is how many characters of history came after its last reading, which holds that reply but not its results.
+function lengthAfter(history) {
+  const at = history.findLastIndex(({ type, tokens }) => type === 'assistant' && tokens)
+  const results = (history[at].content ?? []).filter(({ type }) => type === 'tool').map(({ state }) => lengthOf(state.content))
+  return [...results, ...history.slice(at + 1).map(({ text = '', content }) => text.length + lengthOf(content))].reduce((a, b) => a + b, 0)
+}
+
+// contextCounter resolves to what bushi says is left of a session's context, or to nothing until 5% more of it is used:
+// a message costs some models about 100 tokens in OpenCode. It is no part of a call's result because agents took it
+// there for text of the file they read.
+function contextCounter(ctx, { bin, configDir }) {
+  // The use each session was last told at.
+  const told = new Map()
+  return async (sessionID, history, usage) => {
+    const last = told.get(sessionID)
+    if (last !== undefined && usage.tokens >= last && usage.tokens - last < (usage.limit || 200_000) * 0.05) return undefined
+    told.set(sessionID, usage.tokens)
+    const { parentID, agent } = await ctx.session.get({ sessionID })
+    const { output, reasoning } = history.findLast(({ type, tokens }) => type === 'assistant' && tokens).tokens
+    // Bushi takes an event without an agent for the main session's.
+    const event = { configDir, sessionID, parentID, agent: agent ?? (parentID && 'subagent'), cwd: ctx.location.directory }
+    return (await ask(bin, 'context-left', { ...event, usage: { ...usage, tokens: usage.tokens + output + reasoning }, added: lengthAfter(history) }))?.context
+  }
+}
+
 // watchSteps adds to a main session's steps what bushi says of its task, on the first one this server runs and on the
-// one after each compaction, and of how full its context is. With the context counter on, a subagent's steps carry what
-// is left of its own. An error in the hook would fail the step, so none may leave it.
+// one after each compaction, and of how full its context is. With the context counter on, every session's steps carry
+// what is left. An error in the hook would fail the step, so none may leave it.
 async function watchSteps(ctx, { bin, configDir }) {
   // The compaction each main session was last announced after.
   const announced = new Map()
-  const counting = process.env.BUSHI_CONTEXT_COUNTER === '1'
-  const children = new Map()
+  const children = new Set()
   const warned = new Set()
+  const contextLeft = process.env.BUSHI_CONTEXT_COUNTER === '1' ? contextCounter(ctx, { bin, configDir }) : undefined
   await ctx.session.hook('experimental.step', async ({ sessionID, messages }) => {
     // put adds bushi's answer to the step and resolves to whether it gave one, which the session is told of once.
     const put = async (hook, event, missed) => {
@@ -255,18 +282,19 @@ async function watchSteps(ctx, { bin, configDir }) {
       return answer
     }
     try {
+      const count = async (history, usage) => {
+        const text = contextLeft && usage && (await contextLeft(sessionID, history, usage))
+        if (text) messages.push({ text })
+      }
       if (!announced.has(sessionID) && !children.has(sessionID)) {
         const session = await ctx.session.get({ sessionID })
         if (!session) return
-        // Bushi takes an event without an agent for the main session's.
-        if (session.parentID) children.set(sessionID, { parentID: session.parentID, agent: session.agent ?? 'subagent' })
+        if (session.parentID) children.add(sessionID)
       }
-      const child = children.get(sessionID)
-      if (child) {
-        const usage = counting && (await contextUse(ctx, await ctx.session.context({ sessionID })))
-        const answer = usage && (await ask(bin, 'post-tool-batch', { configDir, sessionID, ...child, cwd: ctx.location.directory, usage }))
-        if (answer?.context) messages.push({ text: answer.context })
-        return
+      if (children.has(sessionID)) {
+        if (!contextLeft) return
+        const history = await ctx.session.context({ sessionID })
+        return await count(history, await contextUse(ctx, history))
       }
       const history = await ctx.session.context({ sessionID })
       const compaction = lastCompaction(history)
@@ -277,7 +305,8 @@ async function watchSteps(ctx, { bin, configDir }) {
         if (!(await put('session-start', { source }, 'Bushi did not look for a task document. Look in .bushi/tasks yourself for one of this branch.'))) return
       }
       const usage = await contextUse(ctx, history)
-      if (usage) await put('post-tool-batch', { usage }, 'Bushi did not read how full the context is. No notice will come before it is compacted, so keep the task document up to date.')
+      const zone = usage && await put('post-tool-batch', { usage }, 'Bushi did not read how full the context is. No notice will come before it is compacted, so keep the task document up to date.')
+      if (!zone?.context) await count(history, usage)
     } catch {
       // The step matters more than what bushi would have added to it.
     }

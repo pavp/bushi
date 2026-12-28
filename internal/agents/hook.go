@@ -35,6 +35,8 @@ type Event struct {
 	RawTool map[string]json.RawMessage
 	// Usage is the session's context use, nil on a runtime whose transcript gives it.
 	Usage *Usage
+	// Added is how many characters came into the agent's context after its last reading.
+	Added int
 	// StopActive reports that the session is already continuing because a stop hook blocked.
 	StopActive      bool
 	LastMessage     string

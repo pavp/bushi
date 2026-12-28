@@ -32,8 +32,12 @@ const counterEnv = "BUSHI_CONTEXT_COUNTER"
 // compactionReserve is how far below its auto-compact window Claude Code compacts: near 367K on 400K, 967K on 1M.
 const compactionReserve = 33_000
 
+// replyWait bounds how long the counter waits for Claude Code to write the reply whose calls just ended.
+const replyWait = 300 * time.Millisecond
+
 // AfterBatch records the main thread's context zone and delivers a change to high or critical at once. With the
-// counter on, any other batch, a subagent's included, tells the agent what is left of its own context.
+// counter on, any other batch, a subagent's included, tells the agent what is left of its own context; a runtime whose
+// events hold the use asks ContextLeft instead.
 // The use comes from the event when it holds one, else from the transcript. A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the zones.
 func AfterBatch(input agents.Event) (agents.Decision, error) {
@@ -41,7 +45,10 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	// never ends: what changed after it may be anyone's.
 	endCommandWindows(input, input.EndedCalls)
 	copied := strings.Join(copyIntoAdded(input, input.EndedCalls), "\n")
-	counting := os.Getenv(counterEnv) == "1"
+	counting := os.Getenv(counterEnv) == "1" && input.Usage == nil
+	if counting {
+		awaitReply(input)
+	}
 	var use contextUse
 	var err error
 	switch {
@@ -62,11 +69,17 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	if use.zone.AtLeast(zones.High) {
 		d = takeZone(input.StateDir, input.SessionID)
 	}
-	if counting && d.Context == "" && use.tokens > 0 {
-		d.Context = fmt.Sprintf("Context: about %dK tokens left before compaction. For your planning only; do not mention it.", max(use.compactsAt-use.tokens, 0)/1000)
+	if counting && d.Context == "" {
+		d.Context = use.left()
 	}
 	d.Context = strings.Trim(copied+"\n"+d.Context, "\n")
 	return d, nil
+}
+
+// ContextLeft tells the agent what is left of its own context, and records nothing.
+func ContextLeft(input agents.Event) (agents.Decision, error) {
+	use, err := readUse(input)
+	return agents.Decision{Context: use.left()}, err
 }
 
 // contextUse is a reading of an agent's context; the zero value is none yet.
@@ -75,8 +88,54 @@ type contextUse struct {
 	window zones.Window
 	// compactsAt is the use the runtime compacts at.
 	compactsAt int
+	// added is how many characters came in after the reading.
+	added int
 	// zone is set for the main thread only.
 	zone zones.Zone
+}
+
+// left words what is left before the agent's context is compacted; it is empty when there is no reading.
+func (u contextUse) left() string {
+	if u.tokens == 0 {
+		return ""
+	}
+	// 2.5 characters to a token fits what 300 batches of code and test output added, on Opus 5.6.
+	used := u.tokens + u.output + u.added*2/5
+	return fmt.Sprintf("Context: about %dK tokens left before compaction. For your planning only; do not mention it.", max(u.compactsAt-used, 0)/1000)
+}
+
+// awaitReply waits until the agent's transcript holds the last call that ended, or for replyWait: it is written
+// asynchronously, and without that reply the reading is one step old.
+func awaitReply(input agents.Event) {
+	if len(input.EndedCalls) == 0 {
+		return
+	}
+	path, _ := ownTranscript(input)
+	call := []byte(input.EndedCalls[len(input.EndedCalls)-1])
+	for deadline := time.Now().Add(replyWait); !tailHolds(path, call) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func tailHolds(path string, text []byte) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > tailSize {
+		_, _ = f.Seek(-tailSize, io.SeekEnd)
+	}
+	tail, _ := io.ReadAll(f)
+	return bytes.Contains(tail, text)
+}
+
+// ownTranscript is the transcript of the agent an event came from, and whether that is a subagent.
+func ownTranscript(input agents.Event) (path string, sidechain bool) {
+	if input.AgentID != "" {
+		return agentTranscript(input), true
+	}
+	return input.TranscriptPath, false
 }
 
 // readUse is the last reading of the agent the event came from.
@@ -86,10 +145,7 @@ func readUse(input agents.Event) (contextUse, error) {
 		used.tokens, ok = u.Tokens, u.Tokens > 0
 	} else {
 		var err error
-		path, sidechain := input.TranscriptPath, input.AgentID != ""
-		if sidechain {
-			path = agentTranscript(input)
-		}
+		path, sidechain := ownTranscript(input)
 		if used, ok, err = lastUsage(path, sidechain); err != nil {
 			return contextUse{}, err
 		}
@@ -102,7 +158,7 @@ func readUse(input agents.Event) (contextUse, error) {
 		return contextUse{}, errNoStateDir
 	}
 	window := resolveWindow(dir, hookConfig(dir), input, used.model)
-	use := contextUse{usage: used, window: window, compactsAt: window.Tokens}
+	use := contextUse{usage: used, window: window, compactsAt: window.Tokens, added: input.Added}
 	// OpenCode's window and the assumed one are where the session compacts already.
 	if input.Usage == nil && !window.Assumed {
 		use.compactsAt -= compactionReserve
@@ -187,12 +243,15 @@ type transcriptEntry struct {
 			Input    *int `json:"input_tokens"`
 			Creation *int `json:"cache_creation_input_tokens"`
 			Read     *int `json:"cache_read_input_tokens"`
+			Output   int  `json:"output_tokens"`
 		} `json:"usage"`
 	} `json:"message"`
 }
 
 type usage struct {
 	tokens int
+	// output is the reply itself, which tokens leaves out.
+	output int
 	model  string
 }
 
@@ -237,7 +296,7 @@ func lastUsage(path string, sidechain bool) (usage, bool, error) {
 	if tokens == 0 {
 		return usage{}, false, nil
 	}
-	return usage{tokens: tokens, model: last.Message.Model}, true, nil
+	return usage{tokens: tokens, output: u.Output, model: last.Message.Model}, true, nil
 }
 
 // lastAssistant parses the whole lines of f[start:end]; a line cut by start is skipped. Claude Code
