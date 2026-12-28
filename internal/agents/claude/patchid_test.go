@@ -243,3 +243,56 @@ func TestSubmoduleCommitsWithOneTreeKeepDistinctPatchIDs(t *testing.T) {
 		t.Errorf("pointers at two commits with one tree: patch-ids %q and %q, want distinct ones", ids[one], ids[two])
 	}
 }
+
+const tenLines = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"
+
+// contextRebase commits path on main, changes its line 5 on branch, then changes line 3 on main
+// and rebases branch onto it, so the branch's commit keeps its change while its diff context differs; it returns
+// the commit before and after the rebase.
+func contextRebase(t *testing.T, repo, branch, path string) (string, string) {
+	t.Helper()
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, repo, path, tenLines, "chore: add "+path)
+	gitIn(t, repo, "switch", "-q", "-c", branch)
+	commitFile(t, repo, path, strings.Replace(tenLines, "5\n", "five\n", 1), "feat: "+branch)
+	before := fullHead(t, repo)
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, repo, path, strings.Replace(tenLines, "3\n", "three\n", 1), "chore: edit "+path)
+	gitIn(t, repo, "switch", "-q", branch)
+	gitIn(t, repo, "rebase", "-q", "main")
+	after := fullHead(t, repo)
+	if before == after {
+		t.Fatalf("%s: the rebase kept the SHA", branch)
+	}
+	return before, after
+}
+
+func TestARebaseThatMovesTheLinesAroundAChangeKeepsThePatchIDWhateverThePath(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	for _, c := range []struct{ branch, path string }{{"code", "internal/x/b.go"}, {"skill", "docs/skills/x/SKILL.md"}, {"guide", "notes/plan.md"}} {
+		before, after := contextRebase(t, repo, c.branch, c.path)
+		if ids := patchIDs(repo, []string{before, after}); ids[before] == "" || ids[before] != ids[after] {
+			t.Errorf("%s: patch-ids %q and %q, want one", c.path, ids[before], ids[after])
+		}
+	}
+}
+
+func TestABlockedVerdictFollowsARebaseThatMovesTheLinesAroundItsChange(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, repo, "docs/guide.md", tenLines, "docs: guide")
+	gitIn(t, repo, "switch", "-q", "-c", "feat/b")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a\n\nRisk: item 2 (auth)")
+	commitFile(t, repo, "docs/guide.md", strings.Replace(tenLines, "5\n", "five\n", 1), "docs: five\n\nRisk: item 2 (auth docs)")
+	verifierReported(t, repo, "agent_1", "S1: unmet\n\nVerdict: blocked")
+	gitIn(t, repo, "switch", "-q", "main")
+	commitFile(t, repo, "docs/guide.md", strings.Replace(tenLines, "3\n", "three\n", 1), "docs: three")
+	gitIn(t, repo, "switch", "-q", "feat/b")
+	gitIn(t, repo, "rebase", "-q", "main")
+	head := shortHead(t, repo)
+	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, "blocker found at "+head) {
+		t.Errorf("the blocked verdict does not follow the rebased commit %s: %q", head, got)
+	}
+}
