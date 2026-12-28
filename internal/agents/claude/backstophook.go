@@ -26,7 +26,14 @@ const (
 	maxTail  = 16 << 20
 )
 
-// AfterBatch records the main thread's context zone and delivers a change to high or critical at once.
+// counterEnv turns the context counter on when it is 1.
+const counterEnv = "BUSHI_CONTEXT_COUNTER"
+
+// compactionReserve is how far below its auto-compact window Claude Code compacts: near 367K on 400K, 967K on 1M.
+const compactionReserve = 33_000
+
+// AfterBatch records the main thread's context zone and delivers a change to high or critical at once. With the
+// counter on, any other batch, a subagent's included, tells the agent what is left of its own context.
 // The use comes from the event when it holds one, else from the transcript. A transcript it cannot read returns an error, which the hook log records, so a format change
 // shows in bushi doctor instead of silencing the zones.
 func AfterBatch(input agents.Event) (agents.Decision, error) {
@@ -34,51 +41,89 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	// never ends: what changed after it may be anyone's.
 	endCommandWindows(input, input.EndedCalls)
 	copied := strings.Join(copyIntoAdded(input, input.EndedCalls), "\n")
-	if input.AgentType != "" {
-		return agents.Decision{Context: copied}, nil
+	counting := os.Getenv(counterEnv) == "1"
+	var use contextUse
+	var err error
+	switch {
+	case input.AgentType == "":
+		use, err = readZone(input, "post-tool-batch")
+	case counting:
+		use, err = readUse(input)
 	}
-	zone, err := readZone(input, "post-tool-batch")
 	if err != nil && copied != "" {
 		// Returned, the error would drop what the agent must be told.
 		_ = hooklog.Append(input.StateDir, time.Now(), "post-tool-batch", err.Error())
 		err = nil
 	}
-	if err != nil || !zone.AtLeast(zones.High) {
+	if err != nil {
 		return agents.Decision{Context: copied}, err
 	}
-	d := takeZone(input.StateDir, input.SessionID)
-	d.Context = strings.TrimPrefix(copied+"\n"+d.Context, "\n")
+	var d agents.Decision
+	if use.zone.AtLeast(zones.High) {
+		d = takeZone(input.StateDir, input.SessionID)
+	}
+	if counting && d.Context == "" && use.tokens > 0 {
+		d.Context = fmt.Sprintf("Context: about %dK tokens left before compaction. For your planning only; do not mention it.", max(use.compactsAt-use.tokens, 0)/1000)
+	}
+	d.Context = strings.Trim(copied+"\n"+d.Context, "\n")
 	return d, nil
 }
 
-// readZone records the context zone of the session's last reading and returns it, or "" when there is none
-// yet; event names the hook in the log of a failing zone store.
-func readZone(input agents.Event, event string) (zones.Zone, error) {
+// contextUse is a reading of an agent's context; the zero value is none yet.
+type contextUse struct {
+	usage
+	window zones.Window
+	// compactsAt is the use the runtime compacts at.
+	compactsAt int
+	// zone is set for the main thread only.
+	zone zones.Zone
+}
+
+// readUse is the last reading of the agent the event came from.
+func readUse(input agents.Event) (contextUse, error) {
 	used, ok := usage{}, false
 	if u := input.Usage; u != nil {
 		used.tokens, ok = u.Tokens, u.Tokens > 0
 	} else {
 		var err error
-		if used, ok, err = lastUsage(input.TranscriptPath); err != nil {
-			return "", err
+		path, sidechain := input.TranscriptPath, input.AgentID != ""
+		if sidechain {
+			path = agentTranscript(input)
+		}
+		if used, ok, err = lastUsage(path, sidechain); err != nil {
+			return contextUse{}, err
 		}
 	}
 	if !ok {
-		return "", nil
+		return contextUse{}, nil
 	}
 	dir := input.StateDir
 	if dir == "" {
-		return "", errNoStateDir
+		return contextUse{}, errNoStateDir
 	}
-	cfg := hookConfig(dir)
-	now := time.Now()
-	window := resolveWindow(dir, cfg, input, used.model)
-	zone, err := recordZone(dir, input, used, window, backstopK(cfg, window), now)
+	window := resolveWindow(dir, hookConfig(dir), input, used.model)
+	use := contextUse{usage: used, window: window, compactsAt: window.Tokens}
+	// OpenCode's window and the assumed one are where the session compacts already.
+	if input.Usage == nil && !window.Assumed {
+		use.compactsAt -= compactionReserve
+	}
+	return use, nil
+}
+
+// readZone is readUse with the context zone of the reading, which it records; event names the hook in the log of a
+// failing zone store.
+func readZone(input agents.Event, event string) (contextUse, error) {
+	use, err := readUse(input)
+	if err != nil || use.tokens == 0 {
+		return use, err
+	}
+	dir, now := input.StateDir, time.Now()
+	use.zone, err = recordZone(dir, input, use.usage, use.window, backstopK(hookConfig(dir), use.window), now)
 	if err != nil {
 		// The hook log, not the hook's error, so a failing zone store shows in bushi doctor.
 		_ = hooklog.Append(dir, now, event, "zones: "+err.Error())
 	}
-	return zone, nil
+	return use, nil
 }
 
 // resetZone drops the zone read before a compaction, which no longer measures the session.
@@ -151,9 +196,9 @@ type usage struct {
 	model  string
 }
 
-// lastUsage sums the context tokens of the last main-thread assistant entry. A transcript read whole with
+// lastUsage sums the context tokens of the last assistant entry of the main thread or, with sidechain, of a subagent. A transcript read whole with
 // no assistant entry yet is not an error: it is written asynchronously, after a start-up context that can pass the first read.
-func lastUsage(path string) (usage, bool, error) {
+func lastUsage(path string, sidechain bool) (usage, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return usage{}, false, err
@@ -169,7 +214,7 @@ func lastUsage(path string) (usage, bool, error) {
 	window := int64(tailSize)
 	for {
 		start := max(size-window, 0)
-		if last, compacted, err = lastAssistant(f, start, size); err != nil || last != nil || compacted || start == 0 || window >= maxTail {
+		if last, compacted, err = lastAssistant(f, start, size, sidechain); err != nil || last != nil || compacted || start == 0 || window >= maxTail {
 			break
 		}
 		window = min(window*4, maxTail)
@@ -198,7 +243,7 @@ func lastUsage(path string) (usage, bool, error) {
 // lastAssistant parses the whole lines of f[start:end]; a line cut by start is skipped. Claude Code
 // writes <synthetic> entries with zero usage, and readings before a compact boundary are stale, so
 // compacted reports a boundary with no real reading after it.
-func lastAssistant(f *os.File, start, end int64) (last *transcriptEntry, compacted bool, err error) {
+func lastAssistant(f *os.File, start, end int64, sidechain bool) (last *transcriptEntry, compacted bool, err error) {
 	buf := make([]byte, end-start)
 	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
 		return nil, false, err
@@ -215,7 +260,7 @@ func lastAssistant(f *os.File, start, end int64) (last *transcriptEntry, compact
 		switch {
 		case e.Type == "system" && e.Subtype == "compact_boundary":
 			last, compacted = nil, true
-		case e.Type == "assistant" && !e.IsSidechain && e.Message.Model != "<synthetic>":
+		case e.Type == "assistant" && e.IsSidechain == sidechain && e.Message.Model != "<synthetic>":
 			last, compacted = &e, false
 		}
 	}

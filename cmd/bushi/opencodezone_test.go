@@ -40,3 +40,32 @@ func TestAnOpenCodeSessionIsToldItsContextZoneOnce(t *testing.T) {
 		t.Errorf("a model without a known limit: told %q", got)
 	}
 }
+
+func TestTheContextCounterReachesOpenCodeSessionsAndSubagents(t *testing.T) {
+	repo, dir := hookRepo(t, nil)
+	tell := func(parent string, tokens int) (string, string) {
+		t.Helper()
+		event := map[string]any{"sessionID": "s1", "cwd": repo, "configDir": dir, "usage": map[string]int{"tokens": tokens, "limit": 100_000}}
+		if parent != "" {
+			event["sessionID"], event["parentID"], event["agent"] = "child", parent, "bushi-writer"
+		}
+		a := sessionAnswer(t, "post-tool-batch", event)
+		return a.Context, a.Notice
+	}
+	if got, _ := tell("s1", 10_000); got != "" {
+		t.Errorf("off by default: %q", got)
+	}
+	t.Setenv("BUSHI_CONTEXT_COUNTER", "1")
+	for parent, want := range map[string]string{"": "Context: about 74K tokens left before compaction. For your planning only; do not mention it.", "s1": "Context: about 14K tokens left before compaction. For your planning only; do not mention it."} {
+		tokens := 10_000
+		if parent != "" {
+			tokens = 70_000
+		}
+		if got, notice := tell(parent, tokens); got != want || notice != "" {
+			t.Errorf("parent %q: agent told %q, user %q; want %q and nothing", parent, got, notice, want)
+		}
+	}
+	if got, _ := tell("", 50_000); !strings.Contains(got, "context zone high") {
+		t.Errorf("a subagent's use changed its parent's zone: %q", got)
+	}
+}

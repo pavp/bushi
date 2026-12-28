@@ -515,6 +515,26 @@ test('a step without a zone to tell adds nothing, and a bushi that cannot read i
   assert.deepEqual([...more, ...(await step(h))], [])
 })
 
+test('a subagent is told what is left of its own context only while the counter is on', async () => {
+  const bushi = fakeBushi(`echo '{"context":"LEFT"}'`)
+  const history = { s2: [reply({ input: 5, output: 9, reasoning: 9, cache: { read: 20, write: 3 } })], s3: [] }
+  const setup = { history, parents: { s2: 's1', s3: 's1' }, roles: { s2: 'bushi-writer' }, models: [{ providerID: 'p', id: 'm', limit: { context: 100 } }] }
+  assert.deepEqual(await step(await started(bushi, setup), 's2'), [])
+  assert.equal(bushi.ran(), false)
+  process.env.BUSHI_CONTEXT_COUNTER = '1'
+  try {
+    const h = await started(bushi, setup)
+    assert.deepEqual(await step(h, 's3'), [])
+    assert.equal(bushi.ran(), false)
+    for (let i = 0; i < 2; i++) assert.deepEqual(await step(h, 's2'), [{ text: 'LEFT' }])
+    assert.equal(bushi.args(), 'hook --runtime opencode post-tool-batch')
+    assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: 's2', parentID: 's1', agent: 'bushi-writer', cwd: '/repo', usage: { tokens: 28, limit: 100 } })
+    assert.deepEqual(await step(await started(fakeBushi('exit 3'), setup), 's2'), [])
+  } finally {
+    delete process.env.BUSHI_CONTEXT_COUNTER
+  }
+})
+
 test('a summary is asked to keep what bushi names, in a main session only', async () => {
   const bushi = fakeBushi(`echo '{"text":"KEEP"}'`)
   const h = await started(bushi, { parents: { s2: 's1' } })

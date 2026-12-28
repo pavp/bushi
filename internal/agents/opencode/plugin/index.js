@@ -232,12 +232,13 @@ async function contextUse(ctx, history) {
 }
 
 // watchSteps adds to a main session's steps what bushi says of its task, on the first one this server runs and on the
-// one after each compaction, and of how full its context is. An error in the hook would fail the step, so none may
-// leave it.
+// one after each compaction, and of how full its context is. With the context counter on, a subagent's steps carry what
+// is left of its own. An error in the hook would fail the step, so none may leave it.
 async function watchSteps(ctx, { bin, configDir }) {
   // The compaction each main session was last announced after.
   const announced = new Map()
-  const children = new Set()
+  const counting = process.env.BUSHI_CONTEXT_COUNTER === '1'
+  const children = new Map()
   const warned = new Set()
   await ctx.session.hook('experimental.step', async ({ sessionID, messages }) => {
     // put adds bushi's answer to the step and resolves to whether it gave one, which the session is told of once.
@@ -254,11 +255,18 @@ async function watchSteps(ctx, { bin, configDir }) {
       return answer
     }
     try {
-      if (children.has(sessionID)) return
-      if (!announced.has(sessionID)) {
+      if (!announced.has(sessionID) && !children.has(sessionID)) {
         const session = await ctx.session.get({ sessionID })
-        if (session?.parentID) children.add(sessionID)
-        if (!session || session.parentID) return
+        if (!session) return
+        // Bushi takes an event without an agent for the main session's.
+        if (session.parentID) children.set(sessionID, { parentID: session.parentID, agent: session.agent ?? 'subagent' })
+      }
+      const child = children.get(sessionID)
+      if (child) {
+        const usage = counting && (await contextUse(ctx, await ctx.session.context({ sessionID })))
+        const answer = usage && (await ask(bin, 'post-tool-batch', { configDir, sessionID, ...child, cwd: ctx.location.directory, usage }))
+        if (answer?.context) messages.push({ text: answer.context })
+        return
       }
       const history = await ctx.session.context({ sessionID })
       const compaction = lastCompaction(history)

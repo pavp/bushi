@@ -32,7 +32,7 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 		return agents.Decision{}, err
 	}
 	// An unreadable transcript stays silent here: AfterBatch reports it.
-	if zone, err := readZone(input, "stop"); err == nil && zone.AtLeast(zones.High) {
+	if use, err := readZone(input, "stop"); err == nil && use.zone.AtLeast(zones.High) {
 		d.UserMessage = joinNotices(d.UserMessage, zoneMessage(zones.TellUser(input.StateDir, input.SessionID)))
 	}
 	return d, nil

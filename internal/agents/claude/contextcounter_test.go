@@ -1,0 +1,67 @@
+package claude
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestTheContextCounterTellsWhatIsLeftAfterEachBatch(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000")
+	path := transcript(t, assistant(0, 1000, 99_000))
+	batch := func(path string) string {
+		t.Helper()
+		got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := batch(path); got != "" {
+		t.Errorf("off by default: %q", got)
+	}
+	t.Setenv(counterEnv, "1")
+	want := "Context: about 267K tokens left before compaction. For your planning only; do not mention it."
+	for range 2 {
+		if got := batch(path); got != want {
+			t.Errorf("told %q, want %q", got, want)
+		}
+	}
+	if got := batch(transcript(t, assistant(1, 1000, 229_000))); !strings.Contains(got, "context zone high") || strings.Contains(got, "left before") {
+		t.Errorf("the batch that crosses into zone high: %q, want the zone alone", got)
+	}
+	if got := batch(transcript(t, `{"type":"user"}`)); got != "" {
+		t.Errorf("nothing read yet: %q", got)
+	}
+	batch(transcript(t, assistant(1, 1000, 379_000)))
+	if got := batch(transcript(t, assistant(1, 1000, 379_000))); got != "Context: about 0K tokens left before compaction. For your planning only; do not mention it." {
+		t.Errorf("past the compaction point: %q", got)
+	}
+}
+
+func TestTheContextCounterReadsASubagentsOwnTranscript(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000")
+	parent := transcript(t, assistant(1, 1000, 299_000))
+	own := filepath.Join(strings.TrimSuffix(parent, ".jsonl"), "subagents", "agent-a1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(own), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Replace(assistant(0, 1000, 26_000), `{"type"`, `{"isSidechain":true,"type"`, 1)
+	if err := os.WriteFile(own, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := map[string]any{"session_id": "s1", "transcript_path": parent, "agent_type": "bushi-verifier", "agent_id": "a1"}
+	if got, err := runBatch(t, in); got != "" || err != nil {
+		t.Errorf("off by default: %q, %v", got, err)
+	}
+	t.Setenv(counterEnv, "1")
+	if got, err := runBatch(t, in); got != "Context: about 340K tokens left before compaction. For your planning only; do not mention it." || err != nil {
+		t.Errorf("subagent told %q, %v", got, err)
+	}
+	if got, _ := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": parent}); !strings.Contains(got, "context zone high") {
+		t.Errorf("the parent's zone after a subagent's batch: %q", got)
+	}
+}

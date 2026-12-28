@@ -138,8 +138,12 @@ func recordSurfaces(input agents.Event) error {
 	return sessionstate.Put(input.StateDir, surfacesKind, input.AgentID, body, time.Now())
 }
 
-// writerSection is the body of the writer's last edit-surfaces section: from its own transcript, <parent transcript
-// without .jsonl>/subagents/agent-<agent_id>.jsonl, or as recordSurfaces kept it when the event names no transcript.
+// agentTranscript is the transcript of the subagent an event came from, which names its parent's.
+func agentTranscript(input agents.Event) string {
+	return filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl")
+}
+
+// writerSection is the body of the writer's last edit-surfaces section: from its own transcript, or as recordSurfaces kept it when the event names no transcript.
 func writerSection(input agents.Event) (string, bool) {
 	if input.TranscriptPath == "" {
 		if input.StateDir == "" {
@@ -148,7 +152,7 @@ func writerSection(input agents.Event) (string, bool) {
 		body, ok, _ := sessionstate.Get(input.StateDir, surfacesKind, input.AgentID)
 		return body, ok
 	}
-	prompt, ok := surfacesPrompt(filepath.Join(strings.TrimSuffix(input.TranscriptPath, ".jsonl"), "subagents", "agent-"+input.AgentID+".jsonl"))
+	prompt, ok := surfacesPrompt(agentTranscript(input))
 	if !ok {
 		return "", false
 	}
