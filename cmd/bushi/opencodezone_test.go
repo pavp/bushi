@@ -43,7 +43,6 @@ func TestAnOpenCodeSessionIsToldItsContextZoneOnce(t *testing.T) {
 
 func TestAnOpenCodeAgentIsToldWhatIsLeftOfItsContextWithoutChangingTheZone(t *testing.T) {
 	repo, dir := hookRepo(t, nil)
-	t.Setenv("BUSHI_CONTEXT_COUNTER", "1")
 	tell := func(hook, parent string, tokens int) (string, string) {
 		t.Helper()
 		event := map[string]any{"sessionID": "s1", "cwd": repo, "configDir": dir, "agent": "build", "usage": map[string]int{"tokens": tokens, "limit": 100_000}, "added": 5_000}

@@ -260,14 +260,14 @@ function contextCounter(ctx, { bin, configDir }) {
 }
 
 // watchSteps adds to a main session's steps what bushi says of its task, on the first one this server runs and on the
-// one after each compaction, and of how full its context is. With the context counter on, every session's steps carry
-// what is left. An error in the hook would fail the step, so none may leave it.
+// one after each compaction, and of how full its context is. Unless the context counter is off, every session's steps
+// carry what is left. An error in the hook would fail the step, so none may leave it.
 async function watchSteps(ctx, { bin, configDir }) {
   // The compaction each main session was last announced after.
   const announced = new Map()
   const children = new Set()
   const warned = new Set()
-  const contextLeft = process.env.BUSHI_CONTEXT_COUNTER === '1' ? contextCounter(ctx, { bin, configDir }) : undefined
+  const contextLeft = process.env.BUSHI_CONTEXT_COUNTER !== '0' ? contextCounter(ctx, { bin, configDir }) : undefined
   await ctx.session.hook('experimental.step', async ({ sessionID, messages }) => {
     // put adds bushi's answer to the step and resolves to whether it gave one, which the session is told of once.
     const put = async (hook, event, missed) => {

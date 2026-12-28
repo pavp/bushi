@@ -36,9 +36,11 @@ It needs OpenCode 2.6 or later and adds to its config directory Bushi's instruct
 
 On both runtimes, a shell command that names a secret file (`.env`, `~/.ssh`, `*.pem`, `*.key`, `secrets/` and the like, but not a template such as `.env.example`) to read, load, send or write it is refused, such as `source .env`, `bash -c 'cat .env'` or `curl -d @.env`; one that only hands it to a program, such as `node --env-file=.env`, runs. On Claude Code this adds to its `permissions.deny`, and holds even when you took the file out of that list. A script that opens the file itself and a recursive search such as `grep -r` are not caught. To get a notice instead, or nothing, set `"controls": {"secret-files": "notice"}`, or `"off"`, in Bushi's `config.json`.
 
-### Context counter (experimental)
+### Context counter
 
-Off by default. With `BUSHI_CONTEXT_COUNTER=1`, the agent and each subagent are told about how many tokens are left before their own context is compacted, so they can plan long work; you are not shown it. On Claude Code, put `"env": {"BUSHI_CONTEXT_COUNTER": "1"}` in its `settings.json` and start a new session: it reads the figure after every batch of tool calls, about 20 tokens each time. On OpenCode, `export BUSHI_CONTEXT_COUNTER=1` in your shell profile, open a new terminal and run `opencode service restart`: it reads the figure each time 5% more of the context is used, about 100 tokens each time.
+The agent and each subagent are told about how many tokens are left before their own context is compacted, so they can plan long work; you are not shown it. On Claude Code they read the figure after every batch of tool calls, about 20 tokens each time; on OpenCode, each time 5% more of the context is used, about 100 tokens each time.
+
+`BUSHI_CONTEXT_COUNTER=0` turns it off. On Claude Code, put `"env": {"BUSHI_CONTEXT_COUNTER": "0"}` in its `settings.json` and start a new session. On OpenCode, `export BUSHI_CONTEXT_COUNTER=0` in your shell profile, open a new terminal and run `opencode service restart`, which ends the sessions running in it.
 
 ### Local files in worktrees
 
