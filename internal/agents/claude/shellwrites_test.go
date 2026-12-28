@@ -45,6 +45,20 @@ func (s shellSession) bash(id string, work func()) {
 	runHook(s.t, PostToolUseBash, s.call(id))
 }
 
+// batch ends the tool batch that held calls.
+func (s shellSession) batch(calls ...string) {
+	s.t.Helper()
+	transcript := filepath.Join(s.t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(transcript, nil, 0o644); err != nil {
+		s.t.Fatal(err)
+	}
+	var ended []map[string]any
+	for _, id := range calls {
+		ended = append(ended, map[string]any{"tool_name": "Bash", "tool_use_id": id})
+	}
+	runHook(s.t, PostToolBatch, map[string]any{"session_id": s.id, "cwd": s.repo, "transcript_path": transcript, "tool_calls": ended})
+}
+
 func (s shellSession) edit(tool, key, name string) {
 	s.t.Helper()
 	runHook(s.t, PostToolUse, map[string]any{"session_id": s.id, "cwd": s.repo, "tool_name": tool, "tool_input": map[string]any{key: filepath.Join(s.repo, name)}})
@@ -80,13 +94,9 @@ func TestStopChecksAFileAShellCommandWrote(t *testing.T) {
 
 func TestStopChecksAFileAFailedShellCommandWrote(t *testing.T) {
 	s := newShellSession(t)
-	transcript := filepath.Join(t.TempDir(), "t.jsonl")
-	if err := os.WriteFile(transcript, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	runHook(t, PreToolUseBash, s.call("b1"))
 	s.write("go.mod", "module x\n")
-	runHook(t, PostToolBatch, map[string]any{"session_id": s.id, "cwd": s.repo, "transcript_path": transcript})
+	s.batch("b1")
 	s.wantBlock("go.mod")
 }
 
@@ -142,4 +152,15 @@ func TestStopChecksAnEditedNotebook(t *testing.T) {
 	s.write("internal/auth/a.ipynb", "{}\n")
 	s.edit("NotebookEdit", "notebook_path", "internal/auth/a.ipynb")
 	s.wantBlock("internal/auth/a.ipynb")
+}
+
+func TestStopIgnoresWhatChangedAfterAnInterruptedCommand(t *testing.T) {
+	s := newShellSession(t)
+	runHook(t, PreToolUseBash, s.call("b1"))
+	apart()
+	s.write("go.mod", "module x\n")
+	apart()
+	s.bash("b2", func() {})
+	s.batch("b2")
+	s.wantSilence()
 }

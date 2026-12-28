@@ -303,7 +303,7 @@ func announceRoot(input agents.Event, root string) (string, error) {
 // a commit landed.
 func AfterBash(input agents.Event) (agents.Decision, error) {
 	defer begin(input)()
-	endCommandWindows(input, func(call, _ string) bool { return call == input.ToolUseID })
+	endCommandWindows(input, []string{input.ToolUseID})
 	found := settleShellWrite(input.Cwd, input.SessionID)
 	if !strings.Contains(input.Tool.Command, "git") {
 		if found {

@@ -306,13 +306,13 @@ func startCommandWindow(input agents.Event) {
 	if input.ToolUseID == "" {
 		return
 	}
-	addSessionLines(input.StateDir, sessionRunning, input.SessionID, strings.Join([]string{input.ToolUseID, input.AgentID, strconv.FormatInt(time.Now().UnixNano(), 10)}, "\t"))
+	addSessionLines(input.StateDir, sessionRunning, input.SessionID, fmt.Sprintf("%s\t%d", input.ToolUseID, time.Now().UnixNano()))
 }
 
-// endCommandWindows ends the windows of the running Bash calls that ended picks by call and agent id.
-func endCommandWindows(input agents.Event, ended func(call, agent string) bool) {
+// endCommandWindows ends the windows of the Bash calls whose ids calls holds.
+func endCommandWindows(input agents.Event, calls []string) {
 	dir, session := input.StateDir, input.SessionID
-	if dir == "" || session == "" {
+	if dir == "" || session == "" || len(calls) == 0 {
 		return
 	}
 	now := time.Now()
@@ -320,11 +320,11 @@ func endCommandWindows(input agents.Event, ended func(call, agent string) bool) 
 	func() {
 		defer lockState(filepath.Join(dir, "bushi", "session-work"))()
 		for _, line := range sessionLines(dir, sessionRunning, session) {
-			f := strings.Split(line, "\t")
+			call, start, _ := strings.Cut(line, "\t")
 			switch {
-			case len(f) != 3:
-			case ended(f[0], f[1]):
-				windows = append(windows, fmt.Sprintf("%s\t%d", f[2], now.UnixNano()))
+			case start == "":
+			case slices.Contains(calls, call):
+				windows = append(windows, fmt.Sprintf("%s\t%d", start, now.UnixNano()))
 			default:
 				running = append(running, line)
 			}
