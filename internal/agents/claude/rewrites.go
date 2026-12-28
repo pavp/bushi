@@ -2,6 +2,7 @@ package claude
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -51,10 +52,11 @@ func (w *rewrites) load() {
 	}
 }
 
-// carry marks as covered each of ref's own commits (own: their git log arguments) not covered yet whose patch-id is
-// that of one of moved, the commits of passing verdicts whose head ref's history no longer holds, after a rebase or
-// amend; it returns the commits it marks and ref's own commits among moved, newest first. A commit without a
-// patch-id never matches.
+// carry marks as covered each of ref's own commits (own: their git log arguments) not covered yet that is a rewrite
+// of one of moved, the commits of passing verdicts whose head ref's history no longer holds, after a rebase or
+// amend; it returns the commits it marks and ref's own commits among moved, newest first. A rewrite has the patch-id
+// of a moved commit, and one moved commit covers one of them, the oldest with its author and time first, so a new
+// commit that repeats a passed one's lines is not taken for it. A commit without a patch-id never matches.
 func carry(root string, own, moved []string, covered map[string]bool) []string {
 	if len(moved) == 0 {
 		return nil
@@ -64,30 +66,74 @@ func carry(root string, own, moved []string, covered map[string]bool) []string {
 		return nil
 	}
 	commits := strings.Fields(out)
-	uncovered := slices.DeleteFunc(slices.Clone(commits), func(sha string) bool { return covered[sha] })
-	var ids map[string]string
-	if len(uncovered) > 0 {
-		ids = patchIDs(root, slices.Concat(moved, uncovered))
-	}
-	verified, moving := map[string]bool{}, map[string]bool{}
+	moving, marked := map[string]bool{}, map[string]bool{}
 	for _, sha := range moved {
 		moving[sha] = true
-		if id, ok := ids[sha]; ok {
-			verified[id] = true
+	}
+	if slices.ContainsFunc(commits, func(sha string) bool { return !covered[sha] }) {
+		both := slices.Concat(moved, commits)
+		ids, keys := patchIDs(root, both), commitKeys(root, both)
+		free := map[string]map[string]bool{}
+		for _, sha := range moved {
+			if id := ids[sha]; id != "" {
+				if free[id] == nil {
+					free[id] = map[string]bool{}
+				}
+				free[id][keys[sha]] = true
+			}
+		}
+		for _, sha := range slices.Backward(commits) {
+			if passed := free[ids[sha]]; passed[keys[sha]] {
+				delete(passed, keys[sha])
+				marked[sha] = !covered[sha]
+			}
+		}
+		for _, sha := range slices.Backward(commits) {
+			passed := free[ids[sha]]
+			if covered[sha] || marked[sha] || len(passed) == 0 {
+				continue
+			}
+			for key := range passed {
+				delete(passed, key)
+				break
+			}
+			marked[sha] = true
 		}
 	}
 	var carried []string
 	for _, sha := range commits {
 		// A cherry-pick onto the original's parent within the same second is the original commit, so ref holds a
 		// moved commit itself, already covered, while the head of its verdict stays off ref.
-		if moving[sha] {
-			carried = append(carried, sha)
-		} else if id, ok := ids[sha]; ok && !covered[sha] && verified[id] {
+		if moving[sha] || marked[sha] {
 			covered[sha] = true
 			carried = append(carried, sha)
 		}
 	}
 	return carried
+}
+
+// commitKeys returns the commitKey of each of shas, which a rebase or amend keeps.
+func commitKeys(root string, shas []string) map[string]string {
+	keys := map[string]string{}
+	out, _ := gitInput(root, strings.Join(shas, "\n")+"\n", "log", "--stdin", "--no-walk=unsorted", "--format=%H%x09%ae%x09%at")
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Split(line, "\t"); len(f) == 3 {
+			at, _ := strconv.ParseInt(f[2], 10, 64)
+			keys[f[0]] = commitKey(f[1], at)
+		}
+	}
+	return keys
+}
+
+// sameChange returns the first of shas with the patch-id of one of others, or "" when none has it.
+func sameChange(root string, shas, others []string) string {
+	ids := patchIDs(root, slices.Concat(shas, others))
+	for _, sha := range shas {
+		if id := ids[sha]; id != "" && slices.ContainsFunc(others, func(o string) bool { return ids[o] == id }) {
+			return sha
+		}
+	}
+	return ""
 }
 
 // verdictCommits lists the non-merge commits of v's range, newest first; a verdict without a base names only its head.
@@ -97,4 +143,13 @@ func verdictCommits(root string, v verdict) []string {
 	}
 	out, _ := gitOutput(root, "rev-list", "--no-merges", v.Base+".."+v.Head)
 	return strings.Fields(out)
+}
+
+// commitsAbove lists the commits from start, left out, up to head, or start alone when head is start: a pass on the
+// blocked commit itself needs that one.
+func commitsAbove(root, start, head string) []string {
+	if above := verdictCommits(root, verdict{Base: start, Head: head}); len(above) > 0 {
+		return above
+	}
+	return []string{start}
 }

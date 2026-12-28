@@ -96,7 +96,7 @@ func TestAFixVerifiedAfterARebaseResolvesTheBlocker(t *testing.T) {
 	}
 }
 
-func TestASecondRebaseNamesTheRangeToVerifyAgain(t *testing.T) {
+func TestAPassOnAFixSurvivesASecondRebase(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	gitIn(t, repo, "branch", "base-mark")
@@ -110,10 +110,14 @@ func TestASecondRebaseNamesTheRangeToVerifyAgain(t *testing.T) {
 	commitFile(t, repo, "CHANGELOG.md", "x\n", "docs: add the changelog")
 	gitIn(t, repo, "switch", "-q", "feat/x")
 	gitIn(t, repo, "rebase", "-q", "main")
-	got := unverifiedProblem(repo, "HEAD")
+	if got := unverifiedProblem(repo, "HEAD"); got != "" {
+		t.Errorf("after the second rebase: problem = %q", got)
+	}
+	commitFile(t, repo, "docs/x.md", "x\n", "docs: x")
+	gitIn(t, repo, "rebase", "-q", "--onto", "HEAD~2", "HEAD~1")
 	want := "blocker found at " + shortRef(t, repo, "HEAD~1") + ", and the passing verdict on its fix no longer applies after a rewrite: launch a bushi-verifier with baseline " + shortRef(t, repo, "HEAD~2") + ", HEAD " + shortHead(t, repo)
-	if !strings.Contains(got, want) {
-		t.Errorf("after the second rebase: problem = %q, want it to contain %q", got, want)
+	if got := unverifiedProblem(repo, "HEAD"); !strings.Contains(got, want) {
+		t.Errorf("without the fix: problem = %q, want it to contain %q", got, want)
 	}
 }
 
