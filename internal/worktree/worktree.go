@@ -52,16 +52,17 @@ func CopyIgnored(dir string) ([]string, error) {
 		return nil, err
 	}
 	var copied []string
+	var failed error
 	for _, p := range paths {
 		ok, err := copyNew(root, worktree, p)
 		if err != nil {
-			return copied, fmt.Errorf("copy %s: %w", p, err)
+			failed = errors.Join(failed, fmt.Errorf("copy %s: %w", p, err))
 		}
 		if ok {
 			copied = append(copied, p)
 		}
 	}
-	return copied, nil
+	return copied, failed
 }
 
 // mainCheckout is the checkout worktree was made from, or "" when it is that one itself or there is none.

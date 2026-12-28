@@ -293,6 +293,19 @@
     "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-bash\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"Bash\"}"
   },
   {
+    "ID": "settings.hooks.PostToolUse.EnterWorktree",
+    "Kind": "json-element",
+    "File": "/cfg/settings.json",
+    "Match": "/opt/bin/bushi hook post-tool-use-worktree",
+    "Hash": "4979f24c6183396bdd56885d8d9fb890c90161d63d8d240b9d8db6b0fb0f6385",
+    "OnForeign": "overwrite-if",
+    "JSONPath": [
+      "hooks",
+      "PostToolUse"
+    ],
+    "Content": "{\"hooks\":[{\"command\":\"/opt/bin/bushi hook post-tool-use-worktree\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"EnterWorktree\"}"
+  },
+  {
     "ID": "settings.hooks.PreToolUse.Bash",
     "Kind": "json-element",
     "File": "/cfg/settings.json",

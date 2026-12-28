@@ -146,6 +146,17 @@ func TestMakesADirectoryAsClosedAsItsSource(t *testing.T) {
 	}
 }
 
+func TestAFileItCannotReadStopsNoOther(t *testing.T) {
+	root, wt := checkouts(t)
+	if err := os.Chmod(filepath.Join(root, ".env.local"), 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := CopyIgnored(wt)
+	if !slices.Equal(got, []string{"api/.env"}) || err == nil || !strings.Contains(err.Error(), ".env.local") {
+		t.Errorf("copied %q, error %v", got, err)
+	}
+}
+
 func TestFollowsNoSymlink(t *testing.T) {
 	root, wt := checkouts(t)
 	outside := t.TempDir()

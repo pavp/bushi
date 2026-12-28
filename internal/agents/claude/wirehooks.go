@@ -41,6 +41,10 @@ func PostToolUseBash(in io.Reader, out io.Writer) error {
 	return answer(agents.PostToolUse, AfterBash, in, out)
 }
 
+func PostToolUseWorktree(in io.Reader, out io.Writer) error {
+	return answer(agents.PostToolUse, AfterWorktree, in, out)
+}
+
 func PostToolBatch(in io.Reader, out io.Writer) error {
 	return answer(agents.PostToolBatch, AfterBatch, in, out)
 }

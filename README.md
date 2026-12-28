@@ -34,7 +34,7 @@ It needs OpenCode 2.6 or later and adds to its config directory Bushi's instruct
 
 ### Local files in worktrees
 
-A new git worktree lacks the files git ignores, such as `.env.local`. When a session starts in a linked worktree, on either runtime and whoever made the worktree, Bushi copies there the `.env*` files that the main checkout has and git ignores; the agent is told their names, never their contents. A `.worktreeinclude` in the main checkout, in `.gitignore` syntax, decides instead when there is one: use it to copy other ignored files, fewer, or none (an empty one). A file is copied only when both checkouts ignore it and it is not there yet, and without a `.worktreeinclude` the directories git ignores whole, such as `node_modules/`, are left out. `bushi install --no-worktree-files` turns the copy off.
+A new git worktree lacks the files git ignores, such as `.env.local`. When a session starts in a linked worktree, on either runtime and whoever made the worktree, and when the agent makes one with `git worktree add` or Claude Code's EnterWorktree, Bushi copies there the `.env*` files that the main checkout has and git ignores; the agent is told their names, never their contents. A `.worktreeinclude` in the main checkout, in `.gitignore` syntax, decides instead when there is one: use it to copy other ignored files, fewer, or none (an empty one). A file is copied only when both checkouts ignore it and it is not there yet, and without a `.worktreeinclude` the directories git ignores whole, such as `node_modules/`, are left out. `bushi install --no-worktree-files` turns the copy off.
 
 `bushi upgrade` replaces bushi with the latest release and converges every install; `bushi upgrade --check` only reports.
 

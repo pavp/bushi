@@ -69,6 +69,26 @@ func addSessionLines(dir, kind, session string, lines ...string) bool {
 	return sessionstate.Put(dir, kind, session, strings.Join(lastN(all, sessionLinesKept), "\n"), time.Now()) == nil
 }
 
+// takeSessionLines removes the lines of the calls, whose ids start them, and returns them.
+func takeSessionLines(dir, kind, session string, calls []string) []string {
+	if dir == "" || session == "" || len(calls) == 0 {
+		return nil
+	}
+	defer lockState(filepath.Join(dir, "bushi", "session-work"))()
+	var taken, left []string
+	for _, line := range sessionLines(dir, kind, session) {
+		if call, _, _ := strings.Cut(line, "\t"); line != "" && slices.Contains(calls, call) {
+			taken = append(taken, line)
+		} else {
+			left = append(left, line)
+		}
+	}
+	if len(taken) > 0 {
+		_ = sessionstate.Put(dir, kind, session, strings.Join(left, "\n"), time.Now())
+	}
+	return taken
+}
+
 func addSessionEdit(dir, session, path string) {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		addSessionLines(dir, sessionEdits, session, real)

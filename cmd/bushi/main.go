@@ -77,7 +77,8 @@ Commands:
                                 skips Engram memory, --no-worktree-files stops the copy of the
                                 main checkout's ignored .env* files, or of what its
                                 .worktreeinclude lists, into a linked worktree where a
-                                session starts, and --no-plan-gate lets edits, writer
+                                session starts or that the agent makes, and
+                                --no-plan-gate lets edits, writer
                                 launches and commits run before the user approves the task's
                                 plan or answers whether to deliver a finished substack now or
                                 later, and each choice is kept; every install sets
@@ -398,18 +399,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 var hooks = map[string]func(io.Reader, io.Writer) error{
-	"post-tool-use":      claude.PostToolUse,
-	"post-tool-use-bash": claude.PostToolUseBash,
-	"post-tool-batch":    claude.PostToolBatch,
-	"pre-compact":        claude.PreCompact,
-	"pre-tool-use-agent": claude.PreToolUseAgent,
-	"pre-tool-use-edit":  claude.PreToolUseEdit,
-	"pre-tool-use-bash":  claude.PreToolUseBash,
-	"stop":               claude.Stop,
-	"session-start":      claude.SessionStart,
-	"subagent-start":     claude.SubagentStart,
-	"subagent-stop":      claude.SubagentStop,
-	"user-prompt-submit": claude.UserPromptSubmit,
+	"post-tool-use":          claude.PostToolUse,
+	"post-tool-use-bash":     claude.PostToolUseBash,
+	"post-tool-use-worktree": claude.PostToolUseWorktree,
+	"post-tool-batch":        claude.PostToolBatch,
+	"pre-compact":            claude.PreCompact,
+	"pre-tool-use-agent":     claude.PreToolUseAgent,
+	"pre-tool-use-edit":      claude.PreToolUseEdit,
+	"pre-tool-use-bash":      claude.PreToolUseBash,
+	"stop":                   claude.Stop,
+	"session-start":          claude.SessionStart,
+	"subagent-start":         claude.SubagentStart,
+	"subagent-stop":          claude.SubagentStop,
+	"user-prompt-submit":     claude.UserPromptSubmit,
 }
 
 // afterTUI runs an upgrade's handoff to the replaced binary once the terminal is restored, with the

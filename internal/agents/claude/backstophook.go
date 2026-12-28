@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pavp/bushi/internal/agents"
@@ -32,14 +33,22 @@ func AfterBatch(input agents.Event) (agents.Decision, error) {
 	// A command that fails has no PostToolUse, so its window ends here. An interrupted one is in no batch and
 	// never ends: what changed after it may be anyone's.
 	endCommandWindows(input, input.EndedCalls)
+	copied := strings.Join(copyIntoAdded(input, input.EndedCalls), "\n")
 	if input.AgentType != "" {
-		return agents.Decision{}, nil
+		return agents.Decision{Context: copied}, nil
 	}
 	zone, err := readZone(input, "post-tool-batch")
-	if err != nil || !zone.AtLeast(zones.High) {
-		return agents.Decision{}, err
+	if err != nil && copied != "" {
+		// Returned, the error would drop what the agent must be told.
+		_ = hooklog.Append(input.StateDir, time.Now(), "post-tool-batch", err.Error())
+		err = nil
 	}
-	return takeZone(input.StateDir, input.SessionID), nil
+	if err != nil || !zone.AtLeast(zones.High) {
+		return agents.Decision{Context: copied}, err
+	}
+	d := takeZone(input.StateDir, input.SessionID)
+	d.Context = strings.TrimPrefix(copied+"\n"+d.Context, "\n")
+	return d, nil
 }
 
 // readZone records the context zone of the session's last reading and returns it, or "" when there is none
