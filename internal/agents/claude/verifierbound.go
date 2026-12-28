@@ -637,6 +637,16 @@ func defaultRefs(root, def string) []string {
 	return refs
 }
 
+// defaultCopies are the copies of the default branch def that exist, local and on every remote: in a fork, work can
+// land on upstream while the local and origin ones stay behind.
+func defaultCopies(root, def string) []string {
+	if def == "" {
+		return nil
+	}
+	out, _ := gitOutput(root, "for-each-ref", "--format=%(refname)", "refs/heads/"+def, "refs/remotes/*/"+def)
+	return strings.Fields(out)
+}
+
 // keepVerdicts applies the per-branch and overall verdict caps to vs, oldest first; open names the branches
 // checked out in some worktree.
 func keepVerdicts(vs []verdict, open map[string]bool) []verdict {
@@ -696,7 +706,7 @@ func (c riskCommit) due() bool {
 
 // unverified returns the newest passing head in ref's history or commit carried from a passing verdict (see carry
 // and carriedBoundary), else the risk base, and the branch's own
-// commits up to ref (see ownCommits), merges included by the paths their own change touches (see mergePaths), authored by the user (see foreignAuthor), whose paths risk.Classify raises
+// commits up to ref that no copy of the default branch holds (see defaultCopies), merges included by the paths their own change touches (see mergePaths), authored by the user (see foreignAuthor), whose paths risk.Classify raises
 // or whose Risk trailer or stored declaration names an item and that no passing verdict's range holds, oldest
 // first; with an unreadable store, every such commit counts as possibly declaring item 1 or 2 there.
 // blocker names a blocked verdict in ref's history with no passing verdict at or above it within ref.
@@ -775,14 +785,14 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 			}
 		}
 	}
-	ownArgs := ownCommits(root, from, ref)
-	if len(landed) > 0 {
-		ownArgs = []string{"--no-merges", from + ".." + ref}
-		for _, r := range landed {
-			ownArgs = append(ownArgs, "^"+r)
-		}
+	copies := landed
+	if len(copies) == 0 {
+		copies = defaultCopies(root, def)
 	}
-	withMerges := slices.DeleteFunc(slices.Clone(ownArgs), func(arg string) bool { return arg == "--no-merges" })
+	withMerges := []string{from + ".." + ref}
+	for _, r := range copies {
+		withMerges = append(withMerges, "^"+r)
+	}
 	carried := carry(root, withMerges, moved, covered)
 	blocker = openBlocker(root, all, ref, from, def, inRef)
 	own := ownEmail(root)
@@ -831,10 +841,6 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 		}
 	}
 	if len(commits) > 0 && blocker == "" && depth < maxContentDepth {
-		copies := defaultRefs(root, def)
-		if len(landed) > 0 {
-			copies = landed
-		}
 		start := landedBase(root, ref, copies)
 		if same := sameContent(root, st, ref, start, commits[0].sha, lastN(passed, contentsKept), depth); same != "" {
 			held := historyOf(root, same)

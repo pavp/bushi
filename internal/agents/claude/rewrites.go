@@ -205,7 +205,7 @@ func sameContent(root string, st verifierState, ref, start, oldest string, passe
 	for _, sha := range mine {
 		names[sha] = start + ".." + sha
 	}
-	copies := defaultRefs(root, taskdoc.DefaultBranch(root))
+	copies := defaultCopies(root, taskdoc.DefaultBranch(root))
 	bases := map[string]string{}
 	for _, p := range passed {
 		if names[p.sha] != "" {

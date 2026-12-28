@@ -445,3 +445,73 @@ func TestWhatRepeatsPassedLinesIsStillAskedFor(t *testing.T) {
 		})
 	}
 }
+
+func TestAForkBehindUpstreamAsksForTheRevertOfWhatLandedThere(t *testing.T) {
+	fork := func(t *testing.T) authStack {
+		s := newAuthStack(t)
+		gitIn(t, s.repo, "config", "user.email", "t@e")
+		gitIn(t, s.repo, "update-ref", "refs/remotes/origin/main", "main")
+		return s
+	}
+	publish := []string{"git push origin HEAD:main", "gh pr merge"}
+	for _, c := range []struct {
+		name, want string
+		do         func(s authStack)
+	}{
+		{"landed as it was", ` Revert "S3" (item 2)`, func(s authStack) {
+			gitIn(s.t, s.repo, "update-ref", "refs/remotes/upstream/main", "feat/x")
+			gitIn(s.t, s.repo, "switch", "-q", "--no-track", "-c", "undo", "upstream/main")
+			gitIn(s.t, s.repo, "revert", "--no-edit", "HEAD")
+		}},
+		{"landed as a squash", " UNDO (item 2)", func(s authStack) {
+			gitIn(s.t, s.repo, "switch", "-q", "-c", "landed")
+			s.squash("main", "ALL (#1)")
+			gitIn(s.t, s.repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+			gitIn(s.t, s.repo, "switch", "-q", "--no-track", "-c", "undo", "upstream/main")
+			s.commit("login", 20, "login 20", "UNDO")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := fork(t)
+			c.do(s)
+			for _, cmd := range publish {
+				if got := runPreToolUseBash(t, s.repo, cmd, ""); !strings.Contains(got, c.want) {
+					t.Errorf("%s = %q, want it to contain %q", cmd, got, c.want)
+				}
+			}
+		})
+	}
+	quiet := func(t *testing.T, s authStack, cmds ...string) {
+		t.Helper()
+		for _, cmd := range cmds {
+			if got := runPreToolUseBash(t, s.repo, cmd, ""); got != "" {
+				t.Errorf("%s = %q, want nothing", cmd, got)
+			}
+		}
+	}
+	t.Run("passed work squashed is still not asked for", func(t *testing.T) {
+		s := fork(t)
+		gitIn(t, s.repo, "update-ref", "refs/remotes/upstream/main", "main")
+		s.squash("main", "ALL")
+		quiet(t, s, publish...)
+	})
+	t.Run("passed work squash-merged on upstream is not asked for from the next branch", func(t *testing.T) {
+		s := fork(t)
+		gitIn(t, s.repo, "switch", "-q", "-c", "landed")
+		s.squash("main", "ALL (#1)")
+		gitIn(t, s.repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+		quiet(t, s, "git push origin upstream/main:main")
+		gitIn(t, s.repo, "switch", "-q", "--no-track", "-c", "next", "upstream/main")
+		commitFile(t, s.repo, "README.md", "next\n", "docs: next")
+		quiet(t, s, publish...)
+		s.commit("token", 30, "four", "S4")
+		s.verdict("HEAD^", "HEAD", "pass")
+		quiet(t, s, publish...)
+		s.commit("token", 35, "five", "S5")
+		for _, cmd := range publish {
+			if got := runPreToolUseBash(t, s.repo, cmd, ""); !strings.Contains(got, " S5 (item 2)") || strings.Contains(got, " ALL (#1)") {
+				t.Errorf("%s = %q, want S5 alone", cmd, got)
+			}
+		}
+	})
+}
