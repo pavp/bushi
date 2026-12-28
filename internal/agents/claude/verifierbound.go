@@ -612,15 +612,29 @@ func aheadDefault(root, def string) []string {
 	return remotes
 }
 
+// landedBase is the newest commit of sha's history that any of refs, copies of the default branch, holds. One copy
+// alone would not do: a local one left behind takes landed commits for the branch's own.
+func landedBase(root, sha string, refs []string) string {
+	if len(refs) == 0 {
+		return ""
+	}
+	// merge-base of sha and several refs is the best common ancestor of sha and what any of them holds.
+	base, _ := gitOutput(root, append([]string{"merge-base", sha}, refs...)...)
+	return base
+}
+
 // defaultHistory is the history of the default branch def, local and on origin, as onDefault reads it.
-func defaultHistory(root, def string) *history {
+func defaultHistory(root, def string) *history { return historyOf(root, defaultRefs(root, def)...) }
+
+// defaultRefs are the copies of the default branch def that exist, local and on origin.
+func defaultRefs(root, def string) []string {
 	var refs []string
 	for _, r := range []string{"refs/heads/" + def, "refs/remotes/origin/" + def} {
 		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", r); err == nil {
 			refs = append(refs, r)
 		}
 	}
-	return historyOf(root, refs...)
+	return refs
 }
 
 // keepVerdicts applies the per-branch and overall verdict caps to vs, oldest first; open names the branches
@@ -817,10 +831,11 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 		}
 	}
 	if len(commits) > 0 && blocker == "" && depth < maxContentDepth {
-		start, _ := gitOutput(root, "merge-base", ref, taskdoc.BranchRef(root, def))
+		copies := defaultRefs(root, def)
 		if len(landed) > 0 {
-			start = from
+			copies = landed
 		}
+		start := landedBase(root, ref, copies)
 		if same := sameContent(root, st, ref, start, commits[0].sha, lastN(passed, contentsKept), depth); same != "" {
 			held := historyOf(root, same)
 			commits = slices.DeleteFunc(commits, func(c riskCommit) bool { return held.holds(c.sha) })

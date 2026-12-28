@@ -205,14 +205,14 @@ func sameContent(root string, st verifierState, ref, start, oldest string, passe
 	for _, sha := range mine {
 		names[sha] = start + ".." + sha
 	}
-	def := taskdoc.BranchRef(root, taskdoc.DefaultBranch(root))
+	copies := defaultRefs(root, taskdoc.DefaultBranch(root))
 	bases := map[string]string{}
 	for _, p := range passed {
 		if names[p.sha] != "" {
 			continue
 		}
 		if _, known := bases[p.head]; !known {
-			bases[p.head], _ = gitOutput(root, "merge-base", p.head, def)
+			bases[p.head] = landedBase(root, p.head, copies)
 		}
 		if bases[p.head] != "" {
 			names[p.sha] = bases[p.head] + ".." + p.sha

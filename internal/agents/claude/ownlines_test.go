@@ -398,6 +398,24 @@ func TestWhatRepeatsPassedLinesIsStillAskedFor(t *testing.T) {
 			writeFile(s.t, s.repo, ".bushi/tasks/undo.md", "---\ntask: undo\nbranch: undo\nbase: main\nbase-commit: "+base+"\n---\n")
 			gitIn(s.t, s.repo, "revert", "--no-edit", "HEAD")
 		}},
+		{"work landed on origin alone, reverted", ` Revert "S3" (item 2)`, func(s authStack) {
+			gitIn(s.t, s.repo, "update-ref", "refs/remotes/origin/main", "feat/x")
+			gitIn(s.t, s.repo, "switch", "-q", "--no-track", "-c", "undo", "origin/main")
+			gitIn(s.t, s.repo, "revert", "--no-edit", "HEAD")
+		}},
+		{"work landed on origin alone, reverted while the local base went its own way", ` Revert "S3" (item 2)`, func(s authStack) {
+			gitIn(s.t, s.repo, "update-ref", "refs/remotes/origin/main", "feat/x")
+			s.onMain("login", 30, "local")
+			gitIn(s.t, s.repo, "switch", "-q", "--no-track", "-c", "undo", "origin/main")
+			gitIn(s.t, s.repo, "revert", "--no-edit", "HEAD")
+		}},
+		{"work squash-merged on origin alone, undone by hand", " UNDO (item 2)", func(s authStack) {
+			gitIn(s.t, s.repo, "switch", "-q", "-c", "landed")
+			s.squash("main", "ALL (#1)")
+			gitIn(s.t, s.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+			gitIn(s.t, s.repo, "switch", "-q", "--no-track", "-c", "undo", "origin/main")
+			s.commit("login", 20, "login 20", "UNDO")
+		}},
 		{"a teammate's commit squashed with passed ones", " ALL (item 2)", func(s authStack) {
 			s.edit("token", 30, "mate")
 			gitIn(s.t, s.repo, "commit", "-q", "--author", "m <m@x>", "-m", "MATE")
