@@ -637,6 +637,16 @@ func defaultRefs(root, def string) []string {
 	return refs
 }
 
+// defaultCopies are the copies of the default branch def that exist, local and on every remote: in a fork, work can
+// land on upstream while the local and origin ones stay behind.
+func defaultCopies(root, def string) []string {
+	if def == "" {
+		return nil
+	}
+	out, _ := gitOutput(root, "for-each-ref", "--format=%(refname)", "refs/heads/"+def, "refs/remotes/*/"+def)
+	return strings.Fields(out)
+}
+
 // keepVerdicts applies the per-branch and overall verdict caps to vs, oldest first; open names the branches
 // checked out in some worktree.
 func keepVerdicts(vs []verdict, open map[string]bool) []verdict {
@@ -831,7 +841,7 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 		}
 	}
 	if len(commits) > 0 && blocker == "" && depth < maxContentDepth {
-		copies := defaultRefs(root, def)
+		copies := defaultCopies(root, def)
 		if len(landed) > 0 {
 			copies = landed
 		}
