@@ -738,7 +738,13 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 	for _, v := range all {
 		// A head in both histories has every commit of its range at or below from, outside ref's own commits,
 		// and is not moved; from need not be in ref's history (taskBase), hence both.
-		if !v.Pass || inRef.holds(v.Head) && inFrom.holds(v.Head) {
+		if inRef.holds(v.Head) && inFrom.holds(v.Head) {
+			continue
+		}
+		if !v.Pass {
+			if head, err := gitOutput(root, "rev-parse", "--verify", "--quiet", v.Head+"^{commit}"); err == nil {
+				passed = append(passed, passedCommit{head, head, true})
+			}
 			continue
 		}
 		span := []string{"rev-list", v.Head, "^" + from}
@@ -748,7 +754,7 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 		if out, err := gitOutput(root, span...); err == nil {
 			for _, sha := range strings.Fields(out) {
 				covered[sha] = true
-				passed = append(passed, passedCommit{sha, v.Head})
+				passed = append(passed, passedCommit{sha: sha, head: v.Head})
 			}
 			if !inRef.holds(v.Head) {
 				moved = append(moved, strings.Fields(out)...)
@@ -780,7 +786,7 @@ func unverifiedAt(root string, st verifierState, ref string, publishing bool, de
 		author, head, _ := strings.Cut(head, "\t")
 		at, head, _ := strings.Cut(head, "\t")
 		parents, subject, _ := strings.Cut(head, "\t")
-		if covered[full] || foreignAuthor(own, author) {
+		if covered[full] || depth == 0 && foreignAuthor(own, author) {
 			continue
 		}
 		if strings.Contains(parents, " ") {
@@ -969,8 +975,8 @@ func openBlocker(root string, all []verdict, ref, from, def string, inRef *histo
 				return false
 			}
 			if !isAncestor(root, start, p.Head) && (at == b.Head || !isAncestor(root, at, p.Head)) {
-				// A second rewrite left the pass behind too: it still holds while ref has all it checked from the blocked commit on.
-				start = sameChange(root, verdictCommits(root, p), verdictCommits(root, b))
+				// A second rewrite left the pass behind too: it still holds when it checked the blocked head and ref has all from there on.
+				start = sameChange(root, verdictCommits(root, p), b.Head)
 				return start != "" && w.holdsAll(commitsAbove(root, start, p.Head))
 			}
 			if !isAncestor(root, start, p.Head) {

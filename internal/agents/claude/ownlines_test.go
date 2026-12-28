@@ -13,14 +13,16 @@ import (
 // authStack is a branch whose three commits S1, S2 and S3 each change lines of their own in high-risk files that
 // main holds, with a passing verdict over all of them. s1 names the first.
 type authStack struct {
-	t    *testing.T
-	repo string
+	t     *testing.T
+	repo  string
+	clock *int
 }
 
 func newAuthStack(t *testing.T) authStack {
 	t.Helper()
 	withBushiConfig(t)
-	s := authStack{t, repoOnBranch(t, "feat/x")}
+	clock := 1790000000
+	s := authStack{t, repoOnBranch(t, "feat/x"), &clock}
 	gitIn(t, s.repo, "switch", "-q", "main")
 	for _, name := range []string{"login", "token"} {
 		var body strings.Builder
@@ -54,8 +56,12 @@ func (s authStack) edit(name string, line int, text string) {
 	gitIn(s.t, s.repo, "add", "-A")
 }
 
+// commit gives each commit its own second, as work done between two verdicts has.
 func (s authStack) commit(name string, line int, text, subject string) {
 	s.t.Helper()
+	*s.clock++
+	s.t.Setenv("GIT_AUTHOR_DATE", fmt.Sprintf("%d +0000", *s.clock))
+	defer os.Unsetenv("GIT_AUTHOR_DATE")
 	s.edit(name, line, text)
 	gitIn(s.t, s.repo, "commit", "-q", "-m", subject)
 }
@@ -339,5 +345,85 @@ func TestTheReminderAtTheEndOfATurnNamesTheRange(t *testing.T) {
 	want := " S3 (item 2), changed since " + was + ", which passed\nIts range: baseline " + base + ", HEAD " + shortHead(t, s.repo) + "."
 	if !strings.Contains(got, want) {
 		t.Errorf("reminder = %q, want it to contain %q", got, want)
+	}
+}
+
+func TestWhatRepeatsPassedLinesIsStillAskedFor(t *testing.T) {
+	// guard puts one line in two places of token.go on main and removes the first on a branch that passes.
+	guard := func(s authStack) {
+		gitIn(s.t, s.repo, "switch", "-q", "main")
+		s.commit("token", 20, "check", "main: check 20")
+		s.commit("token", 30, "check", "main: check 30")
+		gitIn(s.t, s.repo, "switch", "-q", "-c", "a")
+		s.commit("token", 20, "open", "A")
+		s.verdict("main", "HEAD", "pass")
+	}
+	for _, c := range []struct {
+		name, want string
+		do         func(s authStack)
+	}{
+		{"a passed change squash-merged, then repeated elsewhere", " NEW (item 2)", func(s authStack) {
+			guard(s)
+			gitIn(s.t, s.repo, "switch", "-q", "main")
+			gitIn(s.t, s.repo, "merge", "-q", "--squash", "a")
+			gitIn(s.t, s.repo, "commit", "-q", "-m", "A (#1)")
+			gitIn(s.t, s.repo, "switch", "-q", "-c", "b")
+			s.commit("token", 30, "open", "NEW")
+		}},
+		{"a passed change still open, repeated elsewhere", " NEW (item 2)", func(s authStack) {
+			guard(s)
+			gitIn(s.t, s.repo, "switch", "-q", "-c", "b", "main")
+			s.commit("token", 30, "open", "NEW")
+		}},
+		{"a passed commit amended, its old change made elsewhere", " NEW (item 2)", func(s authStack) {
+			guard(s)
+			s.amend("token", 20, "half open")
+			s.commit("token", 30, "open", "NEW")
+		}},
+		{"a pass on a lower branch after a block on the top", "blocker found", func(s authStack) {
+			s.verdict("main", "HEAD", "blocked")
+			s.verdict("main", "s1", "pass")
+		}},
+		{"the same after a rebase between both", "blocker found", func(s authStack) {
+			s.verdict("main", "HEAD", "blocked")
+			s.onMain("login", 13, "near")
+			gitIn(s.t, s.repo, "rebase", "-q", "--update-refs", "main")
+			s.verdict("main", "s1", "pass")
+		}},
+		{"landed work reverted from an old base", ` Revert "S3" (item 2)`, func(s authStack) {
+			base := fullRef(s.t, s.repo, "main")
+			gitIn(s.t, s.repo, "switch", "-q", "main")
+			gitIn(s.t, s.repo, "merge", "-q", "--ff-only", "feat/x")
+			gitIn(s.t, s.repo, "switch", "-q", "-c", "undo")
+			writeFile(s.t, s.repo, ".bushi/tasks/undo.md", "---\ntask: undo\nbranch: undo\nbase: main\nbase-commit: "+base+"\n---\n")
+			gitIn(s.t, s.repo, "revert", "--no-edit", "HEAD")
+		}},
+		{"a teammate's commit squashed with passed ones", " ALL (item 2)", func(s authStack) {
+			s.edit("token", 30, "mate")
+			gitIn(s.t, s.repo, "commit", "-q", "--author", "m <m@x>", "-m", "MATE")
+			s.commit("login", 30, "mine", "S4")
+			s.verdict("HEAD^", "HEAD", "pass")
+			s.squash("main", "ALL")
+		}},
+		{"a passed stack blocked as a squash, then split again", " (item 2)", func(s authStack) {
+			gitIn(s.t, s.repo, "switch", "-q", "-c", "one")
+			s.squash("main", "ALL")
+			s.verdict("main", "HEAD", "blocked")
+			gitIn(s.t, s.repo, "switch", "-q", "-c", "again")
+			gitIn(s.t, s.repo, "reset", "-q", "main")
+			gitIn(s.t, s.repo, "add", "internal/auth/login.go")
+			gitIn(s.t, s.repo, "commit", "-q", "-m", "login")
+			gitIn(s.t, s.repo, "add", "internal/auth/token.go")
+			gitIn(s.t, s.repo, "commit", "-q", "-m", "token")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newAuthStack(t)
+			gitIn(t, s.repo, "config", "user.email", "t@e")
+			c.do(s)
+			if got := unverifiedProblem(s.repo, "HEAD"); !strings.Contains(got, c.want) {
+				t.Errorf("problem = %q, want it to contain %q", got, c.want)
+			}
+		})
 	}
 }

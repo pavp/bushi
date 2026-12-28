@@ -34,6 +34,12 @@ func TestClassify(t *testing.T) {
 		{"agents/security.md", content.RiskSecurity, "auth"},
 		{".claude/commands/permissions.md", content.RiskSecurity, "auth"},
 		{"templates/auth.md.tmpl", content.RiskSecurity, "auth"},
+		{".opencode/agent/security.md", content.RiskSecurity, "auth"},
+		{".opencode/command/auth.md", content.RiskSecurity, "auth"},
+		{".windsurf/rules/security.md", content.RiskSecurity, "auth"},
+		{".clinerules/security.md", content.RiskSecurity, "auth"},
+		{"auth/AGENTS.override.md", content.RiskSecurity, "auth"},
+		{"auth/review.prompt.md", content.RiskSecurity, "auth"},
 		{".github/workflows/triage.md", content.RiskDelivery, "CI"},
 	}
 	for _, tt := range tests {

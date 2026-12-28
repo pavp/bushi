@@ -147,6 +147,7 @@ func TestVerifierChecksOnlyWhatChangedAfterAPass(t *testing.T) {
 		"code of the branch that they break is one",
 		"the commits the prompt lists or, when it lists none, of the commits above the baseline you were given, those that are new or that `git range-diff` against the passed range shows as changed",
 		"For a listed commit with its passed version, judge what `git range-diff <passed>^! <commit>^!` shows between them",
+		"for a merge, compare what `git show --remerge-diff` prints for each",
 		"what the merge itself changed is inside it",
 	} {
 		if !strings.Contains(body, want) {
