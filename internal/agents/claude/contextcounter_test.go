@@ -78,7 +78,7 @@ func TestTheContextCounterCountsWhatTheBatchAdded(t *testing.T) {
 	}
 	path := transcript(t, entry("t1", 100_000, 7_000))
 	image := map[string]any{"type": "image", "source": map[string]any{"data": strings.Repeat("x", 90_000)}}
-	calls := []any{call("t0", strings.Repeat("x", 50_000)), call("t1", []any{map[string]any{"type": "text", "text": strings.Repeat("x", 25_000)}, image})}
+	calls := []any{call("t0", strings.Repeat("ñ", 50_000)), call("t1", []any{map[string]any{"type": "text", "text": strings.Repeat("x", 25_000)}, image})}
 	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path, "tool_calls": calls}); err != nil || !strings.HasPrefix(got, "Context: about 230K") {
 		t.Errorf("after 7K of reply and 75,000 characters of results: %q, %v; want 230K left", got, err)
 	}

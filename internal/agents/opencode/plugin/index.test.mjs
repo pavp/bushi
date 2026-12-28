@@ -521,7 +521,7 @@ test('with the counter on, a session is told what is left of its context each ti
   const used = (input) => [
     reply({ input: 1, output: 1, reasoning: 1, cache: { read: 0, write: 0 } }),
     { ...reply({ input, output: 9, reasoning: 2, cache: { read: 20, write: 3 } }), content: [text(1000), { type: 'tool', state: { status: 'completed', input: {}, content: [text(100), { type: 'file' }] } }, { type: 'tool', state: { status: 'running', input: {} } }] },
-    { type: 'synthetic', text: 'x'.repeat(10) }, { type: 'user', text: 'x'.repeat(5) },
+    { type: 'synthetic', text: 'x'.repeat(10) }, { type: 'user', text: 'x'.repeat(5) }, { type: 'shell', command: 'ls', output: { output: 'x'.repeat(40) } },
   ]
   const history = { s1: used(77), s2: used(77), s3: [] }
   const setup = { history, parents: { s2: 's1', s3: 's1' }, roles: { s2: 'bushi-writer' }, models: [{ providerID: 'p', id: 'm', limit: { context: 1000 } }] }
@@ -539,7 +539,7 @@ test('with the counter on, a session is told what is left of its context each ti
       setup.roles.s1 = 'build'
       assert.deepEqual(await step(h, session), [{ text: 'LEFT' }])
       assert.equal(bushi.args(), 'hook --runtime opencode context-left')
-      assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: session, ...more, cwd: '/repo', usage: { tokens: 111, limit: 1000 }, added: 115 })
+      assert.deepEqual(bushi.asked(), { configDir: bushi.configDir, sessionID: session, ...more, cwd: '/repo', usage: { tokens: 111, limit: 1000 }, added: 155 })
       for (const [input, told] of [[77, 0], [126, 0], [127, 1], [130, 0], [20, 1], [60, 0]]) {
         history[session] = used(input)
         assert.equal((await step(h, session)).length, told, `${session} at ${input}`)
@@ -549,6 +549,9 @@ test('with the counter on, a session is told what is left of its context each ti
     const zone = await started(fakeBushi(`case "$*" in *post-tool-batch) echo '{"notice":"ZONE","context":"ZONE"}';; *context-left) echo '{"context":"LEFT"}';; *) echo '{}';; esac`), setup)
     assert.deepEqual(await step(zone), [{ text: 'ZONE', description: 'ZONE' }])
     assert.deepEqual(await step(await started(fakeBushi('exit 3'), setup), 's2'), [])
+    const unlimited = fakeBushi(`echo '{"context":"LEFT"}'`)
+    assert.deepEqual(await step(await started(unlimited, { ...setup, models: [] }), 's2'), [])
+    assert.equal(unlimited.ran(), false)
   } finally {
     delete process.env.BUSHI_CONTEXT_COUNTER
   }

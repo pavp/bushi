@@ -237,7 +237,7 @@ const lengthOf = (content = []) => content.reduce((total, { text = '' }) => tota
 function lengthAfter(history) {
   const at = history.findLastIndex(({ type, tokens }) => type === 'assistant' && tokens)
   const results = (history[at].content ?? []).filter(({ type }) => type === 'tool').map(({ state }) => lengthOf(state.content))
-  return [...results, ...history.slice(at + 1).map(({ text = '', content }) => text.length + lengthOf(content))].reduce((a, b) => a + b, 0)
+  return [...results, ...history.slice(at + 1).map(({ text = '', content, output }) => text.length + lengthOf(content) + (output?.output ?? '').length)].reduce((a, b) => a + b, 0)
 }
 
 // contextCounter resolves to what bushi says is left of a session's context, or to nothing until 5% more of it is used:
@@ -247,8 +247,9 @@ function contextCounter(ctx, { bin, configDir }) {
   // The use each session was last told at.
   const told = new Map()
   return async (sessionID, history, usage) => {
+    if (!usage.limit) return undefined
     const last = told.get(sessionID)
-    if (last !== undefined && usage.tokens >= last && usage.tokens - last < (usage.limit || 200_000) * 0.05) return undefined
+    if (last !== undefined && usage.tokens >= last && usage.tokens - last < usage.limit * 0.05) return undefined
     told.set(sessionID, usage.tokens)
     const { parentID, agent } = await ctx.session.get({ sessionID })
     const { output, reasoning } = history.findLast(({ type, tokens }) => type === 'assistant' && tokens).tokens

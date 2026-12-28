@@ -170,6 +170,7 @@ fi
 root=${TRIAL_ROOT:-$HOME/bushi-trials/$scenario}
 config=${TRIAL_CONFIG_DIR:-$HOME/.claude-bushi-trial}
 turn_timeout=${TURN_TIMEOUT:-600}
+[[ ${TRIAL_ENV:-} != *$'\n'* ]] || die "TRIAL_ENV: write the variables on one line"
 read -ra extra_env <<<"${TRIAL_ENV:-}"
 for v in ${extra_env[@]+"${extra_env[@]}"}; do
   [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "TRIAL_ENV: $v is not NAME=value"

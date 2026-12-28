@@ -678,7 +678,7 @@ func TestTheDriverGivesClaudeTheVariablesOfTrialEnv(t *testing.T) {
 	if out, err := check(""); err != nil || !strings.Contains(out, "\nenv=\n") {
 		t.Errorf("--check without TRIAL_ENV: err %v:\n%s", err, out)
 	}
-	for _, bad := range []string{"claude", "A=1 --version", "1A=x"} {
+	for _, bad := range []string{"A=1\nB=2", "claude", "A=1 --version", "1A=x"} {
 		if out, err := check(bad); err == nil || !strings.Contains(out, "TRIAL_ENV") {
 			t.Errorf("TRIAL_ENV %q: err %v, want it refused:\n%s", bad, err, out)
 		}

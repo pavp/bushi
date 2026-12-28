@@ -3,6 +3,7 @@ package claude
 import (
 	"encoding/json"
 	"io"
+	"unicode/utf8"
 
 	"github.com/pavp/bushi/internal/agents"
 )
@@ -113,11 +114,11 @@ func DecodeEvent(name string, in io.Reader) (agents.Event, error) {
 	return e, nil
 }
 
-// textLength is how many bytes of text a tool result holds, a string or a list of blocks; images do not count.
+// textLength is how many characters of text a tool result holds, a string or a list of blocks; images do not count.
 func textLength(result json.RawMessage) int {
 	var text string
 	if json.Unmarshal(result, &text) == nil {
-		return len(text)
+		return utf8.RuneCountInString(text)
 	}
 	var blocks []struct {
 		Text string `json:"text"`
@@ -125,7 +126,7 @@ func textLength(result json.RawMessage) int {
 	_ = json.Unmarshal(result, &blocks)
 	n := 0
 	for _, b := range blocks {
-		n += len(b.Text)
+		n += utf8.RuneCountInString(b.Text)
 	}
 	return n
 }
