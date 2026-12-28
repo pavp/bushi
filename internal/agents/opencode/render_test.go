@@ -105,6 +105,10 @@ func TestTheInstructionsEndWithWhatIsDifferentOnOpenCode(t *testing.T) {
 		"`OPENCODE_CONFIG_DIR`",
 		"always run in the background",
 		"call subagent again with its sessionID",
+		"reaches you only when the running call ends",
+		"over 30 seconds",
+		"`background: true` and no `timeout`",
+		"Never put a commit in it",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the block does not say %q", want)
