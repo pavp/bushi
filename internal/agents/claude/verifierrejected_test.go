@@ -41,3 +41,25 @@ func TestStopAsksForTheCommitsARejectionDidNotCover(t *testing.T) {
 		t.Errorf("want only the commit below the rejected range: %q", got)
 	}
 }
+
+func TestStopAsksOnceMoreAfterEachRejection(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "x\n", "feat: auth")
+	if got := stopReason(t, repo); !strings.Contains(got, "feat: auth") {
+		t.Fatalf("the first commit asks for no verifier: %q", got)
+	}
+	for _, fix := range []string{"fix: first try", "fix: second try"} {
+		rejectHead(t, repo, "")
+		if got := stopReason(t, repo); got != "" {
+			t.Errorf("asked again for the commit just rejected: %q", got)
+		}
+		commitFile(t, repo, "a.go", "package x // "+fix+"\n", fix)
+		if got := stopReason(t, repo); !strings.Contains(got, "feat: auth") {
+			t.Errorf("%s asks for no verifier: %q", fix, got)
+		}
+		if got := stopReason(t, repo); got != "" {
+			t.Errorf("%s asked twice: %q", fix, got)
+		}
+	}
+}

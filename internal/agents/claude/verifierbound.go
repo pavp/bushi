@@ -1050,7 +1050,7 @@ func inBranchLog(root, branch, head string) bool {
 }
 
 // verifierReason asks for a bushi-verifier once the high-risk commits of session since the last passing verdict
-// reach the bound, or at once when one names item 1 or 2, once per session and branch until its next pass. With
+// reach the bound, or at once when one names item 1 or 2, once per session and branch until its next verdict. With
 // background tasks pending it waits for a verifier started on HEAD, without spending that reminder. Commits a blocked
 // verdict on HEAD covers wait for the next commit, since checking them again would find the same.
 func verifierReason(root string, input agents.Event) string {
@@ -1062,13 +1062,13 @@ func verifierReason(root string, input agents.Event) string {
 	defer lockState(file)()
 	st := loadVerifier(file)
 	branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
-	// One reminder covers the stretch up to the branch's next pass, whatever a rebase does to its commits.
+	// One reminder covers the stretch up to the branch's next verdict, whatever a rebase does to its commits.
 	stretch := "verifier " + branch
 	if !inRepository(input.Cwd) {
 		stretch = "verifier " + root + " " + branch
 	}
 	for _, v := range slices.Backward(st.Verdicts) {
-		if v.Pass && v.Branch == branch {
+		if v.Branch == branch {
 			stretch += " " + v.Head
 			break
 		}
