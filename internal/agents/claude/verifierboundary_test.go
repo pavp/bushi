@@ -15,7 +15,7 @@ func passClears(t *testing.T, repo, baseline string) {
 	if got := unverifiedProblem(repo, "HEAD"); got != "" {
 		t.Errorf("after a pass over the note's range: problem = %q", got)
 	}
-	if push := runPreToolUseBash(t, repo, "git push", ""); strings.Contains(push, "unverified") || strings.Contains(push, "blocker") {
+	if push := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); strings.Contains(push, "unverified") || strings.Contains(push, "blocker") {
 		t.Errorf("push after pass = %q", push)
 	}
 }

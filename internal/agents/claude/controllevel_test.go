@@ -200,7 +200,7 @@ func TestAHighRiskCommitWithoutADeclarationStaysUnverified(t *testing.T) {
 	writeFile(t, repo, "db/migrations/1.sql", "create table a (b int);\n")
 	gitIn(t, repo, "add", "-A")
 	for _, before := range []string{markedCommit + " && ", ""} {
-		for cmd, want := range map[string]string{"git push": "notice publish-unverified", "git push origin feat/x:main": "refused merge-unverified"} {
+		for cmd, want := range map[string]string{"git push": "", "git push origin feat/x:main": "refused merge-unverified"} {
 			if out, got := pushRules(t, repo, dir, before+cmd); got != want {
 				t.Errorf("%s%s: logged %q; want %q\n%s", before, cmd, got, want, out)
 			}

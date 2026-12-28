@@ -407,7 +407,7 @@ func TestPublishChecksWrapperEdges(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): a\n\nRisk: item 2 (auth)")
-	for _, cmd := range []string{"/usr/bin/env git push", "env -iu HOME git push"} {
+	for _, cmd := range []string{"/usr/bin/env git push origin HEAD:main", "env -iu HOME git push origin HEAD:main"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "1 high-risk work-unit commit") {
 			t.Errorf("%s: %q, want the push checked", cmd, got)
 		}

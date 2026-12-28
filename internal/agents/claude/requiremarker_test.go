@@ -70,8 +70,8 @@ func TestThePushDenialSaysToRunTheCommitAlone(t *testing.T) {
 	repo := repoOnBranch(t, "feat/demo")
 	stage(t, repo, "a.go", "package x\n")
 	for _, cmd := range []string{
-		`echo "Risk: item 2 (guard)" && git commit -m "feat: a" && git push`,
-		`git commit -m "feat: a"; echo "Risk: item 5 (deps)"; git push origin HEAD`,
+		`echo "Risk: item 2 (guard)" && git commit -m "feat: a" && git push origin HEAD:main`,
+		`git commit -m "feat: a"; echo "Risk: item 5 (deps)"; git push origin HEAD:main`,
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "run the commit alone, then the push as its own command") {
 			t.Errorf("%s: %q", cmd, got)

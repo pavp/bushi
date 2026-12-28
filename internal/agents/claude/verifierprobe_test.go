@@ -30,7 +30,7 @@ func TestVerdictFormsOnlyAFinalPassVerifies(t *testing.T) {
 			repo := repoOnBranch(t, "feat/x")
 			threeHighRiskCommits(t, repo)
 			verifierReported(t, repo, "agent_1", tt.report)
-			got := runPreToolUseBash(t, repo, "gh pr create --fill", "")
+			got := runPreToolUseBash(t, repo, "gh pr merge", "")
 			if tt.verified && got != "" {
 				t.Errorf("publish after %q: %q, want allowed", tt.report, got)
 			}
@@ -48,7 +48,7 @@ func TestCommitsMadeWhileAPassingVerifierRanStayCounted(t *testing.T) {
 	subagentCall(t, SubagentStart, map[string]any{"cwd": repo, "agent_id": "agent_1", "agent_type": "bushi-verifier"})
 	commitFile(t, repo, "internal/auth/b.go", "x\n", "fix(auth): b\n\nRisk: item 2 (auth)")
 	subagentCall(t, SubagentStop, map[string]any{"cwd": repo, "agent_id": "agent_1", "agent_type": "bushi-verifier", "last_assistant_message": "Verdict: pass"})
-	if got := runPreToolUseBash(t, repo, "git push", ""); !strings.Contains(got, "1 high-risk work-unit commit since the last passing bushi-verifier verdict") || !strings.Contains(got, "fix(auth): b") {
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); !strings.Contains(got, "1 high-risk work-unit commit since the last passing bushi-verifier verdict") || !strings.Contains(got, "fix(auth): b") {
 		t.Errorf("push: %q", got)
 	}
 }
@@ -72,7 +72,7 @@ func TestALaunchRecordedBeforeVerdictsDoesNotVerify(t *testing.T) {
 	if err := os.WriteFile(file, []byte(`{"verified":["`+head+`"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := runPreToolUseBash(t, repo, "git push", ""); !strings.Contains(got, "3 high-risk work-unit commits") {
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); !strings.Contains(got, "3 high-risk work-unit commits") {
 		t.Errorf("push on a launch-only record: %q", got)
 	}
 	if got := stopReason(t, repo); !strings.Contains(got, "3 high-risk work-unit commits") {

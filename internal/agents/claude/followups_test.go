@@ -113,19 +113,19 @@ func TestUnverifiedWorkOnlyTheLocalDefaultBranchHoldsWaitsForTheVerifierToPublis
 	gitIn(t, repo, "update-ref", "refs/remotes/origin/main", "main")
 	commitFile(t, repo, "internal/auth/b.go", "package auth\n", "feat(auth): b\n\nRisk: item 2 (auth)")
 	b := shortHead(t, repo)
-	if got := runPreToolUseBash(t, repo, "gh pr create --fill", ""); !strings.Contains(got, b) {
-		t.Fatalf("before the merge, gh pr create is not denied: %q", got)
+	if got := runPreToolUseBash(t, repo, "gh pr merge", ""); !strings.Contains(got, b) {
+		t.Fatalf("before the merge, gh pr merge is not denied: %q", got)
 	}
 	gitIn(t, repo, "switch", "-q", "main")
 	gitIn(t, repo, "merge", "-q", "--ff-only", "feat/b")
-	for _, cmd := range []string{"git push origin main", "git push", "git push origin HEAD:main", "git push origin feat/b"} {
+	for _, cmd := range []string{"git push origin main", "git push", "git push origin HEAD:main", "git push origin feat/b:main"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, b) {
 			t.Errorf("%s publishes the unverified %s that only local main holds: %q", cmd, b, got)
 		}
 	}
 	gitIn(t, repo, "switch", "-q", "feat/b")
-	if got := runPreToolUseBash(t, repo, "gh pr create --fill", ""); !strings.Contains(got, b) {
-		t.Errorf("gh pr create after the local merge: %q", got)
+	if got := runPreToolUseBash(t, repo, "gh pr merge", ""); !strings.Contains(got, b) {
+		t.Errorf("gh pr merge after the local merge: %q", got)
 	}
 	gitIn(t, repo, "switch", "-q", "main")
 	gitIn(t, repo, "update-ref", "refs/remotes/upstream/main", "refs/remotes/origin/main")

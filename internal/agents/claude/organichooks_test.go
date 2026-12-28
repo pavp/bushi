@@ -69,7 +69,7 @@ func TestAVerifiedCommitBelowAStartHeadIsCredited(t *testing.T) {
 	commitFile(t, repo, "package.json", "{}\n", "feat: add the package")
 	verifierStartedIn(t, repo, "agent_1")
 	verifierStoppedIn(t, repo, "agent_1", "Verified: "+verified+"\nVerdict: pass")
-	got := runPreToolUseBash(t, repo, "git push", "")
+	got := runPreToolUseBash(t, repo, "git push origin HEAD:main", "")
 	if !strings.Contains(got, "1 high-risk work-unit commit since") || !strings.Contains(got, "feat: add the package") || strings.Contains(got, "add the sums") || strings.Contains(got, "credited no commit") {
 		t.Errorf("a Verified line naming an ancestor of the start HEAD: %q", got)
 	}
@@ -221,7 +221,7 @@ func TestSiblingBranchesFromOneSourceStillOweItsCommits(t *testing.T) {
 	commitFile(t, b, "b.go", "package x\n", "feat: b")
 	commitFile(t, c, "c.go", "package x\n", "feat: c")
 	for _, wt := range []string{b, c} {
-		if got := runPreToolUseBash(t, wt, "git push -u origin HEAD", ""); !strings.Contains(got, "feat(auth): a (item 2)") {
+		if got := runPreToolUseBash(t, wt, "git push origin HEAD:main", ""); !strings.Contains(got, "feat(auth): a (item 2)") {
 			t.Errorf("pushing from %s published an unverified commit no worktree owns: %q", filepath.Base(wt), got)
 		}
 	}
@@ -240,7 +240,7 @@ func TestSiblingBranchesCreatedFromHeadStillOweTheSourceCommits(t *testing.T) {
 		if got := stopReason(t, wt); !strings.Contains(got, "feat(auth): a (item 2)") {
 			t.Errorf("Stop in %s: %q", filepath.Base(wt), got)
 		}
-		if got := runPreToolUseBash(t, wt, "git push -u origin HEAD", ""); !strings.Contains(got, "feat(auth): a (item 2)") {
+		if got := runPreToolUseBash(t, wt, "git push origin HEAD:main", ""); !strings.Contains(got, "feat(auth): a (item 2)") {
 			t.Errorf("push from %s: %q", filepath.Base(wt), got)
 		}
 	}
@@ -256,7 +256,7 @@ func TestABranchCreatedFromHeadBesideAnOpenBranchOwesNotItsCommits(t *testing.T)
 	if got := stopReason(t, wt); got != "" {
 		t.Errorf("Stop in feat/b: %q", got)
 	}
-	if got := runPreToolUseBash(t, wt, "git push -u origin HEAD", ""); got != "" {
+	if got := runPreToolUseBash(t, wt, "git push origin HEAD:main", ""); got != "" {
 		t.Errorf("push from feat/b: %q", got)
 	}
 	if got := runPreToolUseBash(t, wt, "gh pr merge feat/a", ""); !strings.Contains(got, "feat(auth): a (item 2)") {

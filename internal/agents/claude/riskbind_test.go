@@ -1129,11 +1129,11 @@ func TestSettleWarnsOnceWhereAHookCannotBindADeclaration(t *testing.T) {
 		repo := identityRepo(t)
 		closedUnsettled(t, repo)
 		breakStore(t, repo)
-		out := preBashOutput(t, repo, "gh pr create --fill")
+		out := preBashOutput(t, repo, "gh pr merge")
 		if out.HookSpecificOutput == nil || count(out.HookSpecificOutput.AdditionalContext) != 1 || out.HookSpecificOutput.PermissionDecision != "" {
 			t.Errorf("output = %+v", out)
 		}
-		denied := preBashOutput(t, repo, "gh pr create --fill && git push --force origin HEAD:main")
+		denied := preBashOutput(t, repo, "gh pr merge && git push --force origin HEAD:main")
 		if denied.HookSpecificOutput == nil || denied.HookSpecificOutput.PermissionDecision != "deny" || count(denied.HookSpecificOutput.PermissionDecisionReason) != 1 {
 			t.Errorf("denied output = %+v", denied)
 		}
@@ -1164,7 +1164,7 @@ func TestPostCheckAndTheVerifierDueSettleTheDeclarationsTheirCommitsLeft(t *test
 	for name, read := range map[string]func(repo string){
 		"post check":    func(repo string) { postCheck(repo) },
 		"verifier due":  func(repo string) { verifierDue(repo) },
-		"publish guard": func(repo string) { preBash(t, repo, "gh pr create --fill", "toolu_pr", nil) },
+		"publish guard": func(repo string) { preBash(t, repo, "gh pr merge", "toolu_pr", nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			withBushiConfig(t)
@@ -1190,7 +1190,7 @@ func TestTheReadersLeaveARepositoryWithoutPendingDeclarationsAlone(t *testing.T)
 	postCheck(repo)
 	verifierDue(repo)
 	runStop(t, map[string]any{"session_id": "s1", "cwd": repo, "last_assistant_message": "Done."})
-	preBash(t, repo, "gh pr create --fill", "toolu_pr", nil)
+	preBash(t, repo, "gh pr merge", "toolu_pr", nil)
 	for _, name := range []string{"risk.json", "risk-pending.json", "risk-bound.json"} {
 		if _, err := os.Stat(filepath.Join(repo, ".git", "bushi", name)); err == nil {
 			t.Errorf("%s was written for a repository with nothing pending", name)
@@ -1253,9 +1253,9 @@ func riskReaders() []riskReader {
 	here := func(_ *testing.T, repo string) string { return repo }
 	elsewhere := func(t *testing.T, _ string) string { return repoOnBranch(t, "feat/y") }
 	return []riskReader{
-		{"git push", publish("git push", here)},
-		{"git -C repo2 push", publish("git -C REPO push", elsewhere)},
-		{"gh pr create --fill", publish("gh pr create --fill", here)},
+		{"git push origin HEAD:main", publish("git push origin HEAD:main", here)},
+		{"git -C repo2 push origin HEAD:main", publish("git -C REPO push origin HEAD:main", elsewhere)},
+		{"gh pr merge", publish("gh pr merge", here)},
 		{"gh pr merge 1", func(t *testing.T, repo string) bool {
 			saved := prHead
 			t.Cleanup(func() { prHead = saved })
@@ -1349,7 +1349,7 @@ func TestACorruptStoreDeniesWhatItCouldHide(t *testing.T) {
 		commitEmpty(t, repo, "feat: a")
 		storeAtHead(t, repo, []int{2})
 		path := corruptStore(t, repo)
-		for _, cmd := range []string{"git push", "gh pr create --fill"} {
+		for _, cmd := range []string{"git push origin HEAD:main", "gh pr merge"} {
 			out := preBashOutput(t, repo, cmd)
 			if out.HookSpecificOutput == nil || out.HookSpecificOutput.PermissionDecision != "deny" || !strings.Contains(out.HookSpecificOutput.PermissionDecisionReason, path) {
 				t.Errorf("%s = %+v, want a deny naming %s", cmd, out.HookSpecificOutput, path)
@@ -1506,9 +1506,9 @@ func TestACorruptStoreDeniesATrailerNoneCommitWithAStoredItem(t *testing.T) {
 		name, command string
 		elsewhere     bool
 	}{
-		{"git push", "git push", false},
-		{"git -C repo2 push", "git -C REPO push", true},
-		{"gh pr create --fill", "gh pr create --fill", false},
+		{"git push origin HEAD:main", "git push origin HEAD:main", false},
+		{"git -C repo2 push origin HEAD:main", "git -C REPO push origin HEAD:main", true},
+		{"gh pr merge", "gh pr merge", false},
 		{"gh pr merge 1", "gh pr merge 1", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1646,7 +1646,7 @@ func pendingBreakers() map[string]func(t *testing.T, repo string) string {
 func TestAnUnreadablePendingFileFailsClosedLikeTheStore(t *testing.T) {
 	for name, breakIt := range pendingBreakers() {
 		t.Run(name, func(t *testing.T) {
-			for _, cmd := range []string{"git push", "gh pr create --fill"} {
+			for _, cmd := range []string{"git push origin HEAD:main", "gh pr merge"} {
 				repo := riskRepo(t)
 				commitEmpty(t, repo, "feat: a", "Risk: none")
 				path := breakIt(t, repo)
@@ -1690,7 +1690,7 @@ func TestAnUnreadablePendingFileDeniesEveryPublishForm(t *testing.T) {
 				elsewhere bool
 				onMain    bool
 			}{
-				{"git -C REPO push origin feat/x", true, false},
+				{"git -C REPO push origin feat/x:main", true, false},
 				{"gh pr merge --squash", false, false},
 				{"gh pr merge feat/x --squash", false, true},
 			} {
@@ -1730,11 +1730,11 @@ func TestALinkedWorktreesUnreadablePendingFileDeniesItsOwnPushOnly(t *testing.T)
 	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if decision, reason := preBash(t, repo, "git -C "+wt+" push", "toolu_p", nil); decision != "deny" || !strings.Contains(reason, path) {
+	if decision, reason := preBash(t, repo, "git -C "+wt+" push origin HEAD:main", "toolu_p", nil); decision != "deny" || !strings.Contains(reason, path) {
 		t.Errorf("the linked worktree's push = %q %q", decision, reason)
 	}
 	commitEmpty(t, repo, "feat: z", "Risk: none")
-	if _, reason := preBash(t, repo, "git push", "toolu_p", nil); strings.Contains(reason, path) {
+	if _, reason := preBash(t, repo, "git push origin HEAD:main", "toolu_p", nil); strings.Contains(reason, path) {
 		t.Errorf("the main worktree's push read another worktree's pending file: %q", reason)
 	}
 }
@@ -1756,7 +1756,7 @@ func TestCheckingThePendingFileCreatesNoLockFile(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		preBash(t, repo, "git push", "toolu_p", nil)
+		preBash(t, repo, "git push origin HEAD:main", "toolu_p", nil)
 		if locks, _ := filepath.Glob(filepath.Join(dir, "*.lock")); len(locks) != 0 {
 			t.Errorf("pending %q: lock files %v", content, locks)
 		}
@@ -1773,7 +1773,7 @@ func TestAReadablePendingFileLeavesATrailerNonePushAlone(t *testing.T) {
 	if err := risk.AddPending(risk.PendingPath(gitDir), risk.Pending{ID: "toolu_old", Since: 99, Until: 100, Items: []int{}}); err != nil {
 		t.Fatal(err)
 	}
-	if decision, reason := preBash(t, repo, "git push", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "could not be read") {
+	if decision, reason := preBash(t, repo, "git push origin HEAD:main", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "could not be read") {
 		t.Errorf("%q %q", decision, reason)
 	}
 }
@@ -1782,7 +1782,7 @@ func TestACorruptStoreLeavesAPushWithoutOwnCommitsToDeclareAlone(t *testing.T) {
 	t.Run("no commit on the branch", func(t *testing.T) {
 		repo := riskRepo(t)
 		corruptStore(t, repo)
-		if decision, reason := preBash(t, repo, "git push", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "high-risk work-unit commit") {
+		if decision, reason := preBash(t, repo, "git push origin HEAD:main", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "high-risk work-unit commit") {
 			t.Errorf("%q %q", decision, reason)
 		}
 	})
@@ -1790,7 +1790,7 @@ func TestACorruptStoreLeavesAPushWithoutOwnCommitsToDeclareAlone(t *testing.T) {
 		repo := riskRepo(t)
 		gitIn(t, repo, "-c", "user.email=other@e", "commit", "-q", "--allow-empty", "--author=Other <other@e>", "-m", "feat: theirs")
 		corruptStore(t, repo)
-		if decision, reason := preBash(t, repo, "git push", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "high-risk work-unit commit") {
+		if decision, reason := preBash(t, repo, "git push origin HEAD:main", "toolu_push", nil); decision == "deny" && strings.Contains(reason, "high-risk work-unit commit") {
 			t.Errorf("%q %q", decision, reason)
 		}
 	})

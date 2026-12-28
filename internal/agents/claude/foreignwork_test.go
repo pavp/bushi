@@ -31,7 +31,7 @@ func TestWorkTheUserDidNotAuthorNeverWaitsForAVerifier(t *testing.T) {
 	bump := commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
 	migration := commitAuthoredBy(t, repo, "Teammate <mate@example.com>", "migrations/001.sql", "create table t();\n", "feat: add table")
 	auth := commitAuthoredBy(t, repo, "Teammate <MATE@example.com>", "internal/auth/a.go", "package auth\n", "feat(auth): add tokens")
-	for _, cmd := range []string{"gh pr merge --merge", "gh pr create --fill", "git push -u origin feat/x"} {
+	for _, cmd := range []string{"gh pr merge --merge", "git push origin feat/x:main"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); strings.Contains(got, "high-risk work-unit commit") {
 			t.Errorf("%s with only foreign commits: %q", cmd, got)
 		}
@@ -185,13 +185,13 @@ func TestReusingAForeignCommitsMessageIsDenied(t *testing.T) {
 	}
 }
 
-func TestOwnCommitsAloneAreListedOnPushAndPullRequestCreation(t *testing.T) {
+func TestOwnCommitsAloneAreListedOnPushAndMerge(t *testing.T) {
 	withBushiConfig(t)
 	repo := repoOnBranch(t, "feat/x")
 	bump := commitAuthoredBy(t, repo, dependabot, "package.json", "{}\n", "chore(deps): bump left-pad")
 	commitFile(t, repo, "go.mod", "module x\n", "chore: pin go\n\nRisk: item 5 (go.mod)")
 	own := shortHead(t, repo)
-	for _, cmd := range []string{"git push -u origin feat/x", "gh pr create --fill"} {
+	for _, cmd := range []string{"git push origin feat/x:main", "gh pr merge"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "1 high-risk work-unit commit") || !strings.Contains(got, own) || strings.Contains(got, bump) {
 			t.Errorf("%s: %q", cmd, got)
 		}

@@ -220,10 +220,6 @@ func TestOpenCodeAppliesTheRulesOfACommitAndWhatPublishesIt(t *testing.T) {
 		setup               func(t *testing.T, repo string)
 	}{
 		{"plan-gate", `git commit -m "feat: x"`, "waits for the user's approval", func(t *testing.T, repo string) { plan(t, repo, twoSlices) }},
-		{"publish-unverified", "gh pr create --fill", "high-risk", func(t *testing.T, repo string) {
-			highRisk(t, repo)
-			gitIn(t, repo, "commit", "-q", "-m", "feat: x")
-		}},
 		{"merge-unverified", "git push origin feat/x:main", "high-risk", func(t *testing.T, repo string) {
 			highRisk(t, repo)
 			gitIn(t, repo, "commit", "-q", "-m", "feat: x")

@@ -31,12 +31,12 @@ func TestPushesAreRefusedOnlyWhereTheyLandOrCannotBeUndone(t *testing.T) {
 	commitFile(t, repo, ".github/workflows/ci.yml", "on: push\n", "ci: job")
 	gitIn(t, repo, "branch", "side")
 	for cmd, want := range map[string]string{
-		"git push -u origin feat/x":            "notice publish-unverified",
-		"git push":                             "notice publish-unverified",
-		"git push origin side feat/x":          "notice publish-unverified",
-		"gh pr create --fill":                  "notice publish-unverified",
-		"git push --tags":                      "notice publish-unverified",
-		"git tag v1 && git push origin v1":     "notice publish-unverified",
+		"git push -u origin feat/x":            "",
+		"git push":                             "",
+		"git push origin side feat/x":          "",
+		"gh pr create --fill":                  "",
+		"git push --tags":                      "",
+		"git tag v1 && git push origin v1":     "",
 		"git push origin --delete feat/other":  "",
 		"git push origin --delete feat/old":    "",
 		"gh pr merge":                          "refused merge-unverified",
@@ -73,7 +73,7 @@ func TestEachRuleHasItsShippedLevel(t *testing.T) {
 	for _, r := range []rule{
 		ruleCommitConflictMarkers, ruleCommitSliceBudget, ruleCommitSubject, ruleCommitDefaultBranch, ruleCommitDefaultBranchRisk,
 		ruleCommitTestsUnstaged, ruleCommitTestWeakened, ruleLaunchPrompt, ruleLaunchStaleDocument, ruleLaunchContradiction,
-		ruleLaunchSurfaces, ruleTaskDocument, rulePublishUnverified,
+		ruleLaunchSurfaces, ruleTaskDocument,
 	} {
 		if _, notices := byLevel(t.TempDir(), []problem{{r, "x"}}); len(notices) != 1 {
 			t.Errorf("%s does not give a notice by default", r)
@@ -103,8 +103,8 @@ func TestAPushIsRelaxedOnlyWhenItPlainlyGoesToAnotherBranch(t *testing.T) {
 		"git checkout main -- a.txt && git push origin feat/x",
 		"git switch -c feat/new && git push -u origin feat/new",
 	} {
-		if out, got := pushRules(t, repo, dir, cmd); refusedCall(out) || !strings.Contains(got, "notice publish-unverified") {
-			t.Errorf("%s: logged %q; want a notice\n%s", cmd, got, out)
+		if out, got := pushRules(t, repo, dir, cmd); out != "" || got != "" {
+			t.Errorf("%s: logged %q; want silence\n%s", cmd, got, out)
 		}
 	}
 	refused("git push origin --delete heads/main", "git push origin :heads/main", "B=main; git push origin --delete $B",
@@ -154,10 +154,8 @@ func TestCleanupAndTagsNeverTouchTheDefaultBranch(t *testing.T) {
 		check("git pull && git push origin "+del+" \"$(git branch --show-current)\"", "refused")
 	}
 	check("git push --tags --force", "refused")
-	for _, cmd := range []string{"git push --tags", "git push origin --tags", "git tag v9 && git push --tags"} {
-		check(cmd, "notice publish-unverified")
-	}
 	for _, cmd := range []string{
+		"git push --tags", "git push origin --tags", "git tag v9 && git push --tags",
 		"git branch -D feat/other && git push origin --delete feat/other",
 		"git push origin --delete feat/other && git branch -D feat/other && git remote prune origin",
 		"git switch main && git pull && git branch -D feat/other && git push origin --delete feat/other",

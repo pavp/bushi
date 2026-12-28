@@ -21,22 +21,22 @@ func twoBranches(t *testing.T) (repo, a, b string) {
 func TestAPushIsCheckedOnTheBranchesItPushesNotOnHead(t *testing.T) {
 	withBushiConfig(t)
 	repo, _, b := twoBranches(t)
-	for _, cmd := range []string{"git push origin feat/a", "git push -u origin feat/a:feat/a", "git push origin refs/heads/feat/a:refs/heads/feat/a"} {
+	for _, cmd := range []string{"git push origin feat/a:main", "git push -u origin feat/a:heads/main", "git push origin refs/heads/feat/a:refs/heads/main"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s pushes only the verified feat/a from an unverified HEAD: %q", cmd, got)
 		}
 	}
 	gitIn(t, repo, "switch", "-q", "feat/a")
-	for _, cmd := range []string{"git push origin feat/b", "git push origin feat/a feat/b", "git push origin +feat/b:feat/b"} {
+	for _, cmd := range []string{"git push origin feat/b:main", "git push origin feat/b feat/a:main", "git push origin +feat/b:feat/b feat/a:main"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, b) {
 			t.Errorf("%s pushes the unverified feat/b from a verified HEAD: %q", cmd, got)
 		}
 	}
-	if got := runPreToolUseBash(t, repo, "git push origin", ""); got != "" {
-		t.Errorf("a default push of the verified current branch: %q", got)
+	if got := runPreToolUseBash(t, repo, "git push origin HEAD:main", ""); got != "" {
+		t.Errorf("a push of the verified current branch: %q", got)
 	}
 	gitIn(t, repo, "tag", "v1", "feat/b")
-	if got := runPreToolUseBash(t, repo, "git push origin v1", ""); !strings.Contains(got, b) {
+	if got := runPreToolUseBash(t, repo, "git push origin v1:main", ""); !strings.Contains(got, b) {
 		t.Errorf("a tag on the unverified commit is not checked on its commit: %q", got)
 	}
 }
@@ -45,7 +45,7 @@ func TestAPushWhoseRefsTheHookCannotNameIsDenied(t *testing.T) {
 	withBushiConfig(t)
 	repo, _, _ := twoBranches(t)
 	gitIn(t, repo, "switch", "-q", "feat/a")
-	for _, cmd := range []string{"git push origin feat/typo", "git push --all origin", "git push --branches", "git push origin 'refs/heads/*:refs/heads/*'", "git push origin :", "git push --tags origin", "git -c push.default=matching push origin", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push"} {
+	for _, cmd := range []string{"git push origin feat/typo:main", "git push --all origin", "git push --branches", "git push origin 'refs/heads/*:refs/heads/*'", "git push origin :", "git push --tags origin HEAD:main", "git -c push.default=matching push origin", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push"} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "push named branches") {
 			t.Errorf("%s: %q", cmd, got)
 		}
@@ -74,7 +74,7 @@ func TestAStackOfFiveBranchesIsCheckedInOneCommandNamingOnlyTheUnverifiedSlice(t
 		verifierReported(t, repo, "agent_"+n, "S1: met\n\nVerdict: pass")
 	}
 	gitIn(t, repo, "switch", "-q", "s1")
-	push := "git push origin " + strings.Join(names, " ")
+	push := "git push origin " + strings.Join(names, " ") + ":main"
 	if got := runPreToolUseBash(t, repo, push, ""); got != "" {
 		t.Errorf("a verified stack of five pushed in one command: %q", got)
 	}
@@ -98,12 +98,12 @@ func TestAPushOfMoreThanTwentySourcesOrPastTheTimeBudgetIsDenied(t *testing.T) {
 		gitIn(t, repo, "branch", name, "feat/a")
 		many = append(many, name)
 	}
-	if got := runPreToolUseBash(t, repo, "git push origin "+strings.Join(many, " "), ""); !strings.Contains(got, "21 branches or tags") {
+	if got := runPreToolUseBash(t, repo, "git push origin "+strings.Join(many, " ")+":main", ""); !strings.Contains(got, "21 branches or tags") {
 		t.Errorf("21 sources: %q", got)
 	}
 	defer func(b time.Duration) { pushBudget = b }(pushBudget)
 	pushBudget = time.Nanosecond
-	if got := runPreToolUseBash(t, repo, "git push origin feat/b", ""); !strings.Contains(got, "did not finish in time") {
+	if got := runPreToolUseBash(t, repo, "git push origin feat/b:main", ""); !strings.Contains(got, "did not finish in time") {
 		t.Errorf("a check past its budget is not denied: %q", got)
 	}
 }

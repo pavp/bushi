@@ -689,7 +689,7 @@ func unverified(root string, st verifierState, ref string) (boundary string, com
 }
 
 // unverifiedFor is unverified; publishing, it also counts the own commits that only the local default branch
-// holds, measured against the remotes' copies of it (see aheadDefault), since a push or pull request publishes them.
+// holds, measured against the remotes' copies of it (see aheadDefault), since a push or merge publishes them.
 func unverifiedFor(root string, st verifierState, ref string, publishing bool) (boundary string, commits []riskCommit, blocker string) {
 	stored := loadStored(root)
 	all := st.verdicts()

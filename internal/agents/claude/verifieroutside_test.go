@@ -29,7 +29,7 @@ func TestAVerifierLaunchedOutsideARepositoryCreditsTheOneItsPromptNames(t *testi
 	if long := time.Now().Add(-8 * 24 * time.Hour); os.Chtimes(old, long, long) != nil {
 		t.Fatal("chtimes")
 	}
-	if got := runPreToolUseBash(t, parent, "git -C "+b+" push", ""); !strings.Contains(got, "3 high-risk work-unit commits") || !strings.Contains(got, "must name the repository's absolute path") {
+	if got := runPreToolUseBash(t, parent, "git -C "+b+" push origin HEAD:main", ""); !strings.Contains(got, "3 high-risk work-unit commits") || !strings.Contains(got, "must name the repository's absolute path") {
 		t.Errorf("before the pass: %q", got)
 	}
 	verifierLaunchedIn(t, parent, "Verify the change in "+b+" from baseline main.")
@@ -38,7 +38,7 @@ func TestAVerifierLaunchedOutsideARepositoryCreditsTheOneItsPromptNames(t *testi
 	if vs := verdictsIn(t, b); len(vs) != 1 || !vs[0].Pass || vs[0].Branch != "feat/b" {
 		t.Errorf("verdicts in the verified repository: %+v", vs)
 	}
-	if got := runPreToolUseBash(t, parent, "git -C "+b+" push", ""); got != "" {
+	if got := runPreToolUseBash(t, parent, "git -C "+b+" push origin HEAD:main", ""); got != "" {
 		t.Errorf("push after the pass: %q", got)
 	}
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
@@ -87,7 +87,7 @@ func TestAVerifierOutsideARepositoryCreditsNothingItDidNotCheck(t *testing.T) {
 			if vs := verdictsIn(t, b); len(vs) != 0 {
 				t.Errorf("verdicts: %+v", vs)
 			}
-			if got := runPreToolUseBash(t, parent, "git -C "+b+" push", ""); !strings.Contains(got, "high-risk work-unit commits") {
+			if got := runPreToolUseBash(t, parent, "git -C "+b+" push origin HEAD:main", ""); !strings.Contains(got, "high-risk work-unit commits") {
 				t.Errorf("push: %q", got)
 			}
 		})

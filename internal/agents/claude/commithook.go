@@ -127,7 +127,7 @@ func GuardBash(input agents.Event) (agents.Decision, error) {
 	published, warnings := publishProblems(input.Tool.Command, input.Cwd, input.StateDir, landing)
 	if _, err := gitOutput(input.Cwd, "rev-parse", "--git-dir"); err != nil {
 		for i := range published {
-			if r := published[i].rule; r == rulePublishUnverified || r == ruleMergeUnverified {
+			if published[i].rule == ruleMergeUnverified {
 				published[i].text += ". This session runs in no repository, so the bushi-verifier's launch prompt must name the repository's absolute path, or its verdict is not recorded"
 			}
 		}
@@ -641,19 +641,21 @@ func hunkStart(header string) int {
 }
 
 // rejudge returns what judge finds in root, judged again under the default branch origin names now when that is
-// another one. It asks origin when the first answer would refuse the call or say that work is unverified, and always when
-// the call rewrites or deletes a branch, which an outdated name would let through.
+// another one. It asks origin when the first answer would refuse the call or finds unverified work bound for another
+// branch, which it then leaves out, and always when the call rewrites or deletes a branch, which an outdated name
+// would let through.
 func rejudge(root, stateDir string, rewrites bool, judge func() []problem) []problem {
 	found := func() []problem {
 		return slices.DeleteFunc(judge(), func(p problem) bool { return p.text == "" || isUnserved(p.rule) })
 	}
 	ps := found()
-	refused, notices := byLevel(stateDir, ps)
-	if !rewrites && len(refused) == 0 && !slices.ContainsFunc(notices, func(p problem) bool { return p.rule == rulePublishUnverified }) {
+	elsewhere := func(p problem) bool { return p.rule == ruleOtherBranch }
+	refused, _ := byLevel(stateDir, ps)
+	if !rewrites && len(refused) == 0 && !slices.ContainsFunc(ps, elsewhere) {
 		return ps
 	}
 	changed, cure := askOrigin(root)
-	ps = found()
+	ps = slices.DeleteFunc(found(), elsewhere)
 	if changed {
 		return ps
 	}
@@ -695,9 +697,9 @@ func unknownDefaultBranch(input agents.Event, calls []commitCall) []problem {
 			continue
 		}
 		if sub, _, d := gitSubcommand(w[1:], sc.dir); w[0] == "git" && sub == "push" {
-			tell(rulePublishUnverified, d)
-		} else if rest := ghSubcommand(w[1:]); w[0] == "gh" && len(rest) > 1 && rest[0] == "pr" && (rest[1] == "create" || rest[1] == "merge") {
-			tell(rulePublishUnverified, sc.dir)
+			tell(ruleMergeUnverified, d)
+		} else if rest := ghSubcommand(w[1:]); w[0] == "gh" && len(rest) > 1 && rest[0] == "pr" && rest[1] == "merge" {
+			tell(ruleMergeUnverified, sc.dir)
 		}
 	}
 	return out
@@ -979,7 +981,7 @@ func shellScript(args []string) (string, bool) {
 	return args[i], true
 }
 
-// publishProblems returns the problems of each git push, git clean, gh pr create and gh pr merge in a Bash
+// publishProblems returns the problems of each git push, git clean and gh pr merge in a Bash
 // command, and of each git reset, checkout, switch or restore that would discard uncommitted changes, and the warnings for the risk declarations it could not settle before the publish check read the
 // commits' risk. landing holds the risk items of the commits the same command makes, which no push check can
 // read yet.
@@ -1044,11 +1046,11 @@ func publishProblems(command, cwd, stateDir string, landing []int) (out []proble
 					problems := pushProblems(d, pushed, len(gits) == 1)
 					if b := branches.in(d); b != nil {
 						for _, rev := range b.landed(pushed) {
-							problems = append(problems, problem{rulePublishUnverified, unverifiedProblem(d, rev)})
+							problems = append(problems, problem{ruleMergeUnverified, unverifiedProblem(d, rev)})
 						}
 					}
 					if len(landing) > 0 {
-						problems = append(problems, problem{rulePublishUnverified, "a git push in the same command as a high-risk commit would publish it unverified, since the push check reads only commits that already landed: run the commit alone, then the push as its own command"})
+						problems = append(problems, problem{ruleMergeUnverified, "a git push in the same command as a high-risk commit would publish it unverified, since the push check reads only commits that already landed: run the commit alone, then the push as its own command"})
 					}
 					return append(pushConfigProblems(parseGit(w[1:], sc.dir), sc.env), levelPush(problems, plain)...)
 				})...)
@@ -1060,25 +1062,14 @@ func publishProblems(command, cwd, stateDir string, landing []int) (out []proble
 				}
 			}
 		case "gh":
-			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" {
-				switch rest[1] {
-				case "create":
-					if createHelp(rest[2:]) {
-						break
-					}
-					settle(sc.dir)
+			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" && rest[1] == "merge" {
+				settle(sc.dir)
+				ref, unread := mergedRef(sc.dir, rest[2:])
+				add(problem{ruleMergeUnverified, unread})
+				if ref != "" {
 					add(rejudge(sc.dir, stateDir, false, func() []problem {
-						return []problem{{rulePublishUnverified, unverifiedProblem(sc.dir, "HEAD")}}
+						return []problem{{ruleMergeUnverified, unverifiedProblem(sc.dir, ref)}}
 					})...)
-				case "merge":
-					settle(sc.dir)
-					ref, unread := mergedRef(sc.dir, rest[2:])
-					add(problem{ruleMergeUnverified, unread})
-					if ref != "" {
-						add(rejudge(sc.dir, stateDir, false, func() []problem {
-							return []problem{{ruleMergeUnverified, unverifiedProblem(sc.dir, ref)}}
-						})...)
-					}
 				}
 			}
 		}
@@ -1094,15 +1085,15 @@ func rewritesBranch(args []string) bool {
 	})
 }
 
-// levelPush gives the problems of a push the rule their level hangs on. A plain push goes to another branch, so
-// what is wrong with it can be fixed afterwards; any other may reach the default branch.
+// ruleOtherBranch marks what would hold a push to the default branch found in one that goes to another branch: nobody
+// is told, but it makes rejudge ask origin whether that other branch is the default one now. No level applies to it.
+const ruleOtherBranch rule = "other-branch"
+
+// levelPush marks the problems of a plain push, except a secret, as ruleOtherBranch.
 func levelPush(problems []problem, plain bool) []problem {
 	for i, p := range problems {
-		switch {
-		case plain && p.rule == rulePushScope:
-			problems[i].rule = rulePublishUnverified
-		case !plain && p.rule == rulePublishUnverified:
-			problems[i].rule = ruleMergeUnverified
+		if plain && (p.rule == rulePushScope || p.rule == ruleMergeUnverified) {
+			problems[i].rule = ruleOtherBranch
 		}
 	}
 	return problems
@@ -1211,7 +1202,7 @@ func movesPush(words []string, fromHead bool) bool {
 }
 
 // pushProblems checks a git push: it must not delete or force the default branch, no commit it carries may hold a secret found once the commit landed, and
-// anything else it pushes waits for the verifier like gh pr create. alone says that no other git command of
+// anything else it pushes waits for the verifier like gh pr merge. alone says that no other git command of
 // the call may change what it carries.
 func pushProblems(dir string, args []string, alone bool) []problem {
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
@@ -1406,7 +1397,7 @@ func pushedProblems(dir, root string, sources []string) []problem {
 			if s.ref != "HEAD" {
 				p = "pushing " + s.src + ": " + p
 			}
-			problems = append(problems, problem{rulePublishUnverified, p})
+			problems = append(problems, problem{ruleMergeUnverified, p})
 		}
 	}
 	return problems
@@ -1438,23 +1429,6 @@ var prHead = func(dir, target, repoFlag string) (string, error) {
 
 // ghMergeValueFlags are the gh pr merge options that take the next word as their value.
 var ghMergeValueFlags = map[string]bool{"-b": true, "--body": true, "-F": true, "--body-file": true, "-t": true, "--subject": true, "--match-head-commit": true, "-A": true, "--author-email": true, "-R": true, "--repo": true}
-
-// ghCreateValueFlags are the gh pr create options that take the next word as their value.
-var ghCreateValueFlags = map[string]bool{"-t": true, "--title": true, "-b": true, "--body": true, "-F": true, "--body-file": true, "-B": true, "--base": true, "-H": true, "--head": true, "-a": true, "--assignee": true, "-l": true, "--label": true, "-m": true, "--milestone": true, "-p": true, "--project": true, "-r": true, "--reviewer": true, "-T": true, "--template": true, "-R": true, "--repo": true, "--recover": true}
-
-// createHelp reports whether gh pr create only prints its help: -h or --help as an option, not as
-// another option's value, which gh would put in the pull request it creates.
-func createHelp(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "-h" || a == "--help":
-			return true
-		case ghCreateValueFlags[a]:
-			i++
-		}
-	}
-	return false
-}
 
 // mergedRef names what gh pr merge merges: the current branch without an argument, else the named local branch,
 // else the head commit gh reports for a number or URL; a lookup that fails gives the problem that denies it.
