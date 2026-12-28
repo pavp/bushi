@@ -10,11 +10,11 @@ import (
 	"github.com/pavp/bushi/internal/taskdoc"
 )
 
-// rewrites finds, by patch-id, the commit of ref's own history since from that holds a commit a rebase or amend
-// left behind; ref's patch-ids are computed once, on the first lookup.
+// rewrites finds the commit of ref's own history since from that holds a commit a rebase or amend left behind (see
+// isRewrite); ref's patch-ids are computed once, on the first lookup.
 type rewrites struct {
 	root, ref, from string
-	own             map[string]string
+	own             map[string][]string
 }
 
 // find returns ref's own commit holding the change of the first of shas that one holds, or "" when none does.
@@ -22,8 +22,12 @@ func (w *rewrites) find(shas ...string) string {
 	w.load()
 	ids := patchIDs(w.root, shas)
 	for _, sha := range shas {
-		if id, ok := ids[sha]; ok && w.own[id] != "" {
-			return w.own[id]
+		if id, ok := ids[sha]; ok {
+			for _, own := range w.own[id] {
+				if isRewrite(w.root, sha, own) {
+					return own
+				}
+			}
 		}
 	}
 	return ""
@@ -32,35 +36,46 @@ func (w *rewrites) find(shas ...string) string {
 // holdsAll reports whether ref's own commits hold every one of shas, at least one; a commit without a patch-id
 // is not held.
 func (w *rewrites) holdsAll(shas []string) bool {
-	w.load()
-	ids := patchIDs(w.root, shas)
-	for _, sha := range shas {
-		if id, ok := ids[sha]; !ok || w.own[id] == "" {
-			return false
-		}
-	}
-	return len(shas) > 0
+	return len(shas) > 0 && !slices.ContainsFunc(shas, func(sha string) bool { return w.find(sha) == "" })
 }
 
 func (w *rewrites) load() {
 	if w.own == nil {
-		w.own = map[string]string{}
+		w.own = map[string][]string{}
 		out, _ := gitOutput(w.root, append([]string{"rev-list"}, ownCommits(w.root, w.from, w.ref)...)...)
 		commits := strings.Fields(out)
 		ids := patchIDs(w.root, commits)
-		for i := len(commits) - 1; i >= 0; i-- {
-			if id, ok := ids[commits[i]]; ok {
-				w.own[id] = commits[i]
+		for _, sha := range commits {
+			if id, ok := ids[sha]; ok {
+				w.own[id] = append(w.own[id], sha)
 			}
 		}
 	}
 }
 
+// isRewrite reports whether two commits with one patch-id are the same change and not the same lines changed in two
+// places, which a patch-id without context cannot tell: they share author and time, or one replays as the other.
+func isRewrite(root, a, b string) bool {
+	key := func(sha string) string {
+		k, _ := gitOutput(root, "log", "-1", "--format=%ae %at", sha)
+		return k
+	}
+	return a == b || key(a) != "" && key(a) == key(b) || replays(root, a+"^", a, b+"^", b)
+}
+
+// replays reports whether what changed from base to head, put on top of onto, gives the very files of result. git
+// before 2.40 cannot tell, and neither can a change that conflicts there: both count as another change.
+func replays(root, base, head, onto, result string) bool {
+	tree, err := gitOutput(root, "merge-tree", "--write-tree", "--merge-base="+base, onto, head)
+	want, err2 := gitOutput(root, "rev-parse", "--verify", "--quiet", result+"^{tree}")
+	return err == nil && err2 == nil && tree == want
+}
+
 // carry marks as covered each of ref's own commits (own: their git log arguments) not covered yet that is a rewrite
 // of one of moved, the commits of passing verdicts whose head ref's history no longer holds, after a rebase or
 // amend; it returns the commits it marks and ref's own commits among moved, newest first. A rewrite has the patch-id
-// of a moved commit, and one moved commit covers one of them, the oldest with its author and time first, so a new
-// commit that repeats a passed one's lines is not taken for it. A commit without a patch-id never matches.
+// of a moved commit, and one moved commit covers one of them, the oldest with its author and time first, then one it
+// replays as (see isRewrite). A commit without a patch-id never matches.
 func carry(root string, own, moved []string, covered map[string]bool) []string {
 	if len(moved) == 0 {
 		return nil
@@ -97,11 +112,13 @@ func carry(root string, own, moved []string, covered map[string]bool) []string {
 			if covered[sha] || marked[sha] || len(passed) == 0 {
 				continue
 			}
-			for key := range passed {
-				delete(passed, key)
-				break
+			for _, p := range moved {
+				if ids[p] == ids[sha] && passed[keys[p]] && replays(root, p+"^", p, sha+"^", sha) {
+					delete(passed, keys[p])
+					marked[sha] = true
+					break
+				}
 			}
-			marked[sha] = true
 		}
 	}
 	var carried []string
@@ -114,6 +131,37 @@ func carry(root string, own, moved []string, covered map[string]bool) []string {
 		}
 	}
 	return carried
+}
+
+// namePassed sets, on each of commits, the commit of passed it rewrites: one with its author and time that ref left
+// behind and whose change ref no longer holds, each naming one, first those that share a subject, since two commits
+// can be made in the same second.
+func namePassed(root string, commits []riskCommit, passed []passedCommit, inRef *history, w *rewrites) {
+	var left []string
+	for _, p := range passed {
+		if !p.blocked && !inRef.holds(p.sha) {
+			left = append(left, p.sha)
+		}
+	}
+	if len(commits) == 0 || len(left) == 0 {
+		return
+	}
+	out, _ := gitInput(root, strings.Join(left, "\n")+"\n", "log", "--stdin", "--no-walk=unsorted", "--format=%H%x09%h%x09%ae%x09%at%x09%s")
+	named := map[string]bool{}
+	for _, sameSubject := range []bool{true, false} {
+		for i := range commits {
+			c := &commits[i]
+			for _, line := range slices.Backward(strings.Split(out, "\n")) {
+				f := strings.SplitN(line, "\t", 5)
+				if c.was != "" || len(f) != 5 || named[f[0]] || sameSubject != (f[4] == c.subject) {
+					continue
+				}
+				if at, _ := strconv.ParseInt(f[3], 10, 64); commitKey(f[2], at) == c.key && w.find(f[0]) == "" {
+					c.was, named[f[0]] = f[1], true
+				}
+			}
+		}
+	}
 }
 
 // commitKeys returns the commitKey of each of shas, which a rebase or amend keeps.
@@ -136,12 +184,17 @@ const (
 	contentsKept    = 100
 )
 
-// passedCommit is a commit of a passing verdict's range, whose head is head.
-type passedCommit struct{ sha, head string }
+// passedCommit is a commit of a passing verdict's range, whose head is head, or the head of a blocked one.
+type passedCommit struct {
+	sha, head string
+	blocked   bool
+}
 
 // sameContent returns the newest commit of ref from oldest on whose whole change since start is the whole change
 // since the default branch of one of passed, or "" when none is: a squash, a split or a reorder of passed commits. The
-// one it equals must have had nothing pending itself, so a commit blocked then, or one below its fix, never counts.
+// one it equals must give the same files on start, must not be on the default branch already, where its change since
+// that branch would read backwards, and must have had nothing pending itself, a teammate's commit included. The
+// newest verdict on a content decides, so a later block on it wins.
 func sameContent(root string, st verifierState, ref, start, oldest string, passed []passedCommit, depth int) string {
 	out, err := gitOutput(root, "rev-list", "--topo-order", "--ancestry-path", fmt.Sprintf("--max-count=%d", contentsKept), oldest+".."+ref)
 	if start == "" || err != nil || len(passed) == 0 {
@@ -152,14 +205,14 @@ func sameContent(root string, st verifierState, ref, start, oldest string, passe
 	for _, sha := range mine {
 		names[sha] = start + ".." + sha
 	}
-	def := taskdoc.BranchRef(root, taskdoc.DefaultBranch(root))
+	copies := defaultRefs(root, taskdoc.DefaultBranch(root))
 	bases := map[string]string{}
 	for _, p := range passed {
 		if names[p.sha] != "" {
 			continue
 		}
 		if _, known := bases[p.head]; !known {
-			bases[p.head], _ = gitOutput(root, "merge-base", p.head, def)
+			bases[p.head] = landedBase(root, p.head, copies)
 		}
 		if bases[p.head] != "" {
 			names[p.sha] = bases[p.head] + ".." + p.sha
@@ -167,9 +220,14 @@ func sameContent(root string, st verifierState, ref, start, oldest string, passe
 	}
 	ids := patchIDs(root, slices.Collect(maps.Values(names)))
 	for _, sha := range mine {
-		for _, p := range passed {
-			if id := ids[names[sha]]; p.sha == sha || id == "" || ids[names[p.sha]] != id {
+		for _, p := range slices.Backward(passed) {
+			base := bases[p.head]
+			if id := ids[names[sha]]; p.sha == sha || id == "" || ids[names[p.sha]] != id || base == p.sha ||
+				!isAncestor(root, base, p.sha) || !isAncestor(root, start, sha) || !replays(root, base, p.sha, start, sha) {
 				continue
+			}
+			if p.blocked {
+				break
 			}
 			if _, pending, blocker := unverifiedAt(root, st, p.sha, false, depth+1); len(pending) == 0 && blocker == "" {
 				return sha
@@ -179,12 +237,12 @@ func sameContent(root string, st verifierState, ref, start, oldest string, passe
 	return ""
 }
 
-// sameChange returns the first of shas with the patch-id of one of others, or "" when none has it.
-func sameChange(root string, shas, others []string) string {
-	ids := patchIDs(root, slices.Concat(shas, others))
-	for _, sha := range shas {
-		if id := ids[sha]; id != "" && slices.ContainsFunc(others, func(o string) bool { return ids[o] == id }) {
-			return sha
+// sameChange returns the one of shas that rewrites sha, or "" when none does.
+func sameChange(root string, shas []string, sha string) string {
+	ids := patchIDs(root, append(slices.Clone(shas), sha))
+	for _, s := range shas {
+		if id := ids[s]; id != "" && id == ids[sha] && isRewrite(root, sha, s) {
+			return s
 		}
 	}
 	return ""

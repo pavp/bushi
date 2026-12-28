@@ -25,7 +25,7 @@ var (
 	ciPaths       = regexp.MustCompile(`^(\.github/workflows/|\.circleci/|\.buildkite/)|(^|/)(\.gitlab-ci\.ya?ml|Jenkinsfile|azure-pipelines\.ya?ml)$`)
 	manifests     = regexp.MustCompile(`^(go\.(mod|sum)|package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|requirements[\w.-]*\.txt|pyproject\.toml|poetry\.lock|Pipfile(\.lock)?|Gemfile(\.lock)?|pom\.xml|build\.gradle(\.kts)?|composer\.(json|lock))$`)
 	proseFile     = regexp.MustCompile(`(?i)\.(md|markdown|rst|adoc)$`)
-	agentText     = regexp.MustCompile(`(^|/)((CLAUDE\.local|GEMINI|copilot-instructions)\.md$|(agents|skills|prompts|commands|output-styles|\.claude|\.cursor|\.github)/)`)
+	agentText     = regexp.MustCompile(`(?i)(^|/)((SKILL|CLAUDE|AGENTS|GEMINI)(\.\w+)?\.md$|[\w.-]*(instructions|prompt|agent)s?\.md$|(agents?|skills?|prompts?|commands?|rules?|instructions|output-styles|\.[^/]+)/)`)
 )
 
 // passiveDoc reports whether path is documentation no program or agent follows, by its name alone. A .txt file is
