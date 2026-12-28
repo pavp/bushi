@@ -127,6 +127,25 @@ func TestLeavesOutWhatTheWorktreesBranchDoesNotIgnore(t *testing.T) {
 	copies(t, wt, "api/.env")
 }
 
+func TestLeavesOutWhatOnlyTheWorktreesBranchIgnores(t *testing.T) {
+	root, wt := checkouts(t)
+	put(t, filepath.Join(root, ".worktreeinclude"), "notes.txt\n.env.local\n")
+	put(t, filepath.Join(wt, ".gitignore"), ".env*\nnotes.txt\n")
+	copies(t, wt, ".env.local")
+}
+
+func TestMakesADirectoryAsClosedAsItsSource(t *testing.T) {
+	root, wt := checkouts(t)
+	put(t, filepath.Join(root, "keys", "dev", ".env"), "KEY=dev\n")
+	if err := os.Chmod(filepath.Join(root, "keys"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copies(t, wt, ".env.local", "api/.env", "keys/dev/.env")
+	if fi, err := os.Stat(filepath.Join(wt, "keys")); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v, %v, want 0700", fi.Mode().Perm(), err)
+	}
+}
+
 func TestFollowsNoSymlink(t *testing.T) {
 	root, wt := checkouts(t)
 	outside := t.TempDir()
@@ -152,7 +171,10 @@ func TestCopiesNothingOutsideALinkedWorktree(t *testing.T) {
 	runGit(t, root, "clone", "-q", "--bare", root, bare)
 	linked := filepath.Join(t.TempDir(), "linked")
 	runGit(t, bare, "worktree", "add", "-q", linked, "main")
-	for _, dir := range []string{root, t.TempDir(), linked, filepath.Join(wt, "gone")} {
+	// Git lists the git directory of this one where the main checkout goes.
+	apart := filepath.Join(t.TempDir(), "apart")
+	runGit(t, root, "clone", "-q", "--separate-git-dir", filepath.Join(t.TempDir(), "apart.git"), root, apart)
+	for _, dir := range []string{root, t.TempDir(), linked, apart, filepath.Join(wt, "gone")} {
 		copies(t, dir)
 	}
 }

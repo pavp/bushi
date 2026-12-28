@@ -34,7 +34,10 @@ const OptOutEngram = "engram"
 // OptOutPlanGate is persisted by --no-plan-gate the same way; the hooks that share the plan gate read it too.
 const OptOutPlanGate = "plan-gate"
 
-var knownOptOuts = []string{OptOutContext7, OptOutEngram, OptOutPlanGate}
+// OptOutWorktreeFiles is persisted by --no-worktree-files the same way; only the hooks that copy the files read it.
+const OptOutWorktreeFiles = "worktree-files"
+
+var knownOptOuts = []string{OptOutContext7, OptOutEngram, OptOutPlanGate, OptOutWorktreeFiles}
 
 // ControlLevels are what a hook control does when its rule matches: refuse the call, let it run with a notice, or nothing.
 var ControlLevels = []string{"block", "notice", "off"}

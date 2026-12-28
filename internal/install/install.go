@@ -74,6 +74,8 @@ type Options struct {
 	NoEngram bool
 	// NoPlanGate leaves the plan gate unregistered, persisted the same way.
 	NoPlanGate bool
+	// NoWorktreeFiles stops the copy of ignored local files into linked worktrees, persisted the same way.
+	NoWorktreeFiles bool
 	// PermissionMode sets the runtime's default permission mode; empty keeps the mode an earlier run set, if any.
 	PermissionMode string
 	// RecordDir holds the global record and lock; empty leaves the record untouched.
@@ -117,7 +119,7 @@ func Install(opts Options) (err error) {
 		return err
 	}
 	saveConfig := false
-	for name, set := range map[string]bool{config.OptOutContext7: opts.NoContext7, config.OptOutEngram: opts.NoEngram, config.OptOutPlanGate: opts.NoPlanGate} {
+	for name, set := range map[string]bool{config.OptOutContext7: opts.NoContext7, config.OptOutEngram: opts.NoEngram, config.OptOutPlanGate: opts.NoPlanGate, config.OptOutWorktreeFiles: opts.NoWorktreeFiles} {
 		if !set || cfg.OptedOut(name) {
 			continue
 		}
