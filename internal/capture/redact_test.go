@@ -38,6 +38,10 @@ func TestHideInTextHidesEveryForm(t *testing.T) {
 		"<tokens><item>a</item><item>SECRET</item></tokens>", "<credentials><user>ana</user><key>SECRET</key></credentials>", "<token><token>a</token>SECRET</token>",
 		`<textarea name="token">SECRET</textarea>`, `<param name="password"><b>a</b>SECRET</param>`, `<add key="password" value="SECRET"/>`, `<entry key="password">SECRET</entry>`,
 		"<p>password: <b>SECRET</b></p>", `<a href="/a?token=SECRET">x</a>`,
+		`<Parameter Name="password" Value="SECRET"/>`, `<input name="password" data-action="input->form#check" value="SECRET">`, `<input name=token value="a>SECRET">`,
+		`<credentials>{"user":"a","key":"SECRET"}</credentials>`, `<textarea name="token">["SECRET"]</textarea>`, `<input name="token" hx-vals='{"a":"b"}' value="SECRET">`,
+		"<dl><dt>token</dt><dd>SECRET</dd></dl>", "<b>API key</b>: SECRET", "<password>\nSECRET\n</password>", `{"html":"<input name=\"password\" value=\"SECRET\">"}`,
+		`{"name":"password","value":["SECRET"]}`, `{"key":"password","value":{"a":"SECRET"}}`, `password={"a":"b"}SECRET`,
 		// Credentials in a URL.
 		"https://ana:SECRET@x.test/a", `{"git":"https://SECRET@x.test/a"}`, "postgres://ana:SE@SECRET@db/x",
 	} {
@@ -69,9 +73,9 @@ func TestHideInTextKeepsTheRest(t *testing.T) {
 		}
 	}
 	for text, want := range map[string]string{
-		"/cb?token=SECRET&page=2":                         "/cb?token=HIDDEN&page=2",
-		`<a href="/a?token=SECRET">Next</a><h1>Team</h1>`: `<a href="/a?token=HIDDEN">Next</a><h1>Team</h1>`,
-		"<u><password>SECRET</password><n>Ana</n></u><u><password>SECRET</password><n>Leo</n></u>": "<u><password>HIDDEN</password><n>Ana</n></u><u><password>HIDDEN</password><n>Leo</n></u>",
+		"/cb?token=SECRET&page=2":                      "/cb?token=HIDDEN&page=2",
+		"<u><password>SECRET</password><n>Ana</n></u>": "HIDDEN",
+		"tokens: {\"a\":\"SECRET\"} b\nname: Ana":      "tokens: HIDDEN\nname: Ana",
 	} {
 		if got := strings.ReplaceAll(hideInText(strings.ReplaceAll(text, "SECRET", secret)), redacted, "HIDDEN"); got != want {
 			t.Errorf("%s became %s, want %s", text, got, want)

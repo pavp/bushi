@@ -26,7 +26,7 @@ Read when choosing what a card shows. Media come from what can be captured today
 | Docs | No card | No media | The block holds only `No images or video for this change.` |
 
 - A saved file holds only the output of one request or command on one side: `--command` or `--title` draws the card's first line, so never write the command into the file. Never cut a response out of a larger file: a filter that keeps the status line can drop the body, which follows a blank line in `curl -i` output, on one side only.
-- A request panel hides passwords, tokens and cookies by their names; read the image for any other secret, and redact it in the saved file.
+- A request panel hides passwords, tokens and cookies by their names; read the image for any other secret, and redact it in the saved file. Every `‹redacted›` is drawn as a blur of fixed text, never of the secret: never blur or cover a secret on an image yourself.
 - A feature flag: the pair is the flag off and on, the table header naming each side (`| Flag off | Flag on |`), screens framed with `--per-row 2`.
 - Several locales or variants of one screen: three images per row, one per locale, the header naming each, screens framed with `--per-row 3`.
 - Concurrency, retries or anything that varies run to run: a loop in `scratch/` that prints one line per run and the total (`<n> of <n> runs`), drawn with `bushi capture term`, never one capture.
