@@ -8,7 +8,7 @@ import (
 )
 
 // exitMark is how shells tell a terminal that a command ended and with which code; terminals never show it.
-var exitMark = regexp.MustCompile(`\x1b\]133;D;(\d+)\x07`)
+var exitMark = regexp.MustCompile(`\x1b\]133;D;(-?\d+)\x07`)
 
 // WithExit adds a command's exit code to its saved output, out of sight.
 func WithExit(out []byte, exit int) []byte {
