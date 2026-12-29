@@ -60,6 +60,25 @@ func TestParseBlockReadsReferenceTablesAndNotRunCells(t *testing.T) {
 	}
 }
 
+func TestParseBlockReadsColumnsThatNameTheirOwnSides(t *testing.T) {
+	for _, labels := range [][]string{{"viewer", "admin"}, {"Flag off", "Flag on"}, {"English", "Español", "Deutsch"}} {
+		var row []string
+		var want []Panel
+		for _, l := range labels {
+			row = append(row, "![x](./x.png)")
+			want = append(want, Panel{Label: l, Alt: "x", Path: "x.png"})
+		}
+		got, err := ParseBlock(block("### T", "", "| "+strings.Join(labels, " | ")+" |", strings.Repeat("|---", len(labels))+"|", "| "+strings.Join(row, " | ")+" |"))
+		if err != nil {
+			t.Errorf("%q: %v", labels, err)
+			continue
+		}
+		if !reflect.DeepEqual(got.Cards, []EvidenceCard{{Title: "T", Layout: LayoutRow, Panels: want}}) {
+			t.Errorf("%q: got %+v", labels, got.Cards)
+		}
+	}
+}
+
 func TestParseBlockReadsAVideoCard(t *testing.T) {
 	got, err := ParseBlock(block("### Drag keeps order", "", "./drag.mp4", "", "Input: 14 s; watch the third card"))
 	if err != nil {
@@ -82,6 +101,13 @@ func TestParseBlockRefusesOtherShapesNamingTheLine(t *testing.T) {
 		"stacked half":         {block("### T", "", "**Before**", "", "![a](./a.png)"), "line 4:"},
 		"before nowhere":       {block("### T", "", "**Before ()**", "", "![b](./b.png)", "", "**After**", "", "![a](./a.png)"), "line 4:"},
 		"after with a place":   {block("### T", "", "| Before | After (main branch) |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |"), "line 4:"},
+		"after and a role":     {block("### T", "", "| After | admin |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
+		"lowercase sides":      {block("### T", "", "| before | after |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |"), "line 4:"},
+		"sides in bold":        {block("### T", "", "| **Before** | **After** |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |"), "line 4:"},
+		"sides in italics":     {block("### T", "", "| _Before_ | _After_ |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |"), "line 4:"},
+		"one role twice":       {block("### T", "", "| admin | admin |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
+		"a column unnamed":     {block("### T", "", "| admin | |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
+		"images as header":     {block("### T", "", "| ![a](./a.png) | ![b](./b.png) |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
 		"two images":           {block("### T", "", "![a](./a.png)", "![b](./b.png)"), "line 5:"},
 		"not run alone":        {block("### T", "", "| Before | After |", "|---|---|", "| not run on main | not run on main |"), "line 6:"},
 		"video with image":     {block("### T", "", "./v.mp4", "![a](./a.png)"), "line 5:"},

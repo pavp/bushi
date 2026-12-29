@@ -21,6 +21,11 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 		"La contraseña se ha establecido en sunshine", "Contraseña restablecida en sunshine", "Clave reiniciada a sunshine", "Contraseña reemplazada por sunshine", "PIN configurado como sunshine", "Clave fijada en sunshine", "Contraseña puesta a sunshine", "La clave pasó a ser sunshine", "Pon la clave a sunshine",
 		"Contraseña cambiada de sunshine a moon", "Password replaced with sunshine", "Password replaced by sunshine", "Password rotated from sunshine", "Pin the app sent you → 4821", "Pin the app sent you - 4821", "Pin the app sent you (4821)", "Pin the user got will be 4821",
 		"Password became sunshine", "Password | sunshine", "A senha é sunshine", "Le mot de passe est sunshine", "Das Passwort ist sunshine", "Password [sunshine] is wrong", "Passwords:\n- moon\n- sunshine", "sunshine is your new password", "Hi. sunshine es tu clave",
+		"Token not found, use sunshine", "The new password is different: sunshine", "Las contraseñas no coinciden: sunshine", "Contraseñas incorrectas, la nueva es sunshine", "Usuario o contraseña incorrectos, prueba sunshine", "Password found sunshine",
+		"Password found\nsunshine for now", "Password found.\n\nsunshine for now", "Token not found\nuse sunshine", "The new password is different\nsunshine for now", "La contraseña no coincide\nsunshine for now", "Las contraseñas no coinciden\nsunshine for now", "Usuario o contraseña incorrectos\nsunshine for now", "Credenciales incorrectas\nsunshine for now",
+		"Password created\nsunshine for now", "Password changed successfully.\n\nsunshine for now", "Your token was generated\nuse sunshine", "Password reset email sent\nsunshine for now", "The token is valid\nsunshine for now", "Contraseña restablecida correctamente\nsunshine for now", "Clave cambiada\nsunshine for now",
+		"The old password expired, a new one was created\nsunshine for now", "Password created\nsuccessfully\nsunshine for now",
+		"Password created\nThe admin password is:\nsunshine for now", "Password changed successfully\nYour new password is below\nsunshine for now", "Contraseña cambiada\nGuarda bien esta contraseña\nsunshine for now", "Token created\nSave this token now\nsunshine for now", "Your password is:\nHere is the password\nsunshine for now",
 	} {
 		quoted, _ := json.Marshal(said)
 		for name, body := range map[string]string{
@@ -55,6 +60,21 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 	}
 }
 
+func TestAPluralNameOfASecretIsDrawnWhole(t *testing.T) {
+	for said, want := range map[string]string{
+		"Tus contraseñas son sunshine":   "Tus contraseñas son " + redacted,
+		"Contraseñas: sunshine":          "Contraseñas: " + redacted,
+		"Contrasen\u0303as: sunshine":    "Contrasen\u0303as: " + redacted,
+		"Tus credenciales son sunshine":  "Tus credenciales son " + redacted,
+		"As senhas são sunshine":         "As senhas " + redacted,
+		"Tus contraseñasunshine cambian": "Tus contraseña " + redacted,
+	} {
+		if got := hideInMessage(said); got != want {
+			t.Errorf("%q is drawn as %q, want %q", said, got, want)
+		}
+	}
+}
+
 // TestRequestPanelDrawsAnyValueAlike gives usual passwords that are also words of ordinary sentences.
 func TestRequestPanelDrawsAnyValueAlike(t *testing.T) {
 	draw := func(said string) string {
@@ -79,11 +99,12 @@ func TestRequestPanelDrawsAnyValueAlike(t *testing.T) {
 
 func TestRequestPanelKeepsSentencesThatHideNothing(t *testing.T) {
 	for _, said := range []string{
-		"Password is required", "The token is expired.", "Token has expired", "Invalid password", "The token is missing or invalid", "Password must be at least 8 characters long", "Password is required\nEmail is required", "Password is too short, it needs at least 12 characters",
+		"Password is required", "The token is expired.", "Token has expired", "Invalid password", "The token is missing or invalid", "Password must be at least 8 characters long", "Password is required\nEmail is required", "Password is required\nUsername is required", "Passwords do not match\nUsername is taken", "The token is expired\nAsk ana for help", "La contraseña es incorrecta\nPide ayuda a ana", "Password is too short, it needs at least 12 characters",
 		"Session is not valid; please log in again", "You need a token to access this resource", "La contraseña es obligatoria", "La clave es incorrecta", "El PIN debe tener al menos 4 dígitos",
 		"Deleted project 42 of ana@x.test", "La palabra clave es `zapatos`", "Pin the version to 1.2.3", "max_tokens is 4096",
 		"\"password\" is required", "Field 'password' is required", "The \"password\" is required", "The user's token is expired",
 		"Password is too common", "password must be longer than or equal to 8 characters", "Password must be between 8 and 64 characters", "Password must be a string", "Token is not valid for this audience", "Missing Authorization header", "La contraseña fue cambiada", "Contraseña actualizada correctamente", "This is your token", "Passwords do not match", "The token has already been used", "Your password will expire in 5 days", "The password and token are required", "The token is not a string", "CSRF token mismatch", "Too many password attempts, try again in 5 minutes", "Your token has been revoked. Contact support.", "Pin all dependencies to v1.2.3", "Token (JWT) is expired", "Password - required", "Password reset email sent",
+		"Token not found", "La contraseña no coincide", "Las contraseñas no coinciden", "Usuario o contraseña incorrectos", "Credenciales incorrectas", "The new password must be different from the old password",
 	} {
 		quoted, _ := json.Marshal(said)
 		if got := bodyText(parseResponse(t, "HTTP/1.1 400 Bad Request\n\n{\"error\":"+string(quoted)+"}").Body); got != "{\n  \"error\": "+string(quoted)+"\n}" {

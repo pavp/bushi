@@ -4,20 +4,24 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
+const refusalWords = "required missing invalid incorrect wrong expired revoked disabled inactive empty blank unknown malformed unsupported unauthorized forbidden denied optional rejected needed mandatory common failed match short long weak closed ended " +
+	"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado desactivada desactivado corta corto larga largo débil"
+
 var (
+	// refusals are the states that turn a secret down, so no value follows them on the next line.
+	refusals = wordSet(refusalWords)
 	// states say how a secret is, never what it is.
-	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully failed sent created deleted removed rotated generated refreshed used match short long weak closed ended " +
-		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
+	states = wordSet(refusalWords + " enabled active valid accepted changed updated successfully sent created deleted removed rotated generated refreshed used found different incorrectas incorrectos coincide coinciden " +
+		"válida válido cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
 	// fillers join states into a sentence, and nouns are what it speaks of. No word here may be a usual password, as
 	// admin, user or secret.
-	fillers = wordSet("contact not no longer already been be is are was were too allowed set reset present provided found must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign use between shorter equal contain contains include one uppercase lowercase special mismatch do does expire try will up out " +
+	fillers = wordSet("contact not no longer already been be is are was were too allowed set reset present provided must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign use between shorter equal contain contains include one uppercase lowercase special mismatch do does expire try will up out " +
 		"es ha sido ya muy demasiado debe tener al menos más de la el que y o para por favor vuelve inicia este esta acceder en han")
-	nouns = wordSet("access resource request header field action audience string number letter digit symbol code error email link page account name value support new old current different same recurso correo código cuenta enlace sesión")
+	nouns = wordSet("access resource request header field action audience string number letter digit symbol code error email link page account name value support new old current same recurso correo código cuenta enlace sesión")
 	// others are the names of secrets a sentence may add to the first one.
 	others      = wordSet("token tokens password passwords jwt csrf otp cookie cookies credentials session authorization authentication api key keys pin clave claves contraseña contraseñas")
 	determiners = wordSet("this the your")
@@ -111,21 +115,24 @@ func hideInSentence(text string) string {
 		if len(words) == 0 {
 			continue
 		}
+		end := nameEnd(styled(line, textStyle{}))
+		if end >= 0 {
+			end = len(string([]rune(line)[:end]))
+		}
+		// Only a line that turns its secret down leaves no value for the next one.
+		leaves := end >= 0 && (leadsIn(line) || !refuses(line[end:]))
 		if (awaited || named && (len(words) == 1 || bullet.MatchString(line)) && !others[strings.ToLower(words[0])]) && !saysHow(line, true) {
-			lines[i], awaited = redacted, false
+			lines[i], awaited = redacted, leaves
 			continue
 		}
-		end := nameEnd(styled(line, textStyle{}))
 		if end < 0 {
-			lines[i], awaited = hideWords(line), false
+			lines[i], awaited = hideWords(line), awaited && !refuses(line)
 			continue
 		}
 		named = true
-		end = len(string([]rune(line)[:end]))
 		start := strings.LastIndexAny(line[:end], " \t") + 1
 		name := line[start:end]
-		// A line that says nothing of its secret leaves the value for the next one.
-		awaited = leadsIn(line) || !slices.ContainsFunc(strings.Fields(strings.ToLower(line[end:])), func(w string) bool { return states[strings.Trim(w, around)] })
+		awaited = leaves
 		if bare := strings.TrimLeft(name, around); !plainName.MatchString(bare) && spokenName.FindString(bare) != bare && !spacedKey.MatchString(line[:end]) {
 			name = hideWords(name)
 		}
@@ -139,6 +146,20 @@ func hideInSentence(text string) string {
 		lines[i] = hideWords(strings.TrimSuffix(before, "\x00")) + name + hideAfterName(line[end:])
 	}
 	return veilRun.ReplaceAllString(strings.Join(lines, "\n"), redacted)
+}
+
+// refuses reports whether text turns a secret down and says nothing else of it, as "expired" but not "expired, a new one
+// was created".
+func refuses(text string) bool {
+	refused := false
+	for _, w := range strings.Fields(strings.ToLower(text)) {
+		w = strings.Trim(w, around)
+		if states[w] && !refusals[w] {
+			return false
+		}
+		refused = refused || refusals[w]
+	}
+	return refused
 }
 
 // around is what may stand around a word.
