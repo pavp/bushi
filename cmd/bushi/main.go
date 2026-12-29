@@ -282,7 +282,7 @@ Commands:
   capture term --out <file.png> --file <saved> (--command <text> | --title <text>)
                                 Draw a saved output instead of running a command: under a prompt and
                                 <text> for --command, or under "> <text>" for --title when no
-                                command printed it, such as a saved answer; prints one JSON line
+                                command printed it, such as a list of values; prints one JSON line
                                 with file, width, height and alt; exits 1 when the file cannot be
                                 read or written
   capture term --out <file.png> --file <saved> --request "<method> <path>"
@@ -293,6 +293,10 @@ Commands:
                                 and cookies are drawn as a blur that holds nothing of them, as is
                                 any ‹redacted› in a card, and the alt text says ‹redacted›; exits 1
                                 when the file holds no HTTP response
+  capture term --out <file.png> --file <saved> --session <request>
+                                Draw an assistant's saved answer as a conversation: the request it
+                                got, then the answer with its Markdown formatted, secrets drawn as
+                                a blur; exits 1 when the file holds no answer
   capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>
                                 Draw two saved outputs, under the command or the title as in
                                 capture term --file, as <prefix>-before.png and
@@ -305,6 +309,9 @@ Commands:
           [--as <role> [--as <role>]] [--header <name>]... <before> <after>
                                 Draw two responses to one request as panels, marked and laid out as
                                 above; with two roles, one panel each and nothing marked
+  capture diff --out <prefix> --session <request> <before> <after>
+                                Draw two answers to one request as conversations, each at its own
+                                height and nothing marked; the layout is always stacked
   capture run --out <saved> -- <command> [<arg>...]
                                 Run the command as capture term does and save what it prints, colors
                                 and exit code kept, for capture term --file and capture diff to
