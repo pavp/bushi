@@ -297,6 +297,11 @@ Commands:
                                 Draw an assistant's saved answer as a conversation: the request it
                                 got, then the answer with its Markdown formatted, secrets drawn as
                                 a blur; exits 1 when the file holds no answer
+  capture term --out <file.png> --file <saved.csv> --table <name>
+                                Draw rows saved as CSV or tab-separated text, their header first,
+                                as a table; long values wrap in their column; what a column or a
+                                key named like a secret holds is drawn as a blur; exits 1 when the
+                                columns are too many or were aligned for reading
   capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>
                                 Draw two saved outputs, under the command or the title as in
                                 capture term --file, as <prefix>-before.png and
@@ -312,6 +317,9 @@ Commands:
   capture diff --out <prefix> --session <request> <before> <after>
                                 Draw two answers to one request as conversations, each at its own
                                 height and nothing marked; the layout is always stacked
+  capture diff --out <prefix> --table <name> <before.csv> <after.csv>
+                                Draw two saves of one table, their columns alike, the rows only one
+                                side has marked in red or green; the layout is always stacked
   capture run --out <saved> -- <command> [<arg>...]
                                 Run the command as capture term does and save what it prints, colors
                                 and exit code kept, for capture term --file and capture diff to
