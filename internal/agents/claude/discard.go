@@ -16,9 +16,9 @@ func discardProblem(dir, sub string, args []string) string {
 	}
 	// A checkout of paths or a restore without a source copies the index over the worktree, so what is
 	// staged survives it; the other forms go back to a commit and lose staged changes too.
-	diff := []string{"diff", "--name-only"}
+	diff, stash := []string{"diff", "--name-only"}, "git stash push --keep-index"
 	if !fromIndex {
-		diff = append(diff, "HEAD")
+		diff, stash = append(diff, "HEAD"), "git stash push"
 	}
 	out, err := gitOutput(dir, append(append(diff, "--"), paths...)...)
 	if err != nil || out == "" {
@@ -37,7 +37,7 @@ func discardProblem(dir, sub string, args []string) string {
 	if len(files) > 5 {
 		list = strings.Join(files[:5], ", ") + fmt.Sprintf(" and %d more", len(files)-5)
 	}
-	return fmt.Sprintf("git %s would discard uncommitted changes in %s, which nothing brings back: save them first with git stash push -u (or a WIP commit), then run it again; when the user wants them gone, they run it themselves, prefixed with !", sub, list)
+	return fmt.Sprintf("git %s would discard uncommitted changes in %s, which nothing brings back: save them first with git stash push -u (or a WIP commit), then run it again; only when the user asked to discard them, %s -- <only those files, named from the repository root>, then git stash drop once git stash list shows that stash first", sub, list, stash)
 }
 
 // discardedPaths returns the pathspecs a git subcommand overwrites in the worktree (none means the whole
