@@ -345,20 +345,24 @@ func resolve(c color.Color, def uint32) color.NRGBA {
 func fillRounded(img *image.NRGBA, r image.Rectangle, rad int, c color.NRGBA) {
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			cx := min(max(x, r.Min.X+rad), r.Max.X-rad-1)
-			cy := min(max(y, r.Min.Y+rad), r.Max.Y-rad-1)
-			cover := 256
-			// Only the corners are round; a pixel on a straight edge is fully inside.
-			if cx != x && cy != y {
-				// Distance from the pixel's center to the corner circle's center, which sits at the far edge of
-				// pixel (cx, cy).
-				dx := float64(x-cx) + 0.5*sign(x-cx)
-				dy := float64(y-cy) + 0.5*sign(y-cy)
-				cover = int(math.Round(256 * min(max(float64(rad)+0.5-math.Hypot(dx, dy)+0.5, 0), 1)))
-			}
-			img.SetNRGBA(x, y, over(img.NRGBAAt(x, y), c, cover))
+			img.SetNRGBA(x, y, over(img.NRGBAAt(x, y), c, roundCover(r, rad, x, y)))
 		}
 	}
+}
+
+// roundCover is how much of the pixel (x, y), of 256, lies in r with corners of radius rad.
+func roundCover(r image.Rectangle, rad, x, y int) int {
+	cx := min(max(x, r.Min.X+rad), r.Max.X-rad-1)
+	cy := min(max(y, r.Min.Y+rad), r.Max.Y-rad-1)
+	// Only the corners are round; a pixel on a straight edge is fully inside.
+	if cx == x || cy == y {
+		return 256
+	}
+	// Distance from the pixel's center to the corner circle's center, which sits at the far edge of
+	// pixel (cx, cy).
+	dx := float64(x-cx) + 0.5*sign(x-cx)
+	dy := float64(y-cy) + 0.5*sign(y-cy)
+	return int(math.Round(256 * min(max(float64(rad)+0.5-math.Hypot(dx, dy)+0.5, 0), 1)))
 }
 
 func sign(v int) float64 {

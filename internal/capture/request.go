@@ -17,20 +17,24 @@ type Request struct {
 
 var requestLine = regexp.MustCompile(`^([A-Za-z]+)\s+(\S+)$`)
 
-// ParseRequest reads "<method> <path>"; of a whole URL it keeps the path and the query, with its secrets hidden.
+// ParseRequest reads "<method> <path>"; the path may be a whole URL.
 func ParseRequest(line string) (Request, error) {
 	m := requestLine.FindStringSubmatch(strings.TrimSpace(line))
 	if m == nil {
 		return Request{}, fmt.Errorf("%q is not a request; write its method and path, such as \"GET /projects/42\"", hideInText(line))
 	}
-	path := m[2]
+	return Request{Method: strings.ToUpper(m[1]), Path: cleanPath(m[2])}, nil
+}
+
+// cleanPath keeps the path and the query of a whole URL, with its secrets hidden.
+func cleanPath(path string) string {
 	if u, err := url.Parse(path); err == nil && u.Host != "" {
 		u.Scheme, u.Host, u.User = "", "", nil
 		if path = u.String(); !strings.HasPrefix(path, "/") {
 			path = "/" + path
 		}
 	}
-	return Request{Method: strings.ToUpper(m[1]), Path: hideInText(path)}, nil
+	return hideInText(path)
 }
 
 var methodInk = map[string]uint32{"GET": palette.ansi[4], "POST": palette.ansi[2], "PUT": palette.ansi[3], "PATCH": palette.ansi[3], "DELETE": palette.ansi[1]}
