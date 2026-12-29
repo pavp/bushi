@@ -318,7 +318,7 @@ func (p *parser) table(c *EvidenceCard) error {
 // ownLabels reports whether header names results that are no before and after, such as two roles, each its own way.
 func ownLabels(header []string) bool {
 	for i, h := range header {
-		if h == "" || strings.Contains(h, "![") || sideLabel.MatchString(strings.TrimLeft(h, labelMarks)) || slices.Contains(header[:i], h) {
+		if h == "" || strings.Contains(h, "![") || sideLabel.MatchString(strings.Trim(h, labelMarks)) || slices.Contains(header[:i], h) {
 			return false
 		}
 	}

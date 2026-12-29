@@ -104,6 +104,7 @@ func TestParseBlockRefusesOtherShapesNamingTheLine(t *testing.T) {
 		"after and a role":     {block("### T", "", "| After | admin |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
 		"lowercase sides":      {block("### T", "", "| before | after |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |"), "line 4:"},
 		"sides in bold":        {block("### T", "", "| **Before** | **After** |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |"), "line 4:"},
+		"sides in italics":     {block("### T", "", "| _Before_ | _After_ |", "|---|---|", "| ![b](./b.png) | ![a](./a.png) |"), "line 4:"},
 		"one role twice":       {block("### T", "", "| admin | admin |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
 		"a column unnamed":     {block("### T", "", "| admin | |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
 		"images as header":     {block("### T", "", "| ![a](./a.png) | ![b](./b.png) |", "|---|---|", "| ![a](./a.png) | ![b](./b.png) |"), "line 4:"},
