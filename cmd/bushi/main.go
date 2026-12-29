@@ -271,19 +271,20 @@ Commands:
                                 counted; exits 1, listing each read, when it did, 0 when it did not
   capture term --out <file.png> -- <command> [<arg>...]
                                 Run the command and draw its output, colors kept, as a 2x PNG
-                                terminal card with the command on its first line; stdout and
-                                stderr are interleaved, CLICOLOR_FORCE and FORCE_COLOR are set to 1
-                                unless already set, and the fonts are built in, so the card looks
-                                the same on macOS and Linux; the card is always 760 pixels wide at 1x
-                                and longer lines wrap; prints one JSON line with file, width,
-                                height, alt and the command's exit; exits 0 whatever the command
-                                exited, 1 when it cannot start or the file cannot be written
+                                terminal window: a bar with the program and its exit code, then the
+                                command at a prompt; stdout and stderr are interleaved,
+                                CLICOLOR_FORCE and FORCE_COLOR are set to 1 unless already set, and
+                                the fonts are built in, so the card looks the same on macOS and
+                                Linux; the card is always 760 pixels wide at 1x and longer lines
+                                wrap; prints one JSON line with file, width, height, alt and the
+                                command's exit; exits 0 whatever the command exited, 1 when it
+                                cannot start or the file cannot be written
   capture term --out <file.png> --file <saved> (--command <text> | --title <text>)
-                                Draw a saved output instead of running a command: under
-                                "$ <text>" for --command, or under "> <text>" for --title when
-                                no command printed it, such as a saved answer; prints one JSON
-                                line with file, width, height and alt; exits 1 when the file
-                                cannot be read or written
+                                Draw a saved output instead of running a command: under a prompt and
+                                <text> for --command, or under "> <text>" for --title when no
+                                command printed it, such as a saved answer; prints one JSON line
+                                with file, width, height and alt; exits 1 when the file cannot be
+                                read or written
   capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>
                                 Draw two saved outputs, under the command or the title as in
                                 capture term --file, as <prefix>-before.png and

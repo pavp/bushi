@@ -102,7 +102,7 @@ func captureTerm(out string, argv []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	command := strings.Join(argv, " ")
-	card := capture.Card{Command: command, Grid: capture.Parse(output)}
+	card := capture.Card{Command: command, Grid: capture.Parse(output), Exit: &exit}
 	f, err := writeCard(out, card, fmt.Sprintf("Terminal output of %s, %s", command, lines(len(card.Grid.Lines))))
 	if err != nil {
 		fmt.Fprintf(stderr, "bushi capture term: %v\n", err)
