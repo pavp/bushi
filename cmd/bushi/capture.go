@@ -17,8 +17,10 @@ import (
 const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<arg>...]\n" +
 	"       bushi capture term --out <file.png> --file <saved> (--command <text> | --title <text>)\n" +
 	"       bushi capture term --out <file.png> --file <saved> --request \"<method> <path>\" [--as <role>] [--header <name>]...\n" +
+	"       bushi capture term --out <file.png> --file <saved> --session <request>\n" +
 	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>\n" +
 	"       bushi capture diff --out <prefix> --request \"<method> <path>\" [--as <role> [--as <role>]] [--header <name>]... <before> <after>\n" +
+	"       bushi capture diff --out <prefix> --session <request> <before> <after>\n" +
 	"       bushi capture run --out <saved> -- <command> [<arg>...]\n" +
 	"       bushi capture web --out <file.png> --path <path> [--size <width>x<height>] [--per-row <1|2|3>] <screenshot>\n" +
 	"       bushi capture check <pr-block.md>\n" +
@@ -45,7 +47,9 @@ type captureArgs struct {
 	// request replaces head for a saved HTTP response; roles and headers go only with it.
 	request        string
 	roles, headers []string
-	argv           []string
+	// session is the request a saved answer replies to.
+	session string
+	argv    []string
 	// dashed is set by "--", which only a command to run may follow.
 	dashed bool
 	files  []string
@@ -65,6 +69,11 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 		plain := a.head.Command == "" && a.head.Title == "" && !a.dashed
 		switch {
 		case !ok || a.out == "":
+		case a.session != "" && plain && a.request == "" && len(a.roles)+len(a.headers) == 0 && args[0] == "term" && a.file != "" && len(a.files) == 0:
+			return captureSession(a, stdout, stderr)
+		case a.session != "" && plain && a.request == "" && len(a.roles)+len(a.headers) == 0 && args[0] == "diff" && a.file == "" && len(a.files) == 2:
+			return captureSessionDiff(a, stdout, stderr)
+		case a.session != "":
 		case a.request != "" && plain && args[0] == "term" && a.file != "" && len(a.files) == 0 && len(a.roles) <= 1:
 			return captureRequest(a, stdout, stderr)
 		case a.request != "" && plain && args[0] == "diff" && a.file == "" && len(a.files) == 2 && len(a.roles) <= 2:
@@ -87,7 +96,7 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 }
 
 func parseCapture(args []string) (a captureArgs, ok bool) {
-	flags := map[string]*string{"--out": &a.out, "--file": &a.file, "--command": &a.head.Command, "--title": &a.head.Title, "--request": &a.request}
+	flags := map[string]*string{"--out": &a.out, "--file": &a.file, "--command": &a.head.Command, "--title": &a.head.Title, "--request": &a.request, "--session": &a.session}
 	lists := map[string]*[]string{"--as": &a.roles, "--header": &a.headers}
 	for i := 0; i < len(args); i++ {
 		dst, isFlag := flags[args[i]]
@@ -184,16 +193,18 @@ func echoedCommand(head capture.Card, path string, output []byte) error {
 	return nil
 }
 
+type pairReport struct {
+	Before  capturedFile `json:"before"`
+	After   capturedFile `json:"after"`
+	Layout  string       `json:"layout"`
+	Changed struct {
+		Before int `json:"before"`
+		After  int `json:"after"`
+	} `json:"changed"`
+}
+
 func writePair(prefix string, p capture.Pair, stdout, stderr io.Writer) int {
-	var report struct {
-		Before  capturedFile `json:"before"`
-		After   capturedFile `json:"after"`
-		Layout  string       `json:"layout"`
-		Changed struct {
-			Before int `json:"before"`
-			After  int `json:"after"`
-		} `json:"changed"`
-	}
+	var report pairReport
 	report.Layout = map[bool]string{true: layoutSideBySide, false: layoutStacked}[p.SideBySide]
 	report.Changed.Before, report.Changed.After = len(p.Before.Bands), len(p.After.Bands)
 	for _, side := range []struct {
@@ -228,7 +239,10 @@ func lines(n int) string {
 }
 
 func writeCard(path string, c capture.Card, alt string) (capturedFile, error) {
-	img := capture.Render(c)
+	return writeImage(path, capture.Render(c), alt)
+}
+
+func writeImage(path string, img image.Image, alt string) (capturedFile, error) {
 	if err := writePNG(path, img, alt); err != nil {
 		return capturedFile{}, err
 	}

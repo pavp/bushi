@@ -18,6 +18,22 @@ var envAssignments = regexp.MustCompile(`^(\s*[A-Za-z_]\w*=("[^"]*"|'[^']*'|\S)*
 // maxName keeps a program's name clear of the exit tag on the narrower card.
 const maxName = 30
 
+// windowWidth is the inside of a window shown alone in a pull request, in pixels.
+func windowWidth() int { return (soloPx - 2*(marginPx+borderPx)) * scale }
+
+// newWindow draws an empty window under a bar that says b, with a body height pixels tall, and returns where the body is.
+func newWindow(height int, b barLabel) (*image.NRGBA, image.Rectangle) {
+	margin, line := marginPx*scale, borderPx*scale
+	bar := image.Rect(margin+line, margin+line, margin+line+windowWidth(), margin+barPx*scale)
+	body := image.Rect(bar.Min.X, bar.Max.Y+line, bar.Max.X, bar.Max.Y+line+height)
+	inner := bar.Union(body)
+	img := image.NewNRGBA(image.Rectangle{Max: inner.Max.Add(image.Pt(margin+line, margin+line))})
+	fillRounded(img, inner.Inset(-line), radiusPx*scale, colorAt(palette.border))
+	fillRounded(img, inner, radiusPx*scale-line, colorAt(palette.bg))
+	drawBar(img, bar, bar.Min.X+padPx*scale, bar.Max.X-padPx*scale, radiusPx*scale-line, scale, b)
+	return img, body
+}
+
 // barName is the program a command runs, past the variables set for it, or a plain word when no command is known.
 func barName(c Card) string {
 	program := strings.Fields(envAssignments.ReplaceAllString(c.Command, ""))

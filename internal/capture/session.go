@@ -1,0 +1,52 @@
+package capture
+
+import (
+	"image"
+	"image/draw"
+	"strings"
+	"unicode"
+)
+
+// Session is what a person asked an assistant and what it answered, in Markdown.
+type Session struct{ Request, Answer string }
+
+// Session measures at 1x.
+const (
+	sidePx       = 16
+	requestPadPx = 12
+	requestLabel = 20
+	answerPadPx  = 14
+)
+
+// Asked is the request on one line, its secrets hidden.
+func (s Session) Asked() string { return hideInText(strings.Join(strings.Fields(s.Request), " ")) }
+
+// Words is how many words the answer has, its marks aside.
+func (s Session) Words() int {
+	n := 0
+	for _, w := range strings.Fields(s.Answer) {
+		if strings.ContainsFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			n++
+		}
+	}
+	return n
+}
+
+// RenderSession draws s as a conversation: the request in a strip, then the answer as it reads once formatted.
+func RenderSession(s Session) *image.NRGBA {
+	fs := newReadingFaces()
+	width := windowWidth() - 2*sidePx*scale
+	asked := fs.lay(hidePassages([]passage{{text: styled(strings.TrimSpace(s.Request), textStyle{bold: true})}}), width)
+	answer := fs.lay(parseAnswer(s.Answer), width)
+	strip := (2*requestPadPx+requestLabel)*scale + asked.height
+	line := borderPx * scale
+
+	img, body := newWindow(strip+line+2*answerPadPx*scale+answer.height, barLabel{icon: speechIcon, name: "Session", nameInk: palette.path})
+	at := image.Pt(body.Min.X+sidePx*scale, body.Min.Y)
+	draw.Draw(img, image.Rect(body.Min.X, at.Y, body.Max.X, at.Y+strip), image.NewUniform(colorAt(palette.strip)), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(body.Min.X, at.Y+strip, body.Max.X, at.Y+strip+line), image.NewUniform(colorAt(palette.tag)), image.Point{}, draw.Src)
+	drawLabel(img, image.Pt(at.X, at.Y+requestPadPx*scale), "Request")
+	asked.draw(img, fs, at.Add(image.Pt(0, (requestPadPx+requestLabel)*scale)), colorAt(palette.strong))
+	answer.draw(img, fs, at.Add(image.Pt(0, strip+line+answerPadPx*scale)), colorAt(palette.fg))
+	return img
+}

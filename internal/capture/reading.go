@@ -26,6 +26,7 @@ var (
 const (
 	readingFont  = 14
 	codeFont     = 12.5
+	labelFont    = 12
 	readingLine  = 22
 	passageGap   = 10
 	codePad      = 5
@@ -233,6 +234,16 @@ func (fs readingFaces) breakRows(text []glyph, width int, block bool) [][]glyph 
 		row = append(row, w...)
 	}
 	return append(rows, row)
+}
+
+// drawLabel draws a small muted word with its top left corner at the point at.
+func drawLabel(img *image.NRGBA, at image.Point, text string) {
+	face, err := opentype.NewFace(readingFonts()[0], &opentype.FaceOptions{Size: labelFont * scale, DPI: 72})
+	if err != nil {
+		panic("capture: label face: " + err.Error())
+	}
+	d := font.Drawer{Dst: img, Src: image.NewUniform(colorAt(palette.muted)), Face: face, Dot: fixed.P(at.X, at.Y+face.Metrics().Ascent.Round())}
+	d.DrawString(text)
 }
 
 func isSpace(w []glyph) bool { return strings.TrimSpace(plainText(w)) == "" }
