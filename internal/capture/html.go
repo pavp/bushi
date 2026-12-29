@@ -98,7 +98,7 @@ func embedPNG(path string) (template.HTMLAttr, int, int, error) {
 	return src, cfg.Width / scale, cfg.Height / scale, nil
 }
 
-// layoutKind picks how a card's panels sit: a same-size pair switches in place, other panels sit side by side
+// layoutKind picks how a card's panels sit: a before and an after of one size switch in place, other panels sit side by side
 // only when each keeps about 90% of its width in the frame or is portrait, and stack otherwise.
 func layoutKind(l Layout, panels []htmlPanel) string {
 	switch l {
@@ -107,7 +107,7 @@ func layoutKind(l Layout, panels []htmlPanel) string {
 	case LayoutVideo:
 		return "video"
 	}
-	if len(panels) == 2 && panels[0].Src != "" && panels[1].Src != "" &&
+	if len(panels) == 2 && panels[0].Class == "before" && panels[1].Class == "after" && panels[0].Src != "" && panels[1].Src != "" &&
 		panels[0].Width == panels[1].Width && panels[0].Height == panels[1].Height {
 		return "toggle"
 	}
@@ -145,8 +145,7 @@ func commentSafe(s string) string {
 	return s
 }
 
-// panelClass is the side a label names, without where it was observed.
+// panelClass is the side a label names, without where it was observed, empty for a label that names none.
 func panelClass(label string) string {
-	side, _, _ := strings.Cut(label, " ")
-	return strings.ToLower(side)
+	return strings.ToLower(sideLabel.FindString(label))
 }

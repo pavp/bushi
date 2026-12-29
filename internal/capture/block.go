@@ -37,7 +37,7 @@ type EvidenceCard struct {
 	Caption string
 }
 
-// Panel is one image of a card; Label is its column or heading (Before, After, Reference), empty when alone.
+// Panel is one image of a card; Label is its column or heading (Before, After, Reference or a role), empty when alone.
 // A side the block could not capture holds only NotRun, its cell text.
 type Panel struct {
 	Label  string
@@ -58,7 +58,9 @@ var (
 	evidenceIn      = regexp.MustCompile(`^Evidence in #[1-9]\d*\.$`)
 	// beforeLabel is Before, or Before with where it was observed when that was not the target branch.
 	beforeLabel = regexp.MustCompile(`^Before( \([^()|*]+\))?$`)
-	tableRule   = regexp.MustCompile(`^:?-{3,}:?$`)
+	// sideLabel starts as a side of a pair does, so a header with one is a pair's, and wrong in any other form.
+	sideLabel = regexp.MustCompile(`(?i)^(before|after|reference)\b`)
+	tableRule = regexp.MustCompile(`^:?-{3,}:?$`)
 	// ImageRef matches the end of an image written `![<alt>](./<file>.png)`; its alt is found by ImageAlt.
 	ImageRef    = regexp.MustCompile(`\]\(\./([^)\s]+\.png)\)`)
 	wholeImage  = regexp.MustCompile(ImageRef.String() + "$")
@@ -269,8 +271,8 @@ func (p *parser) table(c *EvidenceCard) error {
 			columns[i] = "Before"
 		}
 	}
-	if !tableHeaders[strings.Join(columns, "|")] {
-		return p.fail("columns %q: a table is | Before | After |, | Reference | Before | After | or | Reference | After |", strings.Join(header, " | "))
+	if !tableHeaders[strings.Join(columns, "|")] && !ownLabels(header) {
+		return p.fail("columns %q: a table is | Before | After |, | Reference | Before | After |, | Reference | After | or names each column its own way, as | viewer | admin |", strings.Join(header, " | "))
 	}
 	p.i++
 	rule, ok := cells(p.line())
@@ -309,6 +311,16 @@ func (p *parser) table(c *EvidenceCard) error {
 	}
 	p.i++
 	return nil
+}
+
+// ownLabels reports whether header names results that are no before and after, such as two roles, each its own way.
+func ownLabels(header []string) bool {
+	for i, h := range header {
+		if h == "" || strings.Contains(h, "![") || sideLabel.MatchString(h) || slices.Contains(header[:i], h) {
+			return false
+		}
+	}
+	return true
 }
 
 // cells splits a table line on its unescaped pipes, trimming each cell; the escaped pipes stay for UnescapeMarkdown.

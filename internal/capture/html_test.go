@@ -112,6 +112,35 @@ func TestRenderHTMLStacksPairsTooWideToSitSideBySide(t *testing.T) {
 	}
 }
 
+func TestRenderHTMLSwitchesOnlyBetweenABeforeAndAnAfter(t *testing.T) {
+	dir := t.TempDir()
+	writeTestPNG(t, dir, "one.png", 100, 40, false)
+	writeTestPNG(t, dir, "two.png", 100, 40, false)
+	for _, tc := range []struct {
+		left, right string
+		switches    bool
+	}{{"Before", "After", true}, {"Before (main branch)", "After", true}, {"viewer", "admin", false}, {"Reference", "After", false}} {
+		b, err := ParseBlock(block("### T", "", "| "+tc.left+" | "+tc.right+" |", "|---|---|", "| ![x](./one.png) | ![y](./two.png) |"))
+		if err != nil {
+			t.Errorf("%s and %s: %v", tc.left, tc.right, err)
+			continue
+		}
+		out, err := RenderHTML(b, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(out)
+		if got := strings.Contains(html, `class="toggle"`); got != tc.switches || !tc.switches && !strings.Contains(html, `class="row"`) {
+			t.Errorf("%s and %s of one size switch in place: %v, want %v", tc.left, tc.right, got, tc.switches)
+		}
+		for _, label := range []string{tc.left, tc.right} {
+			if !strings.Contains(html, ">"+label+"</figcaption>") {
+				t.Errorf("%s and %s: the page lacks the label %s", tc.left, tc.right, label)
+			}
+		}
+	}
+}
+
 func TestRenderHTMLIsInertAndEscapesBlockText(t *testing.T) {
 	dir := t.TempDir()
 	writeTestPNG(t, dir, "x.png", 10, 10, false)
