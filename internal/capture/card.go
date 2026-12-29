@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -21,10 +22,10 @@ type Band int
 const (
 	// Unmarked leaves a line as the command printed it.
 	Unmarked Band = iota
-	// Changed marks a line that differs from the other side of a pair.
-	Changed
-	// Failed marks a line that reports a real error.
-	Failed
+	// Removed marks a line only the before of a pair has.
+	Removed
+	// Added marks a line only the after of a pair has.
+	Added
 )
 
 // Card is one terminal card: the command on its first line, then its output.
@@ -57,7 +58,6 @@ const (
 	radiusPx = 10
 	accentPx = 2
 	dimMix   = 128 // of 256: dim text is halfway between its color and the background
-	bandMix  = 56  // of 256: a band tints its line this much
 	soloPx   = 760 // the width a pull request shows a card alone at
 )
 
@@ -68,12 +68,14 @@ const (
 )
 
 var palette = struct {
-	bg, bar, border, fg, strong, muted, prompt, cursor, amber, red uint32
-	okTag, okText, badTag, badText                                 uint32
-	ansi                                                           [16]uint32
+	bg, bar, border, fg, strong, muted, prompt, cursor uint32
+	removed, removedTint, added, addedTint             uint32
+	okTag, okText, badTag, badText                     uint32
+	ansi                                               [16]uint32
 }{
 	bg: 0x12161a, bar: 0x1b2126, border: 0x333b42, fg: 0xdfe4e6, strong: 0xffffff, muted: 0x87939a,
-	prompt: 0x7fd69a, cursor: 0xc9d1d5, amber: 0xd29922, red: 0xf85149,
+	prompt: 0x7fd69a, cursor: 0xc9d1d5,
+	removed: 0xee8a84, removedTint: 0x2f1d1e, added: 0x6fce90, addedTint: 0x17291f,
 	okTag: 0x1d3a2b, okText: 0x8bdba6, badTag: 0x452524, badText: 0xf5a39d,
 	ansi: [16]uint32{
 		0x59656c, 0xf2948d, 0x7fd69a, 0xe6c37a, 0x8bb8f5, 0xd3a6e8, 0x7dd0d3, 0xc9d1d5,
@@ -83,11 +85,6 @@ var palette = struct {
 
 func colorAt(rgb uint32) color.NRGBA {
 	return color.NRGBA{uint8(rgb >> 16), uint8(rgb >> 8), uint8(rgb), 0xff}
-}
-
-// blend mixes a over b, mix of 256 parts being a.
-func blend(a, b uint32, mix int) color.NRGBA {
-	return mixRGB(colorAt(a), colorAt(b), mix)
 }
 
 func mixRGB(a, b color.NRGBA, mix int) color.NRGBA {
@@ -218,10 +215,12 @@ func Render(c Card) *image.NRGBA {
 		drawLine(img, l, fs, row, line)
 		row++
 	}
-	last := row
+	last, marks, tint := row, c.Grid.hasText(), !c.allMarked()
 	for i, line := range c.Grid.Lines {
 		for _, part := range wrap(line, l.cols) {
-			drawBand(img, l, row, c.Bands[i])
+			if marks {
+				drawBand(img, l, row, c.Bands[i], tint)
+			}
 			drawLine(img, l, fs, row, part)
 			row++
 		}
@@ -237,13 +236,33 @@ func Render(c Card) *image.NRGBA {
 	return img
 }
 
-func drawBand(img *image.NRGBA, l layout, row int, b Band) {
+// hasText reports whether the output shows anything.
+func (g Grid) hasText() bool {
+	return slices.ContainsFunc(g.Lines, func(l Line) bool { return strings.TrimSpace(l.Text()) != "" })
+}
+
+// allMarked reports whether every line with text is marked; a tint on all of them would say nothing.
+func (c Card) allMarked() bool {
+	for i, line := range c.Grid.Lines {
+		if c.Bands[i] == Unmarked && strings.TrimSpace(line.Text()) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func drawBand(img *image.NRGBA, l layout, row int, b Band, tint bool) {
 	if b == Unmarked {
 		return
 	}
-	edge := map[Band]uint32{Changed: palette.amber, Failed: palette.red}[b]
+	edge, fill := palette.removed, palette.removedTint
+	if b == Added {
+		edge, fill = palette.added, palette.addedTint
+	}
 	r := l.row(row)
-	draw.Draw(img, r, image.NewUniform(blend(edge, palette.bg, bandMix)), image.Point{}, draw.Src)
+	if tint {
+		draw.Draw(img, r, image.NewUniform(colorAt(fill)), image.Point{}, draw.Src)
+	}
 	draw.Draw(img, image.Rect(r.Min.X, r.Min.Y, r.Min.X+l.accent, r.Max.Y), image.NewUniform(colorAt(edge)), image.Point{}, draw.Src)
 }
 
@@ -274,7 +293,7 @@ func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 }
 
 // standIns swaps marks test runners and prompts print, which JetBrains Mono lacks, for one-cell glyphs it has.
-var standIns = strings.NewReplacer("✔", "✓", "✘", "✗", "✖", "✗", "⏺", "●")
+var standIns = strings.NewReplacer("✔", "✓", "✘", "✗", "✖", "✗", "⏺", "●", "―", "—")
 
 func fgOrDefault(c color.Color) color.Color {
 	if c == nil {

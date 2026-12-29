@@ -268,8 +268,8 @@ func TestCaptureOldFormsUnchanged(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"o.png":        "d9f5d7f590d855f33f319ee4afbc456a76b378a15ef71f1bf3f645260a917808",
-		"p-before.png": "13f9d0bf4e3c86cfccdda6473a784a251b18cbeea19df0b98aaef0ad1bddee92",
-		"p-after.png":  "9b1ad3102eb71dd970fec581ca7dd2287a93aa98e2b0e613de838302e9db038e",
+		"p-before.png": "2e3cffee9f7177011d281dd8671f669bc026e3015ddc8d7023832753c21d97e5",
+		"p-after.png":  "985794c98b9403f37835a2ab68a08b94185126ac43f978e7aa524f85eeae070f",
 	} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {

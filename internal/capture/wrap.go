@@ -1,6 +1,9 @@
 package capture
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 const hang = 2
 
@@ -10,6 +13,9 @@ func wrap(l Line, cols int) []Line {
 	lead := 0
 	for lead < len(l) && l[lead].Text == " " {
 		lead++
+	}
+	if lead == len(l) {
+		return []Line{l[:min(lead, cols)]}
 	}
 	indent := lead
 	if indent > cols/2 {
@@ -33,7 +39,9 @@ func wrap(l Line, cols int) []Line {
 		for rest < len(l) && l[rest].Text == " " {
 			rest++
 		}
-		rows = append(rows, l[:end])
+		if strings.TrimSpace(l[:end].Text()) != "" {
+			rows = append(rows, l[:end])
+		}
 		if rest == len(l) {
 			return rows
 		}
