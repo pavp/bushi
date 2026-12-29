@@ -19,10 +19,12 @@ const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<
 	"       bushi capture term --out <file.png> --file <saved> --request \"<method> <path>\" [--as <role>] [--header <name>]...\n" +
 	"       bushi capture term --out <file.png> --file <saved> --session <request>\n" +
 	"       bushi capture term --out <file.png> --file <saved.csv> --table <name>\n" +
+	"       bushi capture term --out <file.png> --file <saved> --code <program>\n" +
 	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>\n" +
 	"       bushi capture diff --out <prefix> --request \"<method> <path>\" [--as <role> [--as <role>]] [--header <name>]... <before> <after>\n" +
 	"       bushi capture diff --out <prefix> --session <request> <before> <after>\n" +
 	"       bushi capture diff --out <prefix> --table <name> <before.csv> <after.csv>\n" +
+	"       bushi capture diff --out <prefix> --code <program> <before> <after>\n" +
 	"       bushi capture run --out <saved> -- <command> [<arg>...]\n" +
 	"       bushi capture web --out <file.png> --path <path> [--size <width>x<height>] [--per-row <1|2|3>] <screenshot>\n" +
 	"       bushi capture check <pr-block.md>\n" +
@@ -53,7 +55,9 @@ type captureArgs struct {
 	session string
 	// table is the name of the table the saved rows are of.
 	table string
-	argv  []string
+	// code is the program that printed the saved result.
+	code string
+	argv []string
 	// dashed is set by "--", which only a command to run may follow.
 	dashed bool
 	files  []string
@@ -72,7 +76,7 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 		oneHead := (a.head.Command == "") != (a.head.Title == "")
 		plain := a.head.Command == "" && a.head.Title == "" && !a.dashed
 		// A look of its own takes no other head.
-		look := plain && a.request == "" && len(a.roles)+len(a.headers) == 0 && (a.session == "" || a.table == "")
+		look := plain && a.request == "" && len(a.roles)+len(a.headers) == 0 && oneOf(a.session, a.table, a.code)
 		one := look && args[0] == "term" && a.file != "" && len(a.files) == 0
 		two := look && args[0] == "diff" && a.file == "" && len(a.files) == 2
 		switch {
@@ -85,7 +89,11 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 			return captureTable(a, stdout, stderr)
 		case a.table != "" && two:
 			return captureTableDiff(a, stdout, stderr)
-		case a.session != "" || a.table != "":
+		case a.code != "" && one:
+			return captureCode(a, stdout, stderr)
+		case a.code != "" && two:
+			return captureCodeDiff(a, stdout, stderr)
+		case a.session != "" || a.table != "" || a.code != "":
 		case a.request != "" && plain && args[0] == "term" && a.file != "" && len(a.files) == 0 && len(a.roles) <= 1:
 			return captureRequest(a, stdout, stderr)
 		case a.request != "" && plain && args[0] == "diff" && a.file == "" && len(a.files) == 2 && len(a.roles) <= 2:
@@ -107,8 +115,19 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 	return 2
 }
 
+// oneOf reports whether exactly one of values is set.
+func oneOf(values ...string) bool {
+	n := 0
+	for _, v := range values {
+		if v != "" {
+			n++
+		}
+	}
+	return n == 1
+}
+
 func parseCapture(args []string) (a captureArgs, ok bool) {
-	flags := map[string]*string{"--out": &a.out, "--file": &a.file, "--command": &a.head.Command, "--title": &a.head.Title, "--request": &a.request, "--session": &a.session, "--table": &a.table}
+	flags := map[string]*string{"--out": &a.out, "--file": &a.file, "--command": &a.head.Command, "--title": &a.head.Title, "--request": &a.request, "--session": &a.session, "--table": &a.table, "--code": &a.code}
 	lists := map[string]*[]string{"--as": &a.roles, "--header": &a.headers}
 	for i := 0; i < len(args); i++ {
 		dst, isFlag := flags[args[i]]
