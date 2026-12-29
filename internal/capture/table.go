@@ -253,7 +253,7 @@ func (c TableCard) Render() *image.NRGBA {
 		total += heights[r]
 	}
 
-	img, body := newWindow(total, barLabel{icon: gridIcon, name: c.name, nameInk: palette.path, tag: c.Count(), fill: palette.tag, tagInk: palette.tagText})
+	img, body := newWindow(windowWidth(), total, barLabel{icon: gridIcon, name: c.name, nameInk: palette.path, tag: c.Count(), fill: palette.tag, tagInk: palette.tagText})
 	fs := faces(fontSize * scale)
 	y := body.Min.Y
 	for r, cells := range grids {

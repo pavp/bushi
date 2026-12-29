@@ -59,7 +59,7 @@ func RenderSession(s Session) *image.NRGBA {
 	strip := (2*requestPadPx+requestLabel)*scale + asked.height
 	line := borderPx * scale
 
-	img, body := newWindow(strip+line+2*answerPadPx*scale+answer.height, barLabel{icon: speechIcon, name: "Session", nameInk: palette.path})
+	img, body := newWindow(windowWidth(), strip+line+2*answerPadPx*scale+answer.height, barLabel{icon: speechIcon, name: "Session", nameInk: palette.path})
 	at := image.Pt(body.Min.X+sidePx*scale, body.Min.Y)
 	draw.Draw(img, image.Rect(body.Min.X, at.Y, body.Max.X, at.Y+strip), image.NewUniform(colorAt(palette.strip)), image.Point{}, draw.Src)
 	draw.Draw(img, image.Rect(body.Min.X, at.Y+strip, body.Max.X, at.Y+strip+line), image.NewUniform(colorAt(palette.tag)), image.Point{}, draw.Src)
