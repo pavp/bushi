@@ -3,6 +3,7 @@ package capture
 import (
 	"image"
 	"image/color"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,35 @@ func TestWindowPromptFollowsTheShorterSideOfAPair(t *testing.T) {
 	before, l := render(t, p.Before)
 	if inCell(before, l, 2, 2, colorAt(palette.cursor)) == 0 {
 		t.Errorf("the closing prompt is not right after the before's one line")
+	}
+}
+
+func TestWindowBarSkipsQuotedVariableValues(t *testing.T) {
+	for command, want := range map[string]string{`MSG="hello world" node app.js`: "node", `A='x y' B=2 go test`: "go"} {
+		if got := barName(Card{Command: command}); got != want {
+			t.Errorf("bar of %s names %q, want %q", command, got, want)
+		}
+	}
+}
+
+func TestWindowBarCutsALongName(t *testing.T) {
+	one := 1
+	name := strings.Repeat("n", 130)
+	img, l := render(t, Card{Command: name, Grid: Parse([]byte("out")), Exit: &one})
+	outside := image.Rect(l.card.Max.X, 0, img.Bounds().Max.X, img.Bounds().Max.Y)
+	if countIn(img, outside, color.NRGBA{}) != outside.Dx()*outside.Dy() {
+		t.Errorf("a long name is drawn past the window")
+	}
+	short, _ := render(t, Card{Command: "n", Grid: Parse([]byte("out")), Exit: &one})
+	if got, want := countIn(img, l.bar(), colorAt(palette.badText)), countIn(short, l.bar(), colorAt(palette.badText)); got != want {
+		t.Errorf("the exit tag under a long name inks %d pixels, want the %d of a short one", got, want)
+	}
+}
+
+func TestWindowMarksNothingInAnEmptyOutput(t *testing.T) {
+	p := DiffCards(Card{Command: "x"}, nil, []byte("new"))
+	img, l := render(t, p.Before)
+	if n := countIn(img, l.card, colorAt(palette.removed)); n != 0 {
+		t.Errorf("an empty before draws %d mark pixels, want none", n)
 	}
 }

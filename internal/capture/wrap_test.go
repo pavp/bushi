@@ -26,6 +26,8 @@ func TestWrapBreaksAtWordsAndIndentsTheRest(t *testing.T) {
 		{"wide cells", "界界界界界界", []string{"界界界界界", "  界"}},
 		{"trailing spaces", "0123456789   ", []string{"0123456789"}},
 		{"deep indent", "        abcdef", []string{"        ab", "  cdef"}},
+		{"indent past the width", "            abc", []string{"  abc"}},
+		{"only spaces", "            ", []string{"          "}},
 		{"empty", "", []string{""}},
 	} {
 		got := texts(wrap(Parse([]byte(tc.in)).Lines[0], 10))

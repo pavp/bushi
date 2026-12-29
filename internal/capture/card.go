@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -214,10 +215,12 @@ func Render(c Card) *image.NRGBA {
 		drawLine(img, l, fs, row, line)
 		row++
 	}
-	last, tint := row, !c.allMarked()
+	last, marks, tint := row, c.Grid.hasText(), !c.allMarked()
 	for i, line := range c.Grid.Lines {
 		for _, part := range wrap(line, l.cols) {
-			drawBand(img, l, row, c.Bands[i], tint)
+			if marks {
+				drawBand(img, l, row, c.Bands[i], tint)
+			}
 			drawLine(img, l, fs, row, part)
 			row++
 		}
@@ -231,6 +234,11 @@ func Render(c Card) *image.NRGBA {
 		draw.Draw(img, image.Rect(box.Min.X, box.Min.Y+3*scale, box.Max.X, box.Max.Y-3*scale), image.NewUniform(colorAt(palette.cursor)), image.Point{}, draw.Src)
 	}
 	return img
+}
+
+// hasText reports whether the output shows anything.
+func (g Grid) hasText() bool {
+	return slices.ContainsFunc(g.Lines, func(l Line) bool { return strings.TrimSpace(l.Text()) != "" })
 }
 
 // allMarked reports whether every line with text is marked; a tint on all of them would say nothing.
@@ -285,7 +293,7 @@ func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 }
 
 // standIns swaps marks test runners and prompts print, which JetBrains Mono lacks, for one-cell glyphs it has.
-var standIns = strings.NewReplacer("✔", "✓", "✘", "✗", "✖", "✗", "⏺", "●")
+var standIns = strings.NewReplacer("✔", "✓", "✘", "✗", "✖", "✗", "⏺", "●", "―", "—")
 
 func fgOrDefault(c color.Color) color.Color {
 	if c == nil {

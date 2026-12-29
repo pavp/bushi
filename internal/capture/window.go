@@ -12,16 +12,22 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-var envAssignment = regexp.MustCompile(`^[A-Za-z_]\w*=`)
+var envAssignments = regexp.MustCompile(`^(\s*[A-Za-z_]\w*=("[^"]*"|'[^']*'|\S)*\s+)+`)
+
+// maxName keeps a program's name clear of the exit tag on the narrower card.
+const maxName = 30
 
 // barName is the program a command runs, past the variables set for it, or a plain word when no command is known.
 func barName(c Card) string {
-	for _, f := range strings.Fields(c.Command) {
-		if !envAssignment.MatchString(f) {
-			return filepath.Base(f)
-		}
+	program := strings.Fields(envAssignments.ReplaceAllString(c.Command, ""))
+	if len(program) == 0 {
+		return "output"
 	}
-	return "output"
+	name := []rune(filepath.Base(program[0]))
+	if len(name) > maxName {
+		return string(name[:maxName-1]) + "…"
+	}
+	return string(name)
 }
 
 // closes reports whether the card ends in a new prompt, as a terminal does once a command is done.
