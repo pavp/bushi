@@ -60,7 +60,9 @@ var (
 	beforeLabel = regexp.MustCompile(`^Before( \([^()|*]+\))?$`)
 	// sideLabel starts as a side of a pair does, so a header with one is a pair's, and wrong in any other form.
 	sideLabel = regexp.MustCompile(`(?i)^(before|after|reference)\b`)
-	tableRule = regexp.MustCompile(`^:?-{3,}:?$`)
+	// labelMarks are the Markdown marks a label may be set in.
+	labelMarks = "*_`"
+	tableRule  = regexp.MustCompile(`^:?-{3,}:?$`)
 	// ImageRef matches the end of an image written `![<alt>](./<file>.png)`; its alt is found by ImageAlt.
 	ImageRef    = regexp.MustCompile(`\]\(\./([^)\s]+\.png)\)`)
 	wholeImage  = regexp.MustCompile(ImageRef.String() + "$")
@@ -316,7 +318,7 @@ func (p *parser) table(c *EvidenceCard) error {
 // ownLabels reports whether header names results that are no before and after, such as two roles, each its own way.
 func ownLabels(header []string) bool {
 	for i, h := range header {
-		if h == "" || strings.Contains(h, "![") || sideLabel.MatchString(h) || slices.Contains(header[:i], h) {
+		if h == "" || strings.Contains(h, "![") || sideLabel.MatchString(strings.TrimLeft(h, labelMarks)) || slices.Contains(header[:i], h) {
 			return false
 		}
 	}
