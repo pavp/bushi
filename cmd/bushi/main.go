@@ -327,6 +327,12 @@ Commands:
                                 Draw the program twice, over the result each side printed, marked
                                 in red and green when they differ; side-by-side when both fit in 48
                                 columns, else stacked
+  capture measure --out <file.png> --title <workload> <before> <after>
+                                Draw a measurement as one image: the median of each side as a bar
+                                on one scale, with its range; each file holds one value and its
+                                unit per run, as 840 ms, at least three; the after is green when it
+                                is better and red when worse: less is better, except of a rate
+                                such as req/s
   capture run --out <saved> -- <command> [<arg>...]
                                 Run the command as capture term does and save what it prints, colors
                                 and exit code kept, for capture term --file and capture diff to
