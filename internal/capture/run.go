@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -31,8 +32,8 @@ var pagerEnv = []string{"PAGER", "GIT_PAGER", "MANPAGER", "BAT_PAGER", "GH_PAGER
 var terminalLineEnd = regexp.MustCompile(`\r+\n`)
 
 // Run runs argv in a terminal as wide as a card, so it prints the colors and layout a user sees, and returns its
-// output and exit code; err is set only when the command could not start or was stopped because it waits for a key,
-// since it has no input and no pager.
+// output and exit code, without waiting for what it leaves in the background; err is set only when the command could
+// not start or was stopped because it waits for a key, since it has no input and no pager.
 func Run(argv []string) ([]byte, int, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	// Agents run their shells with NO_COLOR, which would hide the colors a user sees.
@@ -56,7 +57,6 @@ func Run(argv []string) ([]byte, int, error) {
 
 // output runs cmd in a pseudo-terminal, or over a pipe where the system opens none, as in some sandboxes.
 func output(cmd *exec.Cmd) ([]byte, error) {
-	var out bytes.Buffer
 	screen, tty, err := pty.Open()
 	if err != nil {
 		for _, kv := range colorEnv {
@@ -64,9 +64,7 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 				cmd.Env = append(cmd.Env, kv)
 			}
 		}
-		cmd.Stdout, cmd.Stderr = &out, &out
-		err = cmd.Run()
-		return out.Bytes(), err
+		return piped(cmd)
 	}
 	defer screen.Close()
 	err = pty.Setsize(tty, &pty.Winsize{Rows: terminalRows, Cols: soloColumns})
@@ -78,6 +76,7 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 		return nil, err
 	}
 	cmd.Stdout, cmd.Stderr = tty, tty
+	var out printed
 	read := make(chan struct{})
 	go func() {
 		// The read ends with an error once every process has closed the terminal, on Linux always.
@@ -89,8 +88,61 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 	if errors.Is(err, errStopped) {
 		return nil, err
 	}
-	<-read
-	return terminalLineEnd.ReplaceAll(out.Bytes(), []byte("\n")), err
+	out.settle(read)
+	return terminalLineEnd.ReplaceAll(out.bytes(), []byte("\n")), err
+}
+
+// quiet is how long the terminal must print nothing, once the command ended, for its output to be complete; lingering
+// is the longest wait, for a process left in the background that keeps printing.
+const (
+	quiet     = 300 * time.Millisecond
+	lingering = 2 * time.Second
+)
+
+// printed is what a terminal has printed so far.
+type printed struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (p *printed) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.buf.Write(b)
+}
+
+func (p *printed) bytes() []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return bytes.Clone(p.buf.Bytes())
+}
+
+// settle waits for the rest of an ended command's output. A process it left in the background, as a server, may hold the
+// terminal for ever, so the end of the read is not waited for.
+func (p *printed) settle(read <-chan struct{}) {
+	end := time.After(lingering)
+	for size := -1; size != len(p.bytes()); {
+		size = len(p.bytes())
+		select {
+		case <-read:
+			return
+		case <-end:
+			return
+		case <-time.After(quiet):
+		}
+	}
+}
+
+func piped(cmd *exec.Cmd) ([]byte, error) {
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.WaitDelay = quiet
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It ended well and left a process holding the pipe.
+		err = nil
+	}
+	return out.Bytes(), err
 }
 
 // endInput makes every read from the terminal find its end at once, until a command changes that.

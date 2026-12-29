@@ -338,7 +338,9 @@ Commands:
                                 and exit code kept, for capture term --file and capture diff to
                                 draw; prints one JSON line with file, lines and exit; exits 0
                                 whatever the command exited, 1 when it cannot start, is stopped
-                                because it waits for a key, or the file cannot be written
+                                because it waits for a key, or the file cannot be written; never
+                                waits for a process the command leaves in the background, which
+                                loses its output then: redirect it to a file to keep a server working
   capture web --out <file.png> --path <path> [--size <width>x<height>]
           [--per-row <1|2|3>] <screenshot>
                                 Draw a web screenshot (PNG or JPEG) in a browser frame that names

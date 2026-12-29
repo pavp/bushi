@@ -1,7 +1,9 @@
 package capture
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -97,5 +99,38 @@ func TestRunKeepsLongOutput(t *testing.T) {
 	out, _ := runShell(t, `i=0; while [ $i -lt 3000 ]; do echo "line $i"; i=$((i+1)); done`)
 	if lines := strings.Split(out, "\n"); len(lines) != 3000 || lines[2999] != "line 2999" {
 		t.Errorf("%d lines, last %q, want 3000 ending in line 2999", len(lines), lines[len(lines)-1])
+	}
+}
+
+func TestRunDoesNotWaitForWhatTheCommandLeavesRunning(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, want string
+	}{
+		{"a silent process", `echo one; sleep 12 & echo two; exit 3`, "one\ntwo"},
+		{"one that keeps printing", `(for i in $(seq 120); do echo later 2>/dev/null; sleep 0.1; done) & echo two; exit 3`, "two"},
+	} {
+		start := time.Now()
+		out, exit := runShell(t, tc.script)
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%s: it took %v", tc.name, took)
+		}
+		if got := strings.TrimSpace(strings.ReplaceAll(out, "later", "")); got != tc.want || exit != 3 {
+			t.Errorf("%s: output %q, exit %d, want %q and 3", tc.name, out, exit, tc.want)
+		}
+	}
+	if out, _ := runShell(t, `seq 200000`); !strings.HasSuffix(out, "\n200000") || strings.Count(out, "\n") != 199999 {
+		t.Errorf("a long output lost lines: %d", strings.Count(out, "\n")+1)
+	}
+}
+
+func TestRunOverAPipeDoesNotWaitForWhatTheCommandLeavesRunning(t *testing.T) {
+	start := time.Now()
+	out, err := piped(exec.Command("sh", "-c", `echo one; sleep 12 & echo two`))
+	if took := time.Since(start); string(out) != "one\ntwo\n" || err != nil || took > 5*time.Second {
+		t.Errorf("output %q, %v, after %v", out, err, took)
+	}
+	var exit *exec.ExitError
+	if _, err := piped(exec.Command("sh", "-c", `sleep 12 & exit 3`)); !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		t.Errorf("error %v, want exit 3", err)
 	}
 }
