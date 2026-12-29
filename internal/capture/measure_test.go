@@ -29,6 +29,7 @@ func TestMeasurementGivesMedianAndRange(t *testing.T) {
 		{"901 ms\n812 ms\n840 ms\n", "840", "812–901 ms"},
 		{"1.25s\n\n1.5s\n2s\n1.75s", "1.63", "1.25–2.00 s"},
 		{"416 ms\n417 ms\n400 ms\n450 ms", "417", "400–450 ms"},
+		{"0.0004 s\n0.0005 s\n0.0003 s", "0.0004", "0.0003–0.0005 s"},
 		{"10%\n12%\n11%", "11", "10–12%"},
 		{"1234.56 req/s\n1200 req/s\n1300 req/s", "1235", "1200–1300 req/s"},
 	} {
@@ -39,6 +40,23 @@ func TestMeasurementGivesMedianAndRange(t *testing.T) {
 	}
 	if got := measured(t, "4 ms\n5 ms\n6 ms", "1 ms\n2 ms\n3 ms\n4 ms").Describe(); got != "report: median 5 ms before in 3 runs, 3 ms after in 4 runs" {
 		t.Errorf("reads %q", got)
+	}
+}
+
+func TestMeasurementHidesASecretInItsName(t *testing.T) {
+	r := runs(t, "1 ms\n1 ms\n1 ms")
+	m, err := NewMeasurement("login --password hunter2, token is hunter3", r, r)
+	if err != nil || strings.Contains(m.name+m.Describe(), "hunter") {
+		t.Errorf("reads %q, %v", m.Describe(), err)
+	}
+}
+
+func TestMeasurementKnowsWhereMoreIsBetter(t *testing.T) {
+	for unit, more := range map[string]bool{"ops/ms": true, "ops/us": true, "ops/ns": true, "MB/s": true, "req/min": true, "rpm": true, "tpm": true, "Mbps": true, "iops": true, "ms": false, "ms/op": false, "MB": false, "s": false} {
+		few, many := strings.Repeat("11 "+unit+"\n", 3), strings.Repeat("41 "+unit+"\n", 3)
+		if ink := measured(t, few, many).afterInk(); (ink == palette.added) != more {
+			t.Errorf("%s: more counts as better %v, want %v", unit, !more, more)
+		}
 	}
 }
 

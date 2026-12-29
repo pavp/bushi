@@ -30,7 +30,7 @@ type Runs struct {
 var (
 	runLine = regexp.MustCompile(`^(\d+(?:\.(\d+))?)\s*(\p{L}[\p{L}/]{0,11}|%)$`)
 	// rate is a unit of which more is better.
-	rate = regexp.MustCompile(`(?i)/(s|sec|second|min|minute|h|hour)$|^(rps|qps|tps|fps)$|bps$`)
+	rate = regexp.MustCompile(`(?i)/([mnuµμ]?s|sec|second|min|minute|h|hour|d|day)$|^([rtqf]p[smh]|i?ops|[kmg]?hz)$|bps$`)
 )
 
 // ParseRuns reads one value with its unit per line, as in "840 ms".
@@ -75,6 +75,8 @@ func (r Runs) number(v float64) string {
 		most = 0
 	} else if v >= 10 {
 		most = 1
+	} else if v > 0 && v < 1 {
+		most = 2 - int(math.Floor(math.Log10(v)))
 	}
 	places := min(r.decimals, most)
 	unit := math.Pow10(places)
