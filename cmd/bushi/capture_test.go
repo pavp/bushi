@@ -267,9 +267,9 @@ func TestCaptureOldFormsUnchanged(t *testing.T) {
 		t.Fatalf("diff: exit %d, stderr %q", code, stderr.String())
 	}
 	for name, want := range map[string]string{
-		"o.png":        "84ef17f5e1b0df01d080211b2177b31d731bdc8d4b330e17be96f0769dad3c1b",
-		"p-before.png": "db088e6bf9b687cd41bba4a2326ee236e1874095d853f0cec355de2ea432ac78",
-		"p-after.png":  "4545ebde7bc1ee092784c37d7a90cddc7731b2baa0dca28ac1292304172025da",
+		"o.png":        "d9f5d7f590d855f33f319ee4afbc456a76b378a15ef71f1bf3f645260a917808",
+		"p-before.png": "13f9d0bf4e3c86cfccdda6473a784a251b18cbeea19df0b98aaef0ad1bddee92",
+		"p-after.png":  "9b1ad3102eb71dd970fec581ca7dd2287a93aa98e2b0e613de838302e9db038e",
 	} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {

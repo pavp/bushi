@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const pixelsDigest = "6106f900e0481ee2460d4ff28f0fe00a92f82ba3bce59ff085bbe97a0222e1aa"
+const pixelsDigest = "08db1de0f1a1108df5f12a27786492f9aa1bb3ac02e7f2df0b1c0b7f6a083132"
 
 func render(t *testing.T, c Card) (*image.NRGBA, layout) {
 	t.Helper()
@@ -48,15 +48,15 @@ func TestRenderHeightFollowsGridAt2x(t *testing.T) {
 
 func TestRenderCommandLine(t *testing.T) {
 	img, l := render(t, Card{Command: "go test ./internal/capture/", Grid: Parse([]byte("ok"))})
-	if inCell(img, l, 0, 2, colorAt(palette.fg)) == 0 {
-		t.Errorf("command line has no text in the default color")
+	if inCell(img, l, 0, 2, colorAt(palette.strong)) == 0 {
+		t.Errorf("command line has no text in the strong color")
 	}
 }
 
 func TestRenderTitleLine(t *testing.T) {
 	titled, l := render(t, Card{Title: "Plan the export", Grid: Parse([]byte("ok"))})
-	if inCell(titled, l, 0, 0, colorAt(palette.prompt)) == 0 || inCell(titled, l, 0, 2, colorAt(palette.fg)) == 0 {
-		t.Errorf("title line lacks a muted sign or the title in the default color")
+	if inCell(titled, l, 0, 0, colorAt(palette.muted)) == 0 || inCell(titled, l, 0, 2, colorAt(palette.strong)) == 0 {
+		t.Errorf("title line lacks a muted sign or the title in the strong color")
 	}
 	command, _ := render(t, Card{Command: "Plan the export", Grid: Parse([]byte("ok"))})
 	sign := l.cell(0, 0)

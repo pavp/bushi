@@ -31,7 +31,7 @@ const (
 type Card struct {
 	Command string
 	// Title replaces the command line for output no command printed, such as a saved answer: a muted
-	// ">" sign, unlike the shell's "$", then the title.
+	// ">" sign, unlike the shell's prompt, then the title, and no closing prompt.
 	Title string
 	Grid  Grid
 	// Bands marks output lines by their index in Grid.Lines.
@@ -40,17 +40,21 @@ type Card struct {
 	Cols int
 	// Rows is the least number of output rows, so the cards of a pair share one height.
 	Rows int
+	// Exit is the command's exit code, nil when it is not known.
+	Exit *int
 }
 
 // Sizes at 1x; a card is drawn at scale so it stays sharp on high-density screens.
 const (
 	scale    = 2
 	fontSize = 13
+	barFont  = 12
+	barPx    = 34
 	lineGap  = 1.45
 	marginPx = 12
 	padPx    = 14
 	borderPx = 1
-	radiusPx = 8
+	radiusPx = 10
 	accentPx = 2
 	dimMix   = 128 // of 256: dim text is halfway between its color and the background
 	bandMix  = 56  // of 256: a band tints its line this much
@@ -64,13 +68,16 @@ const (
 )
 
 var palette = struct {
-	bg, border, fg, prompt, amber, red uint32
-	ansi                               [16]uint32
+	bg, bar, border, fg, strong, muted, prompt, cursor, amber, red uint32
+	okTag, okText, badTag, badText                                 uint32
+	ansi                                                           [16]uint32
 }{
-	bg: 0x161b22, border: 0x30363d, fg: 0xe6edf3, prompt: 0x7d8590, amber: 0xd29922, red: 0xf85149,
+	bg: 0x12161a, bar: 0x1b2126, border: 0x333b42, fg: 0xdfe4e6, strong: 0xffffff, muted: 0x87939a,
+	prompt: 0x7fd69a, cursor: 0xc9d1d5, amber: 0xd29922, red: 0xf85149,
+	okTag: 0x1d3a2b, okText: 0x8bdba6, badTag: 0x452524, badText: 0xf5a39d,
 	ansi: [16]uint32{
-		0x484f58, 0xff7b72, 0x3fb950, 0xd29922, 0x58a6ff, 0xbc8cff, 0x39c5cf, 0xb1bac4,
-		0x6e7681, 0xffa198, 0x56d364, 0xe3b341, 0x79c0ff, 0xd2a8ff, 0x56d4dd, 0xffffff,
+		0x59656c, 0xf2948d, 0x7fd69a, 0xe6c37a, 0x8bb8f5, 0xd3a6e8, 0x7dd0d3, 0xc9d1d5,
+		0x87939a, 0xffb0a9, 0xa0e8b6, 0xf5d896, 0xabcdfb, 0xe3bff4, 0xa0e3e6, 0xffffff,
 	},
 }
 
@@ -112,12 +119,12 @@ var fonts = sync.OnceValue(func() [4]*opentype.Font {
 	return fs
 })
 
-// faces opens the four styles at the card's size; a face is not safe for concurrent use, so each render has
+// faces opens the four styles at size; a face is not safe for concurrent use, so each render has
 // its own.
-func faces() [4]font.Face {
+func faces(size int) [4]font.Face {
 	var out [4]font.Face
 	for i, f := range fonts() {
-		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: fontSize * scale, DPI: 72, Hinting: font.HintingFull})
+		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: float64(size * scale), DPI: 72, Hinting: font.HintingFull})
 		if err != nil {
 			panic("capture: JetBrains Mono face: " + err.Error())
 		}
@@ -135,7 +142,7 @@ type layout struct {
 }
 
 func newLayout(c Card) layout {
-	face := faces()[0]
+	face := faces(fontSize)[0]
 	adv, _ := face.GlyphAdvance('0')
 	m := face.Metrics()
 	l := layout{
@@ -155,7 +162,10 @@ func newLayout(c Card) layout {
 	if l.cols == soloColumns {
 		width = soloPx*scale - 2*margin
 	}
-	l.card = image.Rect(margin, margin, margin+width, margin+2*l.pad+l.rows*l.lineH)
+	if c.closes() {
+		l.rows++
+	}
+	l.card = image.Rect(margin, margin, margin+width, margin+barPx*scale+2*l.pad+l.rows*l.lineH)
 	l.size = l.card.Max.Add(image.Pt(margin, margin))
 	return l
 }
@@ -169,46 +179,60 @@ func (c Card) columns() int {
 
 // row is the full inner width of a row; row 0 starts the command line.
 func (l layout) row(r int) image.Rectangle {
-	y := l.card.Min.Y + l.pad + r*l.lineH
+	y := l.card.Min.Y + barPx*scale + l.pad + r*l.lineH
 	return image.Rect(l.card.Min.X+l.border, y, l.card.Max.X-l.border, y+l.lineH)
 }
 
 // cell is the box of one column of a row.
 func (l layout) cell(r, col int) image.Rectangle {
 	x := l.card.Min.X + l.pad + col*l.cellW
-	y := l.card.Min.Y + l.pad + r*l.lineH
+	y := l.card.Min.Y + barPx*scale + l.pad + r*l.lineH
 	return image.Rect(x, y, x+l.cellW, y+l.lineH)
 }
 
-// promptLine is the card's first line: a muted sign, then the command or the title on one line.
+// promptLine is the card's first line: the prompt or a muted sign, then the command or the title on one line.
 func promptLine(c Card) Line {
-	sign, text := "$", c.Command
+	sign, color, text := "❯", palette.prompt, c.Command
 	if c.Title != "" {
-		sign, text = ">", c.Title
+		sign, color, text = ">", palette.muted, c.Title
 	}
-	line := Line{{Text: sign, Width: 1, Style: Style{FG: promptColor{}}}, {Text: " ", Width: 1}}
-	return append(line, Parse([]byte(strings.Join(strings.Fields(text), " "))).Lines[0]...)
+	line := Line{{Text: sign, Width: 1, Style: Style{FG: colorAt(color)}}, {Text: " ", Width: 1}}
+	for _, cell := range Parse([]byte(strings.Join(strings.Fields(text), " "))).Lines[0] {
+		cell.Style = Style{FG: colorAt(palette.strong), Bold: true}
+		line = append(line, cell)
+	}
+	return line
 }
 
 // Render draws c at 2x on a transparent canvas.
 func Render(c Card) *image.NRGBA {
 	l := newLayout(c)
-	fs := faces()
+	fs := faces(fontSize)
 	img := image.NewNRGBA(image.Rectangle{Max: l.size})
 	fillRounded(img, l.card, l.radius, colorAt(palette.border))
 	fillRounded(img, l.card.Inset(l.border), l.radius-l.border, colorAt(palette.bg))
+	drawBar(img, l, c)
 
 	row := 0
 	for _, line := range wrap(promptLine(c), l.cols) {
 		drawLine(img, l, fs, row, line)
 		row++
 	}
+	last := row
 	for i, line := range c.Grid.Lines {
 		for _, part := range wrap(line, l.cols) {
 			drawBand(img, l, row, c.Bands[i])
 			drawLine(img, l, fs, row, part)
 			row++
 		}
+		if len(line) > 0 {
+			last = row
+		}
+	}
+	if c.closes() {
+		drawLine(img, l, fs, last, promptLine(Card{})[:1])
+		box := l.cell(last, 2)
+		draw.Draw(img, image.Rect(box.Min.X, box.Min.Y+3*scale, box.Max.X, box.Max.Y-3*scale), image.NewUniform(colorAt(palette.cursor)), image.Point{}, draw.Src)
 	}
 	return img
 }
@@ -222,11 +246,6 @@ func drawBand(img *image.NRGBA, l layout, row int, b Band) {
 	draw.Draw(img, r, image.NewUniform(blend(edge, palette.bg, bandMix)), image.Point{}, draw.Src)
 	draw.Draw(img, image.Rect(r.Min.X, r.Min.Y, r.Min.X+l.accent, r.Max.Y), image.NewUniform(colorAt(edge)), image.Point{}, draw.Src)
 }
-
-// promptColor marks the prompt sign, drawn in the muted prompt color.
-type promptColor struct{}
-
-func (promptColor) RGBA() (r, g, b, a uint32) { return colorAt(palette.prompt).RGBA() }
 
 func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 	col := 0
