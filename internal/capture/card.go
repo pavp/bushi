@@ -293,7 +293,8 @@ func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 }
 
 // standIns swaps marks test runners and prompts print, which JetBrains Mono lacks, for one-cell glyphs it has.
-var standIns = strings.NewReplacer("✔", "✓", "✘", "✗", "✖", "✗", "⏺", "●", "―", "—")
+var standIns = strings.NewReplacer("✔", "✓", "✘", "✗", "✖", "✗", "⏺", "●", "―", "—",
+	"ℹ", "i", "⎯", "─", "◼", "■", "◻", "□", "★", "*", "✱", "*", "✻", "*", "⎿", "└", "↳", "└", "⏵", "▶")
 
 func fgOrDefault(c color.Color) color.Color {
 	if c == nil {

@@ -203,7 +203,7 @@ func TestRenderIsDeterministicPNG(t *testing.T) {
 func TestRenderDrawsRunnerMarks(t *testing.T) {
 	pix := func(s string) []byte { return Render(Card{Grid: Parse([]byte(s + " ok"))}).Pix }
 	tofu := pix("\uE000")
-	for _, tc := range []struct{ mark, drawn string }{{"✓", "✓"}, {"✔", "✓"}, {"✗", "✗"}, {"✘", "✗"}, {"✖", "✗"}, {"❯", "❯"}, {"❮", "❮"}, {"⏺", "●"}, {"―", "—"}} {
+	for _, tc := range []struct{ mark, drawn string }{{"✓", "✓"}, {"✔", "✓"}, {"✗", "✗"}, {"✘", "✗"}, {"✖", "✗"}, {"❯", "❯"}, {"❮", "❮"}, {"⏺", "●"}, {"―", "—"}, {"ℹ", "i"}, {"⎯", "─"}} {
 		if bytes.Equal(pix(tc.drawn), tofu) {
 			t.Fatalf("%q itself is missing from the font", tc.drawn)
 		}
