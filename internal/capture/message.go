@@ -4,17 +4,19 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
+const refusalWords = "required missing invalid incorrect wrong expired revoked disabled inactive empty blank unknown malformed unsupported unauthorized forbidden denied optional rejected needed mandatory common failed match short long weak closed ended " +
+	"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado desactivada desactivado corta corto larga largo débil"
+
 var (
+	// refusals are the states that turn a secret down, so no value follows them on the next line.
+	refusals = wordSet(refusalWords)
 	// states say how a secret is, never what it is.
-	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully failed sent created deleted removed rotated generated refreshed used found match different short long weak closed ended " +
-		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto incorrectas incorrectos coincide coinciden errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
-	// unsettled are the states after which the next line may still give the value.
-	unsettled = wordSet("found different coincide coinciden incorrectas incorrectos")
+	states = wordSet(refusalWords + " enabled active valid accepted changed updated successfully sent created deleted removed rotated generated refreshed used found different incorrectas incorrectos coincide coinciden " +
+		"válida válido cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
 	// fillers join states into a sentence, and nouns are what it speaks of. No word here may be a usual password, as
 	// admin, user or secret.
 	fillers = wordSet("contact not no longer already been be is are was were too allowed set reset present provided must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign use between shorter equal contain contains include one uppercase lowercase special mismatch do does expire try will up out " +
@@ -119,18 +121,15 @@ func hideInSentence(text string) string {
 		}
 		end := nameEnd(styled(line, textStyle{}))
 		if end < 0 {
-			lines[i], awaited = hideWords(line), false
+			lines[i], awaited = hideWords(line), awaited && !refuses(line)
 			continue
 		}
 		named = true
 		end = len(string([]rune(line)[:end]))
 		start := strings.LastIndexAny(line[:end], " \t") + 1
 		name := line[start:end]
-		// A line that says nothing of its secret leaves the value for the next one.
-		awaited = leadsIn(line) || !slices.ContainsFunc(strings.Fields(strings.ToLower(line[end:])), func(w string) bool {
-			w = strings.Trim(w, around)
-			return states[w] && !unsettled[w]
-		})
+		// Only a line that turns its secret down leaves no value for the next one.
+		awaited = leadsIn(line) || !refuses(line[end:])
 		if bare := strings.TrimLeft(name, around); !plainName.MatchString(bare) && spokenName.FindString(bare) != bare && !spacedKey.MatchString(line[:end]) {
 			name = hideWords(name)
 		}
@@ -144,6 +143,20 @@ func hideInSentence(text string) string {
 		lines[i] = hideWords(strings.TrimSuffix(before, "\x00")) + name + hideAfterName(line[end:])
 	}
 	return veilRun.ReplaceAllString(strings.Join(lines, "\n"), redacted)
+}
+
+// refuses reports whether text turns a secret down and says nothing else of it, as "expired" but not "expired, a new one
+// was created".
+func refuses(text string) bool {
+	refused := false
+	for _, w := range strings.Fields(strings.ToLower(text)) {
+		w = strings.Trim(w, around)
+		if states[w] && !refusals[w] {
+			return false
+		}
+		refused = refused || refusals[w]
+	}
+	return refused
 }
 
 // around is what may stand around a word.

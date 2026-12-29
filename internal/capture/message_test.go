@@ -23,6 +23,8 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 		"Password became sunshine", "Password | sunshine", "A senha é sunshine", "Le mot de passe est sunshine", "Das Passwort ist sunshine", "Password [sunshine] is wrong", "Passwords:\n- moon\n- sunshine", "sunshine is your new password", "Hi. sunshine es tu clave",
 		"Token not found, use sunshine", "The new password is different: sunshine", "Las contraseñas no coinciden: sunshine", "Contraseñas incorrectas, la nueva es sunshine", "Usuario o contraseña incorrectos, prueba sunshine", "Password found sunshine",
 		"Password found\nsunshine for now", "Password found.\n\nsunshine for now", "Token not found\nuse sunshine", "The new password is different\nsunshine for now", "La contraseña no coincide\nsunshine for now", "Las contraseñas no coinciden\nsunshine for now", "Usuario o contraseña incorrectos\nsunshine for now", "Credenciales incorrectas\nsunshine for now",
+		"Password created\nsunshine for now", "Password changed successfully.\n\nsunshine for now", "Your token was generated\nuse sunshine", "Password reset email sent\nsunshine for now", "The token is valid\nsunshine for now", "Contraseña restablecida correctamente\nsunshine for now", "Clave cambiada\nsunshine for now",
+		"The old password expired, a new one was created\nsunshine for now", "Password created\nsuccessfully\nsunshine for now",
 	} {
 		quoted, _ := json.Marshal(said)
 		for name, body := range map[string]string{
@@ -96,7 +98,7 @@ func TestRequestPanelDrawsAnyValueAlike(t *testing.T) {
 
 func TestRequestPanelKeepsSentencesThatHideNothing(t *testing.T) {
 	for _, said := range []string{
-		"Password is required", "The token is expired.", "Token has expired", "Invalid password", "The token is missing or invalid", "Password must be at least 8 characters long", "Password is required\nEmail is required", "Password is too short, it needs at least 12 characters",
+		"Password is required", "The token is expired.", "Token has expired", "Invalid password", "The token is missing or invalid", "Password must be at least 8 characters long", "Password is required\nEmail is required", "Password is required\nUsername is required", "Passwords do not match\nUsername is taken", "The token is expired\nAsk ana for help", "La contraseña es incorrecta\nPide ayuda a ana", "Password is too short, it needs at least 12 characters",
 		"Session is not valid; please log in again", "You need a token to access this resource", "La contraseña es obligatoria", "La clave es incorrecta", "El PIN debe tener al menos 4 dígitos",
 		"Deleted project 42 of ana@x.test", "La palabra clave es `zapatos`", "Pin the version to 1.2.3", "max_tokens is 4096",
 		"\"password\" is required", "Field 'password' is required", "The \"password\" is required", "The user's token is expired",
