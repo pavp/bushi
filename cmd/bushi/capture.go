@@ -16,7 +16,9 @@ import (
 
 const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<arg>...]\n" +
 	"       bushi capture term --out <file.png> --file <saved> (--command <text> | --title <text>)\n" +
+	"       bushi capture term --out <file.png> --file <saved> --request \"<method> <path>\" [--as <role>] [--header <name>]...\n" +
 	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>\n" +
+	"       bushi capture diff --out <prefix> --request \"<method> <path>\" [--as <role> [--as <role>]] [--header <name>]... <before> <after>\n" +
 	"       bushi capture run --out <saved> -- <command> [<arg>...]\n" +
 	"       bushi capture check <pr-block.md>\n" +
 	"       bushi capture html <pr-block.md> --out <file.html>"
@@ -39,7 +41,10 @@ type captureArgs struct {
 	out, file string
 	// head is the card's first line: the command or the title.
 	head capture.Card
-	argv []string
+	// request replaces head for a saved HTTP response; roles and headers go only with it.
+	request        string
+	roles, headers []string
+	argv           []string
 	// dashed is set by "--", which only a command to run may follow.
 	dashed bool
 	files  []string
@@ -53,8 +58,14 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 		a, ok := parseCapture(args[1:])
 		// Exactly one of --command and --title names the input of output this command did not run.
 		oneHead := (a.head.Command == "") != (a.head.Title == "")
+		plain := a.head.Command == "" && a.head.Title == "" && !a.dashed
 		switch {
 		case !ok || a.out == "":
+		case a.request != "" && plain && args[0] == "term" && a.file != "" && len(a.files) == 0 && len(a.roles) <= 1:
+			return captureRequest(a, stdout, stderr)
+		case a.request != "" && plain && args[0] == "diff" && a.file == "" && len(a.files) == 2 && len(a.roles) <= 2:
+			return captureRequestDiff(a, stdout, stderr)
+		case a.request != "" || len(a.roles)+len(a.headers) > 0:
 		case args[0] == "term" && len(a.argv) > 0 && a.file == "" && a.head.Command == "" && a.head.Title == "" && len(a.files) == 0:
 			return captureTerm(a.out, a.argv, stdout, stderr)
 		case args[0] == "run" && len(a.argv) > 0 && a.file == "" && a.head.Command == "" && a.head.Title == "" && len(a.files) == 0:
@@ -72,9 +83,15 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 }
 
 func parseCapture(args []string) (a captureArgs, ok bool) {
-	flags := map[string]*string{"--out": &a.out, "--file": &a.file, "--command": &a.head.Command, "--title": &a.head.Title}
+	flags := map[string]*string{"--out": &a.out, "--file": &a.file, "--command": &a.head.Command, "--title": &a.head.Title, "--request": &a.request}
+	lists := map[string]*[]string{"--as": &a.roles, "--header": &a.headers}
 	for i := 0; i < len(args); i++ {
-		switch dst, isFlag := flags[args[i]]; {
+		dst, isFlag := flags[args[i]]
+		list, isList := lists[args[i]]
+		switch {
+		case isList && i+1 < len(args) && args[i+1] != "":
+			*list = append(*list, args[i+1])
+			i++
 		case isFlag && i+1 < len(args):
 			*dst = args[i+1]
 			i++
@@ -182,6 +199,13 @@ func writePair(prefix string, p capture.Pair, stdout, stderr io.Writer) int {
 	}{{"before", p.Before, &report.Before}, {"after", p.After, &report.After}} {
 		label := strings.ToUpper(side.name[:1]) + side.name[1:]
 		alt := fmt.Sprintf("%s: %s, %s, %d changed", label, describe(side.card), lines(len(side.card.Grid.Lines)), len(side.card.Bands))
+		if r := side.card.Request; r != nil {
+			alt = describeRequest(*r)
+			// Two roles are not a before and an after; each names its own.
+			if p.Before.Request.Role == p.After.Request.Role {
+				alt = fmt.Sprintf("%s: %s, %s changed", label, alt, lines(len(side.card.Bands)))
+			}
+		}
 		f, err := writeCard(prefix+"-"+side.name+".png", side.card, alt)
 		if err != nil {
 			fmt.Fprintf(stderr, "bushi capture diff: %v\n", err)
