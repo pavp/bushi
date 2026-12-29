@@ -79,6 +79,10 @@ func TestCallHidesEveryValueOnceItNamesASecret(t *testing.T) {
 	for code, result := range map[string]string{
 		"print(getToken())": "hunter2", "login(\"hunter2\", password)": "ok hunter2", "// hunter2\nlet apiKey = 'hunter2'": "", "check()": "password: hunter2",
 		"password = \"\"\"\nhunter2\n\"\"\"": "1", "otp(12345)": "12345", "auth(\"hunter2": "x", "m := map[string]List<int>{\"token\": `hunter2`}": "hunter2",
+		"key = 1\nprivate_key = \"-----BEGIN\nMIIEhunter2abc\n-----\"": "1", "password = <<~X\n  hunter2\nX": "1", "password = \"abc\\\nhunter2\"": "1",
+		"let s = r#\"{\"password\":\"hunter2\"}\"#;": "1", "password.replace(/\"/g, \"hunter2\")": "1", "`${password + `a`} hunter2`": "1",
+		"select password -- hunter2": "1", "API_TOKEN=hunter2 run": "1", "connect(\"postgres://admin:hunter2@db/app\")": "1", "open()": "postgres://admin:hunter2@db/app",
+		"read(\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJodW50ZXIyIn0.hunter2hunter2hunter2\")": "1",
 	} {
 		c := NewCallCard(Call{"d.go", []byte(code), []byte(result)})
 		shown := bodyText(Grid{append(c.code, c.result...)}) + c.Describe()
@@ -86,8 +90,42 @@ func TestCallHidesEveryValueOnceItNamesASecret(t *testing.T) {
 			t.Errorf("%q shows\n%s", code, shown)
 		}
 	}
-	c := NewCallCard(Call{"d.go", []byte("parse(\"max_tokens\", 5)"), []byte("5")})
+	c := NewCallCard(Call{"password is hunter2", []byte("if verifyToken(\"hunter2\", 5) {"), []byte("5")})
+	if shown, want := bodyText(Grid{c.code}), "if verifyToken("+redacted+", "+redacted+") {"; shown != want || strings.Contains(c.Describe(), "hunter2") {
+		t.Errorf("reads %q as %q, want %q", shown, c.Describe(), want)
+	}
+	c = NewCallCard(Call{"d.go", []byte("parse(\"max_tokens\", 5)"), []byte("5")})
 	if shown := bodyText(Grid{append(c.code, c.result...)}); strings.Contains(shown, redacted) {
 		t.Errorf("nothing secret, yet it shows %q", shown)
+	}
+}
+
+func TestCallPairHidesWhatEitherSideNames(t *testing.T) {
+	for _, tc := range []struct{ code, before, after string }{
+		{"mask(\"hunter2\")", "password=hunter2", "***"}, {"show(user)", "password: hunter2", "hunter2"}, {"show(user)", "hunter2", "password: hunter2"},
+	} {
+		b, a, _ := NewCallPair(Call{"d.js", []byte(tc.code), []byte(tc.before)}, Call{"d.js", []byte(tc.code), []byte(tc.after)})
+		for _, c := range []CallCard{b, a} {
+			if shown := bodyText(Grid{append(c.code, c.result...)}) + c.Describe(); strings.Contains(shown, "hunter2") {
+				t.Errorf("%v shows\n%s", tc, shown)
+			}
+			if !c.Marked() {
+				t.Errorf("%v: a hidden change is not marked", tc)
+			}
+		}
+	}
+}
+
+func TestCallShowsAPlainAnswerAboutASecret(t *testing.T) {
+	code := []byte("verifyToken(\"hunter2\")")
+	b, a, _ := NewCallPair(Call{"d.js", code, []byte("false\n")}, Call{"d.js", code, []byte("true\nhunter2\n")})
+	if b.Describe() != "d.js prints false" || a.Describe() != "d.js prints "+redacted {
+		t.Errorf("reads %q and %q", b.Describe(), a.Describe())
+	}
+}
+
+func TestCallDescribesItsFirstTextLine(t *testing.T) {
+	if got := NewCallCard(Call{"d", []byte("x()"), []byte("\n\nready\n")}).Describe(); got != "d prints ready and 2 more" {
+		t.Errorf("reads %q", got)
 	}
 }
