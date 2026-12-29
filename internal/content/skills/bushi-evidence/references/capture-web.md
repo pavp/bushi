@@ -22,11 +22,20 @@ Per screen it writes `<flow>/<screen>.aria.txt` (accessibility tree), `<flow>/<s
 - **The marker** is text present on both sides, never the text that changes (a heading, a label the change leaves alone): one `flows.json` serves both sides, and a marker missing on one side fails that screen.
 - **Size and crop**: the same `viewport` on both sides gives the same size and crop. A pair publishes each image at about half the width of one alone, so give a screen meant for a pair a narrower viewport.
 - **A new screen** has no before: capture it on the branch side only, its marker text that screen shows, for `<name>-after.png` alone, which the card shows on its own line with no label.
-- **A reference**: an image is copied as it is to `<name>-reference.png`; an HTML artifact is opened in the browser at the same `viewport` and screenshotted by hand. A reference is never compared with `scripts/same-pixels.mjs`: it is checked by its checklist, the one `bushi-ui` wrote while building.
+- **A reference**: an image is framed as it is into `<name>-reference.png` with `--path Reference`; an HTML artifact is opened in the browser at the same `viewport` and screenshotted by hand first. A reference is never compared with `scripts/same-pixels.mjs`: it is checked by its checklist, the one `bushi-ui` wrote while building.
 
 ## Into the card
 
-Copy each screen the card shows to the evidence folder root, beside `pr-block.md`, as `<name>-before.png` from the base side and `<name>-after.png` from the branch side (`cp <evidence folder>/demo/base/<flow>/<screen>.png <evidence folder>/<name>-before.png`), for a `same` pair as for a `demo` one. A pair of screens goes in the `| Before | After |` table.
+Frame each screen the card shows into the evidence folder root, beside `pr-block.md`, as `<name>-before.png` from the base side and `<name>-after.png` from the branch side, for a `same` pair as for a `demo` one:
+
+```
+bushi capture web --out <evidence folder>/<name>-before.png --path /teams --per-row 2 <evidence folder>/demo/base/<flow>/<screen>.png
+```
+
+- `--path` is the page's path, never its host; `--per-row` is how many images share the row: 1 alone, 2 for a pair, 3 for three locales or a reference with its before and after. Add `--size 375x812`, the viewport, for a screenshot taken by hand at a higher density.
+- Redact the screenshot before framing it. Frame only copies: `scripts/same-pixels.mjs` compares the captures as taken.
+- It prints no alt text: write what the screen shows, naming its side.
+- A pair of screens goes in the `| Before | After |` table.
 
 ## Pixels, for a `same` criterion only
 
