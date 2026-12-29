@@ -21,16 +21,23 @@ func TestHideInTextHidesEveryForm(t *testing.T) {
 		`log: {\"password\":\"SECRET\"} end`,
 		`tokens=["SECRET"]`,
 		`{"/a?token=SECRET":1}`,
+		`{"otp":["SECRET"]}`, `{"jwt":{"access":"SECRET"}}`, `{"auth":{"key":"SECRET"}}`, `{"sig":[["SECRET"]]}`, `{"session":{"id":"SECRET"}}`,
+		`[{"name":"password","value":"SECRET"}]`, `{"value":"SECRET","key":"API_TOKEN"}`, `password=a{"b":"SECRET"}`,
+		`log: {\"password\":\"a\\\"SECRET\"} end`,
 		// Encoded names and values.
 		"/users?user%5Bpassword%5D=SECRET", "/users?user%255Bpassword%255D=SECRET", "user[password]=SECRET", "password[0]=SECRET",
 		"/login?next=%2Fa%3Ftoken%3DSECRET", "/go/https%3A%2F%2Fx.test%2F%3Ftoken%3DSECRET", "/login?next=https://x.test/?token=SECRET",
 		`{"next":"https://x.blob/f?sv=1\u0026sig=SECRET"}`, `{"next":"/f?a=1\u0026otp=SECRET"}`, "/f?a=1&amp;auth=SECRET",
 		// Values with quotes, separators or spaces.
 		"password=it'SECRET", "token=abc;SECRET", "password=my SECRET", `password="SECRET"`, `password="a\"SECRET"`, `realm="x", token="SECRET"`, "password='my SECRET'", "password='it's SECRET'",
+		`/a?password=a"SECRET`, "/a?password=a<SECRET", "password=<SECRET>", "password=a<b>SECRET", `{"next":"/a?token=a\"SECRET"}`, "API key: SECRET",
 		"password: my SECRET", "password: a&SECRET", "password: <SECRET", "a: 1, token: SECRET", `"password" : "SECRET"`, "password => SECRET", "password:\n  SECRET", "error: token=SECRET", `{"password":123, "pwd":"SECRET"}`,
 		// Markup.
 		"<user><password>SECRET</password></user>", "<password><![CDATA[SECRET]]></password>", `<ns:token a="b">SECRET</ns:token>`,
 		`<input type="hidden" name="csrf_token" value="SECRET">`, `<input value='SECRET' name=csrf_token>`, `<meta name="csrf-token" content="SECRET" />`, `<a data-token="SECRET">x</a>`,
+		"<tokens><item>a</item><item>SECRET</item></tokens>", "<credentials><user>ana</user><key>SECRET</key></credentials>", "<token><token>a</token>SECRET</token>",
+		`<textarea name="token">SECRET</textarea>`, `<param name="password"><b>a</b>SECRET</param>`, `<add key="password" value="SECRET"/>`, `<entry key="password">SECRET</entry>`,
+		"<p>password: <b>SECRET</b></p>", `<a href="/a?token=SECRET">x</a>`,
 		// Credentials in a URL.
 		"https://ana:SECRET@x.test/a", `{"git":"https://SECRET@x.test/a"}`, "postgres://ana:SE@SECRET@db/x",
 	} {
@@ -54,20 +61,26 @@ func TestHideInTextHidesEveryForm(t *testing.T) {
 func TestHideInTextKeepsTheRest(t *testing.T) {
 	for _, text := range []string{
 		"/projects/42?page=2&sort=name#top", "Error: not found", `{"author":"Ana","compass":"n","email":"ana@x.test","n":1.50}`,
-		`{"session":{"user":"Ana"},"auth":{"role":"admin"},"max_tokens":100,"password_set":true,"token":null}`,
+		`[{"name":"plan","value":"pro"}]`, `<ul><li id="a">Ana</li></ul>`, `{"max_tokens":100,"password_set":true,"token":null}`,
 		`{"text":"\u00e9 & \"x\"","path":"a\/b"}`, `<h1 class="a">Team</h1>`, "max_tokens: 100", "at 10:42, a = b", "/@ana/a%20b", "[1, 2]", "a[0]=1",
 	} {
 		if got := hideInText(text); got != text {
 			t.Errorf("%s became %s", text, got)
 		}
 	}
-	if got, want := hideInText("/cb?token="+secret+"&page=2"), "/cb?token="+redacted+"&page=2"; got != want {
-		t.Errorf("%q, want %q", got, want)
+	for text, want := range map[string]string{
+		"/cb?token=SECRET&page=2":                         "/cb?token=HIDDEN&page=2",
+		`<a href="/a?token=SECRET">Next</a><h1>Team</h1>`: `<a href="/a?token=HIDDEN">Next</a><h1>Team</h1>`,
+		"<u><password>SECRET</password><n>Ana</n></u><u><password>SECRET</password><n>Leo</n></u>": "<u><password>HIDDEN</password><n>Ana</n></u><u><password>HIDDEN</password><n>Leo</n></u>",
+	} {
+		if got := strings.ReplaceAll(hideInText(strings.ReplaceAll(text, "SECRET", secret)), redacted, "HIDDEN"); got != want {
+			t.Errorf("%s became %s, want %s", text, got, want)
+		}
 	}
 }
 
 func TestRequestNeverShowsCredentials(t *testing.T) {
-	for _, line := range []string{"GET https://ana:" + secret + "@x.test/a%zz", "GET https://ana:" + secret + "@x.test"} {
+	for _, line := range []string{"GET https://ana:" + secret + "@x.test/a%zz", "GET https://ana:" + secret + "@x.test", "GET https://ana:a#" + secret + "@x.test/a", "GET https://ana:a/" + secret + "@x.test/a"} {
 		if r, err := ParseRequest(line); err != nil || strings.Contains(r.Path, secret) || strings.Contains(r.Path, "x.test") {
 			t.Errorf("%s: path %q, %v", line, r.Path, err)
 		}
