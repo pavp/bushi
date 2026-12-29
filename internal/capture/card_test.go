@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const pixelsDigest = "e115d2e636c1a717a5ed888875051993086436a5b53286422167bd1a7481175e"
+const pixelsDigest = "6106f900e0481ee2460d4ff28f0fe00a92f82ba3bce59ff085bbe97a0222e1aa"
 
 func render(t *testing.T, c Card) (*image.NRGBA, layout) {
 	t.Helper()
@@ -32,26 +32,22 @@ func inCell(img *image.NRGBA, l layout, row, col int, want color.NRGBA) int {
 	return n
 }
 
-func TestRenderSizeFollowsGridAt2x(t *testing.T) {
-	// An empty command keeps the prompt line ("$ ") no wider than the output.
+func TestRenderHeightFollowsGridAt2x(t *testing.T) {
 	small, l := render(t, Card{Grid: Parse([]byte("ab\ncd"))})
-	wide, _ := render(t, Card{Grid: Parse([]byte("abcdef\ncd\nef"))})
+	tall, _ := render(t, Card{Grid: Parse([]byte("abcdef\ncd\nef"))})
 	if l.cellW < 14 {
 		t.Fatalf("cell width = %d px, want at least 14 at 2x", l.cellW)
 	}
-	if dx := wide.Bounds().Dx() - small.Bounds().Dx(); dx != 4*l.cellW {
-		t.Errorf("4 more columns widen the card by %d px, want %d", dx, 4*l.cellW)
+	if dx := tall.Bounds().Dx() - small.Bounds().Dx(); dx != 0 {
+		t.Errorf("4 more columns widen the card by %d px, want one width", dx)
 	}
-	if dy := wide.Bounds().Dy() - small.Bounds().Dy(); dy != l.lineH {
+	if dy := tall.Bounds().Dy() - small.Bounds().Dy(); dy != l.lineH {
 		t.Errorf("1 more line makes the card taller by %d px, want %d", dy, l.lineH)
 	}
 }
 
-func TestRenderCommandWidensCard(t *testing.T) {
+func TestRenderCommandLine(t *testing.T) {
 	img, l := render(t, Card{Command: "go test ./internal/capture/", Grid: Parse([]byte("ok"))})
-	if l.cols != len("$ go test ./internal/capture/") {
-		t.Errorf("columns = %d, want the command line's width", l.cols)
-	}
 	if inCell(img, l, 0, 2, colorAt(palette.fg)) == 0 {
 		t.Errorf("command line has no text in the default color")
 	}
@@ -59,9 +55,6 @@ func TestRenderCommandWidensCard(t *testing.T) {
 
 func TestRenderTitleLine(t *testing.T) {
 	titled, l := render(t, Card{Title: "Plan the export", Grid: Parse([]byte("ok"))})
-	if l.cols != len("> Plan the export") {
-		t.Errorf("columns = %d, want the title line's width", l.cols)
-	}
 	if inCell(titled, l, 0, 0, colorAt(palette.prompt)) == 0 || inCell(titled, l, 0, 2, colorAt(palette.fg)) == 0 {
 		t.Errorf("title line lacks a muted sign or the title in the default color")
 	}

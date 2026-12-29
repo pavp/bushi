@@ -274,7 +274,8 @@ Commands:
                                 terminal card with the command on its first line; stdout and
                                 stderr are interleaved, CLICOLOR_FORCE and FORCE_COLOR are set to 1
                                 unless already set, and the fonts are built in, so the card looks
-                                the same on macOS and Linux; prints one JSON line with file, width,
+                                the same on macOS and Linux; the card is always 760 pixels wide at 1x
+                                and longer lines wrap; prints one JSON line with file, width,
                                 height, alt and the command's exit; exits 0 whatever the command
                                 exited, 1 when it cannot start or the file cannot be written
   capture term --out <file.png> --file <saved> (--command <text> | --title <text>)
