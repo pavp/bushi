@@ -18,8 +18,22 @@ const (
 	answerPadPx  = 14
 )
 
+// read parses both sides, their secrets hidden; a name in one hides the values of both.
+func (s Session) read() (request, answer []passage) {
+	request, answer = parseAnswer(s.Request), parseAnswer(s.Answer)
+	named := namesSecretIn(request) || namesSecretIn(answer)
+	return hidePassages(request, named), hidePassages(answer, named)
+}
+
 // Asked is the request on one line, its secrets hidden.
-func (s Session) Asked() string { return hideInText(strings.Join(strings.Fields(s.Request), " ")) }
+func (s Session) Asked() string {
+	var out []string
+	request, _ := s.read()
+	for _, p := range request {
+		out = append(out, strings.Fields(p.plain())...)
+	}
+	return strings.Join(out, " ")
+}
 
 // Words is how many words the answer has, its marks aside.
 func (s Session) Words() int {
@@ -36,8 +50,12 @@ func (s Session) Words() int {
 func RenderSession(s Session) *image.NRGBA {
 	fs := newReadingFaces()
 	width := windowWidth() - 2*sidePx*scale
-	asked := fs.lay(hidePassages([]passage{{text: styled(strings.TrimSpace(s.Request), textStyle{bold: true})}}), width)
-	answer := fs.lay(parseAnswer(s.Answer), width)
+	request, answered := s.read()
+	for i := range request {
+		request[i].text = bolded(request[i].text)
+	}
+	asked := fs.lay(request, width)
+	answer := fs.lay(answered, width)
 	strip := (2*requestPadPx+requestLabel)*scale + asked.height
 	line := borderPx * scale
 

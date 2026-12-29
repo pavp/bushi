@@ -37,9 +37,12 @@ func TestParseTableReadsCSVAndTabs(t *testing.T) {
 
 func TestTableHidesSecrets(t *testing.T) {
 	got := parseTable(t, "user,password,max_tokens,key,value,note\nana,hunter2,5,api_token,hunter2,password=hunter2\nleo,,7,theme,dark,NULL").shown()
-	want := [][]string{{"ana", redacted, "5", "api_token", redacted, "password=" + redacted}, {"leo", "", "7", "theme", "dark", "NULL"}}
+	want := [][]string{{redacted, redacted, redacted, "api_token", redacted, redacted}, {"leo", "", "7", "theme", "dark", "NULL"}}
 	if !reflect.DeepEqual(got.Rows, want) {
 		t.Errorf("shows %q, want %q", got.Rows, want)
+	}
+	if beside := parseTable(t, "user,password,max_tokens,note\nana,hunter2,5,password=hunter2").shown(); !reflect.DeepEqual(beside.Rows, [][]string{{redacted, redacted, redacted, redacted}}) {
+		t.Errorf("a row with no key shows %q", beside.Rows)
 	}
 	if schema := parseTable(t, "column_name,type,default\npassword,text,NULL\ntoken,text,hunter2").shown(); !reflect.DeepEqual(schema.Rows, [][]string{{"password", "text", "NULL"}, {"token", "text", redacted}}) {
 		t.Errorf("a schema shows %q", schema.Rows)
@@ -100,5 +103,37 @@ func TestTableFitsItsWindow(t *testing.T) {
 	}
 	if none, err := NewTableCard("none", parseTable(t, "id,name")); err != nil || none.Count() != "0 rows" || none.Render() == nil {
 		t.Errorf("a table with no rows gives %v", err)
+	}
+}
+
+func TestTableHidesWhatStandsBesideASecretsName(t *testing.T) {
+	for in, want := range map[string]string{
+		"name,value\nAPI key,hunter2\nadmin password,hunter2":      "API key|<v>\nadmin password|<v>",
+		"configKey,configValue\napiToken,hunter2\ntheme,dark":      "apiToken|<v>\ntheme|dark",
+		"name,setting\nssl_passphrase,hunter2":                     "ssl_passphrase|<v>",
+		"id,key,content\n7,api_token,hunter2-token":                "7|api_token|<v>",
+		"field,before,after\nsecret,hunter2,hunter2":               "secret|<v>|<v>",
+		"key,previous,current_value\njwt,hunter2,hunter2":          "jwt|<v>|<v>",
+		"setting,value\napi_token,hunter2":                         "api_token|<v>",
+		"data,value\napi_token,hunter2":                            "api_token|<v>",
+		"key,value\nauth:token,hunter2":                            "auth:<v>|<v>",
+		"key,value\n/prod/api/key,hunter2":                         "/prod/api/key|<v>",
+		"key,value\nPassword for the admin user,hunter2":           "Password for the admin user|<v>",
+		"data,key\nsupersecret,api_token":                          "<v>|<v>",
+		"current,key\nhunter2,api_token":                           "<v>|api_token",
+		"value,key\nhunter2-token,api_token":                       "<v>|api_token",
+		"column_name,data_type,nullable\npassword_hash,text,no":    "password_hash|text|no",
+		"id,note\n1,the admin password for staging is hunter2 now": "1|<v>",
+	} {
+		var rows []string
+		for _, r := range parseTable(t, in).shown().Rows {
+			rows = append(rows, strings.ReplaceAll(strings.Join(r, "|"), redacted, "<v>"))
+		}
+		if got := strings.Join(rows, "\n"); got != want {
+			t.Errorf("%q shows\n%s\nwant\n%s", in, got, want)
+		}
+	}
+	if _, err := ParseTable([]byte("key|value\napi_token|hunter2")); err == nil {
+		t.Error("values joined by a pipe are read as one column")
 	}
 }

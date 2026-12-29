@@ -30,9 +30,12 @@ var (
 	// aligned is the rule a database client draws under a header it aligned for reading.
 	aligned      = regexp.MustCompile(`^[\s|+-]*-{2,}[\s|+-]*$`)
 	columnHeader = regexp.MustCompile(`(?i)^(column|column[_ ]name|field|cid)$`)
-	valueHeader  = regexp.MustCompile(`(?i)(^|[_ ])(value|val|default)($|[_ ])`)
-	callCell     = regexp.MustCompile(`^[\w.]+\(.*\)$`)
-	boolCell     = regexp.MustCompile(`(?i)^(true|false)$`)
+	// keyHeader heads the names of a table of names and values.
+	keyHeader = regexp.MustCompile(`(?i)(name|key|setting|field|column|variable|option|property|param|parameter|config|data|label)$`)
+	// harmless heads what tells no secret in a row that names one.
+	harmless = regexp.MustCompile(`(?i)^(c?id|pk|type|data_?type|(is_?)?null(able)?|not_?null|primary_?key|length|table(_?name)?|schema(_?name)?|(created|updated|expires)_?at)$`)
+	callCell = regexp.MustCompile(`^[\w.]+\(.*\)$`)
+	boolCell = regexp.MustCompile(`(?i)^(true|false)$`)
 )
 
 // ParseTable reads rows saved as CSV or as tab-separated text, the first one their header.
@@ -61,6 +64,9 @@ func ParseTable(saved []byte) (Table, error) {
 			return Table{}, err
 		}
 	}
+	if len(rows[0]) == 1 && strings.ContainsAny(rows[0][0], ";|") {
+		return Table{}, errors.New("its values are not separated by commas or tabs")
+	}
 	for i, row := range rows {
 		if len(row) != len(rows[0]) {
 			return Table{}, fmt.Errorf("row %d has %d values and the header %d", i, len(row), len(rows[0]))
@@ -69,18 +75,33 @@ func ParseTable(saved []byte) (Table, error) {
 	return Table{rows[0], rows[1:]}, nil
 }
 
-// shown is the table with its secrets hidden: all under a header named like one, and the value beside a name like one.
+// shown is the table with its secrets hidden: all under a header named like one, and in a row that
+// names one all but its key and what tells nothing.
 func (t Table) shown() Table {
 	out := Table{}
 	for _, h := range t.Header {
 		out.Header = append(out.Header, hideInText(h))
 	}
 	for _, row := range t.Rows {
-		named := slices.ContainsFunc(row, func(v string) bool { return !strings.ContainsAny(strings.TrimSpace(v), " \n") && secretName(v) })
+		named, key, keys := false, -1, 0
+		for i, v := range row {
+			if secretName(v) && !countWord.MatchString(v) || nameEnd(styled(v, textStyle{})) >= 0 {
+				named = true
+				if keyHeader.MatchString(t.Header[i]) {
+					key, keys = i, keys+1
+				}
+			}
+		}
+		if keys > 1 {
+			// One of the names may be the other's value.
+			key = -1
+		}
 		cells := make([]string, len(row))
 		for i, v := range row {
-			cells[i] = hideInText(v)
-			if h := t.Header[i]; strings.ToLower(v) != "null" && (hides(h, v) || named && valueHeader.MatchString(h) && hides("secret", v)) {
+			if cells[i] = hideInProse(v); i == key && !strings.ContainsAny(v, " \n") {
+				cells[i] = hideInText(v)
+			}
+			if h := t.Header[i]; strings.ToLower(v) != "null" && (hides(h, v) || named && i != key && !harmless.MatchString(h) && hides("secret", v)) {
 				cells[i] = redacted
 			}
 		}

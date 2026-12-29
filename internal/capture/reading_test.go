@@ -39,7 +39,7 @@ func TestLaidTextFitsItsWidthAndKeepsEveryWord(t *testing.T) {
 
 func drawn(text string) *image.NRGBA {
 	fs := newReadingFaces()
-	laid := fs.lay(parseAnswer(text), 1200)
+	laid := fs.lay(hiddenAnswer(text), 1200)
 	img := image.NewNRGBA(image.Rect(0, 0, 1200, laid.height))
 	draw.Draw(img, img.Rect, image.NewUniform(colorAt(palette.bg)), image.Point{}, draw.Src)
 	laid.draw(img, fs, image.Point{}, colorAt(palette.fg))
