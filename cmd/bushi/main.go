@@ -288,11 +288,11 @@ Commands:
   capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>
                                 Draw two saved outputs, under the command or the title as in
                                 capture term --file, as <prefix>-before.png and
-                                <prefix>-after.png, the same size, with the lines only one side has
-                                marked in amber, or red when the command printed the whole line in
-                                red; prints one JSON line with both files, their changed line
-                                counts and the layout: side-by-side when both fit in 48 columns,
-                                else stacked
+                                <prefix>-after.png, the same size: a line only the before has is
+                                marked in soft red and one only the after has in soft green, the
+                                whole row, or just its left edge when every line changed; prints
+                                one JSON line with both files, their changed line counts and the
+                                layout: side-by-side when both fit in 48 columns, else stacked
   capture check <pr-block.md>   Compare the alt text of each ![<alt>](./<file>.png) in an evidence
                                 block with the one bushi capture printed for that image, which it
                                 keeps in the PNG; images it did not draw are skipped. Prints each

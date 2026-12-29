@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const pixelsDigest = "08db1de0f1a1108df5f12a27786492f9aa1bb3ac02e7f2df0b1c0b7f6a083132"
+const pixelsDigest = "ceabb056c91f7dbac579883d0b9196ff0f110c8bb6c333546d1bd251e3f74ac7"
 
 func render(t *testing.T, c Card) (*image.NRGBA, layout) {
 	t.Helper()
@@ -97,7 +97,7 @@ func TestRenderOddInputsDoNotPanic(t *testing.T) {
 	if b := Render(Card{}).Bounds(); b.Empty() {
 		t.Errorf("an empty card renders empty")
 	}
-	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("界\nok")), Bands: map[int]Band{-1: Changed, 99: Failed, 1: Changed}})
+	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("界\nok")), Bands: map[int]Band{-1: Removed, 99: Added, 1: Removed}})
 	r := l.row(1)
 	if got := img.NRGBAAt(l.card.Min.X+l.border+1, (r.Min.Y+r.Max.Y)/2); got != colorAt(palette.bg) {
 		t.Errorf("line 0 edge = %v, want no band from out-of-range indices", got)
@@ -127,7 +127,7 @@ func TestRenderColorsAndAttributes(t *testing.T) {
 	if n := inCell(img, l, 1, 4, colorAt(palette.fg)); n != 0 {
 		t.Errorf("dim cell has %d full-strength pixels, want none", n)
 	}
-	if inCell(img, l, 1, 4, blend(palette.fg, palette.bg, dimMix)) == 0 {
+	if inCell(img, l, 1, 4, mixRGB(colorAt(palette.fg), colorAt(palette.bg), dimMix)) == 0 {
 		t.Errorf("dim cell is not drawn in the dimmed color")
 	}
 	if inCell(img, l, 1, 5, color.NRGBA{0xff, 0, 0, 0xff}) == 0 {
@@ -155,7 +155,7 @@ func TestRenderBoldUsesBoldFace(t *testing.T) {
 }
 
 func TestRenderBands(t *testing.T) {
-	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("same\nchanged\nfailed")), Bands: map[int]Band{1: Changed, 2: Failed}})
+	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("same\nremoved\nadded")), Bands: map[int]Band{1: Removed, 2: Added}})
 	accent := func(line int) color.NRGBA {
 		r := l.row(line + 1)
 		return img.NRGBAAt(l.card.Min.X+l.border+1, (r.Min.Y+r.Max.Y)/2)
@@ -163,23 +163,23 @@ func TestRenderBands(t *testing.T) {
 	if got := accent(0); got != colorAt(palette.bg) {
 		t.Errorf("unmarked line edge = %v, want the background", got)
 	}
-	if got := accent(1); got != colorAt(palette.amber) {
-		t.Errorf("changed line edge = %v, want amber", got)
+	if got := accent(1); got != colorAt(palette.removed) {
+		t.Errorf("removed line edge = %v, want soft red", got)
 	}
-	if got := accent(2); got != colorAt(palette.red) {
-		t.Errorf("failed line edge = %v, want red", got)
+	if got := accent(2); got != colorAt(palette.added) {
+		t.Errorf("added line edge = %v, want soft green", got)
 	}
 	r := l.row(2)
 	tint := img.NRGBAAt(l.card.Max.X-l.pad, (r.Min.Y+r.Max.Y)/2)
-	if tint != blend(palette.amber, palette.bg, bandMix) {
-		t.Errorf("changed line tint = %v, want amber over the background", tint)
+	if tint != colorAt(palette.removedTint) {
+		t.Errorf("removed line tint = %v, want a soft red", tint)
 	}
 }
 
 // TestRenderPixelsDigest pins the pixels of one card, so a run on another system (CI runs Linux) shows
 // whether captures render the same there. A deliberate change to the card's look updates the digest.
 func TestRenderPixelsDigest(t *testing.T) {
-	c := Card{Command: "bushi task status", Grid: Parse([]byte("Task demo\n  \x1b[32m[x]\x1b[0m T1 \x1b[1mparse\x1b[0m \x1b[2mdim\x1b[0m\n\x1b[31merror: over budget\x1b[0m")), Bands: map[int]Band{1: Changed, 2: Failed}}
+	c := Card{Command: "bushi task status", Grid: Parse([]byte("Task demo\n  \x1b[32m[x]\x1b[0m T1 \x1b[1mparse\x1b[0m \x1b[2mdim\x1b[0m\n\x1b[31merror: over budget\x1b[0m")), Bands: map[int]Band{1: Removed, 2: Added}}
 	sum := sha256.Sum256(Render(c).Pix)
 	if got := hex.EncodeToString(sum[:]); got != pixelsDigest {
 		t.Errorf("pixel digest = %s, want %s", got, pixelsDigest)

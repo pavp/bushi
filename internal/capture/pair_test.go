@@ -19,23 +19,45 @@ func TestDiffCardsIdenticalOutputs(t *testing.T) {
 	}
 }
 
-func TestDiffCardsMarksChangedLines(t *testing.T) {
-	p := DiffCards(Card{Command: "x"}, []byte("a\nb\nc"), []byte("a\nB\nc\nd"))
-	if want := map[int]Band{1: Changed}; !maps.Equal(p.Before.Bands, want) {
+func TestDiffCardsMarksRemovedAndAddedLines(t *testing.T) {
+	p := DiffCards(Card{Command: "x"}, []byte("a\nb\nc"), []byte("a\nB\nc\n\x1b[31merror: d\x1b[0m"))
+	if want := map[int]Band{1: Removed}; !maps.Equal(p.Before.Bands, want) {
 		t.Errorf("before bands = %v, want %v", p.Before.Bands, want)
 	}
-	if want := map[int]Band{1: Changed, 3: Changed}; !maps.Equal(p.After.Bands, want) {
+	// An added error line keeps its own red text; its mark says it was added.
+	if want := map[int]Band{1: Added, 3: Added}; !maps.Equal(p.After.Bands, want) {
 		t.Errorf("after bands = %v, want %v", p.After.Bands, want)
 	}
 }
 
-func TestDiffCardsRedOnlyForChangedErrorLines(t *testing.T) {
-	before := "\x1b[31merror: old\x1b[0m\nok"
-	after := "\x1b[31merror: old\x1b[0m\n\x1b[91merror: \x1b[1mnew\x1b[0m\nok \x1b[31mred word\x1b[0m"
-	p := DiffCards(Card{Command: "x"}, []byte(before), []byte(after))
-	want := map[int]Band{1: Failed, 2: Changed}
-	if !maps.Equal(p.After.Bands, want) {
-		t.Errorf("after bands = %v, want %v (an unchanged error line keeps no band; one red word is not an error line)", p.After.Bands, want)
+func TestMarksTintTheRowUnlessEveryLineChanged(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after string
+		tinted              bool
+	}{
+		{"one line of two", "same\nold", "same\nnew", true},
+		{"every line, blank ones aside", "old\n\nold too", "new\n\nnew too", false},
+	} {
+		p := DiffCards(Card{Command: "x"}, []byte(tc.before), []byte(tc.after))
+		for _, side := range []struct {
+			card       Card
+			edge, tint uint32
+		}{{p.Before, palette.removed, palette.removedTint}, {p.After, palette.added, palette.addedTint}} {
+			img, l := render(t, side.card)
+			last := len(side.card.Grid.Lines)
+			r := l.row(last)
+			mid := (r.Min.Y + r.Max.Y) / 2
+			if got := img.NRGBAAt(l.card.Min.X+l.border+1, mid); got != colorAt(side.edge) {
+				t.Errorf("%s: edge = %v, want %06x", tc.name, got, side.edge)
+			}
+			want := side.tint
+			if !tc.tinted {
+				want = palette.bg
+			}
+			if got := img.NRGBAAt(l.card.Max.X-l.pad, mid); got != colorAt(want) {
+				t.Errorf("%s: row = %v, want %06x", tc.name, got, want)
+			}
+		}
 	}
 }
 

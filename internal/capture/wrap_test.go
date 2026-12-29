@@ -61,8 +61,8 @@ func TestRenderHasTwoWidths(t *testing.T) {
 }
 
 func TestRenderMarksEveryRowOfAWrappedLine(t *testing.T) {
-	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("same\n" + strings.Repeat("word ", 30) + "\nsame")), Bands: map[int]Band{1: Changed}})
-	for row, want := range map[int]uint32{1: palette.bg, 2: palette.amber, 3: palette.amber, 4: palette.bg} {
+	img, l := render(t, Card{Command: "x", Grid: Parse([]byte("same\n" + strings.Repeat("word ", 30) + "\nsame")), Bands: map[int]Band{1: Added}})
+	for row, want := range map[int]uint32{1: palette.bg, 2: palette.added, 3: palette.added, 4: palette.bg} {
 		r := l.row(row)
 		if got := img.NRGBAAt(l.card.Min.X+l.border+1, (r.Min.Y+r.Max.Y)/2); got != colorAt(want) {
 			t.Errorf("row %d edge = %v, want %06x", row, got, want)
