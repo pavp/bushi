@@ -22,6 +22,7 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 		"Contraseña cambiada de sunshine a moon", "Password replaced with sunshine", "Password replaced by sunshine", "Password rotated from sunshine", "Pin the app sent you → 4821", "Pin the app sent you - 4821", "Pin the app sent you (4821)", "Pin the user got will be 4821",
 		"Password became sunshine", "Password | sunshine", "A senha é sunshine", "Le mot de passe est sunshine", "Das Passwort ist sunshine", "Password [sunshine] is wrong", "Passwords:\n- moon\n- sunshine", "sunshine is your new password", "Hi. sunshine es tu clave",
 		"Token not found, use sunshine", "The new password is different: sunshine", "Las contraseñas no coinciden: sunshine", "Contraseñas incorrectas, la nueva es sunshine", "Usuario o contraseña incorrectos, prueba sunshine", "Password found sunshine",
+		"Password found\nsunshine for now", "Password found.\n\nsunshine for now", "Token not found\nuse sunshine", "The new password is different\nsunshine for now", "La contraseña no coincide\nsunshine for now", "Las contraseñas no coinciden\nsunshine for now", "Usuario o contraseña incorrectos\nsunshine for now", "Credenciales incorrectas\nsunshine for now",
 	} {
 		quoted, _ := json.Marshal(said)
 		for name, body := range map[string]string{

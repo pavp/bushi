@@ -13,6 +13,8 @@ var (
 	// states say how a secret is, never what it is.
 	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully failed sent created deleted removed rotated generated refreshed used found match different short long weak closed ended " +
 		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto incorrectas incorrectos coincide coinciden errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
+	// unsettled are the states after which the next line may still give the value.
+	unsettled = wordSet("found different coincide coinciden incorrectas incorrectos")
 	// fillers join states into a sentence, and nouns are what it speaks of. No word here may be a usual password, as
 	// admin, user or secret.
 	fillers = wordSet("contact not no longer already been be is are was were too allowed set reset present provided must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign use between shorter equal contain contains include one uppercase lowercase special mismatch do does expire try will up out " +
@@ -125,7 +127,10 @@ func hideInSentence(text string) string {
 		start := strings.LastIndexAny(line[:end], " \t") + 1
 		name := line[start:end]
 		// A line that says nothing of its secret leaves the value for the next one.
-		awaited = leadsIn(line) || !slices.ContainsFunc(strings.Fields(strings.ToLower(line[end:])), func(w string) bool { return states[strings.Trim(w, around)] })
+		awaited = leadsIn(line) || !slices.ContainsFunc(strings.Fields(strings.ToLower(line[end:])), func(w string) bool {
+			w = strings.Trim(w, around)
+			return states[w] && !unsettled[w]
+		})
 		if bare := strings.TrimLeft(name, around); !plainName.MatchString(bare) && spokenName.FindString(bare) != bare && !spacedKey.MatchString(line[:end]) {
 			name = hideWords(name)
 		}
