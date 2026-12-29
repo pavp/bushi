@@ -119,7 +119,8 @@ fi
 
 failed=0
 if [ -s "$work/tests" ]; then
-	export work
+	mkdir "$work/shared"
+	export work BUSHI_TEST_SHARED="$work/shared"
 	# A test that ends its process early, with status 0 too, leaves no result line and counts as failed.
 	xargs -P "$jobs" -L 1 bash -c '
 		cd "$0" && "$work/$1.test" -test.v -test.count=1 -test.timeout=10m -test.run "^$2\$" > "$work/logs/$1.$2" 2>&1 &&

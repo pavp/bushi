@@ -63,7 +63,7 @@ func TestMain(m *testing.M) {
 	prHead = func(string, string, string) (string, error) { return "", errors.New("tests do not reach GitHub") }
 	code := m.Run()
 	os.RemoveAll(config)
-	if templateRepo.dir != "" {
+	if templateRepo.dir != "" && filepath.Dir(templateRepo.dir) != os.Getenv("BUSHI_TEST_SHARED") {
 		os.RemoveAll(templateRepo.dir)
 	}
 	os.Exit(code)

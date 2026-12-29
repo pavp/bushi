@@ -12,8 +12,9 @@ import (
 	"testing"
 )
 
-// templateRepo is a repository on main with one empty commit, built once per test process and copied
-// by repoOnBranch: git init and commit are the costliest fixture steps, and hundreds of tests repeat them.
+// templateRepo is a repository on main with one empty commit, built once and copied by repoOnBranch: git init
+// and commit are the costliest fixture steps, and hundreds of tests repeat them. The processes of one
+// scripts/test.sh run share it in BUSHI_TEST_SHARED; without that, each process builds its own.
 var templateRepo struct {
 	once sync.Once
 	dir  string
@@ -26,6 +27,14 @@ func repoOnBranch(t *testing.T, branch string) string {
 		t.Skip("git not on PATH")
 	}
 	templateRepo.once.Do(func() {
+		shared := ""
+		if root := os.Getenv("BUSHI_TEST_SHARED"); root != "" {
+			shared = filepath.Join(root, "template-repo")
+			if _, err := os.Stat(shared); err == nil {
+				templateRepo.dir = shared
+				return
+			}
+		}
 		templateRepo.dir, templateRepo.err = os.MkdirTemp("", "bushi-template-repo-")
 		if templateRepo.err != nil {
 			return
@@ -35,6 +44,10 @@ func repoOnBranch(t *testing.T, branch string) string {
 				templateRepo.err = fmt.Errorf("git %v: %v %s", args, err, out)
 				return
 			}
+		}
+		// The first process to finish wins; another keeps its own.
+		if shared != "" && os.Rename(templateRepo.dir, shared) == nil {
+			templateRepo.dir = shared
 		}
 	})
 	if templateRepo.err != nil {
