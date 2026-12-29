@@ -11,13 +11,13 @@ import (
 
 var (
 	// states say how a secret is, never what it is.
-	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully failed sent created deleted removed rotated generated refreshed used match short long weak closed ended " +
-		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
+	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully failed sent created deleted removed rotated generated refreshed used found match different short long weak closed ended " +
+		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto incorrectas incorrectos coincide coinciden errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
 	// fillers join states into a sentence, and nouns are what it speaks of. No word here may be a usual password, as
 	// admin, user or secret.
-	fillers = wordSet("contact not no longer already been be is are was were too allowed set reset present provided found must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign use between shorter equal contain contains include one uppercase lowercase special mismatch do does expire try will up out " +
+	fillers = wordSet("contact not no longer already been be is are was were too allowed set reset present provided must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign use between shorter equal contain contains include one uppercase lowercase special mismatch do does expire try will up out " +
 		"es ha sido ya muy demasiado debe tener al menos más de la el que y o para por favor vuelve inicia este esta acceder en han")
-	nouns = wordSet("access resource request header field action audience string number letter digit symbol code error email link page account name value support new old current different same recurso correo código cuenta enlace sesión")
+	nouns = wordSet("access resource request header field action audience string number letter digit symbol code error email link page account name value support new old current same recurso correo código cuenta enlace sesión")
 	// others are the names of secrets a sentence may add to the first one.
 	others      = wordSet("token tokens password passwords jwt csrf otp cookie cookies credentials session authorization authentication api key keys pin clave claves contraseña contraseñas")
 	determiners = wordSet("this the your")

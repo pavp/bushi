@@ -200,8 +200,9 @@ func opens(r []rune, i, n int) bool {
 
 var (
 	nameWord = regexp.MustCompile(`[\p{L}\p{N}_.\-]+`)
-	// spokenName is a secret's name in other languages a session may use.
-	spokenName = regexp.MustCompile(`(?i)contrase(?:ñ|n\x{303}?)a|credencial|senha|mot de passe|passwort|kennwort`)
+	// spokenName is a secret's name in other languages a session may use, its plural only where the word ends: what runs
+	// on may be the value.
+	spokenName = regexp.MustCompile(`(?i)(?:contrase(?:ñ|n\x{303}?)a|senha)(?:s\b)?|credencial(?:es\b)?|mot de passe|passwort|kennwort`)
 	// countWord is a name that counts tokens and holds none.
 	countWord = regexp.MustCompile(`(?i)^max_?tokens$|^token_?(count|limit)$`)
 	// plainName is a secret's name and nothing else: a word that only contains one, as supersecret, may be the value.

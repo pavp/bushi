@@ -21,6 +21,7 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 		"La contraseña se ha establecido en sunshine", "Contraseña restablecida en sunshine", "Clave reiniciada a sunshine", "Contraseña reemplazada por sunshine", "PIN configurado como sunshine", "Clave fijada en sunshine", "Contraseña puesta a sunshine", "La clave pasó a ser sunshine", "Pon la clave a sunshine",
 		"Contraseña cambiada de sunshine a moon", "Password replaced with sunshine", "Password replaced by sunshine", "Password rotated from sunshine", "Pin the app sent you → 4821", "Pin the app sent you - 4821", "Pin the app sent you (4821)", "Pin the user got will be 4821",
 		"Password became sunshine", "Password | sunshine", "A senha é sunshine", "Le mot de passe est sunshine", "Das Passwort ist sunshine", "Password [sunshine] is wrong", "Passwords:\n- moon\n- sunshine", "sunshine is your new password", "Hi. sunshine es tu clave",
+		"Token not found, use sunshine", "The new password is different: sunshine", "Las contraseñas no coinciden: sunshine", "Contraseñas incorrectas, la nueva es sunshine", "Usuario o contraseña incorrectos, prueba sunshine", "Password found sunshine",
 	} {
 		quoted, _ := json.Marshal(said)
 		for name, body := range map[string]string{
@@ -55,6 +56,21 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 	}
 }
 
+func TestAPluralNameOfASecretIsDrawnWhole(t *testing.T) {
+	for said, want := range map[string]string{
+		"Tus contraseñas son sunshine":   "Tus contraseñas son " + redacted,
+		"Contraseñas: sunshine":          "Contraseñas: " + redacted,
+		"Contrasen\u0303as: sunshine":    "Contrasen\u0303as: " + redacted,
+		"Tus credenciales son sunshine":  "Tus credenciales son " + redacted,
+		"As senhas são sunshine":         "As senhas " + redacted,
+		"Tus contraseñasunshine cambian": "Tus contraseña " + redacted,
+	} {
+		if got := hideInMessage(said); got != want {
+			t.Errorf("%q is drawn as %q, want %q", said, got, want)
+		}
+	}
+}
+
 // TestRequestPanelDrawsAnyValueAlike gives usual passwords that are also words of ordinary sentences.
 func TestRequestPanelDrawsAnyValueAlike(t *testing.T) {
 	draw := func(said string) string {
@@ -84,6 +100,7 @@ func TestRequestPanelKeepsSentencesThatHideNothing(t *testing.T) {
 		"Deleted project 42 of ana@x.test", "La palabra clave es `zapatos`", "Pin the version to 1.2.3", "max_tokens is 4096",
 		"\"password\" is required", "Field 'password' is required", "The \"password\" is required", "The user's token is expired",
 		"Password is too common", "password must be longer than or equal to 8 characters", "Password must be between 8 and 64 characters", "Password must be a string", "Token is not valid for this audience", "Missing Authorization header", "La contraseña fue cambiada", "Contraseña actualizada correctamente", "This is your token", "Passwords do not match", "The token has already been used", "Your password will expire in 5 days", "The password and token are required", "The token is not a string", "CSRF token mismatch", "Too many password attempts, try again in 5 minutes", "Your token has been revoked. Contact support.", "Pin all dependencies to v1.2.3", "Token (JWT) is expired", "Password - required", "Password reset email sent",
+		"Token not found", "La contraseña no coincide", "Las contraseñas no coinciden", "Usuario o contraseña incorrectos", "Credenciales incorrectas", "The new password must be different from the old password",
 	} {
 		quoted, _ := json.Marshal(said)
 		if got := bodyText(parseResponse(t, "HTTP/1.1 400 Bad Request\n\n{\"error\":"+string(quoted)+"}").Body); got != "{\n  \"error\": "+string(quoted)+"\n}" {
