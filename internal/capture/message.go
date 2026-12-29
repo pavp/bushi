@@ -115,21 +115,24 @@ func hideInSentence(text string) string {
 		if len(words) == 0 {
 			continue
 		}
+		end := nameEnd(styled(line, textStyle{}))
+		if end >= 0 {
+			end = len(string([]rune(line)[:end]))
+		}
+		// Only a line that turns its secret down leaves no value for the next one.
+		leaves := end >= 0 && (leadsIn(line) || !refuses(line[end:]))
 		if (awaited || named && (len(words) == 1 || bullet.MatchString(line)) && !others[strings.ToLower(words[0])]) && !saysHow(line, true) {
-			lines[i], awaited = redacted, false
+			lines[i], awaited = redacted, leaves
 			continue
 		}
-		end := nameEnd(styled(line, textStyle{}))
 		if end < 0 {
 			lines[i], awaited = hideWords(line), awaited && !refuses(line)
 			continue
 		}
 		named = true
-		end = len(string([]rune(line)[:end]))
 		start := strings.LastIndexAny(line[:end], " \t") + 1
 		name := line[start:end]
-		// Only a line that turns its secret down leaves no value for the next one.
-		awaited = leadsIn(line) || !refuses(line[end:])
+		awaited = leaves
 		if bare := strings.TrimLeft(name, around); !plainName.MatchString(bare) && spokenName.FindString(bare) != bare && !spacedKey.MatchString(line[:end]) {
 			name = hideWords(name)
 		}
