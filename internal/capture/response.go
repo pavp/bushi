@@ -46,7 +46,7 @@ func ParseResponse(saved []byte) (Response, error) {
 		if status == nil {
 			break
 		}
-		r = Response{Reason: hideInText(strings.TrimSpace(status[2]))}
+		r = Response{Reason: hideInMessage(hideInText(strings.TrimSpace(status[2])))}
 		r.Code, _ = strconv.Atoi(status[1])
 		head, body, _ := strings.Cut(text[len(status[0])-strings.Count(status[0], "\n"):], "\n\n")
 		for line := range strings.Lines(ansi.Strip(head)) {
@@ -86,8 +86,12 @@ func (r Response) HeaderLines(name string) []string {
 // bodyGrid lays out a body, a JSON one indented and colored with its values as the server wrote them.
 func bodyGrid(body string) Grid {
 	var indented bytes.Buffer
-	if !json.Valid([]byte(body)) || json.Indent(&indented, []byte(hideInJSON(body)), "", "  ") != nil {
-		return Parse([]byte(hideInText(body)))
+	if !json.Valid([]byte(body)) || json.Indent(&indented, []byte(hideInMessage(hideInJSON(body))), "", "  ") != nil {
+		// A color code inside a sentence would keep its words from being read.
+		if plain := ansi.Strip(body); hideInMessage(hideInText(plain)) != plain {
+			body = plain
+		}
+		return Parse([]byte(hideInMessage(hideInText(body))))
 	}
 	var g Grid
 	for _, line := range strings.Split(indented.String(), "\n") {

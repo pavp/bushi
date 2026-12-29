@@ -42,7 +42,7 @@ func cleanPath(path string) string {
 			path = "/" + path
 		}
 	}
-	return hideInText(path)
+	return hideInMessage(hideInText(path))
 }
 
 var methodInk = map[string]uint32{"GET": palette.ansi[4], "POST": palette.ansi[2], "PUT": palette.ansi[3], "PATCH": palette.ansi[3], "DELETE": palette.ansi[1]}

@@ -161,12 +161,12 @@ func hideInJSON(doc string) string {
 		case first == ':' || strings.TrimSpace(token) == "":
 		case isKey:
 			json.Unmarshal([]byte(token), &name)
-			token, isKey = hideInString(token), false
+			token, isKey = hideInString(token, hideInText), false
 		case hides(name, strings.Trim(token, `"`)) ||
 			(in.secret || in.named && strings.EqualFold(name, "value")) && hides("secret", strings.Trim(token, `"`)):
 			token = `"` + redacted + `"`
 		case first == '"':
-			token = hideInString(token)
+			token = hideInString(token, hideInText)
 		}
 		out.WriteString(token)
 	}
@@ -182,13 +182,13 @@ func namesSecret(doc string) bool {
 	return secretName(name) || secretName(key)
 }
 
-// hideInString hides the secrets inside a JSON string, written again only when it holds one.
-func hideInString(quoted string) string {
+// hideInString hides with hide the secrets inside a JSON string, written again only when it holds one.
+func hideInString(quoted string, hide func(string) string) string {
 	var text string
 	if json.Unmarshal([]byte(quoted), &text) != nil {
 		return quoted
 	}
-	hidden := hideInText(text)
+	hidden := hide(text)
 	if hidden == text {
 		return quoted
 	}
@@ -243,5 +243,5 @@ func hideInHeader(line string) string {
 	if hides(name, value) {
 		return name + ": " + redacted
 	}
-	return name + ":" + hideInText(value)
+	return name + ":" + hideInMessage(hideInText(value))
 }

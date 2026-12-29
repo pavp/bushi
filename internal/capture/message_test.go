@@ -1,0 +1,76 @@
+package capture
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
+	const value = "sunshine"
+	for _, said := range []string{
+		"password is `sunshine`", "Your password is sunshine", "Your temporary password is: sunshine", "Your new password is\nsunshine", "The token — sunshine1", "Use sunshine1 as the password",
+		"password hunter2, keep it", "The API key is sunshine", "La contraseña es sunshine", "Tu clave es sunshine", "Your PIN is 1234", "Password changed to sunshine",
+		"password is required, now it is sunshine", "The password is not sunshine", "The password is correct sunshine", "Your password is user", "run curl --token sunshine now",
+		`The password is "sunshine"`, "Welcome.\nYour password is sunshine.\nBye", "Your token is at sunshine", "Your token is 8 sunshine",
+		"password (sunshine)", "password -> sunshine", "Password — sunshine", "Password - sunshine", "Use `sunshine` as the password", "Use 'sunshine' as the password", "Log in with “sunshine” as password", "Here is your token.\n\nsunshine", "Your 'password' → sunshine",
+		"Error: the new password\n\nsunshine, keep it", "La clave de acceso → sunshine", "Your password for ana - sunshine", "Your password (sunshine", "Your password is `sunshine", "New password 'sunshine", "The password for ana\nsunshine for now",
+	} {
+		quoted, _ := json.Marshal(said)
+		for name, body := range map[string]string{
+			"text": said, "JSON": `{"id":7,"message":` + string(quoted) + `}`, "list": `{"errors":[{"detail":` + string(quoted) + `}]}`, "string": string(quoted),
+			"lines": "{\"a\":\"b\"}\n{\"message\":" + string(quoted) + "}", "event": `data: {"message":` + string(quoted) + `}`,
+		} {
+			got := bodyText(parseResponse(t, "HTTP/1.1 200 OK\n\n"+body).Body)
+			for _, v := range []string{value, "hunter2", "1234", "is user"} {
+				if strings.Contains(got, v) {
+					t.Errorf("%s %q is drawn as %s", name, said, got)
+				}
+			}
+			if strings.Contains(got, redacted+redacted) || strings.Contains(got, redacted+" "+redacted) {
+				t.Errorf("%s %q shows how many words it hides: %s", name, said, got)
+			}
+			if !strings.Contains(got, redacted) || name == "JSON" && !strings.Contains(got, `"id": 7`) {
+				t.Errorf("%s %q is drawn as %s", name, said, got)
+			}
+		}
+	}
+	r := parseResponse(t, "HTTP/1.1 400 Password is sunshine\nX-Message: your password is sunshine\nWWW-Authenticate: Bearer realm=\"api\", error_description=\"The token is sunshine\"\n\nThe tokens are [\"sunshine\"] and \x1b[1mpassword\x1b[0m \x1b[1mis\x1b[0m sunshine")
+	if got := r.Status() + strings.Join(append(r.HeaderLines("x-message"), r.HeaderLines("www-authenticate")...), "") + bodyText(r.Body); strings.Contains(got, value) {
+		t.Errorf("drawn as %s", got)
+	}
+	for _, line := range []string{"GET /a?message=password+is+sunshine&page=2", "GET /a?message=your%20password%20is%20sunshine&page=2", "GET /a?message=la%2520clave%2520es%2520sunshine&page=2"} {
+		if q, err := ParseRequest(line); err != nil || strings.Contains(q.Path, value) || !strings.HasSuffix(q.Path, "&page=2") {
+			t.Errorf("%s: path %q, %v", line, q.Path, err)
+		}
+	}
+}
+
+func TestRequestPanelKeepsSentencesThatHideNothing(t *testing.T) {
+	for _, said := range []string{
+		"Password is required", "The token is expired.", "Token has expired", "Invalid password", "The token is missing or invalid", "Password must be at least 8 characters long", "Password is required\nEmail is required", "Password is too short, it needs at least 12 characters",
+		"Session is not valid; please log in again", "You need a token to access this resource", "La contraseña es obligatoria", "La clave es incorrecta", "El PIN debe tener al menos 4 dígitos",
+		"Deleted project 42 of ana@x.test", "La palabra clave es `zapatos`", "Pin the version to 1.2.3", "max_tokens is 4096",
+		"\"password\" is required", "Field 'password' is required", "The \"password\" is required", "The user's token is expired", "Token (JWT) is expired", "Password - required", "Password reset email sent",
+	} {
+		quoted, _ := json.Marshal(said)
+		if got := bodyText(parseResponse(t, "HTTP/1.1 400 Bad Request\n\n{\"error\":"+string(quoted)+"}").Body); got != "{\n  \"error\": "+string(quoted)+"\n}" {
+			t.Errorf("%q is drawn as %s", said, got)
+		}
+		if got := bodyText(parseResponse(t, "HTTP/1.1 400 Bad Request\n\n"+said).Body); got != said {
+			t.Errorf("%q is drawn as %q", said, got)
+		}
+	}
+	for _, line := range []string{
+		`WWW-Authenticate: Bearer realm="My API", error="invalid_token", error_description="The token is expired"`, "Access-Control-Allow-Headers: Authorization, Content-Type, X-CSRF-Token", "Vary: Cookie, Accept-Encoding",
+		"Location: /search?q=reset+password",
+	} {
+		name, _, _ := strings.Cut(line, ":")
+		if got := strings.Join(parseResponse(t, "HTTP/1.1 401 Unauthorized\n"+line+"\n\n").HeaderLines(name), "|"); got != line {
+			t.Errorf("%s is drawn as %s", line, got)
+		}
+	}
+	if got := bodyText(parseResponse(t, "HTTP/1.1 200 OK\n\n"+`{"code":"TOKEN_EXPIRED","form":"{\"user\": \"ana\", \"password\": \"x1\"}"}`).Body); !strings.Contains(got, "TOKEN_EXPIRED") || !strings.Contains(got, `\"ana\"`) {
+		t.Errorf("drawn as %s", got)
+	}
+}
