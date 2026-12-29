@@ -19,7 +19,13 @@ const (
 )
 
 // Asked is the request on one line, its secrets hidden.
-func (s Session) Asked() string { return hideInText(strings.Join(strings.Fields(s.Request), " ")) }
+func (s Session) Asked() string {
+	var out []string
+	for _, p := range parseAnswer(s.Request) {
+		out = append(out, strings.Fields(p.plain())...)
+	}
+	return strings.Join(out, " ")
+}
 
 // Words is how many words the answer has, its marks aside.
 func (s Session) Words() int {
@@ -36,7 +42,11 @@ func (s Session) Words() int {
 func RenderSession(s Session) *image.NRGBA {
 	fs := newReadingFaces()
 	width := windowWidth() - 2*sidePx*scale
-	asked := fs.lay(hidePassages([]passage{{text: styled(strings.TrimSpace(s.Request), textStyle{bold: true})}}), width)
+	request := parseAnswer(s.Request)
+	for i := range request {
+		request[i].text = bolded(request[i].text)
+	}
+	asked := fs.lay(request, width)
 	answer := fs.lay(parseAnswer(s.Answer), width)
 	strip := (2*requestPadPx+requestLabel)*scale + asked.height
 	line := borderPx * scale

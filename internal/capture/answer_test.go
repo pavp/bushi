@@ -72,11 +72,53 @@ func TestAnswerHidesSecrets(t *testing.T) {
 		"| user | password |\n| ana | hunter2 |":            "block:<v>",
 		"```json\n{\"token\": \"hunter2\", \"id\": 7}\n```": "block:{\"token\": \"<v>\", \"id\": 7}",
 		"already ‹redacted› here":                           "already <v> here",
-		"The token rules are:\n\nkeep them":                 "The token rules are:\n--\nkeep them",
+		"The token rules are:\n\nkeep them":                 "The token rules are:\n--\n<v>",
 	} {
 		got := marks(parseAnswer(in))
 		if strings.Contains(got, "hunter2") || got != want {
 			t.Errorf("%q reads\n%s\nwant\n%s", in, got, want)
+		}
+	}
+}
+
+func TestAnswerHidesWhatASecretsNameComesWith(t *testing.T) {
+	for in, want := range map[string]string{
+		"The API keys are:\n- hunter2-a\n- hunter2-b\n\nKeep them safe": "The API keys are:\n--\n0• <v>\n--\n0• <v>\n--\nKeep them safe",
+		"Passwords:\n1. ana: hunter2\n2. leo: hunter2":                  "Passwords:\n--\n01. <v>\n--\n02. <v>",
+		"The token is:\n\nhunter2\n\nhunter2":                           "The token is:\n--\n<v>\n--\n<v>",
+		"## Password\nhunter2":                                          "<b>Password</b>\n--\n<v>",
+		"## Password rules\nLong ones":                                  "<b>Password rules</b>\n--\nLong ones",
+		"Here is the token you asked for:\n```\nhunter2\n```":           "Here is the token you asked for:\n--\nblock:<v>",
+		"Your temporary password is `hunter2`.":                         "Your temporary password is <v>.",
+		"Your password is hunter2 now":                                  "Your password is <v> now",
+		"The password is required for admins":                           "The password is required for admins",
+		"password for ana: hunter2":                                     "password for ana: <v>",
+		"password (staging): hunter2":                                   "password (staging): <v>",
+		"`API_TOKEN`: hunter2":                                          "<c>API_TOKEN</c>: <v>",
+		"run curl --token hunter2 now":                                  "run curl --token <v> now",
+		"```\ncurl --token hunter2 -v\n```":                             "block:curl --token <v> -v",
+		"```\ntokens:\n  - hunter2\n  - hunter2\nport: 80\n```":         "block:tokens:\n  <v>\n  <v>\nport: 80",
+		"```\npassword: |\n  hunter2\n  hunter2\n```":                   "block:password: <v>\n  <v>\n  <v>",
+		"user | password\n--- | ---\nana | hunter2":                     "block:<v>",
+		"\x1b[1mpassword\x1b[0m: hunter2":                               "password: <v>",
+		"max_tokens: 4096":                                              "max_tokens: 4096",
+		"```\n```\n**next**":                                            "<b>next</b>",
+	} {
+		got := marks(parseAnswer(in))
+		if strings.Contains(got, "hunter2") || got != want {
+			t.Errorf("%q reads\n%s\nwant\n%s", in, got, want)
+		}
+	}
+}
+
+func TestRequestIsReadWithoutItsMarks(t *testing.T) {
+	for in, want := range map[string]string{
+		"Create the keys,\n`API_TOKEN`: hunter2": "Create the keys, API_TOKEN: " + redacted,
+		"**password**: hunter2":                  "password: " + redacted,
+		"Clean up the *old* exports":             "Clean up the old exports",
+	} {
+		if got := (Session{Request: in}).Asked(); got != want {
+			t.Errorf("%q is asked as %q, want %q", in, got, want)
 		}
 	}
 }

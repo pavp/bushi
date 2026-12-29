@@ -30,9 +30,11 @@ var (
 	// aligned is the rule a database client draws under a header it aligned for reading.
 	aligned      = regexp.MustCompile(`^[\s|+-]*-{2,}[\s|+-]*$`)
 	columnHeader = regexp.MustCompile(`(?i)^(column|column[_ ]name|field|cid)$`)
-	valueHeader  = regexp.MustCompile(`(?i)(^|[_ ])(value|val|default)($|[_ ])`)
-	callCell     = regexp.MustCompile(`^[\w.]+\(.*\)$`)
-	boolCell     = regexp.MustCompile(`(?i)^(true|false)$`)
+	valueHeader  = regexp.MustCompile(`(?i)(value|val|default|content|data|setting)s?$`)
+	// harmless heads what tells no secret in a row that names one.
+	harmless = regexp.MustCompile(`(?i)^(c?id|pk|type|data_?type|(is_?)?null(able)?|not_?null|primary_?key|length|table(_?name)?|schema(_?name)?|(created|updated|expires)_?at)$`)
+	callCell = regexp.MustCompile(`^[\w.]+\(.*\)$`)
+	boolCell = regexp.MustCompile(`(?i)^(true|false)$`)
 )
 
 // ParseTable reads rows saved as CSV or as tab-separated text, the first one their header.
@@ -61,6 +63,9 @@ func ParseTable(saved []byte) (Table, error) {
 			return Table{}, err
 		}
 	}
+	if len(rows[0]) == 1 && strings.ContainsAny(rows[0][0], ";|") {
+		return Table{}, errors.New("its values are not separated by commas or tabs")
+	}
 	for i, row := range rows {
 		if len(row) != len(rows[0]) {
 			return Table{}, fmt.Errorf("row %d has %d values and the header %d", i, len(row), len(rows[0]))
@@ -76,11 +81,16 @@ func (t Table) shown() Table {
 		out.Header = append(out.Header, hideInText(h))
 	}
 	for _, row := range t.Rows {
-		named := slices.ContainsFunc(row, func(v string) bool { return !strings.ContainsAny(strings.TrimSpace(v), " \n") && secretName(v) })
+		named := -1
+		for i, v := range row {
+			if named < 0 && !valueHeader.MatchString(t.Header[i]) && !strings.ContainsAny(v, "=:") && len(strings.Fields(v)) <= 4 && nameEnd(styled(v, textStyle{})) >= 0 {
+				named = i
+			}
+		}
 		cells := make([]string, len(row))
 		for i, v := range row {
-			cells[i] = hideInText(v)
-			if h := t.Header[i]; strings.ToLower(v) != "null" && (hides(h, v) || named && valueHeader.MatchString(h) && hides("secret", v)) {
+			cells[i] = hideInProse(v)
+			if h := t.Header[i]; strings.ToLower(v) != "null" && (hides(h, v) || named >= 0 && i != named && !harmless.MatchString(h) && hides("secret", v)) {
 				cells[i] = redacted
 			}
 		}
