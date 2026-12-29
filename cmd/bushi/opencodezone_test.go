@@ -52,7 +52,7 @@ func TestAnOpenCodeAgentIsToldWhatIsLeftOfItsContextWithoutChangingTheZone(t *te
 		a := sessionAnswer(t, hook, event)
 		return a.Context, a.Notice
 	}
-	const rest = "K tokens left before compaction. For your planning only; do not mention it."
+	const rest = "K of 84K tokens left before automatic compaction. Work continues after it, so do not stop early. For your planning only; do not mention it."
 	for _, c := range []struct {
 		parent string
 		tokens int

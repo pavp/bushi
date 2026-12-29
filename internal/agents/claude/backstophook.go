@@ -101,7 +101,7 @@ func (u contextUse) left() string {
 	}
 	// 2.5 characters to a token fits what 300 batches of code and test output added, on Opus 5.6.
 	used := u.tokens + u.output + u.added*2/5
-	return fmt.Sprintf("Context: about %dK tokens left before compaction. For your planning only; do not mention it.", max(u.compactsAt-used, 0)/1000)
+	return fmt.Sprintf("Context: about %dK of %dK tokens left before automatic compaction. Work continues after it, so do not stop early. For your planning only; do not mention it.", max(u.compactsAt-used, 0)/1000, u.compactsAt/1000)
 }
 
 // awaitReply waits until the agent's transcript holds the last call that ended, or for replyWait: it is written
