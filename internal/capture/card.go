@@ -1,20 +1,16 @@
 package capture
 
 import (
+	_ "embed"
 	"image"
 	"image/color"
 	"image/draw"
 	"math"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gomono"
-	"golang.org/x/image/font/gofont/gomonobold"
-	"golang.org/x/image/font/gofont/gomonobolditalic"
-	"golang.org/x/image/font/gofont/gomonoitalic"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
@@ -83,13 +79,24 @@ func mixRGB(a, b color.NRGBA, mix int) color.NRGBA {
 	return color.NRGBA{m(a.R, b.R), m(a.G, b.G), m(a.B, b.B), 0xff}
 }
 
-// fonts are the embedded Go Mono faces, so a card looks the same on every system.
+var (
+	//go:embed fonts/JetBrainsMono-Regular.ttf
+	regularTTF []byte
+	//go:embed fonts/JetBrainsMono-Bold.ttf
+	boldTTF []byte
+	//go:embed fonts/JetBrainsMono-Italic.ttf
+	italicTTF []byte
+	//go:embed fonts/JetBrainsMono-BoldItalic.ttf
+	boldItalicTTF []byte
+)
+
+// fonts are the embedded JetBrains Mono faces, so a card looks the same on every system.
 var fonts = sync.OnceValue(func() [4]*opentype.Font {
 	var fs [4]*opentype.Font
-	for i, ttf := range [][]byte{gomono.TTF, gomonobold.TTF, gomonoitalic.TTF, gomonobolditalic.TTF} {
+	for i, ttf := range [][]byte{regularTTF, boldTTF, italicTTF, boldItalicTTF} {
 		f, err := opentype.Parse(ttf)
 		if err != nil {
-			panic("capture: embedded Go Mono font: " + err.Error())
+			panic("capture: embedded JetBrains Mono font: " + err.Error())
 		}
 		fs[i] = f
 	}
@@ -103,7 +110,7 @@ func faces() [4]font.Face {
 	for i, f := range fonts() {
 		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: fontSize * scale, DPI: 72, Hinting: font.HintingFull})
 		if err != nil {
-			panic("capture: Go Mono face: " + err.Error())
+			panic("capture: JetBrains Mono face: " + err.Error())
 		}
 		out[i] = face
 	}
@@ -214,12 +221,6 @@ func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 			fg = mixRGB(fg, colorAt(palette.bg), dimMix)
 		}
 		face := fs[styleIndex(c.Style)]
-		if r, n := utf8.DecodeRuneInString(c.Text); n == len(c.Text) {
-			if s, ok := symbol(r, face, l.cellW); ok {
-				s.draw(img, box, box.Min.Y+l.ascent, fg)
-				c.Text = ""
-			}
-		}
 		d := font.Drawer{Dst: img, Src: image.NewUniform(fg), Face: face, Dot: fixed.P(box.Min.X, box.Min.Y+l.ascent)}
 		d.DrawString(standIns.Replace(c.Text))
 		if c.Style.Underline {
@@ -229,8 +230,8 @@ func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 	}
 }
 
-// standIns swaps the marks test runners and prompts print, which Go Mono lacks, for one-cell glyphs it has.
-var standIns = strings.NewReplacer("✓", "√", "✔", "√", "✗", "×", "✘", "×", "✖", "×", "❯", "›", "❮", "‹", "⏺", "●")
+// standIns swaps marks test runners and prompts print, which JetBrains Mono lacks, for one-cell glyphs it has.
+var standIns = strings.NewReplacer("✔", "✓", "✘", "✗", "✖", "✗", "⏺", "●")
 
 func fgOrDefault(c color.Color) color.Color {
 	if c == nil {

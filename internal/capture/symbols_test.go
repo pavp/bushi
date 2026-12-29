@@ -64,11 +64,6 @@ func TestSymbolsTheFontLacksAreNotDrawnAsEmptyBoxes(t *testing.T) {
 		}
 		seen[string(got)] = s
 	}
-	for s, drawn := range map[string]string{"❯": "›", "❮": "‹", "⏺": "●"} {
-		if bytes.Equal(pix(drawn), tofu) || !bytes.Equal(pix(s), pix(drawn)) {
-			t.Errorf("%s is not drawn as %s", s, drawn)
-		}
-	}
 }
 
 func TestDrawnSymbolsKeepTheCellsColor(t *testing.T) {
