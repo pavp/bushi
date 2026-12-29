@@ -277,8 +277,8 @@ Commands:
                                 in, so the card looks the same on macOS and Linux; the card is
                                 always 760 pixels wide at 1x and longer lines wrap; prints one JSON
                                 line with file, width, height, alt and the command's exit; exits 0
-                                whatever the command exited, 1 when it cannot start or the file
-                                cannot be written
+                                whatever the command exited, 1 when it cannot start, is stopped
+                                because it waits for a key, or the file cannot be written
   capture term --out <file.png> --file <saved> (--command <text> | --title <text>)
                                 Draw a saved output instead of running a command: under a prompt and
                                 <text> for --command, or under "> <text>" for --title when no
@@ -295,9 +295,10 @@ Commands:
                                 layout: side-by-side when both fit in 48 columns, else stacked
   capture run --out <saved> -- <command> [<arg>...]
                                 Run the command as capture term does and save what it prints, colors
-                                and exit code kept, for capture term --file and capture diff to draw;
-                                prints one JSON line with file, lines and exit; exits 0 whatever the
-                                command exited, 1 when it cannot start or the file cannot be written
+                                and exit code kept, for capture term --file and capture diff to
+                                draw; prints one JSON line with file, lines and exit; exits 0
+                                whatever the command exited, 1 when it cannot start, is stopped
+                                because it waits for a key, or the file cannot be written
   capture check <pr-block.md>   Compare the alt text of each ![<alt>](./<file>.png) in an evidence
                                 block with the one bushi capture printed for that image, which it
                                 keeps in the PNG; images it did not draw are skipped. Prints each

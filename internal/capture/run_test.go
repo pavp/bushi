@@ -4,11 +4,29 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
+
+// runLimited fails the test instead of hanging when the command waits for ever.
+func runLimited(t *testing.T, script string) (out []byte, exit int, err error) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		out, exit, err = Run([]string{"sh", "-c", script})
+		close(done)
+	}()
+	select {
+	case <-done:
+		return out, exit, err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%q still waits after 10 s", script)
+		return nil, 0, nil
+	}
+}
 
 func runShell(t *testing.T, script string) (string, int) {
 	t.Helper()
-	out, exit, err := Run([]string{"sh", "-c", script})
+	out, exit, err := runLimited(t, script)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,6 +46,34 @@ func TestRunNeverWaitsForInputOrAPager(t *testing.T) {
 	out, _ := runShell(t, `[ -t 0 ] && echo input; cat; echo "$PAGER $GIT_PAGER $TERM"`)
 	if want := "cat cat xterm-256color"; out != want {
 		t.Errorf("output %q, want %q", out, want)
+	}
+}
+
+func TestRunTurnsOffEveryToolsPager(t *testing.T) {
+	for _, name := range []string{"MANPAGER", "BAT_PAGER", "GH_PAGER", "DELTA_PAGER", "AWS_PAGER", "SYSTEMD_PAGER"} {
+		t.Setenv(name, "less")
+		if out, _ := runShell(t, `echo "$`+name+`"`); out != "cat" {
+			t.Errorf("%s = %q, want cat", name, out)
+		}
+	}
+}
+
+func TestRunGivesNoInputThroughTheTerminal(t *testing.T) {
+	if out, exit := runShell(t, `read x <&2; read x </dev/tty; echo after; exit 4`); !strings.HasSuffix(out, "after") || exit != 4 {
+		t.Errorf("output %q, exit %d, want it to go on after both reads", out, exit)
+	}
+}
+
+func TestRunStopsACommandThatWaitsForAKey(t *testing.T) {
+	out, _, err := runLimited(t, `echo page | { cat; stty -icanon min 1 <&2; read x <&2; }`)
+	if err == nil || !strings.Contains(err.Error(), "waits for a key") || out != nil {
+		t.Errorf("output %q, error %v, want none and the reason", out, err)
+	}
+}
+
+func TestRunKeepsPlainLineEnds(t *testing.T) {
+	if out, _, _ := runLimited(t, `printf 'a\r\r\nb\n'`); string(out) != "a\nb\n" {
+		t.Errorf("output %q, want plain line ends", out)
 	}
 }
 
