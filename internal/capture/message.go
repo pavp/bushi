@@ -29,11 +29,11 @@ var (
 	veilRun = regexp.MustCompile(redacted + `(?:[ \t]*` + redacted + `)+`)
 	// joining ties a secret's name to what follows it as ":" does.
 	joining = regexp.MustCompile(`(?i)[-=]*>|→|\s[-—–|](?:\s|$)|\s(?:é|est|ist|fue|sea|sería|queda|quedó|became|becomes|equals)\s`)
-	// change is a verb whose new or old value a preposition brings, on either side of the name.
-	change   = regexp.MustCompile(`(?i)\b(?:chang|updat|reset|cambi|actualiz|modific|restablec|establec)`)
-	changing = regexp.MustCompile(`(?i)\s(?:from|a|por|como)\s|(?:cambi|actualiz|modific)\p{L}*\s+de\s`)
+	// preposition brings a secret's new or old value, whatever the verb: "changed from", "fijada en", "cambió la clave a".
+	// "a" counts only after a, o or ó, as Spanish verbs and names end, since in English it is an article.
+	preposition = regexp.MustCompile(`(?i)\s(?:from|with|by|en|por|como)\s|(?:^|[aoó])\s+a\s|(?:[ai]d[ao]|ó)\s+de\s`)
 	// valueFirst is a sentence that gives the value before the name, as "x is your password".
-	valueFirst = regexp.MustCompile(`(?i)((?:^|[.!:,;]\s+))(\S+)(\s+(?:is|was|es|fue|será)\s+(?:now\s+)?(?:your|the|my|tu|su|mi|la|el)\s)`)
+	valueFirst = regexp.MustCompile(`(?i)(^\s*|[.!:,;]\s+)(\S+)(\s+(?:is|was|es|fue|será)\s+(?:now\s+)?(?:your|the|my|tu|su|mi|la|el)\s)`)
 	pointing   = wordSet("this that it here what which esta este esto cuál")
 	bullet     = regexp.MustCompile(`^\s*(?:[-*•]|\d+[.)])\s+`)
 )
@@ -120,12 +120,12 @@ func hideInSentence(text string) string {
 		after := strings.Fields(line[end:])
 		awaited = len(after) == 0 || len(after) <= 4 && !saysHow(line[end:])
 		m := joining.FindStringIndex(line[end:])
-		if c := changing.FindStringIndex(line[end:]); c != nil && change.MatchString(line) && (m == nil || c[0] < m[0]) {
-			m = c
+		if p := preposition.FindStringIndex(line[end:]); p != nil && (m == nil || p[0] < m[0]) {
+			m = p
 		}
 		if m != nil {
 			if to := end + m[1]; !saysHow(line[to:]) {
-				lines[i] = line[:to] + " " + redacted
+				lines[i] = strings.TrimRight(line[:to], " ") + " " + redacted
 			}
 		}
 		lines[i] = valueFirst.ReplaceAllStringFunc(lines[i], func(s string) string {

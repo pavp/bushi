@@ -32,9 +32,9 @@ var (
 		`|claves?[ _/-](?:primarias?|for[aá]neas?|ajenas?|p[uú]blicas?|candidatas?|compuestas?|valor(?:es)?|(?:de[ _-])?(?:partici[oó]n|orden(?:aci[oó]n)?|cach[eé]|b[uú]squeda|traducci[oó]n|idioma)|del [eé]xito|es que)` +
 		`)(?:$|[^\p{L}\p{N}])` +
 		// Only a "pin" where a verb stands, never "PIN": "we sent you PIN 1" and "your pin the team chose" name one.
-		`|(?:^|[\n.;!?]\s*|\b(?:we|to|should|must|can|will|always|please) )(?-i:[Pp]in) (?:the|every|each|versions?|dependenc(?:y|ies))\b|\b(?:we|always) (?-i:pin) [a-z]`)
+		`|(?:^|[\n.;!?]\s*|\b(?:we|to|should|must|can|will|always|please) )(?-i:[Pp]in) (?:the|all|every|each|versions?|dependenc(?:y|ies))\b|\b(?:we|always) (?-i:pin) [a-z]`)
 	pinVerb    = regexp.MustCompile(`[Pp]in [a-z]`)
-	givesValue = regexp.MustCompile(`(?i)[:=]|\s(?:is|was|es|fue)\s`)
+	givesValue = regexp.MustCompile(`(?i)[:=→(]|\s[-—–]+>?\s|\s(?:is|was|es|fue|será|will be)\s`)
 	// countName is a name like max_tokens, whose number says how many and hides nothing.
 	countName  = regexp.MustCompile(`(?i)tokens|token_?(count|limit)|expires`)
 	numeric    = regexp.MustCompile(`^\s*-?[\d.]+\s*$`)

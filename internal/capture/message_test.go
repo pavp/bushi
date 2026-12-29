@@ -17,6 +17,8 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 		"Error: the new password\n\nsunshine, keep it", "La clave de acceso → sunshine", "Your password for ana - sunshine", "Your password (sunshine", "Your password is `sunshine", "New password 'sunshine", "The password for ana\nsunshine for now",
 		"The PIN that was sent to ana is 4821", "The PIN that you set is 4821", "Your PIN this week is 4821", "PIN all users share: 4821", "We sent you PIN 4821", "we sent you pin 4821", "Your pin the team chose is 4821", "You can PIN 4821", "pin the team chose is 4821", "pin version is 4821", "Tu clave está en uso: sunshine",
 		"La contraseña fue cambiada a sunshine", "Contraseña cambiada a sunshine", "Se cambió la contraseña a sunshine", "Clave actualizada por sunshine", "Contraseña restablecida a sunshine", "Password changed from sunshine to moon", "La contraseña fue sunshine",
+		"La contraseña se ha establecido en sunshine", "Contraseña restablecida en sunshine", "Clave reiniciada a sunshine", "Contraseña reemplazada por sunshine", "PIN configurado como sunshine", "Clave fijada en sunshine", "Contraseña puesta a sunshine", "La clave pasó a ser sunshine", "Pon la clave a sunshine",
+		"Contraseña cambiada de sunshine a moon", "Password replaced with sunshine", "Password replaced by sunshine", "Password rotated from sunshine", "Pin the app sent you → 4821", "Pin the app sent you - 4821", "Pin the app sent you (4821)", "Pin the user got will be 4821",
 		"Password became sunshine", "Password | sunshine", "A senha é sunshine", "Le mot de passe est sunshine", "Das Passwort ist sunshine", "Password [sunshine] is wrong", "Passwords:\n- moon\n- sunshine", "sunshine is your new password", "Hi. sunshine es tu clave",
 	} {
 		quoted, _ := json.Marshal(said)
@@ -33,12 +35,15 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 			if strings.Contains(got, redacted+redacted) || strings.Contains(got, redacted+" "+redacted) {
 				t.Errorf("%s %q shows how many words it hides: %s", name, said, got)
 			}
+			if strings.Contains(got, "  "+redacted) {
+				t.Errorf("%s %q leaves a gap before what it hides: %s", name, said, got)
+			}
 			if !strings.Contains(got, redacted) || name == "JSON" && !strings.Contains(got, `"id": 7`) {
 				t.Errorf("%s %q is drawn as %s", name, said, got)
 			}
 		}
 	}
-	r := parseResponse(t, "HTTP/1.1 400 Password is sunshine\nX-Message: your password is sunshine\nWWW-Authenticate: Bearer realm=\"api\", error_description=\"The token is sunshine\"\n\nThe tokens are [\"sunshine\"] and \x1b[1mpassword\x1b[0m \x1b[1mis\x1b[0m sunshine")
+	r := parseResponse(t, "HTTP/1.1 400 Password is sunshine\nX-Message: your password is sunshine\nX-Message: sunshine is your password\nWWW-Authenticate: Bearer realm=\"api\", error_description=\"The token is sunshine\"\n\nThe tokens are [\"sunshine\"] and \x1b[1mpassword\x1b[0m \x1b[1mis\x1b[0m sunshine")
 	if got := r.Status() + strings.Join(append(r.HeaderLines("x-message"), r.HeaderLines("www-authenticate")...), "") + bodyText(r.Body); strings.Contains(got, value) {
 		t.Errorf("drawn as %s", got)
 	}
@@ -55,7 +60,7 @@ func TestRequestPanelKeepsSentencesThatHideNothing(t *testing.T) {
 		"Session is not valid; please log in again", "You need a token to access this resource", "La contraseña es obligatoria", "La clave es incorrecta", "El PIN debe tener al menos 4 dígitos",
 		"Deleted project 42 of ana@x.test", "La palabra clave es `zapatos`", "Pin the version to 1.2.3", "max_tokens is 4096",
 		"\"password\" is required", "Field 'password' is required", "The \"password\" is required", "The user's token is expired",
-		"Password is too common", "password must be longer than or equal to 8 characters", "Password must be between 8 and 64 characters", "Password must be a string", "Token is not valid for this audience", "Missing Authorization header", "La contraseña fue cambiada", "Contraseña actualizada correctamente", "This is your token", "Token (JWT) is expired", "Password - required", "Password reset email sent",
+		"Password is too common", "password must be longer than or equal to 8 characters", "Password must be between 8 and 64 characters", "Password must be a string", "Token is not valid for this audience", "Missing Authorization header", "La contraseña fue cambiada", "Contraseña actualizada correctamente", "This is your token", "The token is not a string", "Pin all dependencies to v1.2.3", "Token (JWT) is expired", "Password - required", "Password reset email sent",
 	} {
 		quoted, _ := json.Marshal(said)
 		if got := bodyText(parseResponse(t, "HTTP/1.1 400 Bad Request\n\n{\"error\":"+string(quoted)+"}").Body); got != "{\n  \"error\": "+string(quoted)+"\n}" {
@@ -67,7 +72,7 @@ func TestRequestPanelKeepsSentencesThatHideNothing(t *testing.T) {
 	}
 	for _, line := range []string{
 		`WWW-Authenticate: Bearer realm="My API", error="invalid_token", error_description="The token is expired"`, "Access-Control-Allow-Headers: Authorization, Content-Type, X-CSRF-Token", "Vary: Cookie, Accept-Encoding",
-		"Location: /search?q=reset+password",
+		"Location: /search?q=reset+password", "X-Message: this is your token",
 	} {
 		name, _, _ := strings.Cut(line, ":")
 		if got := strings.Join(parseResponse(t, "HTTP/1.1 401 Unauthorized\n"+line+"\n\n").HeaderLines(name), "|"); got != line {
