@@ -41,7 +41,7 @@ func TestTableHidesSecrets(t *testing.T) {
 	if !reflect.DeepEqual(got.Rows, want) {
 		t.Errorf("shows %q, want %q", got.Rows, want)
 	}
-	if beside := parseTable(t, "user,password,max_tokens,note\nana,hunter2,5,password=hunter2").shown(); !reflect.DeepEqual(beside.Rows, [][]string{{"ana", redacted, "5", "password=" + redacted}}) {
+	if beside := parseTable(t, "user,password,max_tokens,note\nana,hunter2,5,password=hunter2").shown(); !reflect.DeepEqual(beside.Rows, [][]string{{redacted, redacted, redacted, redacted}}) {
 		t.Errorf("a row with no key shows %q", beside.Rows)
 	}
 	if schema := parseTable(t, "column_name,type,default\npassword,text,NULL\ntoken,text,hunter2").shown(); !reflect.DeepEqual(schema.Rows, [][]string{{"password", "text", "NULL"}, {"token", "text", redacted}}) {
@@ -114,9 +114,15 @@ func TestTableHidesWhatStandsBesideASecretsName(t *testing.T) {
 		"id,key,content\n7,api_token,hunter2-token":                "7|api_token|<v>",
 		"field,before,after\nsecret,hunter2,hunter2":               "secret|<v>|<v>",
 		"key,previous,current_value\njwt,hunter2,hunter2":          "jwt|<v>|<v>",
+		"setting,value\napi_token,hunter2":                         "api_token|<v>",
+		"data,value\napi_token,hunter2":                            "api_token|<v>",
+		"key,value\nauth:token,hunter2":                            "auth:<v>|<v>",
+		"key,value\n/prod/api/key,hunter2":                         "/prod/api/key|<v>",
+		"key,value\nPassword for the admin user,hunter2":           "Password for the admin user|<v>",
+		"current,key\nhunter2,api_token":                           "<v>|api_token",
 		"value,key\nhunter2-token,api_token":                       "<v>|api_token",
 		"column_name,data_type,nullable\npassword_hash,text,no":    "password_hash|text|no",
-		"id,note\n1,the admin password for staging is hunter2 now": "1|the admin password for staging is <v> now",
+		"id,note\n1,the admin password for staging is hunter2 now": "1|<v>",
 	} {
 		var rows []string
 		for _, r := range parseTable(t, in).shown().Rows {

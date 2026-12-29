@@ -53,7 +53,7 @@ var (
 	tableLine      = regexp.MustCompile(`^\s*\|.*\|\s*$`)
 )
 
-// parseAnswer reads an answer's Markdown, its secrets hidden; Markdown it does not know stays as written.
+// parseAnswer reads an answer's Markdown, its secrets still in it; Markdown it does not know stays as written.
 func parseAnswer(answer string) []passage {
 	var (
 		out     []passage
@@ -110,7 +110,7 @@ func parseAnswer(answer string) []passage {
 		}
 	}
 	flush()
-	return hidePassages(out)
+	return out
 }
 
 func closesFence(line, fence string) bool {
@@ -198,170 +198,133 @@ func opens(r []rune, i, n int) bool {
 	return false
 }
 
-// hidePassages hides the secrets of each passage as it reads without its marks. A line that names one and ends in ":" or
-// "=", or a heading that ends naming one, hides the passage after it and the whole list or run of code blocks it starts.
-func hidePassages(ps []passage) []passage {
-	waiting, started := false, false
-	for i, p := range ps {
-		text := p.plain()
-		if waiting && started && p.marker == "" && !p.block && len(strings.Fields(text)) > 1 {
-			waiting = false
-		}
-		switch {
-		case waiting || p.block && tableNamesSecret(text):
-			ps[i].text = restyled(p.text, redacted)
-			started = true
-		case p.block:
-			ps[i].text = hideFlags(hideNested(restyled(p.text, hideInText(text))))
-		default:
-			ps[i].text = hideFlags(hideNamed(restyled(p.text, hideInText(text))))
-		}
-		if awaitsSecret(text, p.heading) {
-			waiting, started = true, false
-		}
-	}
-	return ps
-}
-
-// awaitsSecret reports whether text ends naming a secret whose value comes next.
-func awaitsSecret(text string, heading bool) bool {
-	line := strings.TrimSpace(text[strings.LastIndexByte(text, '\n')+1:])
-	if heading {
-		words := strings.Fields(strings.TrimRight(line, ":="))
-		return len(words) > 0 && (secretName(words[len(words)-1]) || spacedKey.MatchString(strings.Join(words[max(0, len(words)-2):], " ")))
-	}
-	return (strings.HasSuffix(line, ":") || strings.HasSuffix(line, "=")) && nameEnd(styled(line, textStyle{})) >= 0
-}
-
 var (
 	nameWord = regexp.MustCompile(`[\p{L}\p{N}_.\-]+`)
-	// verb joins a secret's name to its value in a sentence.
-	verb = regexp.MustCompile(`(?i)^(is|are|was|were|be|es|son|era|será|to|as)$`)
-	// valueLike is a word no sentence has: a digit, a symbol or a capital inside it.
-	valueLike = regexp.MustCompile(`\p{N}|\p{L}[_\-!@#$%^&*+/=~]\S|\p{Ll}\p{Lu}|[!@#$%^&*]\p{L}`)
-	// flag is a command's option and its value.
-	flag = regexp.MustCompile(`(--?[A-Za-z][\w-]*)[ \t]+("[^"]*"|'[^']*'|[^\s-]\S*)`)
+	// spokenName is a secret's name in other languages a session may use.
+	spokenName = regexp.MustCompile(`(?i)contrase[ñn]a|credencial|senha|mot de passe|passwort|kennwort`)
+	// countWord is a name that counts tokens and holds none.
+	countWord = regexp.MustCompile(`(?i)^(max|min|total|num|input|output|prompt|completion|cached?)[_-]?tokens?$|token_?(count|limit)`)
+	// plainName is a secret's name written as code, which shows no value.
+	plainName = regexp.MustCompile(`^[A-Za-z_]+$`)
+	verb      = regexp.MustCompile(`(?i)^(is|are|was|were|be|es|son|era|será|to|as)$`)
+	// valueLike is a word no sentence has: digits past a small count, a symbol or a capital inside it, or all capitals.
+	valueLike  = regexp.MustCompile(`\p{N}|\p{L}[_\-!@#$%^&*+/=~]\S|\p{Ll}\p{Lu}|[!@#$%^&*]\p{L}|\p{Lu}{6,}`)
+	smallCount = regexp.MustCompile(`^[(]?\d{1,3}[.,;:)%]*$`)
+	flag       = regexp.MustCompile(`(--?[A-Za-z][\w-]*)[ \t]+("[^"]*"|'[^']*'|[^\s-]\S*)`)
 )
 
 // nameEnd is where the first secret's name of line ends, -1 when it names none.
 func nameEnd(line []glyph) int {
 	text := plainText(line)
 	at := -1
-	for _, m := range nameWord.FindAllStringIndex(text, -1) {
-		if secretName(text[m[0]:m[1]]) {
+	first := func(m []int) {
+		if m != nil && (at < 0 || m[1] < at) {
 			at = m[1]
+		}
+	}
+	for _, m := range nameWord.FindAllStringIndex(text, -1) {
+		if name := text[m[0]:m[1]]; secretName(name) && !countWord.MatchString(name) {
+			first(m)
 			break
 		}
 	}
-	if m := spacedKey.FindStringIndex(text); m != nil && (at < 0 || m[1] < at) {
-		at = m[1]
-	}
+	first(spacedKey.FindStringIndex(text))
+	first(spokenName.FindStringIndex(text))
 	if at < 0 {
 		return -1
 	}
 	return len([]rune(text[:at]))
 }
 
-// hideNamed hides, on each line that names a secret, what may be its value: all after a ":" or "=", every inline code,
-// and after a verb any word that does not read as one.
-func hideNamed(text []glyph) []glyph {
+func namesSecretIn(ps []passage) bool {
+	return slices.ContainsFunc(ps, func(p passage) bool { return nameEnd(p.text) >= 0 })
+}
+
+// hidePassages hides the secrets of a conversation. Where a value stands beside its name has no rule in prose, so when
+// named, because any part of the conversation names a secret, every code block, inline code and word that looks like a
+// value is hidden, wherever it is.
+func hidePassages(ps []passage, named bool) []passage {
+	waiting, started := false, false
+	for i, p := range ps {
+		text := p.plain()
+		p.text = hideFlags(restyled(p.text, hideInText(text)))
+		switch {
+		case !named:
+		case p.block:
+			p.text = restyled(p.text, redacted)
+			started = true
+		case p.heading:
+			waiting = false
+			p.text = hideValues(p.text)
+		case waiting && (!started || p.marker != "" || len(strings.Fields(text)) == 1):
+			p.text = restyled(p.text, redacted)
+			started = true
+		default:
+			waiting = waiting && strings.HasSuffix(strings.TrimSpace(text), ":")
+			p.text = hideValues(p.text)
+		}
+		if named && nameEnd(ps[i].text) >= 0 && (p.heading || awaitsValue(text)) {
+			waiting, started = true, false
+		}
+		ps[i] = p
+	}
+	return ps
+}
+
+// awaitsValue reports whether text, which names a secret, leaves its value for what comes next: it is as short as a
+// title, or ends as a lead-in does.
+func awaitsValue(text string) bool {
+	words := strings.Fields(text[strings.LastIndexByte(text, '\n')+1:])
+	return len(words) <= 3 || strings.ContainsAny(words[len(words)-1], ":=") || verb.MatchString(words[len(words)-1])
+}
+
+// hideValues hides all that may be a value: after a name's ":" or "=", the word after its verb, the line after a name
+// that awaits one, and anywhere inline code and words that look like one.
+func hideValues(text []glyph) []glyph {
 	var out []glyph
+	veil := styled(redacted, textStyle{veiled: true})
+	awaited := false
 	for i, line := range splitLines(text) {
 		if i > 0 {
 			out = append(out, glyph{r: '\n'})
+		}
+		if awaited && len(line) > 0 {
+			out, awaited = append(out, veil...), false
+			continue
 		}
 		end := nameEnd(line)
-		if end < 0 {
-			out = append(out, line...)
-			continue
-		}
-		// A name in inline code may hold its value too, as in `API_KEY=x`, which hideInText saw.
-		for end < len(line) && line[end].style.code && line[end-1].style.code && !strings.ContainsRune(":=", line[end].r) {
-			end++
-		}
-		out = append(out, line[:end]...)
-		rest := line[end:]
-		if at := slices.IndexFunc(rest, func(g glyph) bool { return g.r == ':' || g.r == '=' }); at >= 0 {
-			value := plainText(rest[at+1:])
-			if hides("secret", value) && !(numeric.MatchString(value) && countName.MatchString(plainText(line[:end]))) {
-				joint := rest[:at+1]
-				if at > 0 {
-					joint = hideWords(joint)
+		if end >= 0 {
+			awaited = awaitsValue(plainText(line))
+			if at := slices.IndexFunc(line[end:], func(g glyph) bool { return g.r == ':' || g.r == '=' }); at >= 0 {
+				if value := plainText(line[end+at+1:]); hides("secret", value) {
+					lead := value[:len(value)-len(strings.TrimLeft(value, " "))]
+					line = append(line[:end+at+1:end+at+1], append(styled(lead, textStyle{}), veil...)...)
 				}
-				out = append(append(out, joint...), hiddenAfter(rest[at+1:])...)
-				continue
 			}
 		}
-		out = append(out, hideWords(rest)...)
-	}
-	return out
-}
-
-// hiddenAfter stands for text, keeping the space it starts with.
-func hiddenAfter(text []glyph) []glyph {
-	var out []glyph
-	for _, g := range text {
-		if !unicode.IsSpace(g.r) {
-			break
-		}
-		out = append(out, g)
-	}
-	return append(out, styled(redacted, textStyle{veiled: true})...)
-}
-
-// hideWords hides every inline code of text and, once a verb came, the words that look like a value.
-func hideWords(text []glyph) []glyph {
-	var out []glyph
-	joined := false
-	for start := 0; start < len(text); {
-		end := start + 1
-		if s := text[start].style; s.code && !s.veiled {
-			for end < len(text) && text[end].style == s {
-				end++
+		next := false
+		for start := 0; start < len(line); {
+			stop := start + 1
+			style, space := line[start].style, unicode.IsSpace(line[start].r)
+			for stop < len(line) && line[stop].style.code == style.code && line[stop].style.veiled == style.veiled &&
+				(style.code || style.veiled || unicode.IsSpace(line[stop].r) == space) {
+				stop++
 			}
-			out = append(out, styled(redacted, textStyle{veiled: true})...)
-			start = end
-			continue
-		}
-		space := unicode.IsSpace(text[start].r)
-		for end < len(text) && !text[end].style.code && unicode.IsSpace(text[end].r) == space && text[end].style.veiled == text[start].style.veiled {
-			end++
-		}
-		word := plainText(text[start:end])
-		if joined && !text[start].style.veiled && valueLike.MatchString(word) {
-			out = append(out, styled(redacted, textStyle{veiled: true})...)
-		} else {
-			out = append(out, text[start:end]...)
-		}
-		joined = joined || verb.MatchString(word)
-		start = end
-	}
-	return out
-}
-
-// hideNested hides, in a code block, the lines a secret's name opens: a list, a block of text or fields under it.
-func hideNested(text []glyph) []glyph {
-	var out []glyph
-	under := -1
-	for i, line := range splitLines(text) {
-		if i > 0 {
-			out = append(out, glyph{r: '\n'})
-		}
-		plain := plainText(line)
-		trimmed := strings.TrimSpace(plain)
-		indent := len(plain) - len(strings.TrimLeft(plain, " "))
-		if under >= 0 && trimmed != "" {
-			if indent > under || indent == under && strings.HasPrefix(trimmed, "- ") {
-				out = append(append(out, line[:indent]...), styled(redacted, textStyle{veiled: true})...)
-				continue
+			part := plainText(line[start:stop])
+			bare := strings.TrimRight(part, ".,;:=)")
+			isName := plainName.MatchString(bare) && nameEnd(styled(bare, textStyle{})) >= 0
+			switch {
+			case style.veiled || space && !style.code || isName:
+				out = append(out, line[start:stop]...)
+			case next || style.code || valueLike.MatchString(part) && !smallCount.MatchString(part):
+				out = append(out, veil...)
+			default:
+				out = append(out, line[start:stop]...)
 			}
-			under = -1
-		}
-		out = append(out, line...)
-		if name := nameEnd(line); name >= 0 {
-			if rest := strings.TrimSpace(string([]rune(plain)[name:])); rest != "" && strings.Trim(strings.ReplaceAll(rest, redacted, ""), "\"':=|>+-{[( ") == "" {
-				under = indent
+			if !space || style.code {
+				next = end >= 0 && start >= end && start <= end+2 && verb.MatchString(part)
 			}
+			start = stop
 		}
 	}
 	return out
@@ -394,12 +357,11 @@ func splitLines(text []glyph) [][]glyph {
 
 // hideInProse is hideInText for a sentence: what a secret's name comes with is hidden too.
 func hideInProse(text string) string {
-	return plainText(hideFlags(hideNamed(styled(hideInText(text), textStyle{}))))
-}
-
-// tableNamesSecret reports whether a cell of a Markdown table is a secret's name; its value may be in any other cell.
-func tableNamesSecret(text string) bool {
-	return (tableLine.MatchString(strings.SplitN(text, "\n", 2)[0]) || tableDelimiter.MatchString(text)) && slices.ContainsFunc(strings.FieldsFunc(text, func(r rune) bool { return r == '|' || r == '\n' }), secretName)
+	hidden := hideFlags(restyled(styled(text, textStyle{}), hideInText(text)))
+	if nameEnd(hidden) >= 0 {
+		hidden = hideValues(hidden)
+	}
+	return plainText(hidden)
 }
 
 // restyled sets hidden, what is left of from once its secrets are hidden, in the styles from had.

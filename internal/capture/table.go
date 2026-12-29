@@ -30,7 +30,8 @@ var (
 	// aligned is the rule a database client draws under a header it aligned for reading.
 	aligned      = regexp.MustCompile(`^[\s|+-]*-{2,}[\s|+-]*$`)
 	columnHeader = regexp.MustCompile(`(?i)^(column|column[_ ]name|field|cid)$`)
-	valueHeader  = regexp.MustCompile(`(?i)(value|val|default|content|data|setting)s?$`)
+	// keyHeader heads the names of a table of names and values.
+	keyHeader = regexp.MustCompile(`(?i)(name|key|setting|field|column|variable|option|property|param|parameter|config|data|label)$`)
 	// harmless heads what tells no secret in a row that names one.
 	harmless = regexp.MustCompile(`(?i)^(c?id|pk|type|data_?type|(is_?)?null(able)?|not_?null|primary_?key|length|table(_?name)?|schema(_?name)?|(created|updated|expires)_?at)$`)
 	callCell = regexp.MustCompile(`^[\w.]+\(.*\)$`)
@@ -74,23 +75,27 @@ func ParseTable(saved []byte) (Table, error) {
 	return Table{rows[0], rows[1:]}, nil
 }
 
-// shown is the table with its secrets hidden: all under a header named like one, and the value beside a name like one.
+// shown is the table with its secrets hidden: all under a header named like one, and in a row that
+// names one all but its key and what tells nothing.
 func (t Table) shown() Table {
 	out := Table{}
 	for _, h := range t.Header {
 		out.Header = append(out.Header, hideInText(h))
 	}
 	for _, row := range t.Rows {
-		named := -1
+		named, key := false, -1
 		for i, v := range row {
-			if named < 0 && !valueHeader.MatchString(t.Header[i]) && !strings.ContainsAny(v, "=:") && len(strings.Fields(v)) <= 4 && nameEnd(styled(v, textStyle{})) >= 0 {
-				named = i
+			if secretName(v) && !countWord.MatchString(v) || nameEnd(styled(v, textStyle{})) >= 0 {
+				named = true
+				if key < 0 && keyHeader.MatchString(t.Header[i]) {
+					key = i
+				}
 			}
 		}
 		cells := make([]string, len(row))
 		for i, v := range row {
 			cells[i] = hideInProse(v)
-			if h := t.Header[i]; strings.ToLower(v) != "null" && (hides(h, v) || named >= 0 && i != named && !harmless.MatchString(h) && hides("secret", v)) {
+			if h := t.Header[i]; strings.ToLower(v) != "null" && (hides(h, v) || named && i != key && !harmless.MatchString(h) && hides("secret", v)) {
 				cells[i] = redacted
 			}
 		}
