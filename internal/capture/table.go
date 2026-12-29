@@ -83,18 +83,24 @@ func (t Table) shown() Table {
 		out.Header = append(out.Header, hideInText(h))
 	}
 	for _, row := range t.Rows {
-		named, key := false, -1
+		named, key, keys := false, -1, 0
 		for i, v := range row {
 			if secretName(v) && !countWord.MatchString(v) || nameEnd(styled(v, textStyle{})) >= 0 {
 				named = true
-				if key < 0 && keyHeader.MatchString(t.Header[i]) {
-					key = i
+				if keyHeader.MatchString(t.Header[i]) {
+					key, keys = i, keys+1
 				}
 			}
 		}
+		if keys > 1 {
+			// One of the names may be the other's value.
+			key = -1
+		}
 		cells := make([]string, len(row))
 		for i, v := range row {
-			cells[i] = hideInProse(v)
+			if cells[i] = hideInProse(v); i == key && !strings.ContainsAny(v, " \n") {
+				cells[i] = hideInText(v)
+			}
 			if h := t.Header[i]; strings.ToLower(v) != "null" && (hides(h, v) || named && i != key && !harmless.MatchString(h) && hides("secret", v)) {
 				cells[i] = redacted
 			}

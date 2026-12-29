@@ -203,12 +203,12 @@ var (
 	// spokenName is a secret's name in other languages a session may use.
 	spokenName = regexp.MustCompile(`(?i)contrase[ñn]a|credencial|senha|mot de passe|passwort|kennwort`)
 	// countWord is a name that counts tokens and holds none.
-	countWord = regexp.MustCompile(`(?i)^(max|min|total|num|input|output|prompt|completion|cached?)[_-]?tokens?$|token_?(count|limit)`)
-	// plainName is a secret's name written as code, which shows no value.
-	plainName = regexp.MustCompile(`^[A-Za-z_]+$`)
+	countWord = regexp.MustCompile(`(?i)^max_?tokens$|^token_?(count|limit)$`)
+	// plainName is a secret's name and nothing else: a word that only contains one, as supersecret, may be the value.
+	plainName = regexp.MustCompile(`(?i)^((api|access|auth|private|secret|admin|user|db|client|refresh|bearer|login|session|csrf|jwt|otp|keys?|tokens?|passwords?|passwd|pwd|passphrases?|passcodes?|credentials?|cookies?|secrets?)(_|$))+$`)
 	verb      = regexp.MustCompile(`(?i)^(is|are|was|were|be|es|son|era|será|to|as)$`)
 	// valueLike is a word no sentence has: digits past a small count, a symbol or a capital inside it, or all capitals.
-	valueLike  = regexp.MustCompile(`\p{N}|\p{L}[_\-!@#$%^&*+/=~]\S|\p{Ll}\p{Lu}|[!@#$%^&*]\p{L}|\p{Lu}{6,}`)
+	valueLike  = regexp.MustCompile(`\p{N}|\p{L}[._\-!@#$%^&*+/=~]\S|\p{Ll}\p{Lu}|[!@#$%^&*]\p{L}|\p{Lu}{4,}`)
 	smallCount = regexp.MustCompile(`^[(]?\d{1,3}[.,;:)%]*$`)
 	flag       = regexp.MustCompile(`(--?[A-Za-z][\w-]*)[ \t]+("[^"]*"|'[^']*'|[^\s-]\S*)`)
 )
@@ -237,7 +237,13 @@ func nameEnd(line []glyph) int {
 }
 
 func namesSecretIn(ps []passage) bool {
-	return slices.ContainsFunc(ps, func(p passage) bool { return nameEnd(p.text) >= 0 })
+	return slices.ContainsFunc(ps, func(p passage) bool {
+		cells := func(r rune) bool { return r == '|' || r == '\n' }
+		// A path such as /prod/api/key names one only as a whole cell.
+		return nameEnd(p.text) >= 0 || p.block && slices.ContainsFunc(strings.FieldsFunc(p.plain(), cells), func(c string) bool {
+			return secretName(c) && !countWord.MatchString(strings.TrimSpace(c))
+		})
+	})
 }
 
 // hidePassages hides the secrets of a conversation. Where a value stands beside its name has no rule in prose, so when
@@ -278,8 +284,8 @@ func awaitsValue(text string) bool {
 	return len(words) <= 3 || strings.ContainsAny(words[len(words)-1], ":=") || verb.MatchString(words[len(words)-1])
 }
 
-// hideValues hides all that may be a value: after a name's ":" or "=", the word after its verb, the line after a name
-// that awaits one, and anywhere inline code and words that look like one.
+// hideValues hides all that may be a value: after a name's ":" or "=", all after its verb, the line after a name that awaits
+// one, and anywhere inline code and words that look like one.
 func hideValues(text []glyph) []glyph {
 	var out []glyph
 	veil := styled(redacted, textStyle{veiled: true})
@@ -311,19 +317,17 @@ func hideValues(text []glyph) []glyph {
 				stop++
 			}
 			part := plainText(line[start:stop])
-			bare := strings.TrimRight(part, ".,;:=)")
-			isName := plainName.MatchString(bare) && nameEnd(styled(bare, textStyle{})) >= 0
+			bare := strings.TrimLeft(strings.TrimRight(part, ".,;:=)"), "-")
+			isName := plainName.MatchString(bare)
 			switch {
-			case style.veiled || space && !style.code || isName:
+			case style.veiled || space && !style.code || isName && !next:
 				out = append(out, line[start:stop]...)
-			case next || style.code || valueLike.MatchString(part) && !smallCount.MatchString(part):
+			case next || style.code || secretName(bare) && !countWord.MatchString(bare) || valueLike.MatchString(part) && (end >= 0 && start >= end || !smallCount.MatchString(part)):
 				out = append(out, veil...)
 			default:
 				out = append(out, line[start:stop]...)
 			}
-			if !space || style.code {
-				next = end >= 0 && start >= end && start <= end+2 && verb.MatchString(part)
-			}
+			next = next || end >= 0 && start >= end && verb.MatchString(part)
 			start = stop
 		}
 	}

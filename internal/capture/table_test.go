@@ -119,6 +119,7 @@ func TestTableHidesWhatStandsBesideASecretsName(t *testing.T) {
 		"key,value\nauth:token,hunter2":                            "auth:<v>|<v>",
 		"key,value\n/prod/api/key,hunter2":                         "/prod/api/key|<v>",
 		"key,value\nPassword for the admin user,hunter2":           "Password for the admin user|<v>",
+		"data,key\nsupersecret,api_token":                          "<v>|<v>",
 		"current,key\nhunter2,api_token":                           "<v>|api_token",
 		"value,key\nhunter2-token,api_token":                       "<v>|api_token",
 		"column_name,data_type,nullable\npassword_hash,text,no":    "password_hash|text|no",

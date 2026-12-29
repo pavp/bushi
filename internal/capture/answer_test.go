@@ -2,6 +2,7 @@ package capture
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -95,9 +96,9 @@ func TestAnswerHidesWhatASecretsNameComesWith(t *testing.T) {
 		"## Password\nhunter2":                                          "<b>Password</b>\n--\n<v>",
 		"## Password rules\nLong ones":                                  "<b>Password rules</b>\n--\n<v>",
 		"Here is the token you asked for:\n```\nhunter2\n```":           "Here is the token you asked for:\n--\nblock:<v>",
-		"Your temporary password is `hunter2`.":                         "Your temporary password is <v>.",
-		"Your password is hunter2 now":                                  "Your password is <v> now",
-		"The password is required for admins":                           "The password is <v> for admins",
+		"Your temporary password is `hunter2`.":                         "Your temporary password is <v>",
+		"Your password is hunter2 now":                                  "Your password is <v> <v>",
+		"The password is required for admins":                           "The password is <v> <v> <v>",
 		"password for ana: hunter2":                                     "password for ana: <v>",
 		"password (staging): hunter2":                                   "password (staging): <v>",
 		"`API_TOKEN`: hunter2":                                          "<c>API_TOKEN</c>: <v>",
@@ -119,18 +120,23 @@ func TestAnswerHidesWhatASecretsNameComesWith(t *testing.T) {
 
 func TestAnswerHidesEveryValueOnceASecretIsNamed(t *testing.T) {
 	const value = "hunter2"
+	values := []string{value, "supersecret", "sunshine", "moonlight", "ABCDE", "123", "correct.horse"}
 	for _, in := range []string{
 		"Log in with password " + value, "Use `" + value + "` as the password", "**Password**\n\n```\n" + value + "\n```",
 		"Password — " + value, "Password -> " + value, "Password (" + value + ")", "- Password\n  - " + value, "Your password is\n" + value,
 		"## Password for ana\n" + value, "Here is your token.\n\n```\n" + value + "\n```", "La contraseña es " + value,
 		"Tokens:\n\nFor staging:\n```\n" + value + "\n```\nFor production:\n```\n" + value + "\n```",
 		"```\n# the private key\n" + value + "\n```", "`aws configure set aws_secret_access_key " + value + "`",
+		"The admin password is `supersecret`", "The admin password is supersecret", "Use `supersecret` as the password",
+		"| Parameter | Value |\n|---|---|\n| /prod/api/key | supersecret |", "| Name | Value |\n|---|---|\n| API / key | sunshine |",
+		"Your input_token is sunshine", "The password for ana is sunshine", "The passwords are now moonlight and sunshine",
+		"token ABCDE", "otp 123", "password correct.horse.battery",
 		"> | user | password |\n> | ana | " + value + " |", "> The tokens:\n> - " + value,
 		"Tokens:\n\nFor staging:\n- " + value + "\n\nFor production:\n- " + value,
 	} {
 		for _, s := range []Session{{Request: "Go on", Answer: in}, {Request: in, Answer: "Done"}} {
 			request, answer := s.read()
-			if got := marks(request) + marks(answer) + s.Asked(); strings.Contains(got, value) {
+			if got := marks(request) + marks(answer) + s.Asked(); slices.ContainsFunc(values, func(v string) bool { return strings.Contains(got, v) }) {
 				t.Errorf("%q reads\n%s", in, got)
 			}
 		}
