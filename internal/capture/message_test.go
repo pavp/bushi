@@ -55,13 +55,35 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 	}
 }
 
+// TestRequestPanelDrawsAnyValueAlike gives usual passwords that are also words of ordinary sentences.
+func TestRequestPanelDrawsAnyValueAlike(t *testing.T) {
+	draw := func(said string) string {
+		quoted, _ := json.Marshal(said)
+		header, _, _ := strings.Cut(said, "\n")
+		r := parseResponse(t, "HTTP/1.1 200 OK\nX-Message: "+header+"\n\n"+`{"message":`+string(quoted)+`}`)
+		return strings.Join(r.HeaderLines("x-message"), "") + bodyText(r.Body)
+	}
+	for _, before := range []string{
+		"Your password has been set to ", "Password reset to ", "Contraseña restablecida a ", "Tu contraseña ha sido cambiada a ", "The password for your account is ", "Password for the account: ", "Your password is not ", "Password `", "Password '", "Password changed from ",
+		"The token is valid, the password is ", "Your password is:\n", "Use the new password for your account\n",
+	} {
+		for _, value := range []string{"admin", "secret", "password", "user", "server", "client", "token", "letter", "access", "account", "new", "sunshine for now"} {
+			for _, after := range []string{"", ".", " successfully"} {
+				if got, want := draw(before+value+after), draw(before+"sunshine"+after); got != want {
+					t.Errorf("%q is drawn as %s", before+value+after, got)
+				}
+			}
+		}
+	}
+}
+
 func TestRequestPanelKeepsSentencesThatHideNothing(t *testing.T) {
 	for _, said := range []string{
 		"Password is required", "The token is expired.", "Token has expired", "Invalid password", "The token is missing or invalid", "Password must be at least 8 characters long", "Password is required\nEmail is required", "Password is too short, it needs at least 12 characters",
 		"Session is not valid; please log in again", "You need a token to access this resource", "La contraseña es obligatoria", "La clave es incorrecta", "El PIN debe tener al menos 4 dígitos",
 		"Deleted project 42 of ana@x.test", "La palabra clave es `zapatos`", "Pin the version to 1.2.3", "max_tokens is 4096",
 		"\"password\" is required", "Field 'password' is required", "The \"password\" is required", "The user's token is expired",
-		"Password is too common", "password must be longer than or equal to 8 characters", "Password must be between 8 and 64 characters", "Password must be a string", "Token is not valid for this audience", "Missing Authorization header", "La contraseña fue cambiada", "Contraseña actualizada correctamente", "This is your token", "The token is not a string", "CSRF token mismatch", "Too many password attempts, try again in 5 minutes", "Your token has been revoked. Contact support.", "Pin all dependencies to v1.2.3", "Token (JWT) is expired", "Password - required", "Password reset email sent",
+		"Password is too common", "password must be longer than or equal to 8 characters", "Password must be between 8 and 64 characters", "Password must be a string", "Token is not valid for this audience", "Missing Authorization header", "La contraseña fue cambiada", "Contraseña actualizada correctamente", "This is your token", "Passwords do not match", "The token has already been used", "Your password will expire in 5 days", "The password and token are required", "The token is not a string", "CSRF token mismatch", "Too many password attempts, try again in 5 minutes", "Your token has been revoked. Contact support.", "Pin all dependencies to v1.2.3", "Token (JWT) is expired", "Password - required", "Password reset email sent",
 	} {
 		quoted, _ := json.Marshal(said)
 		if got := bodyText(parseResponse(t, "HTTP/1.1 400 Bad Request\n\n{\"error\":"+string(quoted)+"}").Body); got != "{\n  \"error\": "+string(quoted)+"\n}" {

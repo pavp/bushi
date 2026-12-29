@@ -4,18 +4,26 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
 var (
 	// states say how a secret is, never what it is.
-	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully failed sent created deleted removed rotated generated refreshed short long weak closed ended " +
+	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully failed sent created deleted removed rotated generated refreshed used match short long weak closed ended " +
 		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
-	// fillers join states into a sentence; one alone after a link may be the secret.
-	fillers = wordSet("not no longer already been be is are was were too allowed set reset present provided found match must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign access use resource request header field action audience between longer shorter equal string number contain contains include one uppercase lowercase letter digit symbol special code error email link page server client user account name value mismatch does try new old current contact support will up out " +
-		"es ha sido ya muy demasiado debe tener al menos más de la el que y o para por favor vuelve inicia sesión este esta recurso acceder en correo código usuario cuenta enlace ha han")
-	units = wordSet("characters chars letters digits seconds minutes hours days attempts caracteres letras dígitos segundos minutos horas días intentos")
+	// fillers join states into a sentence, and nouns are what it speaks of. No word here may be a usual password, as
+	// admin, user or secret.
+	fillers = wordSet("contact not no longer already been be is are was were too allowed set reset present provided found must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign use between shorter equal contain contains include one uppercase lowercase special mismatch do does expire try will up out " +
+		"es ha sido ya muy demasiado debe tener al menos más de la el que y o para por favor vuelve inicia este esta acceder en han")
+	nouns = wordSet("access resource request header field action audience string number letter digit symbol code error email link page account name value support new old current different same recurso correo código cuenta enlace sesión")
+	// others are the names of secrets a sentence may add to the first one.
+	others      = wordSet("token tokens password passwords jwt csrf otp cookie cookies credentials session authorization authentication api key keys pin clave claves contraseña contraseñas")
+	determiners = wordSet("this the your")
+	// brings is a word right before a value: after it only a state is no value.
+	brings = wordSet("from to with by as is are was were be been a en de por como es son fue ser será ha not no")
+	units  = wordSet("characters chars letters digits seconds minutes hours days attempts caracteres letras dígitos segundos minutos horas días intentos")
 
 	// attribute is a name and its quoted value after "=", as in a WWW-Authenticate header.
 	attribute = regexp.MustCompile(`[\w-]+\s*=\s*"[^"]*"`)
@@ -91,7 +99,7 @@ func hideInSentence(text string) string {
 		p := enclosed.FindStringSubmatch(m)
 		_, width := utf8.DecodeRuneInString(p[2])
 		inside := strings.TrimRight(p[2][width:], "`\"”»)]'")
-		if plainName.MatchString(inside) || saysHow(inside, false) {
+		if closed := width+len(inside) < len(p[2]); closed && (others[strings.ToLower(inside)] || saysHow(inside, true)) {
 			return m
 		}
 		return p[1] + p[2][:width] + redacted + p[2][width+len(inside):]
@@ -103,7 +111,7 @@ func hideInSentence(text string) string {
 		if len(words) == 0 {
 			continue
 		}
-		if (awaited || named && (len(words) == 1 || bullet.MatchString(line)) && !plainName.MatchString(words[0])) && !saysHow(line, false) {
+		if (awaited || named && (len(words) == 1 || bullet.MatchString(line)) && !others[strings.ToLower(words[0])]) && !saysHow(line, true) {
 			lines[i], awaited = redacted, false
 			continue
 		}
@@ -115,15 +123,15 @@ func hideInSentence(text string) string {
 		named = true
 		end = len(string([]rune(line)[:end]))
 		start := strings.LastIndexAny(line[:end], " \t") + 1
-		name, after := line[start:end], strings.Fields(line[end:])
-		// A name near the end of its line leaves its value for the next one.
-		awaited = len(after) == 0 || len(after) <= 4 && !saysHow(line[end:], false) || leadsIn(line)
-		if bare := strings.TrimLeft(name, around); !plainName.MatchString(bare) && !spokenName.MatchString(bare) && !spacedKey.MatchString(line[:end]) {
+		name := line[start:end]
+		// A line that says nothing of its secret leaves the value for the next one.
+		awaited = leadsIn(line) || !slices.ContainsFunc(strings.Fields(strings.ToLower(line[end:])), func(w string) bool { return states[strings.Trim(w, around)] })
+		if bare := strings.TrimLeft(name, around); !plainName.MatchString(bare) && spokenName.FindString(bare) != bare && !spacedKey.MatchString(line[:end]) {
 			name = hideWords(name)
 		}
 		before := valueFirst.ReplaceAllStringFunc(line[:start]+"\x00", func(s string) string {
 			p := valueFirst.FindStringSubmatch(s)
-			if pointing[strings.ToLower(p[2])] || plainName.MatchString(p[2]) {
+			if pointing[strings.ToLower(p[2])] || others[strings.ToLower(p[2])] {
 				return s
 			}
 			return p[1] + redacted + p[3]
@@ -145,12 +153,12 @@ func hideWords(line string) string {
 // has no complete list, so anything else counts as one.
 func hideAfterName(text string) string {
 	var out strings.Builder
-	for text != "" {
+	for first := true; text != ""; first = false {
 		end := clauseEnd(text)
 		clause := text[:end]
 		text = text[end:]
 		said := strings.TrimLeft(clause, " \t")
-		linked := false
+		linked := !first
 		for {
 			word, _, more := strings.Cut(said, " ")
 			if !more || !link.MatchString(word) {
@@ -172,7 +180,7 @@ func hideAfterName(text string) string {
 }
 
 // saysHow reports whether clause tells only the state of a secret or a limit on it, as "too short" or "at least 8
-// characters". When linked, as after "is", one word that may be a value, as "user" or "secret", is one.
+// characters". When linked, as after "is", it starts where a value may stand.
 func saysHow(clause string, linked bool) bool {
 	words := strings.Fields(strings.ToLower(clause))
 	for i, w := range words {
@@ -182,12 +190,24 @@ func saysHow(clause string, linked bool) bool {
 		return i+1 < len(words) && smallCount.MatchString(words[i]) && units[words[i+1]]
 	}
 	for i, w := range words {
+		last := i == len(words)-1
+		brought := i == 0 && linked || i > 0 && brings[words[i-1]]
+		if i > 0 && words[i-1] == "a" && (i == 1 && linked || i > 1 && (brings[words[i-2]] || fillers[words[i-2]])) {
+			// The English article, as in "must be a string", and not the Spanish "to".
+			brought = false
+		}
+		// What a new sentence speaks of, as in "failed: token has expired".
+		subject := i == 0 && !last && link.MatchString(words[1])
+		// A verb, as in "to access this resource".
+		subject = subject || w == "access" && !last && determiners[words[i+1]]
 		switch {
 		case w == "" || w == redacted || states[w] || units[w]:
 		// A range, as "8 and 64 characters", names its unit once.
-		case counted(i) || smallCount.MatchString(w) && i+1 < len(words) && fillers[words[i+1]] && counted(i+2):
-		case fillers[w] && (len(words) > 1 || !linked):
-		case plainName.MatchString(w) && (i > 0 || !linked):
+		case counted(i) || smallCount.MatchString(w) && !last && fillers[words[i+1]] && counted(i+2):
+		case fillers[w] && !(brought && last):
+		case nouns[w] && (!brought || subject):
+		// Another secret's name is one only as what the sentence goes on to speak of.
+		case others[w] && (!brought && (!last || i > 0) || subject):
 		default:
 			return false
 		}
