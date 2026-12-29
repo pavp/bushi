@@ -2,6 +2,7 @@ package capture
 
 import (
 	"image/color"
+	"slices"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -93,7 +94,7 @@ func TestParseTabsAndWideRunes(t *testing.T) {
 }
 
 func TestParseDropsOtherSequences(t *testing.T) {
-	in := "\x1b[?25l\x1b]8;;https://x.test\x1b\\link\x1b]8;;\x1b\\\x1b[2K!\a"
+	in := "\x1b[?25l\x1b]8;;https://x.test\x1b\\link\x1b]8;;\x1b\\\x1b[6n!\a"
 	g := Parse([]byte(in))
 	if got := lineText(t, g, 0); got != "link!" {
 		t.Errorf("text = %q, want only printable text", got)
@@ -110,4 +111,25 @@ func sameColor(a, b color.Color) bool {
 		return a == nil && b == nil
 	}
 	return a == b
+}
+
+func TestParseDrawsTheFinalScreenOfRepaintedOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, in string
+		want     []string
+	}{
+		{"progress over two lines", "a 10%\nb 10%\n\x1b[2A\x1b[2Ka 100%\n\x1b[2Kb 100%\ndone\n", []string{"a 100%", "b 100%", "done"}},
+		{"erase to the end", "loading...\r\x1b[Kok\n", []string{"ok"}},
+		{"erase to the end from the middle", "abcdef\x1b[3D\x1b[0K\n", []string{"abc"}},
+		{"erase to the start", "abcdef\x1b[3D\x1b[1K\n", []string{"    ef"}},
+		{"erase below", "one\ntwo\nthree\x1b[1F\x1b[Jend", []string{"one", "end"}},
+		{"clear the screen", "old\nold\x1b[2J\x1b[Hnew\n", []string{"new"}},
+		{"column", "abc\x1b[1GX\x1b[5GY", []string{"Xbc Y"}},
+		{"moves past the edges", "x\x1b[9A\x1b[9Dy\x1b[1Bz", []string{"y", " z"}},
+		{"right over blank cells", "a\x1b[2Cb", []string{"a  b"}},
+	} {
+		if got := texts(Parse([]byte(tc.in)).Lines); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }
