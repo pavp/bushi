@@ -20,6 +20,7 @@ const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<
 	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>\n" +
 	"       bushi capture diff --out <prefix> --request \"<method> <path>\" [--as <role> [--as <role>]] [--header <name>]... <before> <after>\n" +
 	"       bushi capture run --out <saved> -- <command> [<arg>...]\n" +
+	"       bushi capture web --out <file.png> --path <path> [--size <width>x<height>] [--per-row <1|2|3>] <screenshot>\n" +
 	"       bushi capture check <pr-block.md>\n" +
 	"       bushi capture html <pr-block.md> --out <file.html>"
 
@@ -53,6 +54,9 @@ type captureArgs struct {
 func runCapture(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 2 && args[0] == "check" && !strings.HasPrefix(args[1], "-") {
 		return captureCheck(args[1], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "web" {
+		return captureWeb(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 {
 		a, ok := parseCapture(args[1:])
@@ -232,13 +236,16 @@ func writeCard(path string, c capture.Card, alt string) (capturedFile, error) {
 }
 
 // writePNG writes img with alt in an iTXt chunk, so bushi capture check can tell later whether the alt
-// text an evidence block gives the image is the one printed.
+// text an evidence block gives the image is the one printed; an empty alt writes none, and the check skips it.
 func writePNG(path string, img image.Image, alt string) error {
 	var b bytes.Buffer
 	if err := png.Encode(&b, img); err != nil {
 		return err
 	}
 	encoded := b.Bytes()
+	if alt == "" {
+		return os.WriteFile(path, encoded, 0o644)
+	}
 	// The signature (8 bytes) and IHDR (25) come first; ancillary chunks may follow IHDR.
 	out := slices.Concat(encoded[:33], pngChunk("iTXt", slices.Concat([]byte(capture.AltKeyword+"\x00\x00\x00\x00\x00"), []byte(alt))), encoded[33:])
 	return os.WriteFile(path, out, 0o644)

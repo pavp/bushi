@@ -310,6 +310,14 @@ Commands:
                                 draw; prints one JSON line with file, lines and exit; exits 0
                                 whatever the command exited, 1 when it cannot start, is stopped
                                 because it waits for a key, or the file cannot be written
+  capture web --out <file.png> --path <path> [--size <width>x<height>]
+          [--per-row <1|2|3>] <screenshot>
+                                Draw a web screenshot (PNG or JPEG) in a browser frame that names
+                                its path and size, its own pixels unchanged; --size is the viewport
+                                when the screenshot was taken at another density; --per-row is how
+                                many images share its row in the pull request, 1 by default, so the
+                                frame's text reads the same; prints one JSON line with file, width
+                                and height, and no alt text, which is yours to write
   capture check <pr-block.md>   Compare the alt text of each ![<alt>](./<file>.png) in an evidence
                                 block with the one bushi capture printed for that image, which it
                                 keeps in the PNG; images it did not draw are skipped. Prints each
