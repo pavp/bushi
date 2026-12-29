@@ -21,14 +21,20 @@ func DiffCards(head Card, before, after []byte) Pair {
 		Before: Card{Command: head.Command, Title: head.Title, Grid: b, Bands: bands(bOnly, Removed), Exit: SavedExit(before)},
 		After:  Card{Command: head.Command, Title: head.Title, Grid: a, Bands: bands(aOnly, Added), Exit: SavedExit(after)},
 	}
-	rows := max(len(b.Lines), len(a.Lines))
+	p.fit()
+	return p
+}
+
+// fit gives both cards one size, side by side when everything they show fits in pairColumns.
+func (p *Pair) fit() {
+	rows := max(len(p.Before.Grid.Lines), len(p.After.Grid.Lines))
+	p.SideBySide = true
 	for _, c := range []*Card{&p.Before, &p.After} {
+		p.SideBySide = p.SideBySide && c.fitsPair()
 		for len(c.Grid.Lines) < rows {
 			c.Grid.Lines = append(c.Grid.Lines, nil)
 		}
 	}
-	widest := max(promptLine(p.Before).Width(), b.Width(), a.Width())
-	p.SideBySide = widest <= pairColumns
 	cols := soloColumns
 	if p.SideBySide {
 		cols = pairColumns
@@ -37,7 +43,15 @@ func DiffCards(head Card, before, after []byte) Pair {
 	for _, c := range []*Card{&p.Before, &p.After} {
 		c.Cols, c.Rows = cols, height
 	}
-	return p
+}
+
+// fitsPair reports whether c shows its lines, and its command or its request, whole in pairColumns.
+func (c Card) fitsPair() bool {
+	if c.Request != nil {
+		l := newLayout(Card{Cols: pairColumns})
+		return c.Grid.Width() <= pairColumns && c.label().width(scale) <= l.card.Dx()-2*l.pad
+	}
+	return max(promptLine(c).Width(), c.Grid.Width()) <= pairColumns
 }
 
 // diffLines reports, per side, which lines are outside a longest common subsequence of the two.

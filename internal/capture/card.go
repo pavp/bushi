@@ -34,7 +34,9 @@ type Card struct {
 	// Title replaces the command line for output no command printed, such as a saved answer: a muted
 	// ">" sign, unlike the shell's prompt, then the title, and no closing prompt.
 	Title string
-	Grid  Grid
+	// Request replaces both for an HTTP response, drawn as a panel with no prompt.
+	Request *Request
+	Grid    Grid
 	// Bands marks output lines by their index in Grid.Lines.
 	Bands map[int]Band
 	// Cols is the card's width in columns, soloColumns when zero; longer lines wrap.
@@ -71,12 +73,14 @@ var palette = struct {
 	bg, bar, border, fg, strong, muted, prompt, cursor uint32
 	removed, removedTint, added, addedTint             uint32
 	okTag, okText, badTag, badText                     uint32
+	tag, tagText, path, icon                           uint32
 	ansi                                               [16]uint32
 }{
 	bg: 0x12161a, bar: 0x1b2126, border: 0x333b42, fg: 0xdfe4e6, strong: 0xffffff, muted: 0x87939a,
 	prompt: 0x7fd69a, cursor: 0xc9d1d5,
 	removed: 0xee8a84, removedTint: 0x2f1d1e, added: 0x6fce90, addedTint: 0x17291f,
 	okTag: 0x1d3a2b, okText: 0x8bdba6, badTag: 0x452524, badText: 0xf5a39d,
+	tag: 0x2a3238, tagText: 0xb6c0c5, path: 0xaeb8bd, icon: 0x7f8b91,
 	ansi: [16]uint32{
 		0x59656c, 0xf2948d, 0x7fd69a, 0xe6c37a, 0x8bb8f5, 0xd3a6e8, 0x7dd0d3, 0xc9d1d5,
 		0x87939a, 0xffb0a9, 0xa0e8b6, 0xf5d896, 0xabcdfb, 0xe3bff4, 0xa0e3e6, 0xffffff,
@@ -116,12 +120,12 @@ var fonts = sync.OnceValue(func() [4]*opentype.Font {
 	return fs
 })
 
-// faces opens the four styles at size; a face is not safe for concurrent use, so each render has
+// faces opens the four styles at size pixels; a face is not safe for concurrent use, so each render has
 // its own.
-func faces(size int) [4]font.Face {
+func faces(size float64) [4]font.Face {
 	var out [4]font.Face
 	for i, f := range fonts() {
-		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: float64(size * scale), DPI: 72, Hinting: font.HintingFull})
+		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
 		if err != nil {
 			panic("capture: JetBrains Mono face: " + err.Error())
 		}
@@ -139,7 +143,7 @@ type layout struct {
 }
 
 func newLayout(c Card) layout {
-	face := faces(fontSize)[0]
+	face := faces(fontSize * scale)[0]
 	adv, _ := face.GlyphAdvance('0')
 	m := face.Metrics()
 	l := layout{
@@ -153,7 +157,7 @@ func newLayout(c Card) layout {
 	}
 	l.ascent = (l.lineH-(m.Ascent+m.Descent).Round())/2 + m.Ascent.Round()
 	margin := marginPx * scale
-	l.head = len(wrap(promptLine(c), l.cols))
+	l.head = len(headRows(c, l.cols))
 	l.rows = l.head + max(outputRows(c.Grid, l.cols), c.Rows)
 	width := 2*l.pad + l.cols*l.cellW
 	if l.cols == soloColumns {
@@ -187,6 +191,14 @@ func (l layout) cell(r, col int) image.Rectangle {
 	return image.Rect(x, y, x+l.cellW, y+l.lineH)
 }
 
+// headRows are the rows above the output: the command or the title, none for a request, which its bar names.
+func headRows(c Card, cols int) []Line {
+	if c.Request != nil {
+		return nil
+	}
+	return wrap(promptLine(c), cols)
+}
+
 // promptLine is the card's first line: the prompt or a muted sign, then the command or the title on one line.
 func promptLine(c Card) Line {
 	sign, color, text := "❯", palette.prompt, c.Command
@@ -204,14 +216,14 @@ func promptLine(c Card) Line {
 // Render draws c at 2x on a transparent canvas.
 func Render(c Card) *image.NRGBA {
 	l := newLayout(c)
-	fs := faces(fontSize)
+	fs := faces(fontSize * scale)
 	img := image.NewNRGBA(image.Rectangle{Max: l.size})
 	fillRounded(img, l.card, l.radius, colorAt(palette.border))
 	fillRounded(img, l.card.Inset(l.border), l.radius-l.border, colorAt(palette.bg))
-	drawBar(img, l, c)
+	drawBar(img, l.bar(), l.card.Min.X+l.pad, l.card.Max.X-l.pad, l.radius-l.border, scale, c.label())
 
 	row := 0
-	for _, line := range wrap(promptLine(c), l.cols) {
+	for _, line := range headRows(c, l.cols) {
 		drawLine(img, l, fs, row, line)
 		row++
 	}

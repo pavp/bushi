@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"math"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -31,7 +32,7 @@ func barName(c Card) string {
 }
 
 // closes reports whether the card ends in a new prompt, as a terminal does once a command is done.
-func (c Card) closes() bool { return c.Title == "" }
+func (c Card) closes() bool { return c.Title == "" && c.Request == nil }
 
 // bar is the window's top strip, inside the frame.
 func (l layout) bar() image.Rectangle {
@@ -40,31 +41,92 @@ func (l layout) bar() image.Rectangle {
 	return in
 }
 
-func drawBar(img *image.NRGBA, l layout, c Card) {
-	bar, faces := l.bar(), faces(barFont)
-	fillRounded(img, bar, l.radius-l.border, colorAt(palette.bar))
-	draw.Draw(img, image.Rect(bar.Min.X, bar.Max.Y-l.radius, bar.Max.X, bar.Max.Y), image.NewUniform(colorAt(palette.bar)), image.Point{}, draw.Src)
-	draw.Draw(img, image.Rect(bar.Min.X, bar.Max.Y, bar.Max.X, bar.Max.Y+l.border), image.NewUniform(colorAt(palette.border)), image.Point{}, draw.Src)
+// barLabel is what a window's bar says: an icon, a name and a tag at its right.
+type barLabel struct {
+	// icon is drawn before the text; the terminal's one is text itself.
+	icon icon
+	// lead is the bold start of the name.
+	lead                           string
+	name                           string
+	tag                            string
+	leadInk, nameInk, fill, tagInk uint32
+}
 
-	m := faces[0].Metrics()
+// label is what the bar of c says.
+func (c Card) label() barLabel {
+	if c.Request != nil {
+		return c.Request.label()
+	}
+	b := barLabel{lead: ">_", name: barName(c), leadInk: palette.muted, nameInk: palette.muted, fill: palette.okTag, tagInk: palette.okText}
+	if c.Exit != nil {
+		b.tag = fmt.Sprintf("exit %d", *c.Exit)
+		if *c.Exit != 0 {
+			b.fill, b.tagInk = palette.badTag, palette.badText
+		}
+	}
+	return b
+}
+
+// Bar measures at 1x.
+const (
+	iconPx  = 14
+	iconGap = 9
+	tagPad  = 7
+)
+
+// width is the room b takes at unit pixels per 1x pixel, its name whole.
+func (b barLabel) width(unit float64) int {
+	fs := faces(barFont * unit)
+	w := font.MeasureString(fs[1], b.lead+" ").Round() + font.MeasureString(fs[0], b.name).Round()
+	if b.icon != nil {
+		w += int((iconPx + iconGap) * unit)
+	}
+	if b.tag != "" {
+		w += font.MeasureString(fs[0], b.tag).Round() + int((2*tagPad+iconGap)*unit)
+	}
+	return w
+}
+
+// drawBar draws b between left and right on bar, a strip with rounded top corners; a name too long for it is cut.
+func drawBar(img *image.NRGBA, bar image.Rectangle, left, right, radius int, unit float64, b barLabel) {
+	px := func(v float64) int { return int(math.Round(v * unit)) }
+	fs, line := faces(barFont*unit), px(borderPx)
+	fillRounded(img, bar, radius, colorAt(palette.bar))
+	draw.Draw(img, image.Rect(bar.Min.X, bar.Max.Y-radius, bar.Max.X, bar.Max.Y), image.NewUniform(colorAt(palette.bar)), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(bar.Min.X, bar.Max.Y, bar.Max.X, bar.Max.Y+line), image.NewUniform(colorAt(palette.border)), image.Point{}, draw.Src)
+
+	m := fs[0].Metrics()
 	baseline := bar.Min.Y + (bar.Dy()-(m.Ascent+m.Descent).Round())/2 + m.Ascent.Round()
 	text := func(x int, face font.Face, rgb uint32, s string) {
 		d := font.Drawer{Dst: img, Src: image.NewUniform(colorAt(rgb)), Face: face, Dot: fixed.P(x, baseline)}
 		d.DrawString(s)
 	}
-	left := l.card.Min.X + l.pad
-	text(left, faces[1], palette.muted, ">_")
-	text(left+font.MeasureString(faces[1], ">_ ").Round(), faces[0], palette.muted, barName(c))
-	if c.Exit == nil {
-		return
+	end := right
+	if b.tag != "" {
+		width := font.MeasureString(fs[0], b.tag).Round()
+		fillRounded(img, image.Rect(right-width-px(2*tagPad), bar.Min.Y+px(7), right, bar.Max.Y-px(6)), px(5), colorAt(b.fill))
+		text(right-width-px(tagPad), fs[0], b.tagInk, b.tag)
+		end = right - width - px(2*tagPad+iconGap)
 	}
-	fill, ink := palette.okTag, palette.okText
-	if *c.Exit != 0 {
-		fill, ink = palette.badTag, palette.badText
+	if b.icon != nil {
+		b.icon.draw(img, image.Pt(left, bar.Min.Y+(bar.Dy()-px(iconPx))/2), px(iconPx), colorAt(palette.icon))
+		left += px(iconPx + iconGap)
 	}
-	tag := fmt.Sprintf("exit %d", *c.Exit)
-	width := font.MeasureString(faces[0], tag).Round()
-	right := l.card.Max.X - l.pad
-	fillRounded(img, image.Rect(right-width-14*scale, bar.Min.Y+7*scale, right, bar.Max.Y-6*scale), 5*scale, colorAt(fill))
-	text(right-width-7*scale, faces[0], ink, tag)
+	if b.lead != "" {
+		text(left, fs[1], b.leadInk, b.lead)
+		left += font.MeasureString(fs[1], b.lead+" ").Round()
+	}
+	text(left, fs[0], b.nameInk, fitText(fs[0], b.name, end-left))
+}
+
+// fitText cuts s with an ellipsis when it is wider than room.
+func fitText(face font.Face, s string, room int) string {
+	if font.MeasureString(face, s).Round() <= room {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && font.MeasureString(face, string(r)+"…").Round() > room {
+		r = r[:len(r)-1]
+	}
+	return string(r) + "…"
 }
