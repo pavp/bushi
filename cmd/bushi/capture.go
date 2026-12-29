@@ -17,6 +17,7 @@ import (
 const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<arg>...]\n" +
 	"       bushi capture term --out <file.png> --file <saved> (--command <text> | --title <text>)\n" +
 	"       bushi capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>\n" +
+	"       bushi capture run --out <saved> -- <command> [<arg>...]\n" +
 	"       bushi capture check <pr-block.md>\n" +
 	"       bushi capture html <pr-block.md> --out <file.html>"
 
@@ -56,6 +57,8 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 		case !ok || a.out == "":
 		case args[0] == "term" && len(a.argv) > 0 && a.file == "" && a.head.Command == "" && a.head.Title == "" && len(a.files) == 0:
 			return captureTerm(a.out, a.argv, stdout, stderr)
+		case args[0] == "run" && len(a.argv) > 0 && a.file == "" && a.head.Command == "" && a.head.Title == "" && len(a.files) == 0:
+			return captureRun(a.out, a.argv, stdout, stderr)
 		case args[0] == "term" && a.file != "" && oneHead && !a.dashed && len(a.files) == 0:
 			return captureSaved(a.out, a.file, a.head, stdout, stderr)
 		case args[0] == "diff" && oneHead && a.file == "" && !a.dashed && len(a.files) == 2:
@@ -120,7 +123,7 @@ func captureSaved(out, path string, head capture.Card, stdout, stderr io.Writer)
 		err = echoedCommand(head, path, output)
 	}
 	if err == nil {
-		head.Grid = capture.Parse(output)
+		head.Grid, head.Exit = capture.Parse(output), capture.SavedExit(output)
 		alt := head.Title
 		if alt == "" {
 			alt = "Terminal output of " + head.Command

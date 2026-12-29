@@ -69,5 +69,6 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 	err = cmd.Run()
 	tty.Close()
 	<-read
-	return out.Bytes(), err
+	// A terminal ends each line with "\r\n"; saved output keeps the plain line ends the command wrote.
+	return bytes.ReplaceAll(out.Bytes(), []byte("\r\n"), []byte("\n")), err
 }
