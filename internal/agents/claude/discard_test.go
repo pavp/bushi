@@ -48,7 +48,7 @@ func TestCommandsThatDiscardUncommittedChangesAreDenied(t *testing.T) {
 	repo := dirtyRepo(t)
 	for _, cmd := range discardCommands {
 		got := runPreToolUseBash(t, repo, cmd, "")
-		for _, want := range []string{"would discard uncommitted changes in a.go", "git stash push -u", "prefixed with !"} {
+		for _, want := range []string{"would discard uncommitted changes in a.go", "git stash push -u", "only when the user asked to discard them", "git stash push -- <only those files>", "git stash drop"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: %q lacks %q", cmd, got, want)
 			}
@@ -64,7 +64,7 @@ func TestDiscardCommandsPassWhenNothingUncommittedIsLost(t *testing.T) {
 	for _, cmd := range []string{
 		"git checkout -- b.go", "git restore b.go", "git restore --staged a.go", "git restore -S a.go",
 		"git reset", "git reset --soft HEAD", "git reset --keep HEAD", "git checkout feat/x", "git checkout -b other",
-		"git switch -c other", "git stash push -u", "git status", "git diff",
+		"git switch -c other", "git stash push -u", "git stash push -- a.go", "git stash drop", "git stash push -- a.go && git stash list && git stash drop", "git status", "git diff",
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s: %q", cmd, got)
