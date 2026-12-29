@@ -48,7 +48,7 @@ func TestCommandsThatDiscardUncommittedChangesAreDenied(t *testing.T) {
 	repo := dirtyRepo(t)
 	for _, cmd := range discardCommands {
 		got := runPreToolUseBash(t, repo, cmd, "")
-		for _, want := range []string{"would discard uncommitted changes in a.go", "git stash push -u", "only when the user asked to discard them", "git stash push -- <only those files>", "git stash drop"} {
+		for _, want := range []string{"would discard uncommitted changes in a.go", "git stash push -u", "only when the user asked to discard them", "<only those files, named from the repository root>", "git stash drop"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: %q lacks %q", cmd, got, want)
 			}
@@ -64,7 +64,7 @@ func TestDiscardCommandsPassWhenNothingUncommittedIsLost(t *testing.T) {
 	for _, cmd := range []string{
 		"git checkout -- b.go", "git restore b.go", "git restore --staged a.go", "git restore -S a.go",
 		"git reset", "git reset --soft HEAD", "git reset --keep HEAD", "git checkout feat/x", "git checkout -b other",
-		"git switch -c other", "git stash push -u", "git stash push -- a.go", "git stash drop", "git stash push -- a.go && git stash list && git stash drop", "git status", "git diff",
+		"git switch -c other", "git stash push -u", "git stash push -- a.go", "git stash drop", "git stash push --keep-index -- a.go", "git status", "git diff",
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" {
 			t.Errorf("%s: %q", cmd, got)
@@ -92,6 +92,39 @@ func TestRestoringBothIndexAndWorktreeLosesAStagedChange(t *testing.T) {
 	}
 	if got := runPreToolUseBash(t, repo, "git restore a.go", ""); got != "" {
 		t.Errorf("restoring the worktree from the index keeps the staged change: %q", got)
+	}
+}
+
+func TestDiscardingAsTheRefusalSaysLosesOnlyWhatTheCommandWould(t *testing.T) {
+	for _, tc := range []struct {
+		cmd, stash, lacks, left string
+	}{
+		{"git restore a.go", "git stash push --keep-index -- <", "git stash push -- <", "package a\n\nvar kept = 1\n"},
+		{"git checkout -- a.go", "git stash push --keep-index -- <", "git stash push -- <", "package a\n\nvar kept = 1\n"},
+		{"git restore -SW a.go", "git stash push -- <", "--keep-index", "package a\n"},
+		{"git reset --hard", "git stash push -- <", "--keep-index", "package a\n"},
+	} {
+		repo := dirtyRepo(t)
+		run := func(args ...string) {
+			t.Helper()
+			if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v: %s", args, err, out)
+			}
+		}
+		run("add", "a.go")
+		if err := os.WriteFile(filepath.Join(repo, "a.go"), []byte("package a\n\nvar kept = 1\nvar unwanted = 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := runPreToolUseBash(t, repo, tc.cmd, "")
+		if !strings.Contains(got, tc.stash) || strings.Contains(got, tc.lacks) {
+			t.Errorf("%s: %q, want %q and not %q", tc.cmd, got, tc.stash, tc.lacks)
+			continue
+		}
+		run(append(strings.Fields(strings.TrimPrefix(strings.TrimSuffix(tc.stash, " <"), "git ")), "a.go")...)
+		run("stash", "drop")
+		if b, err := os.ReadFile(filepath.Join(repo, "a.go")); err != nil || string(b) != tc.left {
+			t.Errorf("%s: a.go is left as %q, %v, want %q", tc.cmd, b, err, tc.left)
+		}
 	}
 }
 
