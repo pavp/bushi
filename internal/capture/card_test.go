@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const pixelsDigest = "e43c077217c73386ec0991a9f9a469d8bfe1b0c4535374623cc903c4dfe470f8"
+const pixelsDigest = "e115d2e636c1a717a5ed888875051993086436a5b53286422167bd1a7481175e"
 
 func render(t *testing.T, c Card) (*image.NRGBA, layout) {
 	t.Helper()
@@ -207,15 +207,20 @@ func TestRenderIsDeterministicPNG(t *testing.T) {
 	}
 }
 
-func TestRenderDrawsRunnerMarksTheFontLacks(t *testing.T) {
+func TestRenderDrawsRunnerMarks(t *testing.T) {
 	pix := func(s string) []byte { return Render(Card{Grid: Parse([]byte(s + " ok"))}).Pix }
 	tofu := pix("\uE000")
-	for _, tc := range []struct{ mark, drawn string }{{"✓", "√"}, {"✔", "√"}, {"✗", "×"}, {"✘", "×"}, {"✖", "×"}} {
+	for _, tc := range []struct{ mark, drawn string }{{"✓", "✓"}, {"✔", "✓"}, {"✗", "✗"}, {"✘", "✗"}, {"✖", "✗"}, {"❯", "❯"}, {"❮", "❮"}, {"⏺", "●"}} {
 		if bytes.Equal(pix(tc.drawn), tofu) {
 			t.Fatalf("%q itself is missing from the font", tc.drawn)
 		}
 		if !bytes.Equal(pix(tc.mark), pix(tc.drawn)) {
 			t.Errorf("%q is not drawn as %q", tc.mark, tc.drawn)
+		}
+	}
+	for _, tc := range []struct{ mark, other string }{{"✓", "√"}, {"✗", "×"}, {"❯", "›"}} {
+		if bytes.Equal(pix(tc.mark), pix(tc.other)) {
+			t.Errorf("%q is drawn as the look-alike %q", tc.mark, tc.other)
 		}
 	}
 }
