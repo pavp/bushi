@@ -41,13 +41,19 @@ func Load(path string) ([]Declaration, error) {
 	return loadList[Declaration](path)
 }
 
+// RepoGit runs LoadRepo's read-only git query; a caller that memoizes git answers for one call replaces it.
+var RepoGit = func(dir string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
 // LoadRepo reads the store of the repository at dir; a directory git cannot resolve holds none.
 func LoadRepo(dir string) ([]Declaration, error) {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	common, err := RepoGit(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return nil, nil
 	}
-	return Load(StorePath(strings.TrimSpace(string(out))))
+	return Load(StorePath(common))
 }
 
 // Record stores d, replacing an earlier declaration of the same commit. It holds the store's lock as a

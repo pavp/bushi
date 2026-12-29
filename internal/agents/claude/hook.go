@@ -569,7 +569,15 @@ func gitOutput(dir string, args ...string) (string, error) {
 	}
 	if e := gitMemo.entry(key); e != nil {
 		// Parallel scans ask the same query at once: the first runs git, the others wait for its answer.
-		e.once.Do(func() { e.r = run() })
+		e.once.Do(func() {
+			if i := slices.IndexFunc(placeQueries, func(q string) bool { return q == strings.Join(args, " ") }); i >= 0 {
+				if answers := placeAnswers(dir); answers != nil && answers[placeLines[i]] != "" {
+					e.r.out = answers[placeLines[i]]
+					return
+				}
+			}
+			e.r = run()
+		})
 		return e.r.out, e.r.err
 	}
 	r := run()
@@ -581,7 +589,97 @@ type gitResult struct {
 	err error
 }
 
+// placeQueries are the questions about a repository's paths and HEAD that nearly every hook call asks, and
+// placeLines the line of placeArgs' output that answers each.
+var (
+	placeQueries = []string{"rev-parse --show-toplevel", "rev-parse --absolute-git-dir", "rev-parse --git-dir",
+		"rev-parse --path-format=absolute --git-common-dir", "rev-parse HEAD", "rev-parse --verify --quiet HEAD", "rev-parse --abbrev-ref HEAD"}
+	placeLines = []int{0, 1, 2, 3, 4, 4, 5}
+	placeArgs  = []string{"rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-dir",
+		"--path-format=absolute", "--git-common-dir", "HEAD", "--abbrev-ref", "HEAD"}
+)
+
+// placeAnswers asks git all of placeQueries for dir in one process, once per hook call, and returns placeArgs'
+// output lines. It returns nil when they may not be what the separate commands answer, and an empty line for an
+// answer it does not know; the caller then runs the separate command.
+func placeAnswers(dir string) []string {
+	e := gitMemo.entry(dir + "\x00" + strings.Join(placeArgs, "\x00"))
+	if e == nil {
+		return nil
+	}
+	e.once.Do(func() {
+		if !combinable(dir) {
+			return
+		}
+		var stdout, stderr strings.Builder
+		cmd := exec.Command("git", append([]string{"-C", dir}, placeArgs...)...)
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		// Git leaves out the name of an ambiguous HEAD with only a message on stderr, and a newline in a path
+		// adds a line: without the first check the two could cancel out in the count.
+		if cmd.Run() != nil || stderr.Len() > 0 {
+			return
+		}
+		lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+		if len(lines) != placeLines[len(placeLines)-1]+1 {
+			return
+		}
+		for i, l := range lines {
+			lines[i] = strings.TrimSpace(l)
+		}
+		e.r.out = strings.Join(lines, "\n")
+		if top := lines[0]; top != dir && opensGitDir(top, lines[1]) {
+			// Git may name the git directory relative to where it is asked, so that answer is not shared.
+			lines[2] = ""
+			if t := gitMemo.entry(top + "\x00" + strings.Join(placeArgs, "\x00")); t != nil {
+				t.once.Do(func() { t.r.out = strings.Join(lines, "\n") })
+			}
+		}
+	})
+	if e.r.out == "" {
+		return nil
+	}
+	return strings.Split(e.r.out, "\n")
+}
+
+// combinable guesses whether git can answer all of placeQueries in dir, so that a directory outside any work
+// tree, or in a repository without a commit (which has no HEAD log yet), does not pay for a combined call that
+// fails; a wrong guess costs one process, never an answer. Git's own variables can move the repository
+// relative to the directory asked in, so nothing is combined under them.
+func combinable(dir string) bool {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" || os.Getenv("GIT_COMMON_DIR") != "" {
+		return false
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		dot := filepath.Join(dir, ".git")
+		if info, err := os.Stat(dot); err == nil {
+			_, err := os.Stat(filepath.Join(dot, "logs", "HEAD"))
+			return !info.IsDir() || err == nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir || filepath.Base(dir) == ".git" {
+			return false
+		}
+		dir = parent
+	}
+}
+
+// opensGitDir reports whether git asked in top opens gitDir: core.worktree can name a top level that holds
+// another repository, or none.
+func opensGitDir(top, gitDir string) bool {
+	dot := filepath.Join(top, ".git")
+	if gitDir == dot {
+		return true
+	}
+	link, err := os.ReadFile(dot)
+	return err == nil && strings.TrimRight(string(link), "\r\n") == "gitdir: "+gitDir
+}
+
 func init() {
+	risk.RepoGit = gitOutput
 	taskdoc.DefaultBranchGit = func(dir string, args ...string) (string, error) {
 		if args[0] == "symbolic-ref" {
 			if b := gitMemo.originHead(dir); b != "" {

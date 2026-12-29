@@ -3,10 +3,12 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,6 +34,126 @@ var pathQueries = []string{
 	"git rev-parse --absolute-git-dir\n",
 }
 
+// placeQuestions are the lookups of a repository's paths and HEAD that nearly every hook call makes.
+var placeQuestions = [][]string{
+	{"rev-parse", "--show-toplevel"},
+	{"rev-parse", "--path-format=absolute", "--git-common-dir"},
+	{"rev-parse", "--absolute-git-dir"},
+	{"rev-parse", "--git-dir"},
+	{"rev-parse", "HEAD"},
+	{"rev-parse", "--verify", "--quiet", "HEAD"},
+	{"rev-parse", "--abbrev-ref", "HEAD"},
+}
+
+// placeCombined is the one git command that answers all of placeQuestions.
+const placeCombined = "git rev-parse --show-toplevel --absolute-git-dir --git-dir --path-format=absolute --git-common-dir HEAD --abbrev-ref HEAD\n"
+
+// placeProcesses counts the processes in trace that answer placeQuestions, together or one by one.
+func placeProcesses(trace string) int {
+	n := strings.Count(trace, "built-in: "+placeCombined)
+	for _, q := range placeQuestions {
+		n += strings.Count(trace, "built-in: git "+strings.Join(q, " ")+"\n")
+	}
+	return n
+}
+
+func TestACommitCheckAsksGitForPathsAndHeadInOneProcess(t *testing.T) {
+	withBushiConfig(t)
+	repo, err := filepath.EvalSymlinks(repoOnBranch(t, "feat/x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, repo, "sub/a.go", "package a\n", "feat: add a")
+	linked := filepath.Join(filepath.Dir(repo), "linked")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/y", linked)
+	for _, root := range []string{repo, linked} {
+		stage(t, root, "b.go", "package a\n")
+		// The top level a subdirectory's answer names is asked about too, and shares that answer.
+		for _, cwd := range []string{root, filepath.Join(root, "sub")} {
+			trace := hookTrace(t, cwd, `echo "Risk: none" && git commit -m "feat: add b"`)
+			t.Logf("%s: %d git processes", cwd, strings.Count(trace, "trace: built-in: git"))
+			if n := placeProcesses(trace); n != 1 {
+				t.Errorf("%s: %d processes answered the path and HEAD questions, want 1", cwd, n)
+			}
+		}
+	}
+}
+
+func TestMemoAnswersEqualTheSeparateGitCommands(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(name string) string { return filepath.Join(base, name) }
+	repo := func(name string) string {
+		gitIn(t, base, "init", "-q", "-b", "main", at(name))
+		commitFile(t, at(name), "sub/a", "a\n", "a")
+		return at(name)
+	}
+	main := repo("main")
+	gitIn(t, base, "init", "-q", at("unborn"))
+	gitIn(t, repo("orphan"), "switch", "-q", "--orphan", "new")
+	gitIn(t, repo("detached"), "switch", "-q", "--detach")
+	gitIn(t, base, "clone", "-q", "--bare", main, at("bare"))
+	gitIn(t, main, "worktree", "add", "-q", "-b", "feat/y", at("linked"))
+	gitIn(t, repo("super"), "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", main, "mod")
+	gitIn(t, repo("tagged"), "tag", "main")
+	repo("new\nline")
+	// Here git prints one line more for the path and one less for the ambiguous HEAD.
+	gitIn(t, repo("headref"), "worktree", "add", "-q", "-b", "feat/z", at("parent\nline/linked"))
+	gitIn(t, at("headref"), "update-ref", "refs/heads/HEAD", "HEAD")
+	// The top level this one names is another repository.
+	gitIn(t, repo("outer"), "init", "-q", at("outer/inner"))
+	commitFile(t, at("outer/inner"), "sub/a", "a\n", "inner")
+	gitIn(t, at("outer/inner"), "config", "core.worktree", at("outer"))
+	if err := os.Symlink(filepath.Join(main, "sub"), at("link")); err != nil {
+		t.Fatal(err)
+	}
+	check := func(dir string) {
+		t.Helper()
+		dirs := []string{dir}
+		if top, err := gitOutput(dir, "rev-parse", "--show-toplevel"); err == nil {
+			dirs = append(dirs, top)
+		}
+		code := func(err error) int {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				return exit.ExitCode()
+			}
+			return 0
+		}
+		reversed := slices.Clone(placeQuestions)
+		slices.Reverse(reversed)
+		for _, questions := range [][][]string{placeQuestions, reversed} {
+			end := memoGit()
+			got := map[string]gitResult{}
+			for _, d := range dirs {
+				for _, q := range questions {
+					out, err := gitOutput(d, q...)
+					got[d+strings.Join(q, " ")] = gitResult{out, err}
+				}
+			}
+			end()
+			for _, d := range dirs {
+				for _, q := range questions {
+					out, err := gitOutput(d, q...)
+					g := got[d+strings.Join(q, " ")]
+					if g.out != out || (g.err == nil) != (err == nil) || code(g.err) != code(err) {
+						t.Errorf("from %q, git %v in %q: memo %q, %v; alone %q, %v", dir, q, d, g.out, g.err, out, err)
+					}
+				}
+			}
+		}
+	}
+	for _, name := range []string{".", "missing", "main", "main/sub", "main/.git", "unborn", "orphan", "detached", "bare", "linked", "linked/sub",
+		"super/mod", "super/mod/sub", "super/.git/modules/mod", "tagged", "headref", "new\nline", "new\nline/sub", "parent\nline/linked", "outer/inner/sub", "link"} {
+		check(at(name))
+	}
+	t.Setenv("GIT_DIR", "../.git")
+	t.Setenv("GIT_WORK_TREE", "..")
+	check(filepath.Join(main, "sub"))
+}
+
 func TestOneHookCallAsksGitForEachRepositoryPathOnce(t *testing.T) {
 	withBushiConfig(t)
 	// The memo is per directory: a cwd through a symlink (macOS's /var) and the top level git resolves
@@ -54,8 +176,8 @@ func TestOneHookCallAsksGitForEachRepositoryPathOnce(t *testing.T) {
 			}
 		}
 		// A later call asks again: what one call learned never reaches the next.
-		if !strings.Contains(trace, "built-in: "+pathQueries[0]) {
-			t.Errorf("call %d never asked for the top level:\n%s", call, trace)
+		if placeProcesses(trace) == 0 {
+			t.Errorf("call %d never asked for the repository's paths:\n%s", call, trace)
 		}
 	}
 }
@@ -131,7 +253,7 @@ func TestASubagentStartCallAsksGitForTheCommonDirOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(data), "built-in: "+pathQueries[1]); n != 1 {
-		t.Errorf("%q ran %d times, want 1", strings.TrimSpace(pathQueries[1]), n)
+	if n := placeProcesses(string(data)); n != 1 {
+		t.Errorf("%d processes asked for the repository's paths, want 1", n)
 	}
 }
