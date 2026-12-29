@@ -10,15 +10,15 @@ import (
 
 var (
 	// states say how a secret is, never what it is.
-	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully short long weak closed ended " +
+	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully failed sent created deleted removed rotated generated refreshed short long weak closed ended " +
 		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
-	// fillers join states into a sentence; one alone may be the secret.
-	fillers = wordSet("not no longer already been be is are was were too allowed set reset present provided found match must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign access use resource request header field action audience between longer shorter equal string number contain contains include one uppercase lowercase letter digit symbol special " +
-		"es ha sido ya muy demasiado debe tener al menos más de la el que y o para por favor vuelve inicia sesión este esta recurso acceder en")
+	// fillers join states into a sentence; one alone after a link may be the secret.
+	fillers = wordSet("not no longer already been be is are was were too allowed set reset present provided found match must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign access use resource request header field action audience between longer shorter equal string number contain contains include one uppercase lowercase letter digit symbol special code error email link page server client user account name value mismatch does try new old current contact support will up out " +
+		"es ha sido ya muy demasiado debe tener al menos más de la el que y o para por favor vuelve inicia sesión este esta recurso acceder en correo código usuario cuenta enlace ha han")
 	units = wordSet("characters chars letters digits seconds minutes hours days attempts caracteres letras dígitos segundos minutos horas días intentos")
 
-	// attribute is a quoted value after "=", as in a WWW-Authenticate header.
-	attribute = regexp.MustCompile(`=\s*"[^"]*"`)
+	// attribute is a name and its quoted value after "=", as in a WWW-Authenticate header.
+	attribute = regexp.MustCompile(`[\w-]+\s*=\s*"[^"]*"`)
 	// phrase is two words with only spaces between them, which a list of names or parameters lacks.
 	phrase = regexp.MustCompile(`[^\s,;=]+\s+[^\s,;=]+(?:[\s,;]|$)`)
 	// encodedPhrase is a run of text with a percent-encoded space.
@@ -27,11 +27,8 @@ var (
 	enclosed = regexp.MustCompile("(^|[^\\p{L}\\p{N}])(`[^`]+`|\"[^\"]+\"|“[^”]+”|«[^»]+»|\\([^)]+\\)|\\[[^\\]]+\\]|'[^'\n]+'|(?s:[`\"“«(\\['].+)$)")
 	// veilRun is hidden words in a row, drawn as one so that their number does not show.
 	veilRun = regexp.MustCompile(redacted + `(?:[ \t]*` + redacted + `)+`)
-	// joining ties a secret's name to what follows it as ":" does.
-	joining = regexp.MustCompile(`(?i)[-=]*>|→|\s[-—–|](?:\s|$)|\s(?:é|est|ist|fue|sea|sería|queda|quedó|became|becomes|equals)\s`)
-	// preposition brings a secret's new or old value, whatever the verb: "changed from", "fijada en", "cambió la clave a".
-	// "a" counts only after a, o or ó, as Spanish verbs and names end, since in English it is an article.
-	preposition = regexp.MustCompile(`(?i)\s(?:from|with|by|en|por|como)\s|(?:^|[aoó])\s+a\s|(?:[ai]d[ao]|ó)\s+de\s`)
+	// link is a word that comes between a name and what is said of it, a value or a state.
+	link = regexp.MustCompile(`(?i)^(?:is|are|was|were|be|must|should|has|have|had|been|to|as|es|son|fue|era|será|se|ha|sido|debe|é|est|ist|[-=]*>|→|[-—–|:=])$`)
 	// valueFirst is a sentence that gives the value before the name, as "x is your password".
 	valueFirst = regexp.MustCompile(`(?i)(^\s*|[.!:,;]\s+)(\S+)(\s+(?:is|was|es|fue|será)\s+(?:now\s+)?(?:your|the|my|tu|su|mi|la|el)\s)`)
 	pointing   = wordSet("this that it here what which esta este esto cuál")
@@ -94,7 +91,7 @@ func hideInSentence(text string) string {
 		p := enclosed.FindStringSubmatch(m)
 		_, width := utf8.DecodeRuneInString(p[2])
 		inside := strings.TrimRight(p[2][width:], "`\"”»)]'")
-		if plainName.MatchString(inside) || saysHow(inside) {
+		if plainName.MatchString(inside) || saysHow(inside, false) {
 			return m
 		}
 		return p[1] + p[2][:width] + redacted + p[2][width+len(inside):]
@@ -106,66 +103,104 @@ func hideInSentence(text string) string {
 		if len(words) == 0 {
 			continue
 		}
-		if (awaited || named && (len(words) == 1 || bullet.MatchString(line)) && !plainName.MatchString(words[0])) && !saysHow(line) {
+		if (awaited || named && (len(words) == 1 || bullet.MatchString(line)) && !plainName.MatchString(words[0])) && !saysHow(line, false) {
 			lines[i], awaited = redacted, false
 			continue
 		}
 		end := nameEnd(styled(line, textStyle{}))
-		if awaited = end >= 0; !awaited {
+		if end < 0 {
+			lines[i], awaited = hideWords(line), false
 			continue
 		}
 		named = true
 		end = len(string([]rune(line)[:end]))
+		start := strings.LastIndexAny(line[:end], " \t") + 1
+		name, after := line[start:end], strings.Fields(line[end:])
 		// A name near the end of its line leaves its value for the next one.
-		after := strings.Fields(line[end:])
-		awaited = len(after) == 0 || len(after) <= 4 && !saysHow(line[end:])
-		m := joining.FindStringIndex(line[end:])
-		if p := preposition.FindStringIndex(line[end:]); p != nil && (m == nil || p[0] < m[0]) {
-			m = p
+		awaited = len(after) == 0 || len(after) <= 4 && !saysHow(line[end:], false) || leadsIn(line)
+		if bare := strings.TrimLeft(name, around); !plainName.MatchString(bare) && !spokenName.MatchString(bare) && !spacedKey.MatchString(line[:end]) {
+			name = hideWords(name)
 		}
-		if m != nil {
-			if to := end + m[1]; !saysHow(line[to:]) {
-				lines[i] = strings.TrimRight(line[:to], " ") + " " + redacted
-			}
-		}
-		lines[i] = valueFirst.ReplaceAllStringFunc(lines[i], func(s string) string {
+		before := valueFirst.ReplaceAllStringFunc(line[:start]+"\x00", func(s string) string {
 			p := valueFirst.FindStringSubmatch(s)
 			if pointing[strings.ToLower(p[2])] || plainName.MatchString(p[2]) {
 				return s
 			}
 			return p[1] + redacted + p[3]
 		})
+		lines[i] = hideWords(strings.TrimSuffix(before, "\x00")) + name + hideAfterName(line[end:])
 	}
-	text = strings.Join(lines, "\n")
-	return veilRun.ReplaceAllString(plainText(hideValues(hideFlags(restyled(styled(text, textStyle{}), text)), true)), redacted)
+	return veilRun.ReplaceAllString(strings.Join(lines, "\n"), redacted)
+}
+
+// around is what may stand around a word.
+const around = ".,;:!?\"'`()[]“”«»*"
+
+// hideWords hides the words of a line that look like a value.
+func hideWords(line string) string {
+	return plainText(hideValues(hideFlags(restyled(styled(line, textStyle{}), line))))
+}
+
+// hideAfterName hides each clause after a secret's name but those that only say how the secret is. What leads to a value
+// has no complete list, so anything else counts as one.
+func hideAfterName(text string) string {
+	var out strings.Builder
+	for text != "" {
+		end := clauseEnd(text)
+		clause := text[:end]
+		text = text[end:]
+		said := strings.TrimLeft(clause, " \t")
+		linked := false
+		for {
+			word, _, more := strings.Cut(said, " ")
+			if !more || !link.MatchString(word) {
+				break
+			}
+			said, linked = strings.TrimLeft(said[len(word):], " \t"), true
+		}
+		if strings.Trim(said, around+" \t") == "" || saysHow(said, linked) {
+			out.WriteString(clause)
+			continue
+		}
+		lead := clause[:len(clause)-len(said)]
+		if lead == "" {
+			lead = " "
+		}
+		out.WriteString(lead + redacted)
+	}
+	return out.String()
 }
 
 // saysHow reports whether clause tells only the state of a secret or a limit on it, as "too short" or "at least 8
-// characters".
-func saysHow(clause string) bool {
+// characters". When linked, as after "is", one word that may be a value, as "user" or "secret", is one.
+func saysHow(clause string, linked bool) bool {
 	words := strings.Fields(strings.ToLower(clause))
 	for i, w := range words {
-		words[i] = strings.TrimRight(w, ".,;:!?")
+		words[i] = strings.Trim(w, around)
 	}
 	counted := func(i int) bool {
 		return i+1 < len(words) && smallCount.MatchString(words[i]) && units[words[i+1]]
 	}
 	for i, w := range words {
+		switch {
+		case w == "" || w == redacted || states[w] || units[w]:
 		// A range, as "8 and 64 characters", names its unit once.
-		counts := counted(i) || smallCount.MatchString(w) && i+1 < len(words) && fillers[words[i+1]] && counted(i+2)
-		if !states[w] && !units[w] && !counts && (!fillers[w] || len(words) == 1) {
+		case counted(i) || smallCount.MatchString(w) && i+1 < len(words) && fillers[words[i+1]] && counted(i+2):
+		case fillers[w] && (len(words) > 1 || !linked):
+		case plainName.MatchString(w) && (i > 0 || !linked):
+		default:
 			return false
 		}
 	}
 	return true
 }
 
-// clauseEnd is where the clause line starts with ends.
-func clauseEnd(line []glyph) int {
-	for i, g := range line {
-		if strings.ContainsRune(".,;:!?", g.r) && (i+1 == len(line) || line[i+1].r == ' ') {
+// clauseEnd is where the clause text starts with ends.
+func clauseEnd(text string) int {
+	for i, r := range text {
+		if strings.ContainsRune(".,;:!?", r) && (i+1 == len(text) || text[i+1] == ' ') {
 			return i + 1
 		}
 	}
-	return len(line)
+	return len(text)
 }

@@ -262,13 +262,13 @@ func hidePassages(ps []passage, named bool) []passage {
 			started = true
 		case p.heading:
 			waiting = false
-			p.text = hideValues(p.text, false)
+			p.text = hideValues(p.text)
 		case waiting && (!started || p.marker != "" || len(strings.Fields(text)) == 1):
 			p.text = restyled(p.text, redacted)
 			started = true
 		default:
 			waiting = waiting && strings.HasSuffix(strings.TrimSpace(text), ":")
-			p.text = hideValues(p.text, false)
+			p.text = hideValues(p.text)
 		}
 		if named && nameEnd(ps[i].text) >= 0 && (p.heading || awaitsValue(text)) {
 			waiting, started = true, false
@@ -291,8 +291,8 @@ func leadsIn(text string) bool {
 }
 
 // hideValues hides all that may be a value: after a name's ":" or "=", all after its verb, the line after a name that awaits
-// one, and anywhere inline code and words that look like one. When lenient, a clause that only says how the secret is stays.
-func hideValues(text []glyph, lenient bool) []glyph {
+// one, and anywhere inline code and words that look like one.
+func hideValues(text []glyph) []glyph {
 	var out []glyph
 	veil := styled(redacted, textStyle{veiled: true})
 	awaited := false
@@ -306,15 +306,15 @@ func hideValues(text []glyph, lenient bool) []glyph {
 		}
 		end := nameEnd(line)
 		if end >= 0 {
-			awaited = awaitsValue(plainText(line)) && !(lenient && end < len(line) && saysHow(plainText(line[end:])))
+			awaited = awaitsValue(plainText(line))
 			if at := slices.IndexFunc(line[end:], func(g glyph) bool { return g.r == ':' || g.r == '=' }); at >= 0 {
-				if value := plainText(line[end+at+1:]); hides("secret", value) && !(lenient && saysHow(value)) {
+				if value := plainText(line[end+at+1:]); hides("secret", value) {
 					lead := value[:len(value)-len(strings.TrimLeft(value, " "))]
 					line = append(line[:end+at+1:end+at+1], append(styled(lead, textStyle{}), veil...)...)
 				}
 			}
 		}
-		next, clause, how := false, 0, false
+		next := false
 		for start := 0; start < len(line); {
 			stop := start + 1
 			style, space := line[start].style, unicode.IsSpace(line[start].r)
@@ -324,19 +324,8 @@ func hideValues(text []glyph, lenient bool) []glyph {
 			}
 			part := plainText(line[start:stop])
 			bare := strings.TrimLeft(strings.TrimRight(part, ".,;:=)"), "-")
-			if lenient {
-				// hideInSentence already hid what quotes and parentheses hold when it may be a value.
-				bare = strings.Trim(bare, "\"'`()“”«»")
-			}
 			isName := plainName.MatchString(bare)
-			if lenient && next && start >= clause && !space {
-				clause = start + clauseEnd(line[start:])
-				how = saysHow(plainText(line[start:clause]))
-			}
-			limit := lenient && smallCount.MatchString(part) && saysHow(plainText(line[start:start+clauseEnd(line[start:])]))
 			switch {
-			case how && start < clause, limit:
-				out = append(out, line[start:stop]...)
 			case style.veiled || space && !style.code || isName && !next:
 				out = append(out, line[start:stop]...)
 			case next || style.code || secretName(bare) && !countWord.MatchString(bare) || valueLike.MatchString(part) && (end >= 0 && start >= end || !smallCount.MatchString(part)):
@@ -380,7 +369,7 @@ func splitLines(text []glyph) [][]glyph {
 func hideInProse(text string) string {
 	hidden := hideFlags(restyled(styled(text, textStyle{}), hideInText(text)))
 	if nameEnd(hidden) >= 0 {
-		hidden = hideValues(hidden, false)
+		hidden = hideValues(hidden)
 	}
 	return plainText(hidden)
 }
