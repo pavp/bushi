@@ -290,8 +290,9 @@ Commands:
                                 Draw a response saved from curl -i as a request panel: the method,
                                 path and status in its bar, then who asked, the response headers
                                 named and the body, JSON indented and colored; passwords, tokens
-                                and cookies are drawn as ‹redacted›; exits 1 when the file holds no
-                                HTTP response
+                                and cookies are drawn as a blur that holds nothing of them, as is
+                                any ‹redacted› in a card, and the alt text says ‹redacted›; exits 1
+                                when the file holds no HTTP response
   capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>
                                 Draw two saved outputs, under the command or the title as in
                                 capture term --file, as <prefix>-before.png and

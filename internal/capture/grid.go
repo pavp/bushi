@@ -21,6 +21,8 @@ type Cell struct {
 	Text  string
 	Width int
 	Style Style
+	// Veiled cells spell a hidden secret and are drawn as a blur.
+	Veiled bool
 }
 
 // Line is one row of cells.

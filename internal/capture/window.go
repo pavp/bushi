@@ -116,7 +116,15 @@ func drawBar(img *image.NRGBA, bar image.Rectangle, left, right, radius int, uni
 		text(left, fs[1], b.leadInk, b.lead)
 		left += font.MeasureString(fs[1], b.lead+" ").Round()
 	}
-	text(left, fs[0], b.nameInk, fitText(fs[0], b.name, end-left))
+	name := fitText(fs[0], b.name, end-left)
+	for i, part := range strings.Split(name, redacted) {
+		if i > 0 {
+			drawVeil(img, image.Pt(left, baseline), fs[1], len(filler), unit, colorAt(palette.veil))
+			left += font.MeasureString(fs[0], redacted).Round()
+		}
+		text(left, fs[0], b.nameInk, part)
+		left += font.MeasureString(fs[0], part).Round()
+	}
 }
 
 // fitText cuts s with an ellipsis when it is wider than room.

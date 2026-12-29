@@ -73,14 +73,14 @@ var palette = struct {
 	bg, bar, border, fg, strong, muted, prompt, cursor uint32
 	removed, removedTint, added, addedTint             uint32
 	okTag, okText, badTag, badText                     uint32
-	tag, tagText, path, icon                           uint32
+	tag, tagText, path, icon, veil                     uint32
 	ansi                                               [16]uint32
 }{
 	bg: 0x12161a, bar: 0x1b2126, border: 0x333b42, fg: 0xdfe4e6, strong: 0xffffff, muted: 0x87939a,
 	prompt: 0x7fd69a, cursor: 0xc9d1d5,
 	removed: 0xee8a84, removedTint: 0x2f1d1e, added: 0x6fce90, addedTint: 0x17291f,
 	okTag: 0x1d3a2b, okText: 0x8bdba6, badTag: 0x452524, badText: 0xf5a39d,
-	tag: 0x2a3238, tagText: 0xb6c0c5, path: 0xaeb8bd, icon: 0x7f8b91,
+	tag: 0x2a3238, tagText: 0xb6c0c5, path: 0xaeb8bd, icon: 0x7f8b91, veil: 0xaeb8bd,
 	ansi: [16]uint32{
 		0x59656c, 0xf2948d, 0x7fd69a, 0xe6c37a, 0x8bb8f5, 0xd3a6e8, 0x7dd0d3, 0xc9d1d5,
 		0x87939a, 0xffb0a9, 0xa0e8b6, 0xf5d896, 0xabcdfb, 0xe3bff4, 0xa0e3e6, 0xffffff,
@@ -196,7 +196,7 @@ func headRows(c Card, cols int) []Line {
 	if c.Request != nil {
 		return nil
 	}
-	return wrap(promptLine(c), cols)
+	return wrap(veiled(promptLine(c)), cols)
 }
 
 // promptLine is the card's first line: the prompt or a muted sign, then the command or the title on one line.
@@ -229,7 +229,7 @@ func Render(c Card) *image.NRGBA {
 	}
 	last, marks, tint := row, c.Grid.hasText(), !c.allMarked()
 	for i, line := range c.Grid.Lines {
-		for _, part := range wrap(line, l.cols) {
+		for _, part := range wrap(veiled(line), l.cols) {
 			if marks {
 				drawBand(img, l, row, c.Bands[i], tint)
 			}
@@ -280,8 +280,19 @@ func drawBand(img *image.NRGBA, l layout, row int, b Band, tint bool) {
 
 func drawLine(img *image.NRGBA, l layout, fs [4]font.Face, r int, line Line) {
 	col := 0
-	for _, c := range line {
+	for i, c := range line {
 		box := l.cell(r, col)
+		if c.Veiled {
+			if i == 0 || !line[i-1].Veiled {
+				run := 1
+				for i+run < len(line) && line[i+run].Veiled && run < len(filler) {
+					run++
+				}
+				drawVeil(img, image.Pt(box.Min.X, box.Min.Y+l.ascent), fs[1], run, scale, colorAt(palette.veil))
+			}
+			col += c.Width
+			continue
+		}
 		box.Max.X = box.Min.X + c.Width*l.cellW
 		col += c.Width
 		fg, bg := resolve(c.Style.FG, palette.fg), c.Style.BG
