@@ -22,6 +22,9 @@ var arrowsIcon = icon{
 // speechIcon is a speech bubble.
 var speechIcon = icon{{{2.5, 3.5}, {13.5, 3.5}, {13.5, 11}, {7, 11}, {4, 13.5}, {4, 11}, {2.5, 11}, {2.5, 3.5}}}
 
+// gridIcon is a table with its header and first column.
+var gridIcon = icon{{{2.5, 3}, {13.5, 3}, {13.5, 13}, {2.5, 13}, {2.5, 3}}, {{2.5, 6.5}, {13.5, 6.5}}, {{6.5, 6.5}, {6.5, 13}}}
+
 // globeIcon is a globe with its equator and one meridian on each side.
 var globeIcon = icon{
 	curve(iconPoint{8, 2.5}, iconPoint{15.33, 2.5}, iconPoint{15.33, 13.5}, iconPoint{8, 13.5}),
