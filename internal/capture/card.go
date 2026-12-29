@@ -74,6 +74,7 @@ var palette = struct {
 	removed, removedTint, added, addedTint             uint32
 	okTag, okText, badTag, badText                     uint32
 	tag, tagText, path, icon, veil                     uint32
+	code, codeInk                                      uint32
 	ansi                                               [16]uint32
 }{
 	bg: 0x12161a, bar: 0x1b2126, border: 0x333b42, fg: 0xdfe4e6, strong: 0xffffff, muted: 0x87939a,
@@ -81,6 +82,7 @@ var palette = struct {
 	removed: 0xee8a84, removedTint: 0x2f1d1e, added: 0x6fce90, addedTint: 0x17291f,
 	okTag: 0x1d3a2b, okText: 0x8bdba6, badTag: 0x452524, badText: 0xf5a39d,
 	tag: 0x2a3238, tagText: 0xb6c0c5, path: 0xaeb8bd, icon: 0x7f8b91, veil: 0xaeb8bd,
+	code: 0x242c32, codeInk: 0xa6dcdd,
 	ansi: [16]uint32{
 		0x59656c, 0xf2948d, 0x7fd69a, 0xe6c37a, 0x8bb8f5, 0xd3a6e8, 0x7dd0d3, 0xc9d1d5,
 		0x87939a, 0xffb0a9, 0xa0e8b6, 0xf5d896, 0xabcdfb, 0xe3bff4, 0xa0e3e6, 0xffffff,
