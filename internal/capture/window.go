@@ -3,6 +3,7 @@ package capture
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	"math"
 	"path/filepath"
@@ -32,6 +33,34 @@ func newWindow(height int, b barLabel) (*image.NRGBA, image.Rectangle) {
 	fillRounded(img, inner, radiusPx*scale-line, colorAt(palette.bg))
 	drawBar(img, bar, bar.Min.X+padPx*scale, bar.Max.X-padPx*scale, radiusPx*scale-line, scale, b)
 	return img, body
+}
+
+// markRow marks row, a strip of a window's body, as removed or added, inside the window's rounded corners.
+func markRow(img *image.NRGBA, body, row image.Rectangle, b Band, tint bool) {
+	edge, fill := palette.removed, palette.removedTint
+	if b == Added {
+		edge, fill = palette.added, palette.addedTint
+	}
+	window := body
+	window.Min.Y -= barPx * scale
+	paint := func(r image.Rectangle, c color.NRGBA) {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				img.SetNRGBA(x, y, over(img.NRGBAAt(x, y), c, roundCover(window, (radiusPx-borderPx)*scale, x, y)))
+			}
+		}
+	}
+	if tint {
+		paint(row, colorAt(fill))
+	}
+	row.Max.X = row.Min.X + accentPx*scale
+	paint(row, colorAt(edge))
+}
+
+// drawTextAt draws line in l's cells with its top left corner at the point at.
+func drawTextAt(img *image.NRGBA, l layout, fs [4]font.Face, at image.Point, line Line) {
+	l.pad, l.card = 0, image.Rectangle{Min: at.Sub(image.Pt(0, barPx*scale))}
+	drawLine(img, l, fs, 0, line)
 }
 
 // barName is the program a command runs, past the variables set for it, or a plain word when no command is known.
