@@ -32,8 +32,8 @@ var pagerEnv = []string{"PAGER", "GIT_PAGER", "MANPAGER", "BAT_PAGER", "GH_PAGER
 var terminalLineEnd = regexp.MustCompile(`\r+\n`)
 
 // Run runs argv in a terminal as wide as a card, so it prints the colors and layout a user sees, and returns its
-// output and exit code, without waiting for what it leaves in the background; err is set only when the command could not start or was stopped because it waits for a key,
-// since it has no input and no pager.
+// output and exit code, without waiting for what it leaves in the background; err is set only when the command could
+// not start or was stopped because it waits for a key, since it has no input and no pager.
 func Run(argv []string) ([]byte, int, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	// Agents run their shells with NO_COLOR, which would hide the colors a user sees.
