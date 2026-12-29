@@ -3,11 +3,12 @@
 # (most call t.Setenv, which rules out t.Parallel), so each runs in a process of its own, as many at once as
 # the machine has cores (BUSHI_TEST_JOBS changes that). CI runs this script too.
 #
-# Usage: scripts/test.sh [--force] [-run REGEX] [PACKAGE...]
+# Usage: scripts/test.sh [--force] [--part I/N] [-run REGEX] [PACKAGE...]
 # With no arguments it runs every package. PACKAGE takes go list patterns (./internal/size, ./...).
 # -run keeps only the matching tests; in the split packages it matches top-level test names only.
 # A whole run of a split package is skipped when its test binary, the files its tests read and the git version
 # match a run that passed; --force runs it anyway.
+# --part runs the I-th of N disjoint parts, which together are the whole run; CI runs one part per job.
 #
 # On macOS every package finds the real git first on PATH.
 set -euo pipefail
@@ -15,6 +16,8 @@ cd "$(dirname "$0")/.."
 
 run=
 force=
+part=1
+parts=1
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-run)
@@ -29,16 +32,25 @@ while [ $# -gt 0 ]; do
 		run=${1#-run=}
 		shift
 		;;
+	--part)
+		if ! [[ ${2:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+			echo "--part needs I/N, such as 1/4, with I from 1 to N" >&2
+			exit 2
+		fi
+		part=${BASH_REMATCH[1]}
+		parts=${BASH_REMATCH[2]}
+		shift 2
+		;;
 	--force)
 		force=1
 		shift
 		;;
 	-h | --help)
-		sed -n '2,12s/^# \{0,1\}//p' "$0"
+		sed -n '2,13s/^# \{0,1\}//p' "$0"
 		exit 0
 		;;
 	-*)
-		echo "unknown option $1; usage: scripts/test.sh [--force] [-run REGEX] [PACKAGE...]" >&2
+		echo "unknown option $1; usage: scripts/test.sh [--force] [--part I/N] [-run REGEX] [PACKAGE...]" >&2
 		exit 2
 		;;
 	*) break ;;
@@ -65,13 +77,19 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 go list "$@" > "$work/selected"
-go vet $(cat "$work/selected")
+if [ "$part" -eq 1 ]; then
+	go vet $(cat "$work/selected")
+fi
 for dir in $split; do echo "$module/$dir"; done > "$work/split"
-grep -vxFf "$work/split" "$work/selected" > "$work/packages" || true
+# in_part keeps the lines of this part: every parts-th line, so neighbours of a like cost spread out.
+in_part() {
+	awk -v part="$part" -v parts="$parts" 'NR % parts == part % parts'
+}
+grep -vxFf "$work/split" "$work/selected" | in_part > "$work/packages" || true
 
 # A stamp names a passing whole run of a split package; git ignores the directory it lives in.
 stamps=
-if [ -z "$run" ] && common=$(git rev-parse --git-common-dir 2>/dev/null); then
+if [ -z "$run" ] && [ "$parts" -eq 1 ] && common=$(git rev-parse --git-common-dir 2>/dev/null); then
 	stamps="$common/bushi/test-stamps"
 fi
 # stamp_key hashes what decides the result of the package at $1: its binary $2, and the files its tests read.
@@ -93,11 +111,12 @@ for dir in $split; do
 	(cd "$dir" && "$work/$name.test" -test.list '^Test') | grep '^Test' > "$work/listed"
 	# grep exits 1 when no test matches, which is fine; 2 is an invalid expression.
 	grep -E -- "${run:-.}" "$work/listed" > "$work/matched" || [ $? -eq 1 ]
-	count=$(wc -l < "$work/matched" | tr -d ' ')
-	if [ "$count" -eq 0 ]; then
+	if [ ! -s "$work/matched" ]; then
 		echo "no test in $module/$dir matches -run $run" >&2
 		continue
 	fi
+	in_part < "$work/matched" > "$work/mine"
+	count=$(wc -l < "$work/mine" | tr -d ' ')
 	if [ -n "$stamps" ]; then
 		# An assignment of its own, so a hashing failure stops the script instead of shortening the key.
 		key=$(stamp_key "$dir" "$work/$name.test")
@@ -107,7 +126,7 @@ for dir in $split; do
 		fi
 		echo "$stamps/$name-$key" >> "$work/passing"
 	fi
-	sed "s|^|$dir $name |" "$work/matched" >> "$work/tests"
+	sed "s|^|$dir $name |" "$work/mine" >> "$work/tests"
 	echo "ok  $module/$dir  $count tests" >> "$work/summary"
 done
 
