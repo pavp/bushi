@@ -40,7 +40,7 @@ On both runtimes, a shell command that names a secret file (`.env`, `~/.ssh`, `*
 
 ### Context counter
 
-The agent and each subagent are told about how many tokens are left before their own context is compacted, so they can plan long work; you are not shown it. On Claude Code they read the figure after every batch of tool calls, about 20 tokens each time; on OpenCode, each time 5% more of the context is used, about 100 tokens each time.
+The agent and each subagent are told about how many tokens are left before their own context is compacted, out of how many, and that work continues after it, so they can plan long work without cutting it short; you are not shown it. On Claude Code they read the figure after every batch of tool calls, about 35 tokens each time; on OpenCode, each time 5% more of the context is used, about 115 tokens each time.
 
 `BUSHI_CONTEXT_COUNTER=0` turns it off. On Claude Code, put `"env": {"BUSHI_CONTEXT_COUNTER": "0"}` in its `settings.json` and start a new session. On OpenCode, `export BUSHI_CONTEXT_COUNTER=0` in your shell profile, open a new terminal and run `opencode service restart`, which ends the sessions running in it.
 

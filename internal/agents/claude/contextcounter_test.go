@@ -26,7 +26,7 @@ func TestTheContextCounterTellsWhatIsLeftAfterEachBatch(t *testing.T) {
 		t.Errorf("turned off: %q", got)
 	}
 	t.Setenv(counterEnv, "")
-	want := "Context: about 267K tokens left before compaction. For your planning only; do not mention it."
+	want := "Context: about 267K of 367K tokens left before automatic compaction. Work continues after it, so do not stop early. For your planning only; do not mention it."
 	for range 2 {
 		if got := batch(path); got != want {
 			t.Errorf("told %q, want %q", got, want)
@@ -39,7 +39,7 @@ func TestTheContextCounterTellsWhatIsLeftAfterEachBatch(t *testing.T) {
 		t.Errorf("nothing read yet: %q", got)
 	}
 	batch(transcript(t, assistant(1, 1000, 379_000)))
-	if got := batch(transcript(t, assistant(1, 1000, 379_000))); got != "Context: about 0K tokens left before compaction. For your planning only; do not mention it." {
+	if got := batch(transcript(t, assistant(1, 1000, 379_000))); got != "Context: about 0K of 367K tokens left before automatic compaction. Work continues after it, so do not stop early. For your planning only; do not mention it." {
 		t.Errorf("past the compaction point: %q", got)
 	}
 }
@@ -62,7 +62,7 @@ func TestTheContextCounterReadsASubagentsOwnTranscript(t *testing.T) {
 		t.Errorf("turned off: %q, %v", got, err)
 	}
 	t.Setenv(counterEnv, "")
-	if got, err := runBatch(t, in); got != "Context: about 340K tokens left before compaction. For your planning only; do not mention it." || err != nil {
+	if got, err := runBatch(t, in); got != "Context: about 340K of 367K tokens left before automatic compaction. Work continues after it, so do not stop early. For your planning only; do not mention it." || err != nil {
 		t.Errorf("subagent told %q, %v", got, err)
 	}
 	if got, _ := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": parent}); !strings.Contains(got, "context zone high") {
