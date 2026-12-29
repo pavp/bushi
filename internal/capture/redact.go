@@ -32,9 +32,11 @@ var (
 	userinfo = regexp.MustCompile(`//[^/\s"'<>]*@`)
 	// encodedPair is a run of text that carries "=" or ":" percent-encoded, so it may hold a pair.
 	encodedPair = regexp.MustCompile(`[^\s&"'<>=]*%(?:25)*3[DdAa][^\s&"'<>]*`)
-	tag         = regexp.MustCompile(`<([\w:.-]+)[^<>]*>`)
-	tagName     = regexp.MustCompile(`\s(?:name|id|property|key)\s*=\s*["']?([^\s"'>]+)`)
-	tagValue    = regexp.MustCompile(`(\s(?:value|content)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)`)
+	// markup is the start of an HTML or XML tag.
+	markup = regexp.MustCompile(`<[/!?]?[A-Za-z]`)
+	word   = regexp.MustCompile(`[\w.%\[\]\-]+`)
+	// spacedKey is a name written as two words, as in "API key".
+	spacedKey = regexp.MustCompile(`(?i)(?:api|access|auth|private|signing|session)\s+key`)
 	// pair is a name, what joins it to its value, and the value: quoted, a list or object cut short, up to the next
 	// parameter after "=", or the rest of the line after ":".
 	pair  = regexp.MustCompile(`((?:(?i:api|access|auth|private|secret|signing|session) )?[\w.\-\[\]%$]+)(?:(\\*["']?\s*=\s*)(` + marked + `|[^>&\n][^&\n]*)|(\\*["']?\s*(?:=>|:)\s*)(` + marked + `|[^\n]+))`)
@@ -78,8 +80,12 @@ func runsOn(text string) bool {
 }
 
 // hideInText hides the secrets any text carries: in JSON inside it, in markup, in URLs and in pairs of a name and a
-// value. Outside JSON a value ends with its line.
+// value. Outside JSON a value ends with its line; markup that names a secret is hidden whole, since a tag, its attributes
+// and what it holds can place the value anywhere.
 func hideInText(text string) string {
+	if markup.MatchString(text) && namedInMarkup(text) {
+		return redacted
+	}
 	var out strings.Builder
 	rest := 0
 	for i := 0; i < len(text); i++ {
@@ -95,13 +101,22 @@ func hideInText(text string) string {
 		out.WriteString(hideInPlain(before))
 		if runsOn(before) {
 			out.WriteString(redacted)
+			rest = len(text)
+			if end := strings.IndexByte(text[i+len(raw):], '\n'); end >= 0 {
+				rest = i + len(raw) + end
+			}
 		} else {
 			out.WriteString(hideInJSON(string(raw)))
+			rest = i + len(raw)
 		}
-		rest = i + len(raw)
 		i = rest - 1
 	}
 	return out.String() + hideInPlain(text[rest:])
+}
+
+// namedInMarkup reports whether any word of text, a tag or an attribute included, is a secret's name.
+func namedInMarkup(text string) bool {
+	return spacedKey.MatchString(text) || slices.ContainsFunc(word.FindAllString(text, -1), secretName)
 }
 
 // hideInJSON hides the secrets of a valid JSON document and leaves the rest as it was written.
@@ -122,7 +137,7 @@ func hideInJSON(doc string) string {
 		}
 		switch first := token[0]; {
 		case first == '{' || first == '[':
-			open = append(open, container{object: first == '{', secret: in.secret || secretName(name), named: first == '{' && namesSecret(doc[start:])})
+			open = append(open, container{object: first == '{', secret: in.secret || secretName(name) || in.named && strings.EqualFold(name, "value"), named: first == '{' && namesSecret(doc[start:])})
 			name, isKey = "", first == '{'
 		case first == '}' || first == ']':
 			open, name, isKey = open[:len(open)-1], "", false
@@ -179,10 +194,7 @@ func hideInPlain(text string) string {
 		}
 		return run
 	})
-	if strings.HasPrefix(strings.TrimSpace(text), "<") {
-		return hideInMarkup(text, hideInPairs)
-	}
-	return hideInPairs(hideInMarkup(text, func(s string) string { return s }))
+	return hideInPairs(text)
 }
 
 func hideInPairs(text string) string {
@@ -199,44 +211,6 @@ func hideInPairs(text string) string {
 		}
 		return name + joint + mark + redacted + mark
 	})
-}
-
-// hideInMarkup hides what an element named like a secret holds, by its tag or by an attribute, and that attribute's
-// value; the text and the tags around go through hide one by one.
-func hideInMarkup(text string, hide func(string) string) string {
-	var out strings.Builder
-	for {
-		m := tag.FindStringSubmatchIndex(text)
-		if m == nil {
-			return out.String() + hide(text)
-		}
-		before, element, name, rest := text[:m[0]], text[m[0]:m[1]], text[m[2]:m[3]], text[m[1]:]
-		field := tagName.FindStringSubmatch(element)
-		named := field != nil && secretName(field[1])
-		if named {
-			element = tagValue.ReplaceAllString(element, `$1"`+redacted+`"`)
-		}
-		out.WriteString(hide(before) + hide(element))
-		closed := !strings.HasSuffix(element, "/>")
-		if end := closing(rest, name); closed && (secretName(name) || named && end < len(rest) || runsOn(before)) {
-			out.WriteString(redacted)
-			rest = rest[end:]
-		}
-		text = rest
-	}
-}
-
-// closing is where the closing tag of an open element called name starts in text, its end when there is none.
-func closing(text, name string) int {
-	depth := 1
-	for _, m := range regexp.MustCompile(`<(/?)`+regexp.QuoteMeta(name)+`[\s/>]`).FindAllStringSubmatchIndex(text, -1) {
-		if m[2] == m[3] {
-			depth++
-		} else if depth--; depth == 0 {
-			return m[0]
-		}
-	}
-	return len(text)
 }
 
 var cookieValue = regexp.MustCompile(`=[^;]*`)
