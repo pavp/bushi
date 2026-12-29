@@ -1,8 +1,7 @@
 package capture
 
 import (
-	"fmt"
-	"net/url"
+	"errors"
 	"regexp"
 	"strings"
 )
@@ -15,22 +14,24 @@ type Request struct {
 	Response Response
 }
 
-var requestLine = regexp.MustCompile(`^([A-Za-z]+)\s+(\S+)$`)
+var requestLine = regexp.MustCompile(`^([A-Za-z]+)\s+((?:/|https?://)\S*)$`)
+
+// hostPart is what a whole URL holds before its path.
+var hostPart = regexp.MustCompile(`^[a-z]+://[^/?#]*`)
 
 // ParseRequest reads "<method> <path>"; the path may be a whole URL.
 func ParseRequest(line string) (Request, error) {
 	m := requestLine.FindStringSubmatch(strings.TrimSpace(line))
 	if m == nil {
-		return Request{}, fmt.Errorf("%q is not a request; write its method and path, such as \"GET /projects/42\"", hideInText(line))
+		return Request{}, errors.New("the request is not a method and path, such as \"GET /projects/42\", with no space in the path")
 	}
 	return Request{Method: strings.ToUpper(m[1]), Path: cleanPath(m[2])}, nil
 }
 
 // cleanPath keeps the path and the query of a whole URL, with its secrets hidden.
 func cleanPath(path string) string {
-	if u, err := url.Parse(path); err == nil && u.Host != "" {
-		u.Scheme, u.Host, u.User = "", "", nil
-		if path = u.String(); !strings.HasPrefix(path, "/") {
+	if host := hostPart.FindString(path); host != "" {
+		if path = path[len(host):]; !strings.HasPrefix(path, "/") {
 			path = "/" + path
 		}
 	}

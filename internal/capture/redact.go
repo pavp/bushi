@@ -1,40 +1,212 @@
 package capture
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // redacted stands for a hidden secret; the bushi-evidence skill uses the same mark.
 const redacted = "‹redacted›"
 
+// marked is a value whose own marks tell where it ends.
+const marked = `\\+"[^"]*"?|"(?:[^"\\]|\\.)*"?|'[^'\n]*(?:'\w[^'\n]*)*'?|(?s:[\[{].*)`
+
 var (
-	secretWords = regexp.MustCompile(`password|passwd|secret|token|cookie|authorization|apikey|privatekey|credential|sessionid|signature|^(auth|jwt|otp|pwd|sid|sig)$`)
-	// countName is a name like max_tokens or token_count, whose number says how many and hides nothing.
+	// secretParts tell a secret's name wherever they are in it, its separators aside.
+	secretParts = regexp.MustCompile(`password|passwd|passphrase|passcode|pwd|secret|token|cookie|authorization|bearer|credential|csrf|xsrf|signature|(api|access|auth|private|signing|session)key|sessionid`)
+	// secretWords tell one only as a whole word: author, compass and design hold them too.
+	secretWords = []string{"pass", "auth", "otp", "jwt", "sid", "sig", "session"}
+	wordStart   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	notWord     = regexp.MustCompile(`[^a-z0-9]+`)
+	// countName is a name like max_tokens, whose number says how many and hides nothing.
 	countName  = regexp.MustCompile(`(?i)tokens|token_?(count|limit)|expires`)
-	separators = strings.NewReplacer("-", "", "_", "", ".", "", `"`, "")
-	// pair is a name and its value in a query string or a form body.
-	pair = regexp.MustCompile(`([\w.\-\[\]]+)=([^&\s"'<>;#\\]+)`)
-	// jwt is a signed token, recognized by its shape wherever it is.
-	jwt         = regexp.MustCompile(`eyJ[\w-]+\.eyJ[\w-]+\.[\w-]*`)
-	cookieValue = regexp.MustCompile(`=[^;]*`)
+	numeric    = regexp.MustCompile(`^\s*-?[\d.]+\s*$`)
+	jsonTokens = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|[{}\[\],:]|\s+|[^\s{}\[\],:"]+`)
+
+	jwt = regexp.MustCompile(`eyJ[\w-]+\.eyJ[\w-]+\.[\w-]*`)
+	// userinfo is the user and password a URL carries before its host.
+	userinfo = regexp.MustCompile(`//[^/\s"'<>]*@`)
+	// encodedPair is a run of text that carries "=" or ":" percent-encoded, so it may hold a pair.
+	encodedPair = regexp.MustCompile(`[^\s&"'<>=]*%(?:25)*3[DdAa][^\s&"'<>]*`)
+	tag         = regexp.MustCompile(`<([\w:.-]+)[^<>]*>`)
+	tagName     = regexp.MustCompile(`\s(?:name|id|property)\s*=\s*["']?([^\s"'>]+)`)
+	tagValue    = regexp.MustCompile(`(\s(?:value|content)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)`)
+	// pair is a name, what joins it to its value, and the value: quoted, a list or object cut short, up to the next
+	// parameter after "=", or the rest of the line after ":".
+	pair = regexp.MustCompile(`([\w.\-\[\]%$]+)(?:(\\*["']?\s*=\s*)(` + marked + `|[^>&\n<"][^&\n<"]*)|(\\*["']?\s*(?:=>|:)\s*)(` + marked + `|[^\n]+))`)
+	// openPair is a name whose value is what follows the text.
+	openPair = regexp.MustCompile(`([\w.\-\[\]%$]+)\\*["']?\s*(?:=>|[=:])\s*$`)
+	quote    = regexp.MustCompile(`^\\*["']`)
 )
 
-// secretName reports whether a field, parameter or header called name holds a secret.
-func secretName(name string) bool {
-	return secretWords.MatchString(separators.Replace(strings.ToLower(name)))
+// decoded undoes percent-encoding, also when it was applied more than once.
+func decoded(text string) string {
+	for range 3 {
+		next, err := url.QueryUnescape(text)
+		if err != nil || next == text {
+			break
+		}
+		text = next
+	}
+	return text
 }
 
-// hideInText hides the secrets that a query string, a form body or any other text carries.
+// secretName reports whether a field, parameter or header called name holds a secret, and whether all that a list or
+// an object under that name holds is secret too.
+func secretName(name string) (secret, whole bool) {
+	words := notWord.Split(strings.ToLower(wordStart.ReplaceAllString(decoded(name), "$1 $2")), -1)
+	if secretParts.MatchString(strings.Join(words, "")) {
+		return true, true
+	}
+	return slices.ContainsFunc(words, func(w string) bool { return slices.Contains(secretWords, w) }), false
+}
+
+// hides reports whether the value of name is to be hidden; yes, no, nothing and a count reveal no secret.
+func hides(name, value string) bool {
+	secret, _ := secretName(name)
+	switch strings.TrimSpace(value) {
+	case "", "true", "false", "null":
+		return false
+	}
+	return secret && !(numeric.MatchString(value) && countName.MatchString(name))
+}
+
+// hideInText hides the secrets any text carries: in JSON inside it, in markup, in URLs and in pairs of a name and a
+// value. Outside JSON a value ends with its line.
 func hideInText(text string) string {
-	text = jwt.ReplaceAllString(text, redacted)
-	return pair.ReplaceAllStringFunc(text, func(p string) string {
-		if name, _, _ := strings.Cut(p, "="); secretName(name) {
-			return name + "=" + redacted
+	var out strings.Builder
+	rest := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] != '{' && text[i] != '[' {
+			continue
 		}
-		return p
+		var raw json.RawMessage
+		// A list with no text, as the index in a[0], is no document.
+		if json.NewDecoder(strings.NewReader(text[i:])).Decode(&raw) != nil || !bytes.ContainsRune(raw, '"') {
+			continue
+		}
+		before := text[rest:i]
+		out.WriteString(hideInPlain(before))
+		if open := openPair.FindStringSubmatch(before); open != nil && hides(open[1], "x") {
+			out.WriteString(redacted)
+		} else {
+			out.WriteString(hideInJSON(string(raw)))
+		}
+		rest = i + len(raw)
+		i = rest - 1
+	}
+	return out.String() + hideInPlain(text[rest:])
+}
+
+// hideInJSON hides the secrets of a valid JSON document and leaves the rest as it was written.
+func hideInJSON(doc string) string {
+	type container struct{ object, secret bool }
+	var (
+		out   strings.Builder
+		open  []container
+		name  string
+		isKey bool
+	)
+	for _, token := range jsonTokens.FindAllString(doc, -1) {
+		in := container{}
+		if len(open) > 0 {
+			in = open[len(open)-1]
+		}
+		switch first := token[0]; {
+		case first == '{' || first == '[':
+			_, whole := secretName(name)
+			open = append(open, container{object: first == '{', secret: in.secret || whole})
+			name, isKey = "", first == '{'
+		case first == '}' || first == ']':
+			open, name, isKey = open[:len(open)-1], "", false
+		case first == ',':
+			name, isKey = "", in.object
+		case first == ':' || strings.TrimSpace(token) == "":
+		case isKey:
+			json.Unmarshal([]byte(token), &name)
+			token, isKey = hideInString(token), false
+		case hides(name, strings.Trim(token, `"`)) || in.secret && hides("secret", strings.Trim(token, `"`)):
+			token = `"` + redacted + `"`
+		case first == '"':
+			token = hideInString(token)
+		}
+		out.WriteString(token)
+	}
+	return out.String()
+}
+
+// hideInString hides the secrets inside a JSON string, written again only when it holds one.
+func hideInString(quoted string) string {
+	var text string
+	if json.Unmarshal([]byte(quoted), &text) != nil {
+		return quoted
+	}
+	hidden := hideInText(text)
+	if hidden == text {
+		return quoted
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.Encode(hidden)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// hideInPlain hides the secrets of text that holds no JSON document.
+func hideInPlain(text string) string {
+	text = jwt.ReplaceAllString(text, redacted)
+	text = userinfo.ReplaceAllString(text, "//"+redacted+"@")
+	text = encodedPair.ReplaceAllStringFunc(text, func(run string) string {
+		if plain := decoded(run); plain != run && hideInText(plain) != plain {
+			return redacted
+		}
+		return run
+	})
+	return hideInPairs(hideInMarkup(text))
+}
+
+func hideInPairs(text string) string {
+	return pair.ReplaceAllStringFunc(text, func(p string) string {
+		m := pair.FindStringSubmatch(p)
+		name, joint, value := m[1], m[2]+m[4], m[3]+m[5]
+		if !hides(name, value) {
+			return name + joint + hideInPairs(value)
+		}
+		mark := quote.FindString(value)
+		return name + joint + mark + redacted + mark
 	})
 }
+
+// hideInMarkup hides what an element named like a secret holds, and the value of a field named like one.
+func hideInMarkup(text string) string {
+	var out strings.Builder
+	for {
+		m := tag.FindStringSubmatchIndex(text)
+		if m == nil {
+			return out.String() + text
+		}
+		element, rest := text[m[0]:m[1]], text[m[1]:]
+		if field := tagName.FindStringSubmatch(element); field != nil && hides(field[1], "x") {
+			element = tagValue.ReplaceAllString(element, `$1"`+redacted+`"`)
+		}
+		out.WriteString(text[:m[0]] + element)
+		if hides(text[m[2]:m[3]], "x") && !strings.HasSuffix(element, "/>") {
+			end := strings.Index(rest, "</")
+			if end < 0 {
+				end = len(rest)
+			}
+			out.WriteString(redacted)
+			rest = rest[end:]
+		}
+		text = rest
+	}
+}
+
+var cookieValue = regexp.MustCompile(`=[^;]*`)
 
 // hideInHeader hides the secrets of one header line; a cookie keeps its name and attributes.
 func hideInHeader(line string) string {
@@ -46,8 +218,8 @@ func hideInHeader(line string) string {
 		}
 		return name + ":" + value[:first[0]] + "=" + redacted + value[first[1]:]
 	}
-	if secretName(name) {
+	if hides(name, value) {
 		return name + ": " + redacted
 	}
-	return hideInText(line)
+	return name + ":" + hideInText(value)
 }

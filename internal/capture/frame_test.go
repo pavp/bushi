@@ -86,7 +86,7 @@ func TestFrameNamesThePageAndItsSize(t *testing.T) {
 		name, tag string
 	}{
 		{Shot{Path: "/settings/team", Size: image.Pt(1440, 900)}, "/settings/team", "1440 × 900"},
-		{Shot{Path: "http://localhost:3000/a?token=abc#top", Size: image.Pt(375, 812)}, "/a?token=" + redacted + "#top", "375 × 812"},
+		{Shot{Path: "http://localhost:3000/a?token=abc&b=1#top", Size: image.Pt(375, 812)}, "/a?token=" + redacted + "&b=1#top", "375 × 812"},
 		{Shot{Path: "Reference", Size: image.Pt(10, 20)}, "Reference", "10 × 20"},
 	} {
 		if got := tc.shot.label(); got.name != tc.name || got.tag != tc.tag || got.icon == nil {

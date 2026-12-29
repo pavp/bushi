@@ -46,7 +46,7 @@ func ParseResponse(saved []byte) (Response, error) {
 		if status == nil {
 			break
 		}
-		r = Response{Reason: strings.TrimSpace(status[2])}
+		r = Response{Reason: hideInText(strings.TrimSpace(status[2]))}
 		r.Code, _ = strconv.Atoi(status[1])
 		head, body, _ := strings.Cut(text[len(status[0])-strings.Count(status[0], "\n"):], "\n\n")
 		for line := range strings.Lines(ansi.Strip(head)) {
@@ -86,36 +86,22 @@ func (r Response) HeaderLines(name string) []string {
 // bodyGrid lays out a body, a JSON one indented and colored with its values as the server wrote them.
 func bodyGrid(body string) Grid {
 	var indented bytes.Buffer
-	if json.Indent(&indented, []byte(body), "", "  ") != nil {
+	if !json.Valid([]byte(body)) || json.Indent(&indented, []byte(hideInJSON(body)), "", "  ") != nil {
 		return Parse([]byte(hideInText(body)))
 	}
 	var g Grid
-	// secretIn is the indent of the secret name whose list or object is being read, -1 outside one.
-	secretIn := -1
 	for _, line := range strings.Split(indented.String(), "\n") {
 		m := jsonLine.FindStringSubmatch(line)
 		indent, name, colon, value, comma := m[1], m[2], m[3], m[4], m[5]
 		if colon == "" {
 			name, value = "", name+value
 		}
-		if len(indent) == secretIn {
-			secretIn = -1
-		}
-		secret := secretName(name)
-		if secretIn < 0 && secret && (value == "{" || value == "[") {
-			secretIn = len(indent)
-		}
 		var ink color.Color = jsonValue
 		switch {
 		case strings.HasPrefix(value, `"`):
-			ink, value = jsonText, hideInText(value)
-			if secret || secretIn >= 0 {
-				value = `"` + redacted + `"`
-			}
+			ink = jsonText
 		case strings.ContainsAny(value, "{}[]"):
 			ink = nil
-		case strings.ContainsAny(value, "0123456789") && (secretIn >= 0 || secret && !countName.MatchString(name)):
-			value = redacted
 		}
 		row := colored(indent, nil)
 		row = append(row, colored(name, jsonName)...)
