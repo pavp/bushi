@@ -6,6 +6,7 @@ require (
 	charm.land/bubbletea/v2 v2.2.0
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/creack/pty v1.1.24
 	golang.org/x/image v0.48.0
 	golang.org/x/term v0.48.0
 	mvdan.cc/sh/v3 v3.15.0
