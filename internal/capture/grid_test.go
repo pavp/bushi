@@ -1,8 +1,10 @@
 package capture
 
 import (
+	"fmt"
 	"image/color"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -101,6 +103,13 @@ func TestParseDropsOtherSequences(t *testing.T) {
 	}
 }
 
+func TestParseBoundsCursorMoves(t *testing.T) {
+	g := Parse([]byte(strings.Repeat("\x1b[999C\x1b[999Bx", 2000)))
+	if len(g.Lines) > terminalRows || g.Width() > soloColumns {
+		t.Errorf("%d lines of %d columns, want at most the terminal's %d and %d", len(g.Lines), g.Width(), terminalRows, soloColumns)
+	}
+}
+
 func sameStyle(a, b Style) bool {
 	return sameColor(a.FG, b.FG) && sameColor(a.BG, b.BG) && a.Bold == b.Bold && a.Dim == b.Dim &&
 		a.Italic == b.Italic && a.Underline == b.Underline && a.Reverse == b.Reverse
@@ -114,6 +123,12 @@ func sameColor(a, b color.Color) bool {
 }
 
 func TestParseDrawsTheFinalScreenOfRepaintedOutput(t *testing.T) {
+	wide := strings.Repeat("0123456789", 12)
+	var tallLines []string
+	for i := range 60 {
+		tallLines = append(tallLines, fmt.Sprint("line ", i))
+	}
+	tall := strings.Join(tallLines, "\n") + "\n"
 	for _, tc := range []struct {
 		name, in string
 		want     []string
@@ -127,6 +142,16 @@ func TestParseDrawsTheFinalScreenOfRepaintedOutput(t *testing.T) {
 		{"column", "abc\x1b[1GX\x1b[5GY", []string{"Xbc Y"}},
 		{"moves past the edges", "x\x1b[9A\x1b[9Dy\x1b[1Bz", []string{"y", " z"}},
 		{"right over blank cells", "a\x1b[2Cb", []string{"a  b"}},
+		{"line wider than the terminal", "kept\n" + wide + "\x1b[2K\x1b[1A\x1b[2K\x1b[Gok\ndone\n", []string{"kept", "ok", "done"}},
+		{"wide line left alone", wide + "\nb 1%\x1b[1G\x1b[Kb 2%\n", []string{wide, "b 2%"}},
+		{"new line below an erased wide one", wide + "\x1b[1A\x1b[2K\x1b[Gok\nnext\n", []string{"ok", "next" + wide[92:]}},
+		{"exactly as wide as the terminal", "kept\n" + wide[:88] + "\x1b[2K\x1b[Gok\n", []string{"kept", "ok"}},
+		{"aligned to the right edge", "\x1b[999C\x1b[3D[ok]", []string{strings.Repeat(" ", 84) + "[ok]"}},
+		{"columns after a wide rune", "界x\x1b[3Gy", []string{"界y"}},
+		{"half of a wide rune", "界\x1b[2Gy", []string{" y"}},
+		{"cleared after more than a screen", tall + "\x1b[2J\x1b[Hend", append(slices.Clone(tallLines[:11]), "end")},
+		{"cleared with its history", tall + "\x1b[H\x1b[2J\x1b[3Jend", []string{"end"}},
+		{"up past the top of the screen", tall + "\x1b[99A\x1b[Kup\x1b[J", append(slices.Clone(tallLines[:11]), "up")},
 	} {
 		if got := texts(Parse([]byte(tc.in)).Lines); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
