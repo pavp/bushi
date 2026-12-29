@@ -25,6 +25,9 @@ var speechIcon = icon{{{2.5, 3.5}, {13.5, 3.5}, {13.5, 11}, {7, 11}, {4, 13.5}, 
 // codeIcon is a pair of angle brackets.
 var codeIcon = icon{{{5.5, 4}, {2, 8}, {5.5, 12}}, {{10.5, 4}, {14, 8}, {10.5, 12}}}
 
+// chartIcon is three bars of a chart.
+var chartIcon = icon{{{3, 13}, {3, 8}}, {{8, 13}, {8, 3}}, {{13, 13}, {13, 6}}}
+
 // gridIcon is a table with its header and first column.
 var gridIcon = icon{{{2.5, 3}, {13.5, 3}, {13.5, 13}, {2.5, 13}, {2.5, 3}}, {{2.5, 6.5}, {13.5, 6.5}}, {{6.5, 6.5}, {6.5, 13}}}
 

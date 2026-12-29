@@ -25,6 +25,7 @@ const captureUsage = "usage: bushi capture term --out <file.png> -- <command> [<
 	"       bushi capture diff --out <prefix> --session <request> <before> <after>\n" +
 	"       bushi capture diff --out <prefix> --table <name> <before.csv> <after.csv>\n" +
 	"       bushi capture diff --out <prefix> --code <program> <before> <after>\n" +
+	"       bushi capture measure --out <file.png> --title <workload> <before> <after>\n" +
 	"       bushi capture run --out <saved> -- <command> [<arg>...]\n" +
 	"       bushi capture web --out <file.png> --path <path> [--size <width>x<height>] [--per-row <1|2|3>] <screenshot>\n" +
 	"       bushi capture check <pr-block.md>\n" +
@@ -94,6 +95,8 @@ func runCapture(args []string, stdout, stderr io.Writer) int {
 		case a.code != "" && two:
 			return captureCodeDiff(a, stdout, stderr)
 		case a.session != "" || a.table != "" || a.code != "":
+		case args[0] == "measure" && a.head.Title != "" && a.head.Command == "" && a.request == "" && len(a.roles)+len(a.headers) == 0 && a.file == "" && !a.dashed && len(a.files) == 2:
+			return captureMeasure(a, stdout, stderr)
 		case a.request != "" && plain && args[0] == "term" && a.file != "" && len(a.files) == 0 && len(a.roles) <= 1:
 			return captureRequest(a, stdout, stderr)
 		case a.request != "" && plain && args[0] == "diff" && a.file == "" && len(a.files) == 2 && len(a.roles) <= 2:
