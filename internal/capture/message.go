@@ -10,10 +10,10 @@ import (
 
 var (
 	// states say how a secret is, never what it is.
-	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory short long weak closed ended " +
-		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil")
+	states = wordSet("required missing invalid incorrect wrong expired revoked disabled enabled active inactive valid empty blank unknown malformed unsupported unauthorized forbidden denied optional accepted rejected changed updated needed mandatory common successfully short long weak closed ended " +
+		"requerida requerido obligatoria obligatorio necesaria necesario inválida inválido incorrecta incorrecto errónea erróneo caducada caducado expirada expirado vencida vencido revocada revocado válida válido desactivada desactivado corta corto larga largo débil cambiada cambiado actualizada actualizado restablecida restablecido correctamente")
 	// fillers join states into a sentence; one alone may be the secret.
-	fillers = wordSet("not no longer already been be is are was were too allowed set reset present provided found match must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign access use resource request header field action " +
+	fillers = wordSet("not no longer already been be is are was were too allowed set reset present provided found match must should can cannot may has have at least most more than or and but the a an this that your for of in on with to it from again please needs log sign access use resource request header field action audience between longer shorter equal string number contain contains include one uppercase lowercase letter digit symbol special " +
 		"es ha sido ya muy demasiado debe tener al menos más de la el que y o para por favor vuelve inicia sesión este esta recurso acceder en")
 	units = wordSet("characters chars letters digits seconds minutes hours days attempts caracteres letras dígitos segundos minutos horas días intentos")
 
@@ -24,11 +24,18 @@ var (
 	// encodedPhrase is a run of text with a percent-encoded space.
 	encodedPhrase = regexp.MustCompile(`[^\s&"'<>=]*(?:\+|%(?:25)*20)[^\s&"'<>]*`)
 	// enclosed is text in quotes or parentheses, closed or not, a value a sentence sets apart; an apostrophe opens none.
-	enclosed = regexp.MustCompile("(^|[^\\p{L}\\p{N}])(`[^`]+`|\"[^\"]+\"|“[^”]+”|«[^»]+»|\\([^)]+\\)|'[^'\n]+'|(?s:[`\"“«('].+)$)")
+	enclosed = regexp.MustCompile("(^|[^\\p{L}\\p{N}])(`[^`]+`|\"[^\"]+\"|“[^”]+”|«[^»]+»|\\([^)]+\\)|\\[[^\\]]+\\]|'[^'\n]+'|(?s:[`\"“«(\\['].+)$)")
 	// veilRun is hidden words in a row, drawn as one so that their number does not show.
 	veilRun = regexp.MustCompile(redacted + `(?:[ \t]*` + redacted + `)+`)
 	// joining ties a secret's name to what follows it as ":" does.
-	joining = regexp.MustCompile(`[-=]*>|→|\s[-—–](?:\s|$)`)
+	joining = regexp.MustCompile(`(?i)[-=]*>|→|\s[-—–|](?:\s|$)|\s(?:é|est|ist|fue|sea|sería|queda|quedó|became|becomes|equals)\s`)
+	// change is a verb whose new or old value a preposition brings, on either side of the name.
+	change   = regexp.MustCompile(`(?i)\b(?:chang|updat|reset|cambi|actualiz|modific|restablec|establec)`)
+	changing = regexp.MustCompile(`(?i)\s(?:from|a|por|como)\s|(?:cambi|actualiz|modific)\p{L}*\s+de\s`)
+	// valueFirst is a sentence that gives the value before the name, as "x is your password".
+	valueFirst = regexp.MustCompile(`(?i)((?:^|[.!:,;]\s+))(\S+)(\s+(?:is|was|es|fue|será)\s+(?:now\s+)?(?:your|the|my|tu|su|mi|la|el)\s)`)
+	pointing   = wordSet("this that it here what which esta este esto cuál")
+	bullet     = regexp.MustCompile(`^\s*(?:[-*•]|\d+[.)])\s+`)
 )
 
 // hideInMessage hides what the sentences of text tell of a secret, once hideInText or hideInJSON hid its pairs. A
@@ -86,7 +93,7 @@ func hideInSentence(text string) string {
 	text = enclosed.ReplaceAllStringFunc(text, func(m string) string {
 		p := enclosed.FindStringSubmatch(m)
 		_, width := utf8.DecodeRuneInString(p[2])
-		inside := strings.TrimRight(p[2][width:], "`\"”»)'")
+		inside := strings.TrimRight(p[2][width:], "`\"”»)]'")
 		if plainName.MatchString(inside) || saysHow(inside) {
 			return m
 		}
@@ -99,7 +106,7 @@ func hideInSentence(text string) string {
 		if len(words) == 0 {
 			continue
 		}
-		if (awaited || named && len(words) == 1 && !plainName.MatchString(words[0])) && !saysHow(line) {
+		if (awaited || named && (len(words) == 1 || bullet.MatchString(line)) && !plainName.MatchString(words[0])) && !saysHow(line) {
 			lines[i], awaited = redacted, false
 			continue
 		}
@@ -112,11 +119,22 @@ func hideInSentence(text string) string {
 		// A name near the end of its line leaves its value for the next one.
 		after := strings.Fields(line[end:])
 		awaited = len(after) == 0 || len(after) <= 4 && !saysHow(line[end:])
-		if m := joining.FindStringIndex(line[end:]); m != nil {
+		m := joining.FindStringIndex(line[end:])
+		if c := changing.FindStringIndex(line[end:]); c != nil && change.MatchString(line) && (m == nil || c[0] < m[0]) {
+			m = c
+		}
+		if m != nil {
 			if to := end + m[1]; !saysHow(line[to:]) {
 				lines[i] = line[:to] + " " + redacted
 			}
 		}
+		lines[i] = valueFirst.ReplaceAllStringFunc(lines[i], func(s string) string {
+			p := valueFirst.FindStringSubmatch(s)
+			if pointing[strings.ToLower(p[2])] || plainName.MatchString(p[2]) {
+				return s
+			}
+			return p[1] + redacted + p[3]
+		})
 	}
 	text = strings.Join(lines, "\n")
 	return veilRun.ReplaceAllString(plainText(hideValues(hideFlags(restyled(styled(text, textStyle{}), text)), true)), redacted)
@@ -127,8 +145,14 @@ func hideInSentence(text string) string {
 func saysHow(clause string) bool {
 	words := strings.Fields(strings.ToLower(clause))
 	for i, w := range words {
-		w = strings.TrimRight(w, ".,;:!?")
-		counts := smallCount.MatchString(w) && i+1 < len(words) && units[strings.TrimRight(words[i+1], ".,;:!?")]
+		words[i] = strings.TrimRight(w, ".,;:!?")
+	}
+	counted := func(i int) bool {
+		return i+1 < len(words) && smallCount.MatchString(words[i]) && units[words[i+1]]
+	}
+	for i, w := range words {
+		// A range, as "8 and 64 characters", names its unit once.
+		counts := counted(i) || smallCount.MatchString(w) && i+1 < len(words) && fillers[words[i+1]] && counted(i+2)
 		if !states[w] && !units[w] && !counts && (!fillers[w] || len(words) == 1) {
 			return false
 		}

@@ -28,9 +28,13 @@ var (
 	notWord     = regexp.MustCompile(`[^a-z0-9]+`)
 	unaccented  = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ñ", "n", "\u0301", "", "\u0303", "")
 	// otherSense is a "clave" that means key and a "pin" that means to fix or a mark, which name no secret.
-	otherSense = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:(?:` + besideClave + `)[ _-]claves?|(?:map|gpio|we|i|you|should|must|can|will|always)[ _-]pins?` +
-		`|claves?[ _/-](?:primarias?|for[aá]neas?|ajenas?|p[uú]blicas?|candidatas?|compuestas?|valor(?:es)?|(?:de[ _-])?(?:partici[oó]n|orden(?:aci[oó]n)?|cach[eé]|b[uú]squeda|traducci[oó]n|idioma)|del [eé]xito|est[aá] en|es que)` +
-		`|pin[ _-](?:the|an|this|that|its?|all|every|each|versions?|dependenc(?:y|ies)))(?:$|[^\p{L}\p{N}])`)
+	otherSense = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:(?:` + besideClave + `)[ _-]claves?|(?:map|gpio)[ _-]pins?` +
+		`|claves?[ _/-](?:primarias?|for[aá]neas?|ajenas?|p[uú]blicas?|candidatas?|compuestas?|valor(?:es)?|(?:de[ _-])?(?:partici[oó]n|orden(?:aci[oó]n)?|cach[eé]|b[uú]squeda|traducci[oó]n|idioma)|del [eé]xito|es que)` +
+		`)(?:$|[^\p{L}\p{N}])` +
+		// Only a "pin" where a verb stands, never "PIN": "we sent you PIN 1" and "your pin the team chose" name one.
+		`|(?:^|[\n.;!?]\s*|\b(?:we|to|should|must|can|will|always|please) )(?-i:[Pp]in) (?:the|every|each|versions?|dependenc(?:y|ies))\b|\b(?:we|always) (?-i:pin) [a-z]`)
+	pinVerb    = regexp.MustCompile(`[Pp]in [a-z]`)
+	givesValue = regexp.MustCompile(`(?i)[:=]|\s(?:is|was|es|fue)\s`)
 	// countName is a name like max_tokens, whose number says how many and hides nothing.
 	countName  = regexp.MustCompile(`(?i)tokens|token_?(count|limit)|expires`)
 	numeric    = regexp.MustCompile(`^\s*-?[\d.]+\s*$`)
@@ -73,7 +77,16 @@ func secretName(name string) bool {
 
 // withoutOtherSenses blanks the words of text that look like a secret's name and are none, each byte with a space.
 func withoutOtherSenses(text string) string {
-	return otherSense.ReplaceAllStringFunc(text, func(m string) string { return strings.Repeat(" ", len(m)) })
+	out := []byte(text)
+	for _, m := range otherSense.FindAllStringIndex(text, -1) {
+		line, _, _ := strings.Cut(text[m[1]:], "\n")
+		// "Pin the version" fixes it; "pin the team chose is 1" gives one.
+		if pinVerb.MatchString(text[m[0]:m[1]]) && givesValue.MatchString(line) {
+			continue
+		}
+		copy(out[m[0]:m[1]], strings.Repeat(" ", m[1]-m[0]))
+	}
+	return string(out)
 }
 
 // hides reports whether the value of name is to be hidden; yes, no, nothing and a count reveal no secret.

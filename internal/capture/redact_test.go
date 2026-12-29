@@ -142,7 +142,7 @@ func TestClaveAndPINInAnotherSenseNameNothing(t *testing.T) {
 	}
 	for _, in := range []string{
 		"El punto clave es `cache.go`", "Las palabras clave van en `tags`", "La caché es clave: ver `cache.go`", "La clave primaria es `id`", "La clave foránea es `user_id`",
-		"La clave del éxito es `medir`", "La clave está en `cache.go`", "La clave es que `medir` cuesta", "Un mapa clave-valor en `store.go`", "Pin the version to `1.2.3`", "We pin react in `package.json`",
+		"La clave del éxito es `medir`", "La clave es que `medir` cuesta", "Un mapa clave-valor en `store.go`", "Pin the version to `1.2.3`", "We pin react in `package.json`", "You need to pin the version in `go.mod`",
 	} {
 		if got := marks(hiddenAnswer(in)); strings.Contains(got, "<v>") {
 			t.Errorf("nothing secret, yet it reads %q", got)

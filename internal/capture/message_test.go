@@ -15,6 +15,9 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 		`The password is "sunshine"`, "Welcome.\nYour password is sunshine.\nBye", "Your token is at sunshine", "Your token is 8 sunshine",
 		"password (sunshine)", "password -> sunshine", "Password — sunshine", "Password - sunshine", "Use `sunshine` as the password", "Use 'sunshine' as the password", "Log in with “sunshine” as password", "Here is your token.\n\nsunshine", "Your 'password' → sunshine",
 		"Error: the new password\n\nsunshine, keep it", "La clave de acceso → sunshine", "Your password for ana - sunshine", "Your password (sunshine", "Your password is `sunshine", "New password 'sunshine", "The password for ana\nsunshine for now",
+		"The PIN that was sent to ana is 4821", "The PIN that you set is 4821", "Your PIN this week is 4821", "PIN all users share: 4821", "We sent you PIN 4821", "we sent you pin 4821", "Your pin the team chose is 4821", "You can PIN 4821", "pin the team chose is 4821", "pin version is 4821", "Tu clave está en uso: sunshine",
+		"La contraseña fue cambiada a sunshine", "Contraseña cambiada a sunshine", "Se cambió la contraseña a sunshine", "Clave actualizada por sunshine", "Contraseña restablecida a sunshine", "Password changed from sunshine to moon", "La contraseña fue sunshine",
+		"Password became sunshine", "Password | sunshine", "A senha é sunshine", "Le mot de passe est sunshine", "Das Passwort ist sunshine", "Password [sunshine] is wrong", "Passwords:\n- moon\n- sunshine", "sunshine is your new password", "Hi. sunshine es tu clave",
 	} {
 		quoted, _ := json.Marshal(said)
 		for name, body := range map[string]string{
@@ -22,7 +25,7 @@ func TestRequestPanelHidesSecretsInSentences(t *testing.T) {
 			"lines": "{\"a\":\"b\"}\n{\"message\":" + string(quoted) + "}", "event": `data: {"message":` + string(quoted) + `}`,
 		} {
 			got := bodyText(parseResponse(t, "HTTP/1.1 200 OK\n\n"+body).Body)
-			for _, v := range []string{value, "hunter2", "1234", "is user"} {
+			for _, v := range []string{value, "hunter2", "1234", "4821", "is user"} {
 				if strings.Contains(got, v) {
 					t.Errorf("%s %q is drawn as %s", name, said, got)
 				}
@@ -51,7 +54,8 @@ func TestRequestPanelKeepsSentencesThatHideNothing(t *testing.T) {
 		"Password is required", "The token is expired.", "Token has expired", "Invalid password", "The token is missing or invalid", "Password must be at least 8 characters long", "Password is required\nEmail is required", "Password is too short, it needs at least 12 characters",
 		"Session is not valid; please log in again", "You need a token to access this resource", "La contraseña es obligatoria", "La clave es incorrecta", "El PIN debe tener al menos 4 dígitos",
 		"Deleted project 42 of ana@x.test", "La palabra clave es `zapatos`", "Pin the version to 1.2.3", "max_tokens is 4096",
-		"\"password\" is required", "Field 'password' is required", "The \"password\" is required", "The user's token is expired", "Token (JWT) is expired", "Password - required", "Password reset email sent",
+		"\"password\" is required", "Field 'password' is required", "The \"password\" is required", "The user's token is expired",
+		"Password is too common", "password must be longer than or equal to 8 characters", "Password must be between 8 and 64 characters", "Password must be a string", "Token is not valid for this audience", "Missing Authorization header", "La contraseña fue cambiada", "Contraseña actualizada correctamente", "This is your token", "Token (JWT) is expired", "Password - required", "Password reset email sent",
 	} {
 		quoted, _ := json.Marshal(said)
 		if got := bodyText(parseResponse(t, "HTTP/1.1 400 Bad Request\n\n{\"error\":"+string(quoted)+"}").Body); got != "{\n  \"error\": "+string(quoted)+"\n}" {

@@ -205,7 +205,7 @@ var (
 	// countWord is a name that counts tokens and holds none.
 	countWord = regexp.MustCompile(`(?i)^max_?tokens$|^token_?(count|limit)$`)
 	// plainName is a secret's name and nothing else: a word that only contains one, as supersecret, may be the value.
-	plainName = regexp.MustCompile(`(?i)^((api|access|auth|private|secret|admin|user|db|client|refresh|bearer|login|session|csrf|jwt|otp|keys?|tokens?|passwords?|passwd|pwd|passphrases?|passcodes?|credentials?|cookies?|secrets?|contrase(?:ñ|n\x{303}?)as?|claves?|pins?)(_|$))+$`)
+	plainName = regexp.MustCompile(`(?i)^((api|access|auth|private|secret|admin|user|db|client|refresh|bearer|login|session|csrf|jwt|otp|keys?|tokens?|passwords?|passwd|pwd|passphrases?|passcodes?|credentials?|cookies?|secrets?|authorization|authentication|contrase(?:ñ|n\x{303}?)as?|claves?|pins?)(_|$))+$`)
 	verb      = regexp.MustCompile(`(?i)^(is|are|was|were|be|es|son|era|será|to|as)$`)
 	// valueLike is a word no sentence has: digits past a small count, a symbol or a capital inside it, or all capitals.
 	valueLike  = regexp.MustCompile(`\p{N}|\p{L}[._\-!@#$%^&*+/=~]\S|\p{Ll}\p{Lu}|[!@#$%^&*]\p{L}|\p{Lu}{4,}`)
