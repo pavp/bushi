@@ -285,6 +285,13 @@ Commands:
                                 command printed it, such as a saved answer; prints one JSON line
                                 with file, width, height and alt; exits 1 when the file cannot be
                                 read or written
+  capture term --out <file.png> --file <saved> --request "<method> <path>"
+          [--as <role>] [--header <name>]...
+                                Draw a response saved from curl -i as a request panel: the method,
+                                path and status in its bar, then who asked, the response headers
+                                named and the body, JSON indented and colored; passwords, tokens
+                                and cookies are drawn as ‹redacted›; exits 1 when the file holds no
+                                HTTP response
   capture diff --out <prefix> (--command <text> | --title <text>) <before> <after>
                                 Draw two saved outputs, under the command or the title as in
                                 capture term --file, as <prefix>-before.png and
@@ -293,6 +300,10 @@ Commands:
                                 whole row, or just its left edge when every line changed; prints
                                 one JSON line with both files, their changed line counts and the
                                 layout: side-by-side when both fit in 48 columns, else stacked
+  capture diff --out <prefix> --request "<method> <path>"
+          [--as <role> [--as <role>]] [--header <name>]... <before> <after>
+                                Draw two responses to one request as panels, marked and laid out as
+                                above; with two roles, one panel each and nothing marked
   capture run --out <saved> -- <command> [<arg>...]
                                 Run the command as capture term does and save what it prints, colors
                                 and exit code kept, for capture term --file and capture diff to
