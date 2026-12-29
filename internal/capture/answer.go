@@ -201,11 +201,11 @@ func opens(r []rune, i, n int) bool {
 var (
 	nameWord = regexp.MustCompile(`[\p{L}\p{N}_.\-]+`)
 	// spokenName is a secret's name in other languages a session may use.
-	spokenName = regexp.MustCompile(`(?i)contrase[ñn]a|credencial|senha|mot de passe|passwort|kennwort`)
+	spokenName = regexp.MustCompile(`(?i)contrase(?:ñ|n\x{303}?)a|credencial|senha|mot de passe|passwort|kennwort`)
 	// countWord is a name that counts tokens and holds none.
 	countWord = regexp.MustCompile(`(?i)^max_?tokens$|^token_?(count|limit)$`)
 	// plainName is a secret's name and nothing else: a word that only contains one, as supersecret, may be the value.
-	plainName = regexp.MustCompile(`(?i)^((api|access|auth|private|secret|admin|user|db|client|refresh|bearer|login|session|csrf|jwt|otp|keys?|tokens?|passwords?|passwd|pwd|passphrases?|passcodes?|credentials?|cookies?|secrets?)(_|$))+$`)
+	plainName = regexp.MustCompile(`(?i)^((api|access|auth|private|secret|admin|user|db|client|refresh|bearer|login|session|csrf|jwt|otp|keys?|tokens?|passwords?|passwd|pwd|passphrases?|passcodes?|credentials?|cookies?|secrets?|contrase(?:ñ|n\x{303}?)as?|claves?|pins?)(_|$))+$`)
 	verb      = regexp.MustCompile(`(?i)^(is|are|was|were|be|es|son|era|será|to|as)$`)
 	// valueLike is a word no sentence has: digits past a small count, a symbol or a capital inside it, or all capitals.
 	valueLike  = regexp.MustCompile(`\p{N}|\p{L}[._\-!@#$%^&*+/=~]\S|\p{Ll}\p{Lu}|[!@#$%^&*]\p{L}|\p{Lu}{4,}`)
@@ -216,14 +216,15 @@ var (
 // nameEnd is where the first secret's name of line ends, -1 when it names none.
 func nameEnd(line []glyph) int {
 	text := plainText(line)
+	names := withoutOtherSenses(text)
 	at := -1
 	first := func(m []int) {
 		if m != nil && (at < 0 || m[1] < at) {
 			at = m[1]
 		}
 	}
-	for _, m := range nameWord.FindAllStringIndex(text, -1) {
-		if name := text[m[0]:m[1]]; secretName(name) && !countWord.MatchString(name) {
+	for _, m := range nameWord.FindAllStringIndex(names, -1) {
+		if name := names[m[0]:m[1]]; secretName(name) && !countWord.MatchString(name) {
 			first(m)
 			break
 		}

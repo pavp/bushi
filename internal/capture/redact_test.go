@@ -95,3 +95,60 @@ func TestRequestNeverShowsCredentials(t *testing.T) {
 		}
 	}
 }
+
+// spanishNames are the names of a password in Spanish and a PIN, as a field, a header or a sentence gives them.
+var spanishNames = []string{"clave", "Clave", "claves", "clave_api", "claveAcceso", "nuevaClave", "usuario-clave", "pin", "PIN", "pins", "PINs", "userPin", "pin_code", "PINCode", "contraseña", "contrasena", "CONTRASEÑA", "contrasen\u0303a", "nuevaContraseña", "contrase%C3%B1a", `contrase\u00f1a`}
+
+func TestClaveAndPINNameASecret(t *testing.T) {
+	for _, name := range spanishNames {
+		for _, text := range []string{name + "=" + secret, name + ": " + secret, `{"` + name + `":"` + secret + `"}`, `{"a":1,"` + name + `":"` + secret, `{"` + name + `":{"a":["` + secret + `"]}}`,
+			"/a?" + name + "=" + secret + "&b=1", "<" + name + ">" + secret + "</" + name + ">", `<input name="` + name + `" value="` + secret + `">`} {
+			if got := hideInText(text); strings.Contains(got, secret) || !strings.Contains(got, redacted) {
+				t.Errorf("%s is drawn as %s", text, got)
+			}
+		}
+		if got := hideInHeader(name + ": " + secret); got != name+": "+redacted {
+			t.Errorf("header %s is drawn as %s", name, got)
+		}
+	}
+	for _, text := range []string{`{"pin":1234}`, "<p>contrase&ntilde;a <b>1234</b></p>", "roles clave: 1234", "La palabra. Clave: 1234"} {
+		if got := hideInText(text); strings.Contains(got, "1234") {
+			t.Errorf("%s is drawn as %s", text, got)
+		}
+	}
+	for _, in := range []string{"La clave es sunshine", "Tu clave de acceso es sunshine", "Usa sunshine1 como clave", "Your PIN is sunshine", "El PIN: sunshine", "Entra con clave `sunshine`", "- Clave\n  - sunshine"} {
+		if got := marks(hiddenAnswer(in)); strings.Contains(got, "sunshine") {
+			t.Errorf("%q reads %q", in, got)
+		}
+	}
+	for _, row := range [][]string{{"clave", "sunshine"}, {"user_pin", "sunshine"}, {"contraseña", "sunshine"}} {
+		if got := (Table{[]string{"name", "value"}, [][]string{row}}).shown().Rows[0]; got[0] != row[0] || got[1] != redacted {
+			t.Errorf("the row %q is drawn as %q", row, got)
+		}
+	}
+	if got := (Table{[]string{"id", "clave", "pin"}, [][]string{{"1", "sunshine", "1234"}}}).shown().Rows[0]; got[0] != "1" || got[1] != redacted || got[2] != redacted {
+		t.Errorf("a row under secret headers is drawn as %q", got)
+	}
+}
+
+func TestClaveAndPINInAnotherSenseNameNothing(t *testing.T) {
+	for _, text := range []string{
+		"Palabra clave: zapatos", `{"palabras_clave":["zapatos"],"palabraClave":"zapatos","clave_primaria":"id","claveForánea":"user_id"}`,
+		"<p>El punto clave de la app</p>", "/a?palabra_clave=zapatos", `{"pin":true}`, "enclave: norte", "spin: 3", "mapPin: rojo", `{"pinned":"yes","shipping":"x"}`,
+	} {
+		if got := hideInText(text); got != text {
+			t.Errorf("%s became %s", text, got)
+		}
+	}
+	for _, in := range []string{
+		"El punto clave es `cache.go`", "Las palabras clave van en `tags`", "La caché es clave: ver `cache.go`", "La clave primaria es `id`", "La clave foránea es `user_id`",
+		"La clave del éxito es `medir`", "La clave está en `cache.go`", "La clave es que `medir` cuesta", "Un mapa clave-valor en `store.go`", "Pin the version to `1.2.3`", "We pin react in `package.json`",
+	} {
+		if got := marks(hiddenAnswer(in)); strings.Contains(got, "<v>") {
+			t.Errorf("nothing secret, yet it reads %q", got)
+		}
+	}
+	if got := marks(hiddenAnswer("La palabra clave es `tags`\n\nLa clave: `sunshine`")); strings.Contains(got, "sunshine") || !strings.Contains(got, "La palabra clave es") {
+		t.Errorf("a secret after an ordinary clave reads %q", got)
+	}
+}
