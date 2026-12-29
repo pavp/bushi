@@ -172,7 +172,7 @@ func TestCaptureDiffWithTitle(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatalf("stdout %q: %v", stdout.String(), err)
 	}
-	if got.Before.Alt != "Before: Plan the export, 2 lines, 0 changed" || got.After.Alt != "After: Plan the export, 2 lines, 1 changed" {
+	if got.Before.Alt != "Before: Plan the export, 1 line, 0 changed" || got.After.Alt != "After: Plan the export, 2 lines, 1 changed" {
 		t.Errorf("alts = %q / %q, want the title, not terminal output", got.Before.Alt, got.After.Alt)
 	}
 	decodePNG(t, prefix+"-before.png")

@@ -67,8 +67,8 @@ func TestDiffCardsEqualSize(t *testing.T) {
 	if b != a {
 		t.Errorf("before is %v, after is %v, want the same size", b.Size(), a.Size())
 	}
-	if len(p.Before.Grid.Lines) != 3 {
-		t.Errorf("before has %d lines, want it padded to 3", len(p.Before.Grid.Lines))
+	if len(p.Before.Grid.Lines) != 1 {
+		t.Errorf("before has %d lines, want the 1 the command printed", len(p.Before.Grid.Lines))
 	}
 }
 

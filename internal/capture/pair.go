@@ -27,14 +27,7 @@ func DiffCards(head Card, before, after []byte) Pair {
 
 // fit gives both cards one size, side by side when everything they show fits in pairColumns.
 func (p *Pair) fit() {
-	rows := max(len(p.Before.Grid.Lines), len(p.After.Grid.Lines))
-	p.SideBySide = true
-	for _, c := range []*Card{&p.Before, &p.After} {
-		p.SideBySide = p.SideBySide && c.fitsPair()
-		for len(c.Grid.Lines) < rows {
-			c.Grid.Lines = append(c.Grid.Lines, nil)
-		}
-	}
+	p.SideBySide = p.Before.fitsPair() && p.After.fitsPair()
 	cols := soloColumns
 	if p.SideBySide {
 		cols = pairColumns
