@@ -3,6 +3,7 @@ package capture
 import (
 	"bytes"
 	"encoding/json"
+	"html"
 	"net/url"
 	"regexp"
 	"slices"
@@ -15,13 +16,25 @@ const redacted = "‹redacted›"
 // marked is a value whose own marks tell where it ends.
 const marked = `\\+"[^\n]*|"(?:[^"\\]|\\.)*"?|'[^'\n]*(?:'\w[^'\n]*)*'?|(?s:[\[{].*)`
 
+// besideClave are the words that make "clave" after them mean key, as in "palabra clave" or "es clave".
+const besideClave = `palabras?|puntos?|factor(?:es)?|papel(?:es)?|piezas?|datos?|conceptos?|elementos?|momentos?|ideas?|aspectos?|temas?|personas?|fechas?|pasos?|decisi[oó]n(?:es)?|partes?|archivos?|es|son|fue|era|muy`
+
 var (
 	// secretParts tell a secret's name wherever they are in it, its separators aside.
-	secretParts = regexp.MustCompile(`password|passwd|passphrase|passcode|pwd|secret|token|cookie|authorization|bearer|credential|csrf|xsrf|signature|(api|access|auth|private|signing|session)key|sessionid`)
+	secretParts = regexp.MustCompile(`password|passwd|passphrase|passcode|pwd|secret|token|cookie|authorization|bearer|credential|csrf|xsrf|signature|(api|access|auth|private|signing|session)key|sessionid|contrase(n|u00f1)?a|pincode`)
 	// secretWords tell one only as a whole word: author, compass and design hold them too.
-	secretWords = []string{"pass", "auth", "otp", "jwt", "sid", "sig", "session"}
+	secretWords = []string{"pass", "auth", "otp", "jwt", "sid", "sig", "session", "clave", "claves", "pin", "pins"}
 	wordStart   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	notWord     = regexp.MustCompile(`[^a-z0-9]+`)
+	unaccented  = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ñ", "n", "\u0301", "", "\u0303", "")
+	// otherSense is a "clave" that means key and a "pin" that means to fix or a mark, which name no secret.
+	otherSense = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:(?:` + besideClave + `)[ _-]claves?|(?:map|gpio)[ _-]pins?` +
+		`|claves?[ _/-](?:primarias?|for[aá]neas?|ajenas?|p[uú]blicas?|candidatas?|compuestas?|valor(?:es)?|(?:de[ _-])?(?:partici[oó]n|orden(?:aci[oó]n)?|cach[eé]|b[uú]squeda|traducci[oó]n|idioma)|del [eé]xito|es que)` +
+		`)(?:$|[^\p{L}\p{N}])` +
+		// Only a "pin" where a verb stands, never "PIN": "we sent you PIN 1" and "your pin the team chose" name one.
+		`|(?:^|[\n.;!?]\s*|\b(?:we|to|should|must|can|will|always|please) )(?-i:[Pp]in) (?:the|all|every|each|versions?|dependenc(?:y|ies))\b|\b(?:we|always) (?-i:pin) [a-z]`)
+	pinVerb    = regexp.MustCompile(`[Pp]in [a-z]`)
+	givesValue = regexp.MustCompile(`(?i)[:=→(]|\s[-—–]+>?\s|\s(?:is|was|es|fue|será|will be)\s`)
 	// countName is a name like max_tokens, whose number says how many and hides nothing.
 	countName  = regexp.MustCompile(`(?i)tokens|token_?(count|limit)|expires`)
 	numeric    = regexp.MustCompile(`^\s*-?[\d.]+\s*$`)
@@ -34,12 +47,12 @@ var (
 	encodedPair = regexp.MustCompile(`[^\s&"'<>=]*%(?:25)*3[DdAa][^\s&"'<>]*`)
 	// markup is the start of an HTML or XML tag.
 	markup = regexp.MustCompile(`<[/!?]?[A-Za-z]`)
-	word   = regexp.MustCompile(`[\w.%\[\]\-]+`)
+	word   = regexp.MustCompile(`[\w.%\\\[\]\-ñÑ\x{303}]+`)
 	// spacedKey is a name written as two words, as in "API key".
 	spacedKey = regexp.MustCompile(`(?i)(?:api|access|auth|private|signing|session)\s+key`)
 	// pair is a name, what joins it to its value, and the value: quoted, a list or object cut short, up to the next
 	// parameter after "=", or the rest of the line after ":".
-	pair  = regexp.MustCompile(`((?:(?i:api|access|auth|private|secret|signing|session) )?[\w.\-\[\]%$]+)(?:(\\*["']?\s*=\s*)(` + marked + `|[^>&\n][^&\n]*)|(\\*["']?\s*(?:=>|:)\s*)(` + marked + `|[^\n]+))`)
+	pair  = regexp.MustCompile(`((?:(?i:api|access|auth|private|secret|signing|session) |\b(?i:` + besideClave + `|map|gpio)[ _-])?(?:[\w.\-\[\]%$ñÑ\x{303}]|\\u00[fF]1)+)(?:(\\*["']?\s*=\s*)(` + marked + `|[^>&\n][^&\n]*)|(\\*["']?\s*(?:=>|:)\s*)(` + marked + `|[^\n]+))`)
 	quote = regexp.MustCompile(`^\\*["']`)
 )
 
@@ -57,9 +70,23 @@ func decoded(text string) string {
 
 // secretName reports whether a field, parameter or header called name holds a secret.
 func secretName(name string) bool {
-	words := notWord.Split(strings.ToLower(wordStart.ReplaceAllString(decoded(name), "$1 $2")), -1)
+	words := notWord.Split(unaccented.Replace(strings.ToLower(withoutOtherSenses(wordStart.ReplaceAllString(decoded(name), "$1 $2")))), -1)
 	return secretParts.MatchString(strings.Join(words, "")) ||
 		slices.ContainsFunc(words, func(w string) bool { return slices.Contains(secretWords, w) })
+}
+
+// withoutOtherSenses blanks the words of text that look like a secret's name and are none, each byte with a space.
+func withoutOtherSenses(text string) string {
+	out := []byte(text)
+	for _, m := range otherSense.FindAllStringIndex(text, -1) {
+		line, _, _ := strings.Cut(text[m[1]:], "\n")
+		// "Pin the version" fixes it; "pin the team chose is 1" gives one.
+		if pinVerb.MatchString(text[m[0]:m[1]]) && givesValue.MatchString(line) {
+			continue
+		}
+		copy(out[m[0]:m[1]], strings.Repeat(" ", m[1]-m[0]))
+	}
+	return string(out)
 }
 
 // hides reports whether the value of name is to be hidden; yes, no, nothing and a count reveal no secret.
@@ -116,6 +143,7 @@ func hideInText(text string) string {
 
 // namedInMarkup reports whether any word of text, a tag or an attribute included, is a secret's name.
 func namedInMarkup(text string) bool {
+	text = withoutOtherSenses(html.UnescapeString(text))
 	return spacedKey.MatchString(text) || slices.ContainsFunc(word.FindAllString(text, -1), secretName)
 }
 
@@ -146,12 +174,12 @@ func hideInJSON(doc string) string {
 		case first == ':' || strings.TrimSpace(token) == "":
 		case isKey:
 			json.Unmarshal([]byte(token), &name)
-			token, isKey = hideInString(token), false
+			token, isKey = hideInString(token, hideInText), false
 		case hides(name, strings.Trim(token, `"`)) ||
 			(in.secret || in.named && strings.EqualFold(name, "value")) && hides("secret", strings.Trim(token, `"`)):
 			token = `"` + redacted + `"`
 		case first == '"':
-			token = hideInString(token)
+			token = hideInString(token, hideInText)
 		}
 		out.WriteString(token)
 	}
@@ -167,13 +195,13 @@ func namesSecret(doc string) bool {
 	return secretName(name) || secretName(key)
 }
 
-// hideInString hides the secrets inside a JSON string, written again only when it holds one.
-func hideInString(quoted string) string {
+// hideInString hides with hide the secrets inside a JSON string, written again only when it holds one.
+func hideInString(quoted string, hide func(string) string) string {
 	var text string
 	if json.Unmarshal([]byte(quoted), &text) != nil {
 		return quoted
 	}
-	hidden := hideInText(text)
+	hidden := hide(text)
 	if hidden == text {
 		return quoted
 	}
@@ -228,5 +256,5 @@ func hideInHeader(line string) string {
 	if hides(name, value) {
 		return name + ": " + redacted
 	}
-	return name + ":" + hideInText(value)
+	return name + ":" + hideInMessage(hideInText(value))
 }
