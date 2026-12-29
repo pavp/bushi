@@ -36,8 +36,10 @@ type Card struct {
 	Grid  Grid
 	// Bands marks output lines by their index in Grid.Lines.
 	Bands map[int]Band
-	// Cols is the card's least width in columns, so the cards of a pair share one width.
+	// Cols is the card's width in columns, soloColumns when zero; longer lines wrap.
 	Cols int
+	// Rows is the least number of output rows, so the cards of a pair share one height.
+	Rows int
 }
 
 // Sizes at 1x; a card is drawn at scale so it stays sharp on high-density screens.
@@ -52,6 +54,13 @@ const (
 	accentPx = 2
 	dimMix   = 128 // of 256: dim text is halfway between its color and the background
 	bandMix  = 56  // of 256: a band tints its line this much
+	soloPx   = 760 // the width a pull request shows a card alone at
+)
+
+const (
+	soloColumns = 88
+	// pairColumns is the widest card that still reads at the width a side-by-side pair gets in a PR.
+	pairColumns = 48
 )
 
 var palette = struct {
@@ -118,7 +127,7 @@ func faces() [4]font.Face {
 }
 
 type layout struct {
-	cols, rows                  int
+	cols, head, rows            int
 	cellW, lineH, ascent        int
 	pad, border, radius, accent int
 	card                        image.Rectangle
@@ -130,8 +139,7 @@ func newLayout(c Card) layout {
 	adv, _ := face.GlyphAdvance('0')
 	m := face.Metrics()
 	l := layout{
-		cols:   columns(c),
-		rows:   1 + len(c.Grid.Lines),
+		cols:   c.columns(),
 		cellW:  adv.Round(),
 		lineH:  int(math.Ceil(fontSize * scale * lineGap)),
 		pad:    padPx * scale,
@@ -141,17 +149,25 @@ func newLayout(c Card) layout {
 	}
 	l.ascent = (l.lineH-(m.Ascent+m.Descent).Round())/2 + m.Ascent.Round()
 	margin := marginPx * scale
-	l.card = image.Rect(margin, margin, margin+2*l.pad+l.cols*l.cellW, margin+2*l.pad+l.rows*l.lineH)
+	l.head = len(wrap(promptLine(c), l.cols))
+	l.rows = l.head + max(outputRows(c.Grid, l.cols), c.Rows)
+	width := 2*l.pad + l.cols*l.cellW
+	if l.cols == soloColumns {
+		width = soloPx*scale - 2*margin
+	}
+	l.card = image.Rect(margin, margin, margin+width, margin+2*l.pad+l.rows*l.lineH)
 	l.size = l.card.Max.Add(image.Pt(margin, margin))
 	return l
 }
 
-// columns is the card's width: its widest line, the command line included.
-func columns(c Card) int {
-	return max(c.Grid.Width(), promptLine(c).Width(), c.Cols, 1)
+func (c Card) columns() int {
+	if c.Cols == 0 {
+		return soloColumns
+	}
+	return c.Cols
 }
 
-// row is the full inner width of a row; row 0 is the command line.
+// row is the full inner width of a row; row 0 starts the command line.
 func (l layout) row(r int) image.Rectangle {
 	y := l.card.Min.Y + l.pad + r*l.lineH
 	return image.Rect(l.card.Min.X+l.border, y, l.card.Max.X-l.border, y+l.lineH)
@@ -182,21 +198,29 @@ func Render(c Card) *image.NRGBA {
 	fillRounded(img, l.card, l.radius, colorAt(palette.border))
 	fillRounded(img, l.card.Inset(l.border), l.radius-l.border, colorAt(palette.bg))
 
-	for i, b := range c.Bands {
-		edge := map[Band]uint32{Changed: palette.amber, Failed: palette.red}[b]
-		if b == Unmarked || i < 0 || i >= len(c.Grid.Lines) {
-			continue
-		}
-		r := l.row(i + 1)
-		draw.Draw(img, r, image.NewUniform(blend(edge, palette.bg, bandMix)), image.Point{}, draw.Src)
-		draw.Draw(img, image.Rect(r.Min.X, r.Min.Y, r.Min.X+l.accent, r.Max.Y), image.NewUniform(colorAt(edge)), image.Point{}, draw.Src)
+	row := 0
+	for _, line := range wrap(promptLine(c), l.cols) {
+		drawLine(img, l, fs, row, line)
+		row++
 	}
-
-	drawLine(img, l, fs, 0, promptLine(c))
 	for i, line := range c.Grid.Lines {
-		drawLine(img, l, fs, i+1, line)
+		for _, part := range wrap(line, l.cols) {
+			drawBand(img, l, row, c.Bands[i])
+			drawLine(img, l, fs, row, part)
+			row++
+		}
 	}
 	return img
+}
+
+func drawBand(img *image.NRGBA, l layout, row int, b Band) {
+	if b == Unmarked {
+		return
+	}
+	edge := map[Band]uint32{Changed: palette.amber, Failed: palette.red}[b]
+	r := l.row(row)
+	draw.Draw(img, r, image.NewUniform(blend(edge, palette.bg, bandMix)), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(r.Min.X, r.Min.Y, r.Min.X+l.accent, r.Max.Y), image.NewUniform(colorAt(edge)), image.Point{}, draw.Src)
 }
 
 // promptColor marks the prompt sign, drawn in the muted prompt color.

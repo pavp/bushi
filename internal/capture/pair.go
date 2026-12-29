@@ -7,9 +7,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// pairColumns is the widest card that still reads at the width a side-by-side pair gets in a PR.
-const pairColumns = 48
-
 // Pair is a before and an after card of one command, the same size, changed lines marked.
 type Pair struct {
 	Before, After Card
@@ -32,9 +29,16 @@ func DiffCards(head Card, before, after []byte) Pair {
 			c.Grid.Lines = append(c.Grid.Lines, nil)
 		}
 	}
-	cols := max(columns(p.Before), columns(p.After))
-	p.Before.Cols, p.After.Cols = cols, cols
-	p.SideBySide = cols <= pairColumns
+	widest := max(promptLine(p.Before).Width(), b.Width(), a.Width())
+	p.SideBySide = widest <= pairColumns
+	cols := soloColumns
+	if p.SideBySide {
+		cols = pairColumns
+	}
+	height := max(outputRows(p.Before.Grid, cols), outputRows(p.After.Grid, cols))
+	for _, c := range []*Card{&p.Before, &p.After} {
+		c.Cols, c.Rows = cols, height
+	}
 	return p
 }
 
