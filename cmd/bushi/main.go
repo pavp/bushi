@@ -293,6 +293,11 @@ Commands:
                                 whole row, or just its left edge when every line changed; prints
                                 one JSON line with both files, their changed line counts and the
                                 layout: side-by-side when both fit in 48 columns, else stacked
+  capture run --out <saved> -- <command> [<arg>...]
+                                Run the command as capture term does and save what it prints, colors
+                                and exit code kept, for capture term --file and capture diff to draw;
+                                prints one JSON line with file, lines and exit; exits 0 whatever the
+                                command exited, 1 when it cannot start or the file cannot be written
   capture check <pr-block.md>   Compare the alt text of each ![<alt>](./<file>.png) in an evidence
                                 block with the one bushi capture printed for that image, which it
                                 keeps in the PNG; images it did not draw are skipped. Prints each

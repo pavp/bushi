@@ -18,8 +18,8 @@ func DiffCards(head Card, before, after []byte) Pair {
 	b, a := Parse(before), Parse(after)
 	bOnly, aOnly := diffLines(b.Lines, a.Lines)
 	p := Pair{
-		Before: Card{Command: head.Command, Title: head.Title, Grid: b, Bands: bands(bOnly, Removed)},
-		After:  Card{Command: head.Command, Title: head.Title, Grid: a, Bands: bands(aOnly, Added)},
+		Before: Card{Command: head.Command, Title: head.Title, Grid: b, Bands: bands(bOnly, Removed), Exit: SavedExit(before)},
+		After:  Card{Command: head.Command, Title: head.Title, Grid: a, Bands: bands(aOnly, Added), Exit: SavedExit(after)},
 	}
 	rows := max(len(b.Lines), len(a.Lines))
 	for _, c := range []*Card{&p.Before, &p.After} {
