@@ -16,6 +16,9 @@ func PreferReal() {
 	if runtime.GOOS != "darwin" {
 		return
 	}
+	if git, err := exec.LookPath("git"); err == nil && git != "/usr/bin/git" {
+		return
+	}
 	out, err := exec.Command("xcrun", "-f", "git").Output()
 	if err != nil {
 		return

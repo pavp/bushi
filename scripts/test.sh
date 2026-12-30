@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Runs the suite like `go test ./...`. internal/agents/claude runs its tests one at a time (most
-# call t.Setenv, which rules out t.Parallel), so it is split across processes of one compiled test
-# binary instead; each process has its own environment. CI runs this script too.
+# Runs the suite like `go test ./...`. The tests of the packages in split run one at a time in their package
+# (most call t.Setenv, which rules out t.Parallel), so each runs in a process of its own, as many at once as
+# the machine has cores (BUSHI_TEST_JOBS changes that). CI runs this script too.
 #
 # Usage: scripts/test.sh [--force] [-run REGEX] [PACKAGE...]
 # With no arguments it runs every package. PACKAGE takes go list patterns (./internal/size, ./...).
-# -run keeps only the matching tests; in internal/agents/claude it matches top-level test names only.
-# A whole run of internal/agents/claude is skipped when its test binary, its directory, the git version
-# and the shard count match a run that passed; --force runs it anyway.
+# -run keeps only the matching tests; in the split packages it matches top-level test names only.
+# A whole run of a split package is skipped when its test binary, the files its tests read and the git version
+# match a run that passed; --force runs it anyway.
+#
+# On macOS every package finds the real git first on PATH.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,7 +34,7 @@ while [ $# -gt 0 ]; do
 		shift
 		;;
 	-h | --help)
-		sed -n '2,10s/^# \{0,1\}//p' "$0"
+		sed -n '2,12s/^# \{0,1\}//p' "$0"
 		exit 0
 		;;
 	-*)
@@ -46,105 +48,105 @@ if [ $# -eq 0 ]; then
 	set -- ./...
 fi
 
-pkg=github.com/pavp/bushi/internal/agents/claude
-dir=internal/agents/claude
-shards=${BUSHI_TEST_SHARDS:-6}
-case "$shards" in
+module=github.com/pavp/bushi
+split="internal/agents/claude cmd/bushi internal/agents/opencode"
+jobs=${BUSHI_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}
+case "$jobs" in
 '' | *[!0-9]* | 0)
-	echo "BUSHI_TEST_SHARDS must be a positive integer, got '$shards'" >&2
+	echo "BUSHI_TEST_JOBS must be a positive integer, got '$jobs'" >&2
 	exit 2
 	;;
 esac
+# /usr/bin/git is an xcrun shim that finds the developer directory on every call, which doubles its cost.
+if [ "$(uname)" = Darwin ] && git=$(xcrun -f git 2>/dev/null); then
+	PATH="$(dirname "$git"):$PATH"
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 go list "$@" > "$work/selected"
 go vet $(cat "$work/selected")
-grep -vxF "$pkg" "$work/selected" > "$work/packages" || true
+for dir in $split; do echo "$module/$dir"; done > "$work/split"
+grep -vxFf "$work/split" "$work/selected" > "$work/packages" || true
+
+# A stamp names a passing whole run of a split package; git ignores the directory it lives in.
+stamps=
+if [ -z "$run" ] && common=$(git rev-parse --git-common-dir 2>/dev/null); then
+	stamps="$common/bushi/test-stamps"
+fi
+# stamp_key hashes what decides the result of the package at $1: its binary $2, and the files its tests read.
+stamp_key() {
+	local files inputs=.
+	# The tests of claude read nothing outside their directory.
+	[ "$1" != internal/agents/claude ] || inputs=$1
+	files=$(find "$inputs" \( -name .git -o -name .bushi \) -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum)
+	printf '%s\n' "$(shasum "$2" | cut -d' ' -f1)" "$files" "$(git --version)" | shasum | cut -d' ' -f1
+}
+
+mkdir "$work/logs"
+: > "$work/tests"
+: > "$work/passing"
+for dir in $split; do
+	grep -qxF "$module/$dir" "$work/selected" || continue
+	name=$(basename "$dir")
+	go test -c -o "$work/$name.test" "$module/$dir"
+	(cd "$dir" && "$work/$name.test" -test.list '^Test') | grep '^Test' > "$work/listed"
+	# grep exits 1 when no test matches, which is fine; 2 is an invalid expression.
+	grep -E -- "${run:-.}" "$work/listed" > "$work/matched" || [ $? -eq 1 ]
+	count=$(wc -l < "$work/matched" | tr -d ' ')
+	if [ "$count" -eq 0 ]; then
+		echo "no test in $module/$dir matches -run $run" >&2
+		continue
+	fi
+	if [ -n "$stamps" ]; then
+		# An assignment of its own, so a hashing failure stops the script instead of shortening the key.
+		key=$(stamp_key "$dir" "$work/$name.test")
+		if [ -z "$force" ] && [ -f "$stamps/$name-$key" ]; then
+			echo "ok  $module/$dir  (cached: $count tests passed with this exact test binary; --force runs them)"
+			continue
+		fi
+		echo "$stamps/$name-$key" >> "$work/passing"
+	fi
+	sed "s|^|$dir $name |" "$work/matched" >> "$work/tests"
+	echo "ok  $module/$dir  $count tests" >> "$work/summary"
+done
+
 others=
 if [ -s "$work/packages" ]; then
 	go test ${run:+-run "$run"} $(cat "$work/packages") > "$work/others.log" 2>&1 &
 	others=$!
 fi
 
-: > "$work/tests"
-if grep -qxF "$pkg" "$work/selected"; then
-	go test -c -o "$work/claude.test" "$pkg"
-	(cd "$dir" && "$work/claude.test" -test.list '^Test') | grep '^Test' > "$work/listed"
-	# grep exits 1 when no test matches, which is fine; 2 is an invalid expression.
-	grep -E -- "${run:-.}" "$work/listed" > "$work/tests" || [ $? -eq 1 ]
-fi
-total=$(wc -l < "$work/tests" | tr -d ' ')
-
-# A stamp names a passing whole run of the claude package; git ignores the directory it lives in.
-stamp=
-if [ "$total" -gt 0 ] && [ -z "$run" ] && common=$(git rev-parse --git-common-dir 2>/dev/null); then
-	stamps="$common/bushi/test-stamps"
-	# An assignment of its own, so a hashing failure stops the script instead of shortening the key.
-	files=$(find "$dir" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum)
-	key=$(printf '%s\n' "$(shasum "$work/claude.test" | cut -d' ' -f1)" "$files" "$(git --version)" "$shards" | shasum | cut -d' ' -f1)
-	stamp="$stamps/claude-$key"
-	if [ -z "$force" ] && [ -f "$stamp" ]; then
-		echo "ok  $pkg  (cached: $total tests passed with this exact test binary; --force runs them)"
-		: > "$work/tests"
-		total=0
-	fi
-fi
-# Round-robin over source order spreads the slow tests that sit together in one file.
-awk -v n="$shards" -v out="$work/shard" '{ print > (out "." (NR - 1) % n) }' "$work/tests"
-
-pids=()
-shopt -s nullglob
-for list in "$work"/shard.*; do
-	(cd "$dir" && "$work/claude.test" -test.v -test.count=1 -test.timeout=10m \
-		-test.run "^($(paste -sd'|' "$list"))\$" > "$list.log" 2>&1 && echo 0 > "$list.status" || echo 1 > "$list.status") &
-	pids+=($!)
-done
-
 failed=0
-for pid in ${pids[@]+"${pids[@]}"}; do
-	wait "$pid" || failed=1
-done
+if [ -s "$work/tests" ]; then
+	mkdir "$work/shared"
+	export work BUSHI_TEST_SHARED="$work/shared"
+	# A test that ends its process early, with status 0 too, leaves no result line and counts as failed.
+	xargs -P "$jobs" -L 1 bash -c '
+		cd "$0" && "$work/$1.test" -test.v -test.count=1 -test.timeout=10m -test.run "^$2\$" > "$work/logs/$1.$2" 2>&1 &&
+			grep -qE "^--- (PASS|SKIP): $2 " "$work/logs/$1.$2" || echo "$1.$2" >> "$work/failed"' < "$work/tests" || failed=1
+fi
 if [ -n "$others" ]; then
-	if ! wait "$others"; then
-		failed=1
-	fi
+	wait "$others" || failed=1
 	grep -v '^ok ' "$work/others.log" | grep -v 'no test files' || true
 fi
-
-done_count=0
-if [ "$total" -gt 0 ]; then
-	done_count=$(cat "$work"/shard.*.log | grep -cE '^--- (PASS|SKIP): ' || true)
-fi
-for log in "$work"/shard.*.log; do
-	if [ "$(cat "${log%.log}.status")" -ne 0 ]; then
-		# Print only the output of failing top-level tests: each block runs from its "=== RUN" line.
-		blocks=$(awk '/^=== RUN   [^\/]*$/ { if (b ~ /--- FAIL|panic:/) printf "%s", b; b = "" }
-			{ b = b $0 "\n" }
-			END { if (b ~ /--- FAIL|panic:/) printf "%s", b }' "$log")
-		if [ -n "$blocks" ]; then
-			printf '%s\n' "$blocks"
-		else
-			# The process died without a failing test (fatal error, os.Exit, signal, race report).
-			tail -40 "$log"
-		fi
-	fi
-done
-if [ "$done_count" -ne "$total" ]; then
-	echo "$pkg: $done_count of $total tests passed or skipped" >&2
+if [ -f "$work/failed" ]; then
 	failed=1
+	# The end of a log is enough when the process died without a failing test (fatal error, os.Exit, signal).
+	while read -r test; do
+		echo "=== $test"
+		if grep -qE -e '--- FAIL|panic:' "$work/logs/$test"; then cat "$work/logs/$test"; else tail -40 "$work/logs/$test"; fi
+	done < "$work/failed"
 fi
 if [ "$failed" -ne 0 ]; then
 	echo "FAIL" >&2
 	exit 1
 fi
-if [ "$total" -gt 0 ]; then
-	echo "ok  $pkg  $total tests in $(( total < shards ? total : shards )) processes"
-	if [ -n "$stamp" ]; then
-		mkdir -p "$stamps"
-		find "$stamps" -type f -mtime +30 -delete
-		touch "$stamp"
-	fi
-elif [ -n "$run" ] && grep -qxF "$pkg" "$work/selected"; then
-	echo "no test in $pkg matches -run $run" >&2
+if [ -f "$work/summary" ]; then
+	cat "$work/summary"
+fi
+if [ -s "$work/passing" ]; then
+	mkdir -p "$stamps"
+	find "$stamps" -type f -mtime +30 -delete
+	xargs touch < "$work/passing"
 fi

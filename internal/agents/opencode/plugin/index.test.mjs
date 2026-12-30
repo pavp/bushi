@@ -3,8 +3,13 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { test } from 'node:test'
+import { suite, test as alone } from 'node:test'
 import { pathToFileURL } from 'node:url'
+
+// Most of a test's time is waiting for a process or a timeout, so they run together, in the suite at the end; a
+// test that changes process.env runs alone.
+const together = []
+const test = (name, run) => together.push([name, run])
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-'))
 
@@ -128,11 +133,17 @@ test('no documentation server is added when the install left it out', async () =
   assert.deepEqual(h.servers, {})
 })
 
+// fakeScript is the one executable every fakeBushi links to: macOS scans each new executable for some 300 ms
+// before its first run.
+const fakeScript = path.join(tempDir(), 'fake')
+fs.writeFileSync(fakeScript, '#!/bin/sh\ndir=${0%/*}\ncat > "$dir/asked"\necho "$*" > "$dir/args"\n. "$dir/body"\n', { mode: 0o755 })
+
 // fakeBushi is a bushi that saves what it is asked beside it and then runs body.
 function fakeBushi(body) {
   const dir = tempDir()
   const bin = path.join(dir, 'bushi')
-  fs.writeFileSync(bin, `#!/bin/sh\ncat > "${dir}/asked"\necho "$*" > "${dir}/args"\n${body}\n`, { mode: 0o755 })
+  fs.symlinkSync(fakeScript, bin)
+  fs.writeFileSync(path.join(dir, 'body'), body + '\n')
   return { bin, configDir: tempDir(), asked: () => JSON.parse(fs.readFileSync(path.join(dir, 'asked'), 'utf8')), args: () => fs.readFileSync(path.join(dir, 'args'), 'utf8').trim(), ran: () => fs.existsSync(path.join(dir, 'asked')) }
 }
 
@@ -515,7 +526,7 @@ test('a step without a zone to tell adds nothing, and a bushi that cannot read i
   assert.deepEqual([...more, ...(await step(h))], [])
 })
 
-test('unless the counter is turned off, a session is told what is left of its context each time it used 5% more', async () => {
+alone('unless the counter is turned off, a session is told what is left of its context each time it used 5% more', async () => {
   const bushi = fakeBushi(`case "$*" in *context-left) echo '{"context":"LEFT"}';; *) echo '{}';; esac`)
   const text = (length) => ({ type: 'text', text: 'x'.repeat(length) })
   const used = (input) => [
@@ -793,4 +804,8 @@ test('when the rest of the plugin fails the guard stays and the start is not on 
     assert.ok(h.hooks['execute.before'])
     assert.equal(fs.existsSync(path.join(configDir, 'bushi', 'plugin-started.json')), false)
   }
+})
+
+suite('the plugin', { concurrency: 8 }, () => {
+  for (const [name, run] of together) alone(name, run)
 })
