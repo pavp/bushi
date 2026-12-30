@@ -39,8 +39,8 @@ func TestInstallAsksForTheRuntimeWhenBothArePossible(t *testing.T) {
 	made.Installed, made.Current = true, true
 	f.status = made
 	same, cmd := press(t, plan, "y")
-	if view := plain(settle(t, same, cmd)); strings.Contains(view, "Restart OpenCode") {
-		t.Errorf("an install that wrote nothing asks for a restart:\n%s", view)
+	if view := plain(settle(t, same, cmd)); strings.Contains(view, "loads Bushi by itself") {
+		t.Errorf("an install that wrote nothing says OpenCode loads it:\n%s", view)
 	}
 	f.install = func(o install.Options) error {
 		fmt.Fprintln(o.Out, "create skill /u/opencode/skills/s/SKILL.md")
@@ -48,8 +48,8 @@ func TestInstallAsksForTheRuntimeWhenBothArePossible(t *testing.T) {
 	}
 	done, cmd := press(t, plan, "y")
 	done = settle(t, done, cmd)
-	hasAll(t, "result", plain(done), "Install OpenCode · /u/opencode", "✓ Install finished", "1 file created in /u/opencode.", "Restart OpenCode: a running one does not load Bushi until then.",
-		"After the restart, Doctor says whether the plugin has started.")
+	hasAll(t, "result", plain(done), "Install OpenCode · /u/opencode", "✓ Install finished", "1 file created in /u/opencode.", "A running OpenCode loads Bushi by itself.",
+		"Doctor says whether the plugin has started.")
 	if strings.Contains(plain(m)+plain(done), "experimental") {
 		t.Errorf("OpenCode is still called experimental:\n%s\n%s", plain(m), plain(done))
 	}

@@ -33,7 +33,7 @@ func installed(t *testing.T) Adapter {
 	for _, f := range files {
 		put(t, f.File, string(f.Content))
 	}
-	started(t, a, manifest.HashBytes([]byte(plugin)), "2.6.7")
+	started(t, a, a.pluginDigest(), "2.6.7")
 	return a
 }
 
@@ -140,21 +140,21 @@ func TestDoctorReportsAPluginThatCannotDoItsPart(t *testing.T) {
 }
 
 func TestDoctorSaysWhetherThisPluginHasStarted(t *testing.T) {
-	digest := manifest.HashBytes([]byte(plugin))
 	for _, tt := range []struct {
 		name  string
 		setup func(t *testing.T, a Adapter)
 	}{
 		{"never", func(t *testing.T, a Adapter) { remove(t, filepath.Join(a.Dir, "bushi", "plugin-started.json")) }},
+		{"with older instructions", func(t *testing.T, a Adapter) { started(t, a, manifest.HashBytes([]byte(plugin)), "2.6.7") }},
 		{"another plugin did", func(t *testing.T, a Adapter) { started(t, a, "0000", "2.6.7") }},
-		{"under another OpenCode", func(t *testing.T, a Adapter) { started(t, a, digest, "2.6.1") }},
+		{"under another OpenCode", func(t *testing.T, a Adapter) { started(t, a, a.pluginDigest(), "2.6.1") }},
 		{"an unreadable record", func(t *testing.T, a Adapter) { put(t, filepath.Join(a.Dir, "bushi", "plugin-started.json"), "{") }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a := installed(t)
 			tt.setup(t, a)
 			f, _ := findingOf(t, a, "opencode-plugin-started", check.Doctor)
-			if f.Level != check.Warn || !strings.Contains(f.Message, "has not started") || !strings.Contains(f.Remedy, "open OpenCode") {
+			if f.Level != check.Warn || !strings.Contains(f.Message, "has not started") || !strings.Contains(f.Remedy, "open OpenCode") || !strings.Contains(f.Remedy, "opencode service restart, which ends the sessions running in it") {
 				t.Errorf("finding = %+v, want a warning that says how to start it", f)
 			}
 		})

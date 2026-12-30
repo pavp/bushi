@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,15 +145,27 @@ func TestClaudeCodesHomeNamesItAndShowsNoRuntimeRow(t *testing.T) {
 	}
 }
 
-func TestTheUpgradesRestartLineNamesTheRuntimesItRefreshed(t *testing.T) {
-	for want, runtimes := range map[string][]string{
-		"Restart your Claude Code sessions: running ones keep the old hooks and engram.":                      nil,
-		"Restart your OpenCode sessions: running ones keep the old plugin and agents.":                        {"opencode"},
-		"Restart your Claude Code and OpenCode sessions: running ones keep the old hooks, plugin and engram.": {"claude-code", "opencode"},
+func TestAnUpgradeSaysWhatEachRefreshedRuntimeNeeds(t *testing.T) {
+	const (
+		claude  = "Restart your Claude Code sessions: running ones keep the old hooks and engram."
+		loads   = "A running OpenCode loads the new version by itself."
+		service = "To use the new engram in OpenCode, run opencode service restart; it ends the sessions running in it."
+	)
+	for _, tt := range []struct {
+		runtimes []string
+		engram   string
+		want     []string
+	}{
+		{nil, "1", []string{claude}},
+		{nil, "2", []string{claude}},
+		{[]string{"opencode"}, "1", []string{loads}},
+		{[]string{"opencode"}, "2", []string{loads, service}},
+		{[]string{"claude-code", "opencode"}, "1", []string{claude, loads}},
+		{[]string{"claude-code", "opencode"}, "2", []string{claude, loads, service}},
 	} {
-		s := upgradeSummary(ops.Upgraded{From: "1", To: "2", Runtimes: runtimes}, time.Second)
-		if !slices.ContainsFunc(strings.Split(s, "\n"), func(l string) bool { return l == want }) {
-			t.Errorf("runtimes %v: the result lacks %q:\n%s", runtimes, want, s)
+		s := upgradeSummary(ops.Upgraded{From: "1", To: "2", Runtimes: tt.runtimes, EngramFrom: "1", EngramTo: tt.engram}, time.Second)
+		if !strings.HasSuffix(s, "\n"+strings.Join(tt.want, "\n")) || strings.Count(s, "OpenCode") != strings.Count(strings.Join(tt.want, ""), "OpenCode") {
+			t.Errorf("runtimes %v, engram 1 to %s: the result does not end with %q:\n%s", tt.runtimes, tt.engram, tt.want, s)
 		}
 	}
 }

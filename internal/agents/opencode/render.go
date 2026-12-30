@@ -41,6 +41,10 @@ A message the user types while you work reaches you only when the running call e
 ` + "`" + `OPENCODE_CONFIG_DIR` + "`" + ` is the variable that redirects OpenCode's configuration.
 `
 
+// readsMark starts the line the installed index.js ends with. OpenCode watches only that file, so a hash of the files
+// the plugin reads makes a running OpenCode load it again when only they change.
+const readsMark = "// Reads "
+
 // Render describes whole files only; OpenCode's own config file is never edited.
 func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.Desired, error) {
 	settings := pluginSettings{Bin: bushiPath, ConfigDir: a.Dir, Engram: state.Memory}
@@ -51,13 +55,15 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	if err != nil {
 		return nil, err
 	}
+	instructions := state.OutputStyle + onOpenCode
+	reads := readsMark + manifest.HashBytes([]byte(instructions+string(settingsJSON))) + "\n"
 	// The plugin comes after the files it reads: a running OpenCode loads it as soon as it appears.
 	dir := a.pluginDir()
 	out := []plan.Desired{
-		file("instructions", filepath.Join(dir, "instructions.md"), state.OutputStyle+onOpenCode),
+		file("instructions", filepath.Join(dir, "instructions.md"), instructions),
 		file("plugin.settings", filepath.Join(dir, "settings.json"), string(settingsJSON)+"\n"),
 		file("plugin.tui", filepath.Join(dir, "tui.js"), tuiPlugin),
-		file("plugin", filepath.Join(dir, "index.js"), plugin),
+		file("plugin", filepath.Join(dir, "index.js"), plugin+reads),
 	}
 	for _, agent := range state.Agents {
 		out = append(out, file("agent."+agent.Name, filepath.Join(a.Dir, "agents", agent.Name+".md"), agentFile(agent)))

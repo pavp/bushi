@@ -182,8 +182,8 @@ func (m Model) installNotes(done, changed bool) []styledLine {
 	case done && changed && m.status.Runtime == opencode.RuntimeID:
 		return []styledLine{
 			{},
-			{s.ink, opencode.RestartNote},
-			{s.dim, "After the restart, Doctor says whether the plugin has started."},
+			{s.ink, opencode.LoadNote},
+			{s.dim, "Doctor says whether the plugin has started."},
 		}
 	}
 	return nil

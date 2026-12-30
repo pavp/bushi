@@ -177,7 +177,7 @@ func upgradeSummary(u ops.Upgraded, took time.Duration) string {
 		lines = append(lines, "● "+n)
 	}
 	if u.From != "" {
-		lines = append(lines, RestartLine(u.Runtimes))
+		lines = append(lines, UpgradeNotes(u)...)
 	}
 	return strings.Join(lines, "\n")
 }
