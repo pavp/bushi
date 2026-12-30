@@ -322,16 +322,30 @@ function without(value, text) {
   }
 }
 
-// leanReviewer takes the project's instructions out of the reviewer's requests. Some providers send the copy in
-// options instead of system, so it goes from both.
+const reviewerTools = new Set(['read', 'glob', 'grep', 'shell'])
+const reviewerSkips = new Set(['core/instructions', 'core/mcp-guidance'])
+
+// leanReviewer leaves the reviewer's requests with the tools that read and without the project's instructions and the
+// guidance on servers it cannot call. Some providers send a copy of the text in options instead of system, so it goes
+// from both. An error in the hook would fail the request, so none may leave it.
 async function leanReviewer(ctx) {
-  await ctx.session.hook('context', ({ agent, system, options }) => {
+  let warned = false
+  await ctx.session.hook('context', ({ agent, tools, system, options }) => {
     if (agent !== 'bushi-reviewer') return
-    const sources = system.flatMap((part) => part.metadata?.experimental?.instructions ?? [])
-    for (const { key, text } of sources) {
-      if (key !== 'core/instructions' || !text) continue
-      for (const part of system) if (part.text) part.text = part.text.replace(text, () => '')
-      if (options) without(options, text)
+    try {
+      for (const name of Object.keys(tools)) if (!reviewerTools.has(name)) delete tools[name]
+      const sources = system.flatMap((part) => part.metadata?.experimental?.instructions ?? [])
+      if (!sources.length && !warned) {
+        warned = true
+        console.error("bushi: OpenCode does not list where its instructions come from, so bushi-reviewer runs with the project's instructions")
+      }
+      for (const { key, text } of sources) {
+        if (!text || !reviewerSkips.has(key)) continue
+        for (const part of system) if (part.text) part.text = part.text.replace(text, () => '')
+        if (options) without(options, text)
+      }
+    } catch (error) {
+      console.error('bushi:', error)
     }
   })
 }

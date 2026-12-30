@@ -12,20 +12,9 @@ import (
 var deniedActions = map[content.Access][]string{
 	content.AccessRead:  {"edit", "subagent", "question"},
 	content.AccessWrite: {"subagent", "question"},
-}
-
-// reviewPermissions leaves only the tools that read, since every other tool's definition would weigh on each lens.
-// Allowing read again would drop OpenCode's own question before an environment file, so it is restated.
-var reviewPermissions = []struct{ action, resource, effect string }{
-	{`"*"`, "*", "deny"},
-	{"read", "*", "allow"},
-	{"read", "*.env", "ask"},
-	{"read", "*.env.*", "ask"},
-	{"read", "*.env.example", "allow"},
-	{"glob", "*", "allow"},
-	{"grep", "*", "allow"},
-	{"shell", "*", "allow"},
-	{"external_directory", "*", "allow"},
+	// The plugin takes away the rest of the reviewer's tools. Neither "*" nor an allow may stand here: an agent's rules
+	// win over the user's, so they would undo the commands and directories the user denied or wants to be asked about.
+	content.AccessReview: {"edit", "subagent", "question", "skill", "execute", "webfetch", "websearch"},
 }
 
 // agentFile is an agent in OpenCode's own format; its permissions key is what makes OpenCode read it as v2.
@@ -45,11 +34,6 @@ func agentFile(a content.Agent) string {
 	b.WriteString("permissions:\n")
 	for _, action := range deniedActions[a.Access] {
 		b.WriteString("  - { action: " + action + `, resource: "*", effect: deny }` + "\n")
-	}
-	if a.Access == content.AccessReview {
-		for _, p := range reviewPermissions {
-			b.WriteString("  - { action: " + p.action + `, resource: "` + p.resource + `", effect: ` + p.effect + " }\n")
-		}
 	}
 	b.WriteString("---\n\n" + a.Body)
 	return b.String()
