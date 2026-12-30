@@ -69,7 +69,7 @@ The review trigger brought you here, not the user. It blocks nothing, and what f
 3. For the intent, pass `no spec` when a verifier will follow, since it checks the request itself. Otherwise pass the task document's specs or, without one, the user's request verbatim.
 4. When the report arrives, do not print it. Read the cited code of each Critical and Major finding and keep those that happen in normal use. A finding marked pre-existing in this delivery's own commits is yours too.
 5. Fix the kept ones in one batch, test first, before the verifier runs; commit it when the work is committed. Ask first only for a fix that changes what the user asked for. Fixes that answer a review, a verifier or PR comments are never reviewed again unless they replace the approach.
-6. With a task document, log `reviewed <base>..<head>`, `<head>` being the commit after the fixes, with what was fixed and what was left. When the report's coverage says `failed:`, log `review incomplete <base>..<head>: <Lens>` instead, which is never a later `<base>`, and tell the user.
+6. With a task document, add a `note` entry to its Log, `reviewed <base>..<head>`, `<head>` being the commit after the fixes, with what was fixed and what was left. When the report's coverage says `failed:`, log `review incomplete <base>..<head>: <Lens>` instead, which is never a later `<base>`, and tell the user.
 7. Tell the user in a few lines, in the closing reply, what was fixed and what is left, rare cases included; the whole report only when the user asks. A review that failed twice is reported as not done, and the work goes on.
 
 ## References
