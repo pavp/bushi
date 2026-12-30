@@ -838,8 +838,8 @@ type shellCommand struct {
 	background bool
 }
 
-// shellCommands reads each simple command of a Bash command, without its leading variable assignments
-// and env or command wrappers, with the directory earlier cd commands leave it in; cd itself is not
+// shellCommands reads each simple command of a Bash command, without its leading keywords, variable assignments
+// and env, command or timeout wrappers, with the directory earlier cd commands leave it in; cd itself is not
 // returned, and the script of sh -c, bash -c or zsh -c is read as its own commands. A cd, a shell or a
 // bare redirection with output redirections is returned without words.
 func shellCommands(command, cwd string) []shellCommand {
@@ -881,7 +881,8 @@ func shellCommandsIn(command, cwd string, inherited map[string]string, whole boo
 				}
 			}
 		case words[0] == "cd":
-			if len(words) > 1 {
+			// A branch or a loop body may not run, so its cd does not move the commands after it.
+			if len(words) > 1 && !slices.Contains([]string{"then", "else", "elif", "do"}, seg.words[0]) {
 				dir = joinDir(dir, words[1])
 			}
 			sc.words = nil
@@ -913,6 +914,9 @@ var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true
 
 // envDirectory is env's -C with its directory in the same word, alone or after options that take no value.
 var envDirectory = regexp.MustCompile(`^-[0iv]*C(.+)$`)
+
+// compoundKeywords are the words the parser leaves on the command a compound command or a prefix opens.
+var compoundKeywords = []string{"{", "if", "elif", "then", "while", "until", "do", "else", "!", "time", "-p", "nohup", "builtin"}
 
 // unwrapCommand drops the keywords, variable assignments and env, command and timeout wrappers before a command, in
 // any order, returning the command they run, the directory env -C runs it in and the assignments it dropped;
@@ -1495,6 +1499,8 @@ type ghMerge struct {
 // computesRepo reports whether the shell works out the repository when the command runs.
 func (m ghMerge) computesRepo() bool { return strings.ContainsAny(m.repo, "$`") }
 
+const unreadRepo = "gh pr merge names its repository with a variable or a command substitution, which this check cannot read: write the repository itself, as in -R owner/name"
+
 // parseGhMerge reads the words after gh as gh does, which takes an option anywhere, before pr and merge too, a value
 // joined to its option or not, and several short options in one word. ok is false when they merge nothing.
 func parseGhMerge(args []string, sc shellCommand) (m ghMerge, ok bool) {
@@ -1562,7 +1568,7 @@ func parseGhMerge(args []string, sc shellCommand) (m ghMerge, ok bool) {
 // no repository is named, else the head commit gh reports; a lookup that fails gives the problem that denies it.
 func mergedRef(dir string, m ghMerge) (ref, unread string) {
 	if m.computesRepo() {
-		return "", "gh pr merge names its repository with a variable or a command substitution, which this check cannot read: write the repository itself, as in -R owner/name"
+		return "", unreadRepo
 	}
 	target := m.target
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
@@ -1571,6 +1577,9 @@ func mergedRef(dir string, m ghMerge) (ref, unread string) {
 	}
 	ref = "HEAD"
 	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); target != "" && (target != branch || m.repo != "" || m.maybeRepo != "") {
+		if strings.ContainsAny(m.maybeRepo, "$`") {
+			return "", unreadRepo
+		}
 		if m.maybeRepo != "" {
 			return "", fmt.Sprintf("gh pr merge %s runs after GH_REPO was set to %s, and this check cannot tell whether gh gets it: add -R %s, or -R with the repository you mean", target, m.maybeRepo, m.maybeRepo)
 		}

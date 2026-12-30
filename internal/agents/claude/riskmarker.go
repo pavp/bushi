@@ -69,9 +69,6 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 	return items, found, problems
 }
 
-// compoundKeywords are the words the parser leaves on the command a compound command or a prefix opens.
-var compoundKeywords = []string{"{", "if", "elif", "then", "while", "until", "do", "else", "!", "time", "-p", "nohup", "builtin"}
-
 // printsRisk reports whether a command hands echo or printf a Risk line through a wrapper: a later word names
 // echo or printf, or eval runs a string that does, with the label after it.
 func printsRisk(words []string) bool {

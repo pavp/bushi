@@ -92,6 +92,24 @@ func TestAPublishInAGroupIsChecked(t *testing.T) {
 	}
 }
 
+func TestACdThatMayNotRunLeavesTheChecksWhereTheyWere(t *testing.T) {
+	repo, _ := repoWithAnUnverifiedHead(t)
+	other := repoOnBranch(t, "feat/y")
+	for _, cmd := range []string{
+		"if false; then cd " + other + "; fi; git push origin HEAD:main",
+		"if true; then :; else cd " + other + "; fi; git push origin HEAD:main",
+		"if true; then :; elif cd " + other + "; then :; fi; git push origin HEAD:main",
+		"while false; do cd " + other + "; done; git push origin HEAD:main",
+	} {
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "1 high-risk work-unit commit") {
+			t.Errorf("%s is not refused: %q", cmd, got)
+		}
+	}
+	if got := runPreToolUseBash(t, other, "{ cd "+repo+"; git push origin HEAD:main; }", ""); !strings.Contains(got, "1 high-risk work-unit commit") {
+		t.Errorf("a cd in braces is not followed: %q", got)
+	}
+}
+
 func TestAMergeInARepositoryKnownOnlyWhenItRunsIsRefused(t *testing.T) {
 	repo, asked := repoWithAnUnverifiedHead(t)
 	for _, cmd := range []string{
@@ -102,6 +120,7 @@ func TestAMergeInARepositoryKnownOnlyWhenItRunsIsRefused(t *testing.T) {
 		"gh pr -R \"$(cat repo)\" merge 206",
 		"gh pr merge 206 --repo=$REPO",
 		"GH_REPO=$REPO gh pr merge 206",
+		"export GH_REPO=$REPO; gh pr merge 206",
 		"timeout 60 gh pr -R $(cat repo) merge 206",
 	} {
 		*asked = nil
