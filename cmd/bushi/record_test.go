@@ -10,8 +10,9 @@ import (
 	"github.com/pavp/bushi/internal/globalrecord"
 )
 
-// TestMain keeps every test in this package off the developer's real ~/.bushi and ~/.engram, and puts
-// a fake engram first on PATH so no test installs engram with brew or from the network.
+// TestMain keeps every test in this package off the developer's real ~/.bushi and ~/.engram and the OpenCode
+// directory their shell names, and puts a fake engram first on PATH so no test installs engram with brew or
+// from the network.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "bushi-home-")
 	if err != nil {
@@ -19,6 +20,10 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv(globalrecord.HomeEnv, dir)
 	os.Setenv("ENGRAM_DATA_DIR", filepath.Join(dir, "engram-data"))
+	os.Unsetenv("OPENCODE_CONFIG_DIR")
+	os.Unsetenv("XDG_CONFIG_HOME")
+	// Read from the environment before TestMain runs, so unsetting the variable does not clear it.
+	shellOpenCodeDir = ""
 	// Port 1 refuses at once, so no test reads the developer's running Engram server.
 	os.Setenv("ENGRAM_URL", "http://127.0.0.1:1")
 	engramNewer = func(context.Context) (string, string, bool) { return "", "", false }
