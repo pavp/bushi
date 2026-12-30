@@ -88,6 +88,7 @@ func withFakeOps(t *testing.T) *fakeOps {
 const anyCode = -1
 
 func TestCommandsCallTheirOperation(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	verifier := install.AgentChange{Name: "bushi-verifier", Override: config.AgentOverride{Model: "opus", Effort: "high"}}
 	tests := []struct {
 		args []string

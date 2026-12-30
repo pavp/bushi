@@ -143,6 +143,14 @@ func Install(opts Options) (err error) {
 	if err != nil {
 		return err
 	}
+	// A runtime whose models name their own efforts writes one as part of the model, so one the model lacks is dropped:
+	// from the config and not only from the agent file, which a run that cannot read the catalog would undo.
+	for name, o := range cfg.Agents {
+		if opts.Adapter.Features().OwnEfforts && o.Effort != "" && content.LacksEffort(opts.Adapter.Models(), o.Model) {
+			cfg.Agents[name] = config.AgentOverride{Model: o.Model}
+			saveConfig = true
+		}
+	}
 	if opts.PermissionMode != "" && opts.PermissionMode != cfg.PermissionMode {
 		cfg.PermissionMode = opts.PermissionMode
 		saveConfig = true

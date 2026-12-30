@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -127,5 +128,30 @@ func TestCallShowsAPlainAnswerAboutASecret(t *testing.T) {
 func TestCallDescribesItsFirstTextLine(t *testing.T) {
 	if got := NewCallCard(Call{"d", []byte("x()"), []byte("\n\nready\n")}).Describe(); got != "d prints ready and 2 more" {
 		t.Errorf("reads %q", got)
+	}
+}
+
+func TestCallShowsThatItsProgramFailed(t *testing.T) {
+	code := []byte("parse(\"1\")")
+	saved := func(text string, exit int) Call { return Call{"d.js", code, WithExit([]byte(text), exit)} }
+	failed, passed := NewCallCard(saved("1\n", 3)), NewCallCard(saved("1\n", 0))
+	if got := failed.Describe(); got != "d.js prints 1, exit 3" {
+		t.Errorf("a failed program reads %q", got)
+	}
+	if got := passed.Describe(); got != "d.js prints 1" {
+		t.Errorf("a program that ends well reads %q", got)
+	}
+	plain := NewCallCard(Call{"d.js", code, []byte("1\n")}).Render()
+	if !bytes.Equal(passed.Render().Pix, plain.Pix) {
+		t.Error("a program that ends well is not drawn as before")
+	}
+	if got := failed.label(); got.tag != "exit 3" || got.fill != palette.badTag || got.tagInk != palette.badText || bytes.Equal(failed.Render().Pix, plain.Pix) {
+		t.Errorf("a failed program's bar says %+v", got)
+	}
+	if b, a, _ := NewCallPair(saved("1\n", 1), saved("1\n", 0)); !b.Marked() || !a.Marked() || b.Describe() != "d.js prints 1, exit 1" {
+		t.Errorf("one side failed with the same text: marked %v and %v, %q", b.Marked(), a.Marked(), b.Describe())
+	}
+	if b, a, _ := NewCallPair(Call{"d.js", code, []byte("1\n")}, saved("1\n", 0)); b.Marked() || a.Marked() {
+		t.Error("the same result is marked when only one side saved its exit code")
 	}
 }

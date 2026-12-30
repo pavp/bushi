@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -30,8 +31,17 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	if code := runOperation("config "+sub, operations.Install, install.Options{RuntimeID: runtimeID, DryRun: dryRun, Agents: []install.AgentChange{change}}, stdout, stderr); code != 0 || dryRun {
 		return code
 	}
-	fmt.Fprintln(stdout, change.Name+": "+change.Override.Describe())
-	return 0
+	// Read back, since the install drops an effort the model does not have.
+	adapter, _, err := resolveRuntime(cmp.Or(runtimeID, selectedRuntime))
+	if err == nil {
+		var cfg *config.Config
+		if cfg, err = config.LoadFor(adapter.ConfigDir(), adapter.Features().OwnEfforts); err == nil {
+			fmt.Fprintln(stdout, change.Name+": "+cfg.Agents[change.Name].Describe())
+			return 0
+		}
+	}
+	fmt.Fprintf(stderr, "bushi config %s: %v\n", sub, err)
+	return 1
 }
 
 // parseAgentChange accepts an agent's short name (verifier), its full name (bushi-verifier) or a built-in's name (general-purpose).

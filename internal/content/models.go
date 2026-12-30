@@ -69,6 +69,12 @@ func CheckOverride(catalog []Model, model, effort string) (warnings []string, er
 	return nil, nil
 }
 
+// LacksEffort reports whether the catalog knows model and gives it no effort levels.
+func LacksEffort(catalog []Model, model string) bool {
+	base, _, _ := strings.Cut(model, "[")
+	return slices.ContainsFunc(catalog, func(m Model) bool { return m.ID == base && len(m.Efforts) == 0 })
+}
+
 func fallback(supported []string, effort string) string {
 	out := supported[0]
 	for _, l := range EffortLevels[:slices.Index(EffortLevels, effort)] {

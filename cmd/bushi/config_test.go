@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -181,5 +182,55 @@ func TestConfigSetForOneRuntimeLeavesTheOtherAsItWas(t *testing.T) {
 	}
 	if read(claudeDir, "bushi", "config.json") != claudeConfig || read(claudeDir, "agents", "bushi-writer.md") != claudeWriter {
 		t.Error("a change on OpenCode reached Claude Code's install")
+	}
+}
+
+func TestAnEffortTheOpenCodeModelLacksIsNotWritten(t *testing.T) {
+	dir := fakeOpenCode(t)
+	bin, err := exec.LookPath("opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, _ := os.ReadFile(bin)
+	writeFile(t, bin, strings.Replace(string(script), `{"data":[`, `{"data":[{"id":"plain","providerID":"acme","type":"chat","enabled":true},`, 1))
+	agent, stored := filepath.Join(dir, "agents", "bushi-writer.md"), filepath.Join(dir, "bushi", "config.json")
+	bushi := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if code := run(args, &out, &out); code != 0 {
+			t.Fatalf("%v: exit %d, %s", args, code, out.String())
+		}
+		return out.String()
+	}
+	read := func(path string) string {
+		data, _ := os.ReadFile(path)
+		return string(data)
+	}
+	check := func(after, out string) {
+		t.Helper()
+		if !strings.Contains(out, `"high" is ignored`) {
+			t.Errorf("%s does not say the effort is ignored: %s", after, out)
+		}
+		if got := read(agent); !strings.Contains(got, "\nmodel: acme/plain\n") {
+			t.Errorf("%s left the agent as\n%s", after, got)
+		}
+		if got := read(stored); !strings.Contains(got, "acme/plain") || strings.Contains(got, "high") {
+			t.Errorf("%s left the config as %s", after, got)
+		}
+	}
+	out := bushi("config", "set", "writer", "--runtime", "opencode", "--model", "acme/plain#high")
+	check("config set", out)
+	if !strings.Contains(out, "bushi-writer: model acme/plain, no effort setting") {
+		t.Errorf("config set reports %s", out)
+	}
+	// What an older bushi saved.
+	writeFile(t, stored, `{"schema":10,"agents":{"bushi-writer":{"model":"acme/plain","effort":"high"}}}`)
+	check("install", bushi("install", "--runtime", "opencode"))
+	if out := bushi("install", "--runtime", "opencode"); strings.Contains(out, "ignored") {
+		t.Errorf("a second install still warns: %s", out)
+	}
+	bushi("config", "set", "writer", "--runtime", "opencode", "--model", "acme/typed", "--effort", "high")
+	if got := read(agent); !strings.Contains(got, "\nmodel: acme/typed#high\n") {
+		t.Errorf("a model OpenCode does not list lost its effort:\n%s", got)
 	}
 }
