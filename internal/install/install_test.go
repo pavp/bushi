@@ -35,6 +35,7 @@ func setup(t *testing.T) Options {
 
 var wantIDs = []string{
 	"agent.bushi-explorer",
+	"agent.bushi-review-lens",
 	"agent.bushi-reviewer",
 	"agent.bushi-verifier",
 	"agent.bushi-writer",
@@ -115,7 +116,7 @@ func TestInstallWritesArtifactsAndRecordsThem(t *testing.T) {
 		t.Fatalf("Install: %v", err)
 	}
 	dir := opts.Adapter.ConfigDir()
-	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md", "agents/bushi-reviewer.md", "skills/bushi-slice-plan/SKILL.md", "skills/bushi-slice-diff/references/slicing-details.md", "skills/bushi-work-unit-commits/SKILL.md"} {
+	for _, f := range []string{"output-styles/bushi.md", "agents/bushi-writer.md", "agents/bushi-explorer.md", "agents/bushi-verifier.md", "agents/bushi-reviewer.md", "agents/bushi-review-lens.md", "skills/bushi-slice-plan/SKILL.md", "skills/bushi-slice-diff/references/slicing-details.md", "skills/bushi-work-unit-commits/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("%s not written: %v", f, err)
 		}

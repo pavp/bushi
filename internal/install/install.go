@@ -222,7 +222,7 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired
 		return nil, err
 	}
 	for i, ag := range state.Agents {
-		o := cfg.Agents[ag.Name]
+		o := cfg.Agents[content.OverrideName(ag.Name)]
 		state.Agents[i].Model, state.Agents[i].Effort = o.Model, o.Effort
 	}
 	desired, err := a.Render(state, bushiPath)
@@ -325,7 +325,8 @@ func overridesNotApplied(a Adapter, decisions []plan.Decision, cfg *config.Confi
 		if !ok || d.State != plan.Modified {
 			continue
 		}
-		if _, set := cfg.Agents[name]; set || slices.ContainsFunc(changes, func(c AgentChange) bool { return c.Name == name }) {
+		set := content.OverrideName(name)
+		if _, ok := cfg.Agents[set]; ok || slices.ContainsFunc(changes, func(c AgentChange) bool { return c.Name == set }) {
 			out = append(out, fmt.Sprintf("%s override not applied: %s was changed by hand; delete it and run %s to apply", name, d.Desired.File, a.InstallCommand()))
 		}
 	}

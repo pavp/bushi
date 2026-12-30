@@ -44,7 +44,17 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-reviewer.md",
     "Match": "",
-    "Hash": "7b1fcd36fe087e9bb630aa84653fb0db1b2779fb4ceaeeea93b92fa41ed87baf",
+    "Hash": "fdf9da536a68abc8fd39d90818d57d5d2488a30e3d84064d2137bcb6e0c67621",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "agent.bushi-review-lens",
+    "Kind": "file",
+    "File": "/cfg/agents/bushi-review-lens.md",
+    "Match": "",
+    "Hash": "251215e1ce43cbc8f3d3bf5626b5a1ec29823566f2c26dc2fb5a933fc5b89ec0",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -184,7 +194,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/dispatch.md",
     "Match": "",
-    "Hash": "e790d5ed158f63a65666c88aef1386ec6315b983e0408acf16c61918b48adf0b",
+    "Hash": "3a3048b4389e511c09581beb3451676a2e7e667fa63b00d60f1cc24b9988dd9f",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -214,7 +224,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/refute.md",
     "Match": "",
-    "Hash": "d96e43bf30a9165bde5eab299f81e0a9b2f33369f868c83e484a6d5515245733",
+    "Hash": "e01c62be0a9af73551974b0e7cae58231f4361e746dee497b77c14571c48eff6",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -284,7 +294,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/SKILL.md",
     "Match": "",
-    "Hash": "55b4aee06855dd1fdaa17babfa21ed5d5e976a15f61162c8ba0705068d7b7439",
+    "Hash": "a5e0f3aa37d76ed31d2a8b27284b39595816c1ca9554fc8d2aced3dc7017fdde",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""

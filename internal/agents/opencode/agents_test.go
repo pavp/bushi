@@ -53,7 +53,7 @@ func TestRenderWritesEachAgentAsASubagentWithItsRole(t *testing.T) {
 			if body != a.Body {
 				t.Error("the body differs from the shared agent text")
 			}
-			if a.Access == content.AccessReview {
+			if a.Access == content.AccessReview || a.Access == content.AccessCoordinate {
 				return
 			}
 			for _, want := range []string{deny + "subagent" + all, deny + "question" + all} {
@@ -80,8 +80,21 @@ func TestRenderCapsOnlyAnAgentWithATurnLimit(t *testing.T) {
 
 // The last matching rule wins and an agent's rules come after the user's, so a rule here on what the reviewer may use
 // would undo the user's own.
-func TestTheReviewerLosesToolsByNameAndLeavesTheUsersRulesForTheRest(t *testing.T) {
+func TestTheReviewerLaunchesOnlyItsLensesAndCannotEdit(t *testing.T) {
 	front, _ := agentParts(t, render(t, desiredState(t, Adapter{}.Features())), "bushi-reviewer")
+	_, got, _ := strings.Cut(front, "permissions:\n")
+	var want []string
+	for _, action := range []string{"edit", "question", "skill", "execute", "webfetch", "websearch", "subagent"} {
+		want = append(want, `  - { action: `+action+`, resource: "*", effect: deny }`)
+	}
+	want = append(want, `  - { action: subagent, resource: "bushi-review-lens", effect: allow }`)
+	if got != strings.Join(want, "\n") {
+		t.Errorf("permissions:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
+}
+
+func TestTheReviewLensLosesToolsByNameAndLeavesTheUsersRulesForTheRest(t *testing.T) {
+	front, _ := agentParts(t, render(t, desiredState(t, Adapter{}.Features())), "bushi-review-lens")
 	_, got, _ := strings.Cut(front, "permissions:\n")
 	var want []string
 	for _, action := range []string{"edit", "subagent", "question", "skill", "execute", "webfetch", "websearch"} {

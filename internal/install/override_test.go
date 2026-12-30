@@ -277,3 +277,17 @@ func TestARejectedBatchWritesNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestTheReviewersModelReachesItsLenses(t *testing.T) {
+	t.Parallel()
+	opts := setup(t)
+	writeBushiConfig(t, opts.Adapter.ConfigDir(), `{"schema": 9, "agents": {"bushi-reviewer": {"model": "sonnet", "effort": "medium"}}}`)
+	if err := Install(opts); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"bushi-reviewer", "bushi-review-lens"} {
+		if fm := frontmatter(t, agentPath(opts, name)); !strings.HasSuffix(fm, "model: sonnet\neffort: medium\n") {
+			t.Errorf("%s lacks the review's model and effort:\n%s", name, fm)
+		}
+	}
+}
