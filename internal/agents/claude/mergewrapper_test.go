@@ -34,6 +34,7 @@ func TestAPublishBehindTimeoutIsChecked(t *testing.T) {
 		"timeout -k5 -s KILL 60 gh pr merge 206",
 		"timeout -vs KILL 60 gh pr merge 206",
 		"timeout --signal KILL --kill-after 5 60 gh pr merge 206",
+		"timeout --sig KILL --kill 5 60 gh pr merge 206",
 		"timeout --signal=KILL --foreground -- 60 gh pr merge 206",
 		"timeout 60 env GH_TOKEN=x gh pr merge 206",
 		"GH_TOKEN=x timeout 60 gh pr merge 206",
@@ -92,7 +93,7 @@ func TestAPublishInAGroupIsChecked(t *testing.T) {
 	}
 }
 
-func TestACdThatMayNotRunLeavesTheChecksWhereTheyWere(t *testing.T) {
+func TestACdThatMayNotMoveTheShellLeavesTheChecksWhereTheyWere(t *testing.T) {
 	repo, _ := repoWithAnUnverifiedHead(t)
 	other := repoOnBranch(t, "feat/y")
 	for _, cmd := range []string{
@@ -100,13 +101,23 @@ func TestACdThatMayNotRunLeavesTheChecksWhereTheyWere(t *testing.T) {
 		"if true; then :; else cd " + other + "; fi; git push origin HEAD:main",
 		"if true; then :; elif cd " + other + "; then :; fi; git push origin HEAD:main",
 		"while false; do cd " + other + "; done; git push origin HEAD:main",
+		"{ cd " + other + " && ls; } | tee log; git push origin HEAD:main",
+		"{ cd " + other + " && ls; } & git push origin HEAD:main",
+		"true || { cd " + other + "; }; git push origin HEAD:main",
+		"setup() { cd " + other + "; }\ngit push origin HEAD:main",
+		"if ! cd " + other + "; then git push origin HEAD:main; fi",
+		"while cd " + other + "; do break; done; git push origin HEAD:main",
+		"timeout 5 cd " + other + "; git push origin HEAD:main",
+		"A=1 nohup cd " + other + "; git push origin HEAD:main",
 	} {
 		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "1 high-risk work-unit commit") {
 			t.Errorf("%s is not refused: %q", cmd, got)
 		}
 	}
-	if got := runPreToolUseBash(t, other, "{ cd "+repo+"; git push origin HEAD:main; }", ""); !strings.Contains(got, "1 high-risk work-unit commit") {
-		t.Errorf("a cd in braces is not followed: %q", got)
+	for _, cmd := range []string{"cd " + repo + "; git push origin HEAD:main", "command -p cd " + repo + " && git push origin HEAD:main"} {
+		if got := runPreToolUseBash(t, other, cmd, ""); !strings.Contains(got, "1 high-risk work-unit commit") {
+			t.Errorf("%s is not followed: %q", cmd, got)
+		}
 	}
 }
 

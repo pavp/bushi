@@ -881,8 +881,12 @@ func shellCommandsIn(command, cwd string, inherited map[string]string, whole boo
 				}
 			}
 		case words[0] == "cd":
-			// A branch or a loop body may not run, so its cd does not move the commands after it.
-			if len(words) > 1 && !slices.Contains([]string{"then", "else", "elif", "do"}, seg.words[0]) {
+			// Behind a keyword, a brace or timeout, a cd may not run, or may run in a process of its own (a piped or
+			// background group), so it does not move the commands after it.
+			wrapped := slices.ContainsFunc(seg.words[:slices.Index(seg.words, "cd")], func(w string) bool {
+				return w != "-p" && slices.Contains(compoundKeywords, w) || isTimeout(w)
+			})
+			if len(words) > 1 && !wrapped {
 				dir = joinDir(dir, words[1])
 			}
 			sc.words = nil
@@ -963,13 +967,17 @@ func unwrapCommand(words []string, dir string) ([]string, string, []string) {
 				}
 				words = words[1:]
 			}
-		case filepath.Base(w) == "timeout" || filepath.Base(w) == "gtimeout":
+		case isTimeout(w):
 			words = timedCommand(words[1:])
 		default:
 			return words, dir, assigned
 		}
 	}
 	return words, dir, assigned
+}
+
+func isTimeout(word string) bool {
+	return filepath.Base(word) == "timeout" || filepath.Base(word) == "gtimeout"
 }
 
 // timedCommand returns the command timeout runs, given the words after it: its options, the duration, the command.
@@ -982,7 +990,8 @@ func timedCommand(words []string) []string {
 		}
 		// -s and -k take a value, in the same word when letters follow them.
 		short := !strings.HasPrefix(opt, "--") && strings.IndexAny(opt, "sk") == len(opt)-1
-		if short || opt == "--signal" || opt == "--kill-after" {
+		// timeout takes a long option cut short, such as --sig.
+		if short || strings.HasPrefix("--signal", opt) || strings.HasPrefix("--kill-after", opt) {
 			words = words[min(1, len(words)):]
 		}
 	}
