@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,5 +72,39 @@ func TestUninstallNamesTheRuntimeToRestart(t *testing.T) {
 	}
 	if seen != 2 {
 		t.Errorf("uninstalled %d installs, want one of each runtime", seen)
+	}
+}
+
+func TestTheSuiteLeavesTheShellsInstallAlone(t *testing.T) {
+	installHome(t)
+	dir := fakeOpenCode(t)
+	config := t.TempDir()
+	if err := os.Symlink(dir, filepath.Join(config, "opencode")); err != nil {
+		t.Fatal(err)
+	}
+	files := func() (n int) {
+		filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	before := files()
+	if before == 0 {
+		t.Fatal("Bushi is not installed")
+	}
+	os.Unsetenv("OPENCODE_CONFIG_DIR")
+	for _, env := range []string{"OPENCODE_CONFIG_DIR=" + dir, "XDG_CONFIG_HOME=" + config} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestUninstallNamesTheRuntimeToRestart$")
+		cmd.Env = append(os.Environ(), env)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Errorf("with %s the test fails: %v\n%s", env, err, out)
+		}
+		if after := files(); after != before {
+			t.Fatalf("with %s the test left %d of %d files", env, after, before)
+		}
 	}
 }
