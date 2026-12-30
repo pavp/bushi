@@ -48,11 +48,11 @@ func TestTheRuntimeFlagInstallsChecksAndUninstallsOpenCodeAlone(t *testing.T) {
 	before, claudeBefore := filesUnder(t, dir), filesUnder(t, claudeDir)
 
 	out, code := bushi("install", "--runtime", "opencode", "--dry-run")
-	if code != 0 || strings.Contains(out, "Restart OpenCode") || !reflect.DeepEqual(filesUnder(t, dir), before) {
-		t.Errorf("dry run exit %d changed the directory or asks for a restart:\n%s", code, out)
+	if code != 0 || strings.Contains(out, "loads Bushi by itself") || !reflect.DeepEqual(filesUnder(t, dir), before) {
+		t.Errorf("dry run exit %d changed the directory or says OpenCode loads it:\n%s", code, out)
 	}
 	out, code = bushi("install", "--runtime", "opencode")
-	for _, want := range []string{"Restart OpenCode: a running one does not load Bushi until then.", "bushi doctor --runtime opencode"} {
+	for _, want := range []string{"A running OpenCode loads Bushi by itself.", "bushi doctor --runtime opencode"} {
 		if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "experimental") {
 			t.Errorf("install exit %d lacks %q or calls OpenCode experimental:\n%s", code, want, out)
 		}
@@ -145,17 +145,17 @@ func TestAnOpenCodeInstallKeepsThePlanGateOptOut(t *testing.T) {
 	}
 }
 
-func TestAnInstallThatChangedNothingAsksForNoRestart(t *testing.T) {
+func TestAnInstallThatChangedNothingSaysNothingOfTheRunningOpenCode(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	dir := fakeOpenCode(t)
-	if out, code := bushi("install", "--runtime", "opencode"); code != 0 || strings.Contains(out, "Restart OpenCode") || strings.Contains(out, "experimental") {
-		t.Errorf("exit %d; an install that changed nothing asks for a restart:\n%s", code, out)
+	if out, code := bushi("install", "--runtime", "opencode"); code != 0 || strings.Contains(out, "loads Bushi by itself") || strings.Contains(out, "experimental") {
+		t.Errorf("exit %d; an install that changed nothing says OpenCode loads it:\n%s", code, out)
 	}
 	if err := os.Remove(filepath.Join(dir, "plugins", "bushi", "instructions.md")); err != nil {
 		t.Fatal(err)
 	}
-	if out, code := bushi("install", "--runtime", "opencode"); code != 0 || !strings.Contains(out, "Restart OpenCode: ") {
-		t.Errorf("exit %d; an install that wrote a file asks for no restart:\n%s", code, out)
+	if out, code := bushi("install", "--runtime", "opencode"); code != 0 || !strings.Contains(out, "loads Bushi by itself") || strings.Contains(out, "Restart") {
+		t.Errorf("exit %d; an install that wrote a file does not say OpenCode loads it, or asks for a restart:\n%s", code, out)
 	}
 }
 

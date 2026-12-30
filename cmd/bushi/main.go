@@ -710,7 +710,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	}
 	code := runOperation("install", operations.Install, install.Options{RuntimeID: runtimeID, DryRun: flags["--dry-run"], NoContext7: flags["--no-context7"], NoEngram: flags["--no-engram"], NoPlanGate: flags["--no-plan-gate"], NoWorktreeFiles: flags["--no-worktree-files"], PermissionMode: mode}, out, stderr)
 	if code == 0 && !flags["--dry-run"] && tui.Changed(output.String()) {
-		fmt.Fprintf(stdout, "%s\nAfter the restart, bushi doctor --runtime opencode says whether the plugin has started.\n", opencode.RestartNote)
+		fmt.Fprintf(stdout, "%s\nbushi doctor --runtime opencode says whether the plugin has started.\n", opencode.LoadNote)
 	}
 	return code
 }
@@ -1857,7 +1857,7 @@ func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
 		return selfupdate.ExitFailed
 	}
 	if from != "" {
-		fmt.Fprintf(stdout, "\n%s\n", tui.RestartLine(u.Runtimes))
+		fmt.Fprintf(stdout, "\n%s\n", strings.Join(tui.UpgradeNotes(u), "\n"))
 	}
 	if len(u.Failed) > 0 {
 		return selfupdate.ExitFailed

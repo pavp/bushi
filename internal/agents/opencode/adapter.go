@@ -14,7 +14,7 @@ const (
 	// RuntimeID names OpenCode in install records and on the command line.
 	RuntimeID = "opencode"
 	// RenderVersion changes whenever Render's output changes for the same desired state, so installs see the skew.
-	RenderVersion = 6
+	RenderVersion = 7
 )
 
 // Adapter describes Bushi for OpenCode; core plans, writes and records.
@@ -27,8 +27,8 @@ type Adapter struct {
 	Catalog func() ([]content.Model, error)
 }
 
-// RestartNote is what an install's result tells the user about a running OpenCode.
-const RestartNote = "Restart OpenCode: a running one does not load Bushi until then."
+// LoadNote is what an install's result tells the user about a running OpenCode.
+const LoadNote = "A running OpenCode loads Bushi by itself."
 
 // Host is what the hook handlers need to know of OpenCode.
 var Host = agents.Host{

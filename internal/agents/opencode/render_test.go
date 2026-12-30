@@ -157,3 +157,27 @@ func TestRenderWithoutContext7NamesItNowhere(t *testing.T) {
 		t.Error("with Context7 off, a file still names it")
 	}
 }
+
+// OpenCode loads the plugin again only when index.js changes.
+func TestThePluginFileChangesWithTheFilesItReads(t *testing.T) {
+	indexOf := func(state content.DesiredState, bushi string) string {
+		got, err := Adapter{Dir: "/cfg"}.Render(state, bushi)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(got, func(d plan.Desired) bool { return d.ID == "plugin" })
+		return string(got[i].Content)
+	}
+	state := desiredState(t, Adapter{}.Features())
+	first := indexOf(state, "/opt/bin/bushi")
+	if again := indexOf(state, "/opt/bin/bushi"); again != first {
+		t.Error("the plugin file differs between two renders of one state")
+	}
+	if indexOf(state, "/usr/bin/bushi") == first {
+		t.Error("new settings leave the plugin file as it was")
+	}
+	state.OutputStyle += "one more rule\n"
+	if indexOf(state, "/opt/bin/bushi") == first {
+		t.Error("new instructions leave the plugin file as it was")
+	}
+}

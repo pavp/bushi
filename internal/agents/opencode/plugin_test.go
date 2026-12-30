@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pavp/bushi/internal/content"
@@ -42,7 +43,7 @@ func renderedSettings(t *testing.T, f content.Features) map[string]any {
 		}
 		return got[i].Content
 	}
-	if string(at("index.js")) != plugin {
+	if !strings.HasPrefix(string(at("index.js")), plugin) {
 		t.Error("the installed plugin differs from the one Bushi ships")
 	}
 	if string(at("tui.js")) != tuiPlugin {

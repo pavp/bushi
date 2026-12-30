@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/pavp/bushi/internal/check"
 	"github.com/pavp/bushi/internal/manifest"
@@ -49,7 +50,7 @@ func (a Adapter) pluginFinding() check.Finding {
 			return finding(id, check.Fail, fmt.Sprintf("Bushi's plugin is incomplete, %s is missing: %v", name, err), reinstall)
 		}
 	}
-	if a.pluginDigest() != manifest.HashBytes([]byte(plugin)) {
+	if data, _ := os.ReadFile(filepath.Join(a.pluginDir(), "index.js")); !strings.HasPrefix(string(data), plugin+readsMark) {
 		return finding(id, check.Warn, filepath.Join(a.pluginDir(), "index.js")+" differs from the plugin this bushi installs", reinstallChanged)
 	}
 	return finding(id, check.OK, "Bushi's plugin is in "+a.pluginDir(), "")
@@ -94,7 +95,7 @@ func (a Adapter) startedFinding(v version) check.Finding {
 	}
 	if err != nil || record.Plugin != a.pluginDigest() || record.OpenCode != v.String() {
 		return finding(id, check.Warn, "this version of Bushi's plugin has not started in this version of OpenCode yet",
-			"open OpenCode in a project and run bushi doctor --runtime "+RuntimeID+" again; if this stays, opencode --standalone --print-logs shows why the plugin does not load")
+			"open OpenCode in a project and run bushi doctor --runtime "+RuntimeID+" again; if this stays, run opencode service restart, which ends the sessions running in it; opencode --standalone --print-logs shows why the plugin does not load")
 	}
 	return finding(id, check.OK, "Bushi's plugin has started in OpenCode "+record.OpenCode, "")
 }
