@@ -28,8 +28,8 @@ func TestConfigSetAndResetGeneralPurpose(t *testing.T) {
 		t.Errorf("config set output lacks the result:\n%s", stdout.String())
 	}
 	cfg, _ := os.ReadFile(filepath.Join(dir, "bushi", "config.json"))
-	if !bytes.Contains(cfg, []byte(`"general-purpose": {`)) || !bytes.Contains(cfg, []byte(`"schema": 8`)) {
-		t.Errorf("config lacks the general-purpose override at schema 8:\n%s", cfg)
+	if !bytes.Contains(cfg, []byte(`"general-purpose": {`)) || !bytes.Contains(cfg, []byte(`"schema": 9`)) {
+		t.Errorf("config lacks the general-purpose override at schema 9:\n%s", cfg)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "agents", "general-purpose.md")); err == nil {
 		t.Error("config set wrote an agent file for the built-in general-purpose")
@@ -87,7 +87,7 @@ func TestConfigSetAndReset(t *testing.T) {
 		t.Errorf("pinned model without effort: exit %d, stderr %q", code, stderr.String())
 	}
 	stderr.Reset()
-	if code := run([]string{"config", "set", "reviewer", "--effort", "low"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "unknown agent") {
+	if code := run([]string{"config", "set", "nobody", "--effort", "low"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "unknown agent") {
 		t.Errorf("unknown agent: exit %d, stderr %q", code, stderr.String())
 	}
 

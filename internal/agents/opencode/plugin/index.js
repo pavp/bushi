@@ -314,6 +314,42 @@ async function watchSteps(ctx, { bin, configDir }) {
   })
 }
 
+// without removes text from every string inside value.
+function without(value, text) {
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === 'string') value[key] = item.replace(text, () => '')
+    else if (item && typeof item === 'object') without(item, text)
+  }
+}
+
+const reviewerTools = new Set(['read', 'glob', 'grep', 'shell'])
+const reviewerSkips = new Set(['core/instructions', 'core/mcp-guidance'])
+
+// leanReviewer leaves the reviewer's requests with the tools that read and without the project's instructions and the
+// guidance on servers it cannot call. Some providers send a copy of the text in options instead of system, so it goes
+// from both. An error in the hook would fail the request, so none may leave it.
+async function leanReviewer(ctx) {
+  let warned = false
+  await ctx.session.hook('context', ({ agent, tools, system, options }) => {
+    if (agent !== 'bushi-reviewer') return
+    try {
+      for (const name of Object.keys(tools)) if (!reviewerTools.has(name)) delete tools[name]
+      const sources = system.flatMap((part) => part.metadata?.experimental?.instructions ?? [])
+      if (!sources.length && !warned) {
+        warned = true
+        console.error("bushi: OpenCode does not list where its instructions come from, so bushi-reviewer runs with the project's instructions")
+      }
+      for (const { key, text } of sources) {
+        if (!text || !reviewerSkips.has(key)) continue
+        for (const part of system) if (part.text) part.text = part.text.replace(text, () => '')
+        if (options) without(options, text)
+      }
+    } catch (error) {
+      console.error('bushi:', error)
+    }
+  })
+}
+
 // keepTasks asks a summary to keep the session's task. OpenCode also writes summaries ahead of time, so this hook does
 // not mean that the session is compacted now.
 async function keepTasks(ctx, { bin, configDir }) {
@@ -446,6 +482,7 @@ export default {
     await attempt(() => relayPrompts(ctx, settings, sentBack, waiting))
     await attempt(() => watchSteps(ctx, settings))
     await attempt(() => keepTasks(ctx, settings))
+    await attempt(() => leanReviewer(ctx))
     await attempt(() => checkTurns(ctx, settings, sentBack, waiting))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     if (settings.engram) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addEngram(servers, settings.configDir))))

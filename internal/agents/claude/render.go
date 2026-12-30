@@ -318,6 +318,9 @@ func agentFile(a content.Agent) string {
 	if a.Access == content.AccessWrite {
 		tools = "disallowedTools: Agent"
 	}
+	if a.Access == content.AccessReview {
+		tools += "\nomitClaudeMd: true"
+	}
 	if a.Model != "" {
 		tools += "\nmodel: " + a.Model
 	}

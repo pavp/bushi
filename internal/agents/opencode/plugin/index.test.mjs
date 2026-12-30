@@ -570,6 +570,62 @@ alone('unless the counter is turned off, a session is told what is left of its c
   }
 })
 
+const RULES = 'PROJECT RULES'
+const MCP = 'HOW TO USE THE SERVERS'
+const request = (agent, metadata = { experimental: { instructions: [{ key: 'core/instructions', text: RULES }, { key: 'core/mcp-guidance', text: MCP }, { key: 'core/date', text: 'TODAY' }] } }) => ({
+  sessionID: 's1',
+  agent,
+  tools: { read: {}, glob: {}, grep: {}, shell: {}, engram_mem_save: {}, automation_create: {} },
+  system: [{ type: 'text', text: 'ROLE' }, { type: 'text', text: [RULES, MCP, 'TODAY'].join('\n\n'), metadata }],
+  options: { claudeCodeInstructions: ['ROLE', RULES, MCP, 'TODAY'].join('\n\n'), effort: 'high', nested: { copy: RULES } },
+})
+
+test('the reviewer starts with the reading tools alone and without the instructions it does not need, wherever the provider keeps them', async () => {
+  const h = host()
+  await (await load()).setup(h.ctx)
+  const event = request('bushi-reviewer')
+  await h.hooks.context(event)
+  assert.deepEqual(Object.keys(event.tools), ['read', 'glob', 'grep', 'shell'])
+  const sent = JSON.stringify([event.system.map((p) => p.text), event.options])
+  assert.equal(sent.includes(RULES) || sent.includes(MCP), false)
+  assert.equal(event.system[0].text, 'ROLE')
+  assert.match(event.system[1].text, /TODAY/)
+  assert.match(event.options.claudeCodeInstructions, /ROLE[^]*TODAY/)
+  assert.equal(event.options.effort, 'high')
+})
+
+test('every other agent keeps its tools and instructions', async () => {
+  const h = host()
+  await (await load()).setup(h.ctx)
+  for (const event of [request('build'), request('bushi-explorer')]) {
+    const before = structuredClone(event)
+    await h.hooks.context(event)
+    assert.deepEqual(event, before)
+  }
+})
+
+test('the reviewer keeps its instructions when their source is not listed, and the log says so once', async (t) => {
+  const h = host()
+  await (await load()).setup(h.ctx)
+  const log = t.mock.method(console, 'error', () => {})
+  for (let i = 0; i < 2; i++) {
+    const event = request('bushi-reviewer', {})
+    await h.hooks.context(event)
+    assert.match(event.system[1].text, new RegExp(RULES))
+  }
+  assert.equal(log.mock.callCount(), 1)
+  assert.match(String(log.mock.calls[0].arguments), /bushi-reviewer runs with the project's instructions/)
+})
+
+test('a request of an unexpected shape never fails the reviewer', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const h = host()
+  await (await load()).setup(h.ctx)
+  const frozen = request('bushi-reviewer')
+  Object.freeze(frozen.options)
+  for (const event of [request('bushi-reviewer', { experimental: { instructions: [null] } }), frozen, { agent: 'bushi-reviewer' }]) await h.hooks.context(event)
+})
+
 test('a summary is asked to keep what bushi names, in a main session only', async () => {
   const bushi = fakeBushi(`echo '{"text":"KEEP"}'`)
   const h = await started(bushi, { parents: { s2: 's1' } })

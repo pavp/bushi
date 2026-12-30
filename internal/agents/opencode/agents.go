@@ -12,6 +12,9 @@ import (
 var deniedActions = map[content.Access][]string{
 	content.AccessRead:  {"edit", "subagent", "question"},
 	content.AccessWrite: {"subagent", "question"},
+	// The plugin takes away the rest of the reviewer's tools. Neither "*" nor an allow may stand here: an agent's rules
+	// win over the user's, so they would undo the commands and directories the user denied or wants to be asked about.
+	content.AccessReview: {"edit", "subagent", "question", "skill", "execute", "webfetch", "websearch"},
 }
 
 // agentFile is an agent in OpenCode's own format; its permissions key is what makes OpenCode read it as v2.

@@ -8,6 +8,8 @@ const (
 	AccessWrite Access = "write"
 	// AccessRead reads and runs commands without file-editing tools.
 	AccessRead Access = "read"
+	// AccessReview is AccessRead without the project's instructions or any tool beyond reading, searching and the shell.
+	AccessReview Access = "review"
 )
 
 type Agent struct {
@@ -29,6 +31,7 @@ var agentSpecs = []struct {
 	{"bushi-writer", "Bounded implementation worker that edits only its declared surfaces and reports observed checks.", "writer.md.tmpl", AccessWrite},
 	{"bushi-explorer", "Read-only explorer that maps code and returns path:line evidence; never for reviews.", "explorer.md.tmpl", AccessRead},
 	{"bushi-verifier", "Independent read-only verifier that gives one verdict per spec item with reproduced evidence.", "verifier.md.tmpl", AccessRead},
+	{"bushi-reviewer", "Read-only reviewer for one lens of a review; launched only by the bushi-review skill.", "reviewer.md.tmpl", AccessReview},
 }
 
 // AgentRole returns an agent's one-line description, empty for a name Bushi does not ship.

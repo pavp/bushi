@@ -719,7 +719,7 @@ func (m Model) describe(item string) string {
 		return fmt.Sprintf("%s → %s%s; the menu reopens on the new version", m.report.Version, m.report.Latest, via)
 	case "Models":
 		if m.status.Runtime == opencode.RuntimeID {
-			return "Model and effort for writer, explorer and verifier on OpenCode"
+			return "Model and effort for writer, explorer, verifier and reviewer on OpenCode"
 		}
 		return "Model and effort for each agent, general-purpose included"
 	case "Doctor":
