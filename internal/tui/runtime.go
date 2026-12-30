@@ -16,17 +16,19 @@ func product(runtimeID string) string {
 	return "Claude Code"
 }
 
-// UpgradeNotes is what the runtimes u refreshed need before they run the new version, one line each.
+// UpgradeNotes is what the runtimes u refreshed need before they run what it upgraded, one line each. From is empty
+// when bushi was already current, and engram may have changed all the same.
 func UpgradeNotes(u ops.Upgraded) []string {
 	var lines []string
-	if len(u.Runtimes) == 0 || slices.Contains(u.Runtimes, claude.RuntimeID) {
+	onOpenCode := slices.Contains(u.Runtimes, opencode.RuntimeID)
+	if u.From != "" && (len(u.Runtimes) == 0 || slices.Contains(u.Runtimes, claude.RuntimeID)) {
 		lines = append(lines, "Restart your Claude Code sessions: running ones keep the old hooks and engram.")
 	}
-	if slices.Contains(u.Runtimes, opencode.RuntimeID) {
+	if u.From != "" && onOpenCode {
 		lines = append(lines, "A running OpenCode loads the new version by itself.")
-		if u.EngramFrom != u.EngramTo {
-			lines = append(lines, "To use the new engram in OpenCode, run opencode service restart; it ends the sessions running in it.")
-		}
+	}
+	if u.EngramFrom != u.EngramTo && onOpenCode {
+		lines = append(lines, "To use the new engram in OpenCode, run opencode service restart; it ends the sessions running in it.")
 	}
 	return lines
 }

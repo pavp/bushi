@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/pavp/bushi/internal/engram"
 	"github.com/pavp/bushi/internal/globalrecord"
 	"github.com/pavp/bushi/internal/ops"
 	"github.com/pavp/bushi/internal/tui"
@@ -124,6 +125,12 @@ func TestAnUpgradeConvergesEachInstallWithItsOwnRuntime(t *testing.T) {
 	var out bytes.Buffer
 	if code := convergeAndReport(record, "0.1.0", &out, &out); code != 0 || !strings.Contains(out.String(), "Restart your Claude Code sessions: running ones keep the old hooks and engram.\nA running OpenCode loads the new version by itself.\n") {
 		t.Errorf("exit %d; the upgrade does not say what each runtime needs:\n%s", code, out.String())
+	}
+	upgradeEngram = func(string) engram.Upgraded { return engram.Upgraded{From: "1", To: "2"} }
+	t.Cleanup(func() { upgradeEngram = defaultUpgradeEngram })
+	out.Reset()
+	if code := convergeAndReport(record, "", &out, &out); code != 0 || !strings.Contains(out.String(), "\nTo use the new engram in OpenCode, run opencode service restart; it ends the sessions running in it.\n") || strings.Contains(out.String(), "Restart your") || strings.Contains(out.String(), "loads the new version") {
+		t.Errorf("exit %d; an upgrade of engram alone does not name only OpenCode's restart:\n%s", code, out.String())
 	}
 	if _, err := os.Stat(instructions); err != nil {
 		t.Errorf("the OpenCode install was not converged: %v", err)

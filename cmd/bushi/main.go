@@ -1856,8 +1856,9 @@ func convergeAndReport(recordDir, from string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bushi upgrade: %v\n", err)
 		return selfupdate.ExitFailed
 	}
-	if from != "" {
-		fmt.Fprintf(stdout, "\n%s\n", strings.Join(tui.UpgradeNotes(u), "\n"))
+	u.From = from
+	if notes := tui.UpgradeNotes(u); len(notes) > 0 {
+		fmt.Fprintf(stdout, "\n%s\n", strings.Join(notes, "\n"))
 	}
 	if len(u.Failed) > 0 {
 		return selfupdate.ExitFailed

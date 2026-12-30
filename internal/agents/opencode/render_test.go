@@ -181,3 +181,12 @@ func TestThePluginFileChangesWithTheFilesItReads(t *testing.T) {
 		t.Error("new instructions leave the plugin file as it was")
 	}
 }
+
+// A running OpenCode loads the plugin as soon as index.js changes, so what it reads must be there by then.
+func TestThePluginIsWrittenAfterTheFilesItReads(t *testing.T) {
+	got := render(t, desiredState(t, Adapter{}.Features()))
+	at := func(id string) int { return slices.IndexFunc(got, func(d plan.Desired) bool { return d.ID == id }) }
+	if at("instructions") < 0 || at("plugin.settings") < 0 || at("plugin") < max(at("instructions"), at("plugin.settings")) {
+		t.Errorf("index.js is file %d, its instructions %d and its settings %d", at("plugin"), at("instructions"), at("plugin.settings"))
+	}
+}

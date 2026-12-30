@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,20 +153,26 @@ func TestAnUpgradeSaysWhatEachRefreshedRuntimeNeeds(t *testing.T) {
 		service = "To use the new engram in OpenCode, run opencode service restart; it ends the sessions running in it."
 	)
 	for _, tt := range []struct {
-		runtimes []string
-		engram   string
-		want     []string
+		runtimes     []string
+		from, engram string
+		want         []string
 	}{
-		{nil, "1", []string{claude}},
-		{nil, "2", []string{claude}},
-		{[]string{"opencode"}, "1", []string{loads}},
-		{[]string{"opencode"}, "2", []string{loads, service}},
-		{[]string{"claude-code", "opencode"}, "1", []string{claude, loads}},
-		{[]string{"claude-code", "opencode"}, "2", []string{claude, loads, service}},
+		{nil, "1", "1", []string{claude}},
+		{nil, "1", "2", []string{claude}},
+		{[]string{"opencode"}, "1", "1", []string{loads}},
+		{[]string{"opencode"}, "1", "2", []string{loads, service}},
+		{[]string{"claude-code", "opencode"}, "1", "1", []string{claude, loads}},
+		{[]string{"claude-code", "opencode"}, "1", "2", []string{claude, loads, service}},
+		{[]string{"claude-code", "opencode"}, "", "2", []string{service}},
+		{[]string{"claude-code", "opencode"}, "", "1", nil},
+		{nil, "", "2", nil},
 	} {
-		s := upgradeSummary(ops.Upgraded{From: "1", To: "2", Runtimes: tt.runtimes, EngramFrom: "1", EngramTo: tt.engram}, time.Second)
-		if !strings.HasSuffix(s, "\n"+strings.Join(tt.want, "\n")) || strings.Count(s, "OpenCode") != strings.Count(strings.Join(tt.want, ""), "OpenCode") {
-			t.Errorf("runtimes %v, engram 1 to %s: the result does not end with %q:\n%s", tt.runtimes, tt.engram, tt.want, s)
+		u := ops.Upgraded{From: tt.from, To: "2", Runtimes: tt.runtimes, EngramFrom: "1", EngramTo: tt.engram}
+		if got := UpgradeNotes(u); !slices.Equal(got, tt.want) {
+			t.Errorf("runtimes %v, bushi from %q, engram 1 to %s: %q, want %q", tt.runtimes, tt.from, tt.engram, got, tt.want)
+		}
+		if s := upgradeSummary(u, time.Second); len(tt.want) > 0 && !strings.HasSuffix(s, "\n"+strings.Join(tt.want, "\n")) {
+			t.Errorf("the result does not end with %q:\n%s", tt.want, s)
 		}
 	}
 }
