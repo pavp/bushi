@@ -44,7 +44,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-reviewer.md",
     "Match": "",
-    "Hash": "fdf9da536a68abc8fd39d90818d57d5d2488a30e3d84064d2137bcb6e0c67621",
+    "Hash": "c8ad5fd8c6160d162c42a6ee3df538c1e6b5168775dc7d3dad6740ee5d5f6525",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -204,7 +204,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/dispatch.md",
     "Match": "",
-    "Hash": "f07f9f2e09569d8c2ada9783a8c4331c4264166cf822cf5623189f951484d566",
+    "Hash": "f242687097e3546a87bc2b2165dbda364d1f25060cf8b620cc937651131fb044",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
