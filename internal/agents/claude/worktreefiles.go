@@ -76,7 +76,7 @@ func noteWorktrees(input agents.Event) {
 	dirs := []string{input.Cwd}
 	unknown := false
 	for _, sc := range shellCommands(input.Tool.Command, input.Cwd) {
-		words := withoutKeywords(sc.words)
+		words := sc.words
 		if len(words) == 0 || filepath.Base(words[0]) != "git" {
 			continue
 		}

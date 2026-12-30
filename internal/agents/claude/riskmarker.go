@@ -27,8 +27,6 @@ const unreadMarker = `the command prints a Risk line with echo or printf that th
 func riskMarkers(command, cwd string) (items []int, found bool, problems []problem) {
 	for _, sc := range shellCommands(command, cwd) {
 		words := sc.words
-		// The parser leaves a compound command's keyword on the command it opens.
-		words = withoutKeywords(words)
 		if len(words) == 0 || !riskLabel.MatchString(strings.Join(words, " ")) {
 			continue
 		}
@@ -73,13 +71,6 @@ func riskMarkers(command, cwd string) (items []int, found bool, problems []probl
 
 // compoundKeywords are the words the parser leaves on the command a compound command or a prefix opens.
 var compoundKeywords = []string{"{", "if", "elif", "then", "while", "until", "do", "else", "!", "time", "-p", "nohup", "builtin"}
-
-func withoutKeywords(words []string) []string {
-	for len(words) > 0 && slices.Contains(compoundKeywords, words[0]) {
-		words = words[1:]
-	}
-	return words
-}
 
 // printsRisk reports whether a command hands echo or printf a Risk line through a wrapper: a later word names
 // echo or printf, or eval runs a string that does, with the label after it.

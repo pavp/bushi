@@ -694,7 +694,7 @@ func unknownDefaultBranch(input agents.Event, calls []commitCall) []problem {
 		tell(ruleCommitDefaultBranch, c.dir)
 	}
 	for _, sc := range shellCommands(input.Tool.Command, input.Cwd) {
-		w := withoutKeywords(sc.words)
+		w := sc.words
 		if len(w) == 0 {
 			continue
 		}
@@ -806,7 +806,7 @@ func commitCallsOf(commands []shellCommand) []commitCall {
 	var calls []commitCall
 	var staged, created []string
 	for _, sc := range commands {
-		words := withoutKeywords(sc.words)
+		words := sc.words
 		if len(words) == 0 || words[0] != "git" {
 			continue
 		}
@@ -914,13 +914,15 @@ var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true
 // envDirectory is env's -C with its directory in the same word, alone or after options that take no value.
 var envDirectory = regexp.MustCompile(`^-[0iv]*C(.+)$`)
 
-// unwrapCommand drops leading variable assignments and env and command wrappers, returning the command
-// they run, the directory env -C runs it in and the assignments it dropped; command -v and -V only look a
-// name up, so they run nothing.
+// unwrapCommand drops the keywords, variable assignments and env, command and timeout wrappers before a command, in
+// any order, returning the command they run, the directory env -C runs it in and the assignments it dropped;
+// command -v and -V only look a name up, so they run nothing.
 func unwrapCommand(words []string, dir string) ([]string, string, []string) {
 	var assigned []string
 	for len(words) > 0 {
 		switch w := words[0]; {
+		case slices.Contains(compoundKeywords, w):
+			words = words[1:]
 		case strings.Contains(w, "=") && !strings.HasPrefix(w, "-"):
 			assigned = append(assigned, w)
 			words = words[1:]
@@ -957,11 +959,30 @@ func unwrapCommand(words []string, dir string) ([]string, string, []string) {
 				}
 				words = words[1:]
 			}
+		case filepath.Base(w) == "timeout" || filepath.Base(w) == "gtimeout":
+			words = timedCommand(words[1:])
 		default:
 			return words, dir, assigned
 		}
 	}
 	return words, dir, assigned
+}
+
+// timedCommand returns the command timeout runs, given the words after it: its options, the duration, the command.
+func timedCommand(words []string) []string {
+	for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+		opt := words[0]
+		words = words[1:]
+		if opt == "--" {
+			break
+		}
+		// -s and -k take a value, in the same word when letters follow them.
+		short := !strings.HasPrefix(opt, "--") && strings.IndexAny(opt, "sk") == len(opt)-1
+		if short || opt == "--signal" || opt == "--kill-after" {
+			words = words[min(1, len(words)):]
+		}
+	}
+	return words[min(1, len(words)):]
 }
 
 // shellInput returns what the shell command words runs: the script it takes with -c, or else the file it names. With
@@ -1021,7 +1042,7 @@ func publishProblems(command, cwd, stateDir string, landing []int) (out []proble
 	}
 	commands := shellCommands(command, cwd)
 	gits := slices.DeleteFunc(slices.Clone(commands), func(sc shellCommand) bool {
-		if w := withoutKeywords(sc.words); len(w) > 1 && w[0] == "git" {
+		if w := sc.words; len(w) > 1 && w[0] == "git" {
 			switch sub, _, _ := gitSubcommand(w[1:], sc.dir); sub {
 			case "status", "log", "diff", "show", "fetch", "rev-parse":
 				return true
@@ -1031,7 +1052,7 @@ func publishProblems(command, cwd, stateDir string, landing []int) (out []proble
 	})
 	branches := callBranches{}
 	for _, sc := range commands {
-		w := withoutKeywords(sc.words)
+		w := sc.words
 		if len(w) == 0 {
 			continue
 		}
@@ -1093,6 +1114,17 @@ func publishProblems(command, cwd, stateDir string, landing []int) (out []proble
 					})...)
 				}
 			}
+		}
+	}
+	// The commands above are cut at an unquoted substitution, which hides a merge whose repository is one before
+	// the word merge; read them again with it kept in its word.
+	for _, sc := range shellCommandsIn(command, cwd, nil, true) {
+		if len(sc.words) == 0 || path.Base(sc.words[0]) != "gh" {
+			continue
+		}
+		if merge, ok := parseGhMerge(sc.words[1:], sc); ok && merge.computesRepo() {
+			_, unread := mergedRef(sc.dir, merge)
+			add(problem{ruleMergeUnverified, unread})
 		}
 	}
 	return out, warnings
@@ -1188,7 +1220,7 @@ func plainPush(command string, commands []shellCommand, dir string, args []strin
 	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); fromHead && (branch == "HEAD" || !other(branch)) {
 		return false
 	}
-	return !slices.ContainsFunc(commands, func(sc shellCommand) bool { return movesPush(withoutKeywords(sc.words), fromHead) })
+	return !slices.ContainsFunc(commands, func(sc shellCommand) bool { return movesPush(sc.words, fromHead) })
 }
 
 // movesPush reports whether a command of the same call may change where a push goes: the git config, or, for a push
@@ -1460,6 +1492,9 @@ type ghMerge struct {
 	maybeRepo string
 }
 
+// computesRepo reports whether the shell works out the repository when the command runs.
+func (m ghMerge) computesRepo() bool { return strings.ContainsAny(m.repo, "$`") }
+
 // parseGhMerge reads the words after gh as gh does, which takes an option anywhere, before pr and merge too, a value
 // joined to its option or not, and several short options in one word. ok is false when they merge nothing.
 func parseGhMerge(args []string, sc shellCommand) (m ghMerge, ok bool) {
@@ -1526,6 +1561,9 @@ func parseGhMerge(args []string, sc shellCommand) (m ghMerge, ok bool) {
 // mergedRef names what gh pr merge merges: the current branch without an argument, else the named local branch when
 // no repository is named, else the head commit gh reports; a lookup that fails gives the problem that denies it.
 func mergedRef(dir string, m ghMerge) (ref, unread string) {
+	if m.computesRepo() {
+		return "", "gh pr merge names its repository with a variable or a command substitution, which this check cannot read: write the repository itself, as in -R owner/name"
+	}
 	target := m.target
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -2150,7 +2188,7 @@ func echoOf(items []int) string {
 // pushesIn reports whether a Bash command runs a git push.
 func pushesIn(command, cwd string) bool {
 	return slices.ContainsFunc(shellCommands(command, cwd), func(sc shellCommand) bool {
-		words := withoutKeywords(sc.words)
+		words := sc.words
 		if len(words) == 0 || path.Base(words[0]) != "git" {
 			return false
 		}
