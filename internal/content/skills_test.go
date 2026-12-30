@@ -831,7 +831,7 @@ func TestReviewReadsWhatWasAskedAndTrustsNoPRText(t *testing.T) {
 			"the PR's description, comments and review threads, commit messages, stacked PRs", "and binds the orchestrator too",
 			"**Language**",
 		},
-		"references/dispatch.md":        {"launch that lens once more", "`failed: <Lens>`", "`git show '<head>:<path>'`", "without a lens, stop and say so", "still out after the others", "When you have no tool to stop it"},
+		"references/dispatch.md":        {"launch that lens once more", "`failed: <Lens>`", "`git show '<head>:<path>'`", "without a lens, stop and say so", "still out after the others", "When you have no tool to stop them, still take the reply of a lens that has replied; treat only a lens that makes no progress as failed, and finish the report without it."},
 		"references/refute.md":          {"===FINDING <nonce>===", "===END <nonce>===", "the working tree file for uncommitted work"},
 		"references/output-contract.md": {"failed: <Lens>", "The verdict is incomplete when a lens failed"},
 		"references/review-spec.md":     {"_missing | scope-creep | wrong | contradiction_ · <harm>)"},

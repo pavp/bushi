@@ -34,7 +34,7 @@ func TestDigestCoversSkillFiles(t *testing.T) {
 // The claude-code digest is pinned so a change meant to leave the Claude install alone cannot move it
 // unnoticed; update the literal only for a change that is meant to reach installed content.
 func TestDigestOfDefaultClaudeStateIsPinned(t *testing.T) {
-	const pinned = "5a32bf3a6e111504dc0e26b8a5a717449f8cbaef07eab35da37d190d78a9aee7"
+	const pinned = "e2d085ba68dbbc252653349ddde992d98326636176464c3b277c1eac4407e76c"
 	got, err := Digest(1)
 	if err != nil {
 		t.Fatal(err)
