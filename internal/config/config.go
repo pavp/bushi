@@ -108,8 +108,8 @@ type Config struct {
 	ownEfforts bool
 }
 
-// modelID keeps a free-text ID from breaking out of its frontmatter line.
-var modelID = regexp.MustCompile(`^[A-Za-z0-9._:/\[\]-]+$`)
+// modelID keeps a free-text ID from breaking out of its frontmatter line, where a leading ~ or @ is no plain text.
+var modelID = regexp.MustCompile(`^[A-Za-z0-9._:/\[\]-][A-Za-z0-9._:/\[\]@~-]*$`)
 
 // effortID is the shape of a level outside EffortLevels, which a runtime whose models name their own efforts accepts.
 var effortID = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -235,7 +235,7 @@ func (c *Config) validateAgent(name string, o AgentOverride) error {
 		return fmt.Errorf("agents.%s: model inherit is the default; use bushi config reset", name)
 	}
 	if o.Model != "" && !modelID.MatchString(o.Model) {
-		return fmt.Errorf("agents.%s: model %q may hold only letters, digits and . _ : / [ ] -", name, o.Model)
+		return fmt.Errorf("agents.%s: model %q may hold only letters, digits and . _ : / [ ] @ ~ -, and not start with @ or ~", name, o.Model)
 	}
 	if o.Effort != "" && !slices.Contains(content.EffortLevels, o.Effort) && !(c.ownEfforts && strings.Contains(o.Model, "/") && effortID.MatchString(o.Effort)) {
 		return fmt.Errorf("agents.%s: unknown effort %q (known: %v)", name, o.Effort, content.EffortLevels)

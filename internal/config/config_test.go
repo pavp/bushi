@@ -230,6 +230,23 @@ func TestBuiltinAgentOverridePersistsAndResets(t *testing.T) {
 	}
 }
 
+func TestSetAgentTakesTheModelIDsProvidersUse(t *testing.T) {
+	for _, model := range []string{"cloudflare-workers-ai/@cf/meta/llama-3.1-8b", "openrouter/~anthropic/claude-opus", "google-vertex/claude-opus-4-1@20250805", "opus[1m]"} {
+		dir := writeConfig(t, `{"schema": 10}`)
+		c := &Config{}
+		if err := c.SetAgent("bushi-writer", AgentOverride{Model: model, Effort: "high"}); err != nil {
+			t.Errorf("SetAgent refuses %q: %v", model, err)
+			continue
+		}
+		if err := Save(dir, c); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Load(dir); err != nil || got.Agents["bushi-writer"].Model != model {
+			t.Errorf("%q loads as %+v, %v", model, got, err)
+		}
+	}
+}
+
 func TestSetAgentRejectsWhatLoadWouldReject(t *testing.T) {
 	cases := map[string]struct {
 		agent string
@@ -241,6 +258,8 @@ func TestSetAgentRejectsWhatLoadWouldReject(t *testing.T) {
 		"empty":             {"bushi-writer", AgentOverride{}},
 		"inherit":           {"bushi-writer", AgentOverride{Model: "inherit"}},
 		"unsafe model":      {"bushi-writer", AgentOverride{Model: "op us"}},
+		"YAML's null":       {"bushi-writer", AgentOverride{Model: "~"}},
+		"YAML's reserved @": {"bushi-writer", AgentOverride{Model: "@cf/x"}},
 		"unknown level":     {"bushi-writer", AgentOverride{Effort: "ultra"}},
 		"unsafe level":      {"bushi-writer", AgentOverride{Model: "acme/x", Effort: "a b"}},
 		"level of no model": {"bushi-writer", AgentOverride{Model: "opus", Effort: "minimal"}},
