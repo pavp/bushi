@@ -848,7 +848,10 @@ func TestReviewPromptsCarryTheWholeQuotingRule(t *testing.T) {
 			t.Errorf("SKILL.md lacks %q", want)
 		}
 	}
-	if want := "New files, in no diff: `<new-files>`"; !strings.Contains(reviewFile(t, "references/dispatch.md"), want) {
+	for _, want := range []string{"New files, in no diff: `<new-files>`", "`git grep -e '<pattern>' <head>`", "every path and every pattern copied from the diff goes"} {
+		if strings.Contains(reviewFile(t, "references/dispatch.md"), want) {
+			continue
+		}
 		t.Errorf("dispatch.md lacks %q", want)
 	}
 }
