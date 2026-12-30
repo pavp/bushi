@@ -319,7 +319,8 @@ func agentFile(a content.Agent) string {
 		tools = "disallowedTools: Agent"
 	}
 	if a.Access == content.AccessCoordinate {
-		tools += ", Agent"
+		// TaskStop ends a lens that hangs, which would hold the whole review.
+		tools += ", Agent, TaskStop"
 	}
 	if a.Access == content.AccessReview || a.Access == content.AccessCoordinate {
 		tools += "\nomitClaudeMd: true"

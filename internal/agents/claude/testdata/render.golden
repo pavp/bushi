@@ -44,7 +44,7 @@
     "Kind": "file",
     "File": "/cfg/agents/bushi-reviewer.md",
     "Match": "",
-    "Hash": "fdf9da536a68abc8fd39d90818d57d5d2488a30e3d84064d2137bcb6e0c67621",
+    "Hash": "c8ad5fd8c6160d162c42a6ee3df538c1e6b5168775dc7d3dad6740ee5d5f6525",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -190,11 +190,21 @@
     "Content": ""
   },
   {
+    "ID": "skill.bushi-review/references/coordinate.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/coordinate.md",
+    "Match": "",
+    "Hash": "4e6970793f77964667415b93864738c6b3de923fa92aba3f7ebda57eccbabab3",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "skill.bushi-review/references/dispatch.md",
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/dispatch.md",
     "Match": "",
-    "Hash": "3a3048b4389e511c09581beb3451676a2e7e667fa63b00d60f1cc24b9988dd9f",
+    "Hash": "ad8b8442c2a8a95602f54cc58f2e0cb9b61ca8dd673aa4ad02b6d03d22e9a5d2",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -204,7 +214,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/finding-shape.md",
     "Match": "",
-    "Hash": "b92f1d7769651893807a2ddc4f6279065523b4cc303d95c9aa970d0086edfaf7",
+    "Hash": "9a842066861505b44a82bd649c37843039f131abf5166ea1995d765857b4a5ca",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -214,7 +224,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/output-contract.md",
     "Match": "",
-    "Hash": "d30713ec14d7e13ae43528fafe6ada598a548f95946816909bde844f7443def1",
+    "Hash": "b1be25765edf2e228b63efea9bcdb9be29b3e1ab7963069f2e5710de56069926",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -224,7 +234,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/refute.md",
     "Match": "",
-    "Hash": "e01c62be0a9af73551974b0e7cae58231f4361e746dee497b77c14571c48eff6",
+    "Hash": "0e13e3f235c404db93fb57c1b182c38d343d6a722e399175f2c5ebce00cd4af8",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -294,7 +304,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/SKILL.md",
     "Match": "",
-    "Hash": "a5e0f3aa37d76ed31d2a8b27284b39595816c1ca9554fc8d2aced3dc7017fdde",
+    "Hash": "5b0de31f904f6cea22d39faa293ece98bac17904a4564087b20f8b80807cd47c",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
