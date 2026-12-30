@@ -13,9 +13,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+  # Each job runs one part of the suite; the parts together run every test.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -24,16 +42,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: gofmt
-        run: test -z "$(gofmt -l . | tee /dev/stderr)"
-      - run: scripts/test.sh
-      - name: actionlint
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - run: scripts/test.sh --part ${{ matrix.part }}/${{ strategy.job-total }}
 
   # The one check main requires: add every new job to needs instead of to the repository's ruleset.
   ready-to-merge:
     if: always()
-    needs: [test]
+    needs: [lint, test]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
