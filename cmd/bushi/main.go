@@ -168,6 +168,16 @@ Commands:
                                 the default branch;
                                 --unverified prints instead the baseline a bushi-verifier takes and the
                                 high-risk commits since it that no passing verdict covers, then any open verifier blocker
+  reviewed [--mark <base>[..<head>]]
+                                Print the range no recorded review covers, "review <base>..<head>",
+                                or that nothing is new. It starts at the last reviewed code the current
+                                one builds on, else where the branch leaves the default one, and ends at the
+                                current code: uncommitted and new files count, through a commit no
+                                branch holds. --mark records a review of <base> to <head>, any commit
+                                or that one, or to the current code, and answers "nothing recorded"
+                                when unreviewed code would be left before <base>. The record is
+                                <git common dir>/bushi/reviewed.json, one for all worktrees; exit 1
+                                when a mark is refused or when git or the record cannot answer
   trial analyze <transcript.jsonl>
                                 Experimental: report, per session of a Claude Code transcript and its
                                 subagent transcripts, each commit's branch, subject, context tokens
@@ -432,6 +442,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDoctor(args[1:], stdout, stderr)
 	case "risk":
 		return runRisk(args[1:], stdout, stderr)
+	case "reviewed":
+		return runReviewed(args[1:], stdout, stderr)
 	case "task":
 		return runTask(args[1:], stdout, stderr)
 	case "analysis":

@@ -788,7 +788,7 @@ func TestTheConversationOnlySettlesLaunchesAndRelaysAReview(t *testing.T) {
 		"| A PR |", "| One commit, a merge included |", "| Uncommitted work |", "| A range `A..B` |", "| The current branch |", "Resolve both to full SHAs once",
 		"`git fetch origin '<baseRefName>' pull/<n>/head`", "each single quote inside it written as `'\\''`", "`.bushi/tasks/`",
 		"Launch exactly one `bushi-reviewer`", "`Review of <what>`", "`references/coordinate.md`", "Pass no model or effort",
-		"is not the report", "one word", "print it exactly as it came", "launch it once more", "Never review in this conversation instead",
+		"is not the report", "one word", "print it exactly as it came", "launch it once more", "Before printing a report whose coverage has no `failed:`, record it", "Tell the user of any other error in one line", "Never review in this conversation instead",
 	} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("SKILL.md lacks %q", want)
@@ -811,7 +811,8 @@ func TestTheWorkflowLaunchesAReviewWithoutAsking(t *testing.T) {
 	for _, want := range []string{
 		"Ask nothing", "from the last `reviewed <base>..<head>`", "with no time estimate",
 		"pass `no spec` when a verifier will follow", "`reviewed <base>..<head>`", "pre-existing", "never reviewed again unless they replace the approach",
-		"in one batch", "a `note` entry", "the archived log its L1 names", "a merge of the default branch", "keep that `<base>`", "git merge-base --is-ancestor", "`review incomplete <base>..<head>: <Lens>`", "the whole report only when the user asks", "blocks nothing",
+		"in one batch", "a `note` entry", "the archived log its L1 names", "a merge of the default branch", "keep that `<base>`", "git merge-base --is-ancestor", "`review incomplete <base>..<head>: <Lens>`",
+		"**Without a task document**, `bushi reviewed` prints it", "`nothing new` means another review covered this code: launch none, say so in one line", "`bushi risk --unverified`", "before any fix: `bushi reviewed --mark <base>..<head>`, the range you launched it with", "shows only your fixes", "with `failed:`, record nothing", "the whole report only when the user asks", "blocks nothing",
 	} {
 		if !strings.Contains(auto, want) {
 			t.Errorf("the Automatic launch section lacks %q", want)
