@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -700,7 +701,7 @@ func unknownDefaultBranch(input agents.Event, calls []commitCall) []problem {
 		}
 		if sub, _, d := gitSubcommand(w[1:], sc.dir); w[0] == "git" && sub == "push" {
 			tell(ruleMergeUnverified, d)
-		} else if rest := ghSubcommand(w[1:]); w[0] == "gh" && len(rest) > 1 && rest[0] == "pr" && rest[1] == "merge" {
+		} else if _, merges := parseGhMerge(w[1:], sc.env); w[0] == "gh" && merges {
 			tell(ruleMergeUnverified, sc.dir)
 		}
 	}
@@ -1081,9 +1082,9 @@ func publishProblems(command, cwd, stateDir string, landing []int) (out []proble
 				}
 			}
 		case "gh":
-			if rest := ghSubcommand(w[1:]); len(rest) > 1 && rest[0] == "pr" && rest[1] == "merge" {
+			if merge, ok := parseGhMerge(w[1:], sc.env); ok {
 				settle(sc.dir)
-				ref, unread := mergedRef(sc.dir, rest[2:])
+				ref, unread := mergedRef(sc.dir, merge)
 				add(problem{ruleMergeUnverified, unread})
 				if ref != "" {
 					add(rejudge(sc.dir, stateDir, false, func() []problem {
@@ -1446,27 +1447,74 @@ var prHead = func(dir, target, repoFlag string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// ghMergeValueFlags are the gh pr merge options that take the next word as their value.
-var ghMergeValueFlags = map[string]bool{"-b": true, "--body": true, "-F": true, "--body-file": true, "-t": true, "--subject": true, "--match-head-commit": true, "-A": true, "--author-email": true, "-R": true, "--repo": true}
+// ghMergeValueFlags are the gh pr merge options that take a value, and ghMergeValueLetters their short forms.
+var ghMergeValueFlags = []string{"--body", "--body-file", "--subject", "--match-head-commit", "--author-email", "--repo"}
+
+const ghMergeValueLetters = "bFtAR"
+
+// ghMerge is what a gh pr merge names: its pull request and, when not the one gh finds itself, its repository.
+type ghMerge struct{ target, repo string }
+
+// parseGhMerge reads the words after gh as gh does, which takes an option anywhere, before pr and merge too, a value
+// joined to its option or not, and several short options in one word. ok is false when they merge nothing.
+func parseGhMerge(args []string, env map[string]string) (m ghMerge, ok bool) {
+	var words []string
+	for i := 0; i < len(args); i++ {
+		a, next := args[i], ""
+		if i+1 < len(args) {
+			next = args[i+1]
+		}
+		switch {
+		case a == "--":
+			words = append(words, args[i+1:]...)
+			i = len(args)
+		case a == "--help":
+			return m, false
+		case strings.HasPrefix(a, "--"):
+			name, value, joined := strings.Cut(a, "=")
+			if !joined && slices.Contains(ghMergeValueFlags, name) {
+				value = next
+				i++
+			}
+			if name == "--repo" {
+				m.repo = value
+			}
+		case len(a) > 1 && a[0] == '-':
+			for j := 1; j < len(a) && a[j] != '='; j++ {
+				rest := a[j+1:]
+				if strings.IndexByte(ghMergeValueLetters, a[j]) >= 0 {
+					value := strings.TrimPrefix(rest, "=")
+					if rest == "" {
+						value = next
+						i++
+					}
+					if a[j] == 'R' {
+						m.repo = value
+					}
+					break
+				}
+				if a[j] == 'h' && !strings.HasPrefix(rest, "=") {
+					return m, false
+				}
+			}
+		default:
+			words = append(words, a)
+		}
+	}
+	if len(words) < 2 || words[0] != "pr" || words[1] != "merge" {
+		return m, false
+	}
+	if len(words) > 2 {
+		m.target = words[2]
+	}
+	m.repo = cmp.Or(m.repo, env["GH_REPO"])
+	return m, true
+}
 
 // mergedRef names what gh pr merge merges: the current branch without an argument, else the named local branch,
 // else the head commit gh reports for a number or URL; a lookup that fails gives the problem that denies it.
-func mergedRef(dir string, args []string) (ref, unread string) {
-	target, repoFlag := "", ""
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "-h" || a == "--help":
-			return "", ""
-		case ghMergeValueFlags[a]:
-			if (a == "-R" || a == "--repo") && i+1 < len(args) {
-				repoFlag = args[i+1]
-			}
-			i++
-		case strings.HasPrefix(a, "-"):
-		case target == "":
-			target = a
-		}
-	}
+func mergedRef(dir string, m ghMerge) (ref, unread string) {
+	target := m.target
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", ""
@@ -1476,7 +1524,7 @@ func mergedRef(dir string, args []string) (ref, unread string) {
 		ref = "refs/heads/" + target
 		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err != nil {
 			short := lookupLeft() < probeTimeout
-			oid, err := prHead(root, target, repoFlag)
+			oid, err := prHead(root, target, m.repo)
 			if (err != nil || oid == "") && short {
 				return "", fmt.Sprintf("gh pr merge %s names a pull request this check could not look up in the time left: run it as its own command, or check out the pull request's branch and run gh pr merge with no number", target)
 			}
@@ -1484,7 +1532,11 @@ func mergedRef(dir string, args []string) (ref, unread string) {
 				return "", fmt.Sprintf("gh pr merge %s names a pull request this check could not look up: check out the pull request's branch, then run gh pr merge with no number", target)
 			}
 			if _, err := gitOutput(root, "cat-file", "-e", oid+"^{commit}"); err != nil {
-				return "", fmt.Sprintf("gh pr merge %s: the pull request's head %s is not in this repository: run %s as its own command, since this check reads the whole command before any of it runs, then gh pr merge again; or check out the pull request's branch, then run gh pr merge with no number", target, oid, fetchCommand(root, target))
+				unread := fmt.Sprintf("gh pr merge %s: the pull request's head %s is not in this repository: run %s as its own command, since this check reads the whole command before any of it runs, then gh pr merge again; or check out the pull request's branch, then run gh pr merge with no number", target, oid, fetchCommand(root, target))
+				if m.repo != "" {
+					unread += fmt.Sprintf("; when origin is not %s, merge it from a clone of %s instead", m.repo, m.repo)
+				}
+				return "", unread
 			}
 			ref = oid
 		}
@@ -2090,15 +2142,4 @@ func pushesIn(command, cwd string) bool {
 		sub, _, _ := gitSubcommand(words[1:], sc.dir)
 		return sub == "push"
 	})
-}
-
-// ghSubcommand skips gh's global options (-R/--repo takes a value) before the subcommand.
-func ghSubcommand(args []string) []string {
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		if (args[0] == "-R" || args[0] == "--repo") && len(args) > 1 {
-			args = args[1:]
-		}
-		args = args[1:]
-	}
-	return args
 }

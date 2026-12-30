@@ -174,6 +174,58 @@ func TestGhPrMergeWithANumberIsCheckedOnThePullRequestHead(t *testing.T) {
 	}
 }
 
+func TestGhPrMergeLooksUpThePullRequestInTheRepositoryItNames(t *testing.T) {
+	withBushiConfig(t)
+	repo := repoOnBranch(t, "feat/x")
+	commitFile(t, repo, "internal/auth/a.go", "package auth\n", "feat(auth): add tokens\n\nRisk: item 2 (auth)")
+	head := headOf(t, repo)
+	saved := prHead
+	t.Cleanup(func() { prHead = saved })
+	var asked []string
+	prHead = func(dir, target, repoFlag string) (string, error) {
+		asked = append(asked, target+" "+repoFlag)
+		return head, nil
+	}
+	for cmd, want := range map[string]string{
+		"gh pr merge 206 --merge":                                 "206 ",
+		"gh pr merge 206 --repo o/r":                              "206 o/r",
+		"gh pr merge 206 --repo=o/r":                              "206 o/r",
+		"gh pr merge 206 -Ro/r":                                   "206 o/r",
+		"gh pr merge 206 -R=o/r":                                  "206 o/r",
+		"gh pr merge -sdR o/r 206":                                "206 o/r",
+		"gh -R o/r pr merge 206 -m":                               "206 o/r",
+		"gh --repo=o/r pr merge 206 -m":                           "206 o/r",
+		"gh pr -R o/r merge 206 -m":                               "206 o/r",
+		"gh pr --repo=o/r merge 206 -m":                           "206 o/r",
+		"GH_REPO=o/r gh pr merge 206 -m":                          "206 o/r",
+		"export GH_REPO=o/r; gh pr merge 206 -m":                  "206 o/r",
+		"GH_REPO=a/b gh pr merge 206 --repo=o/r":                  "206 o/r",
+		`gh pr merge -sb "-R a/b" 206`:                            "206 ",
+		`gh pr merge --body=text -t "-h" --help=false -R o/r 206`: "206 o/r",
+	} {
+		asked = nil
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "1 high-risk work-unit commit") {
+			t.Errorf("%s: %q does not refuse the unverified head", cmd, got)
+		}
+		if len(asked) != 1 || asked[0] != want {
+			t.Errorf("%s asked gh for %q, want %q", cmd, asked, want)
+		}
+	}
+	for _, cmd := range []string{"gh pr -R o/r view 206", "gh pr merge 206 -R o/r --help", "gh pr merge -h"} {
+		asked = nil
+		if got := runPreToolUseBash(t, repo, cmd, ""); got != "" || len(asked) != 0 {
+			t.Errorf("%s merges nothing: %q, asked %q", cmd, got, asked)
+		}
+	}
+	prHead = func(string, string, string) (string, error) { return strings.Repeat("a", 40), nil }
+	if got := runPreToolUseBash(t, repo, "gh pr merge 206 --repo=o/r", ""); !strings.Contains(got, "from a clone of o/r") {
+		t.Errorf("a pull request of another repository: %q", got)
+	}
+	if got := runPreToolUseBash(t, repo, "gh pr merge 206", ""); strings.Contains(got, "from a clone of") {
+		t.Errorf("a pull request of this repository: %q", got)
+	}
+}
+
 // askPRHead is the lookup TestMain replaces, for the tests that put a gh of their own on PATH.
 var askPRHead func(dir, target, repoFlag string) (string, error)
 
