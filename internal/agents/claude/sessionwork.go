@@ -152,7 +152,7 @@ func gitDirs(command, cwd string) map[string]string {
 	}
 	add(cwd)
 	for _, sc := range shellCommands(command, cwd) {
-		if w := withoutKeywords(sc.words); len(w) > 1 && filepath.Base(w[0]) == "git" {
+		if w := sc.words; len(w) > 1 && filepath.Base(w[0]) == "git" {
 			sub, _, d := gitSubcommand(w[1:], sc.dir)
 			commits = commits || slices.Contains(mayCommit, sub)
 			add(d)
