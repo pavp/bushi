@@ -69,6 +69,12 @@ func CheckOverride(catalog []Model, model, effort string) (warnings []string, er
 	return nil, nil
 }
 
+// DropsEffort reports whether an override of model is written without its effort: the model has no levels, and its
+// runtime would read the effort as part of the model's name.
+func DropsEffort(catalog []Model, model string) bool {
+	return slices.ContainsFunc(catalog, func(m Model) bool { return m.ID == model && m.EffortOptional && len(m.Efforts) == 0 })
+}
+
 func fallback(supported []string, effort string) string {
 	out := supported[0]
 	for _, l := range EffortLevels[:slices.Index(EffortLevels, effort)] {
