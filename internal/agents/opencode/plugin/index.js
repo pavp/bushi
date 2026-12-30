@@ -314,6 +314,28 @@ async function watchSteps(ctx, { bin, configDir }) {
   })
 }
 
+// without removes text from every string inside value.
+function without(value, text) {
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === 'string') value[key] = item.replace(text, () => '')
+    else if (item && typeof item === 'object') without(item, text)
+  }
+}
+
+// leanReviewer takes the project's instructions out of the reviewer's requests. Some providers send the copy in
+// options instead of system, so it goes from both.
+async function leanReviewer(ctx) {
+  await ctx.session.hook('context', ({ agent, system, options }) => {
+    if (agent !== 'bushi-reviewer') return
+    const sources = system.flatMap((part) => part.metadata?.experimental?.instructions ?? [])
+    for (const { key, text } of sources) {
+      if (key !== 'core/instructions' || !text) continue
+      for (const part of system) if (part.text) part.text = part.text.replace(text, () => '')
+      if (options) without(options, text)
+    }
+  })
+}
+
 // keepTasks asks a summary to keep the session's task. OpenCode also writes summaries ahead of time, so this hook does
 // not mean that the session is compacted now.
 async function keepTasks(ctx, { bin, configDir }) {
@@ -446,6 +468,7 @@ export default {
     await attempt(() => relayPrompts(ctx, settings, sentBack, waiting))
     await attempt(() => watchSteps(ctx, settings))
     await attempt(() => keepTasks(ctx, settings))
+    await attempt(() => leanReviewer(ctx))
     await attempt(() => checkTurns(ctx, settings, sentBack, waiting))
     if (settings.docs) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addDocs(servers, settings.docs))))
     if (settings.engram) await attempt(() => ctx.mcp.transform((servers) => attempt(() => addEngram(servers, settings.configDir))))

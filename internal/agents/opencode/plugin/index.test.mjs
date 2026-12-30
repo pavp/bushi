@@ -570,6 +570,36 @@ alone('unless the counter is turned off, a session is told what is left of its c
   }
 })
 
+const RULES = 'PROJECT RULES'
+const request = (agent, metadata = { experimental: { instructions: [{ key: 'core/instructions', text: RULES }, { key: 'core/date', text: 'TODAY' }] } }) => ({
+  sessionID: 's1',
+  agent,
+  system: [{ type: 'text', text: 'ROLE' }, { type: 'text', text: RULES + '\n\nTODAY', metadata }],
+  options: { claudeCodeInstructions: 'ROLE\n\n' + RULES + '\n\nTODAY', effort: 'high', nested: { copy: RULES } },
+})
+
+test('the reviewer starts without the project instructions, wherever the provider keeps them', async () => {
+  const h = host()
+  await (await load()).setup(h.ctx)
+  const event = request('bushi-reviewer')
+  await h.hooks.context(event)
+  assert.equal(JSON.stringify([event.system.map((p) => p.text), event.options]).includes(RULES), false)
+  assert.equal(event.system[0].text, 'ROLE')
+  assert.match(event.system[1].text, /TODAY/)
+  assert.match(event.options.claudeCodeInstructions, /ROLE[^]*TODAY/)
+  assert.equal(event.options.effort, 'high')
+})
+
+test('every other agent keeps the project instructions, and so does the reviewer when their source is not listed', async () => {
+  const h = host()
+  await (await load()).setup(h.ctx)
+  for (const event of [request('build'), request('bushi-explorer'), request('bushi-reviewer', {})]) {
+    const before = structuredClone(event)
+    await h.hooks.context(event)
+    assert.deepEqual(event, before)
+  }
+})
+
 test('a summary is asked to keep what bushi names, in a main session only', async () => {
   const bushi = fakeBushi(`echo '{"text":"KEEP"}'`)
   const h = await started(bushi, { parents: { s2: 's1' } })

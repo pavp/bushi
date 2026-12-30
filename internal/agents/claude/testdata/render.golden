@@ -40,6 +40,16 @@
     "Content": ""
   },
   {
+    "ID": "agent.bushi-reviewer",
+    "Kind": "file",
+    "File": "/cfg/agents/bushi-reviewer.md",
+    "Match": "",
+    "Hash": "c899c1817d49066ae6b7cfd5c2a5bc384dbe02f3cc444b8027e4c9bff1c711d1",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "skill.bushi-browser-safety/references/resource-limits.md",
     "Kind": "file",
     "File": "/cfg/skills/bushi-browser-safety/references/resource-limits.md",

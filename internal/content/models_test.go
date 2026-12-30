@@ -54,7 +54,7 @@ func TestCheckOverride(t *testing.T) {
 }
 
 func TestAgentNamesFollowInstallOrder(t *testing.T) {
-	want := []string{"bushi-writer", "bushi-explorer", "bushi-verifier"}
+	want := []string{"bushi-writer", "bushi-explorer", "bushi-verifier", "bushi-reviewer"}
 	if got := AgentNames(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("AgentNames = %v, want %v", got, want)
 	}
