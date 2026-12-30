@@ -66,6 +66,7 @@ type Thresholds struct {
 	ExplorerHandoffTokensK *int `json:"explorerHandoffTokensK,omitempty"`
 	ExplorerMaxTurns       *int `json:"explorerMaxTurns,omitempty"`
 	InlineWriteFloorLines  *int `json:"inlineWriteFloorLines,omitempty"`
+	ReviewTextLines        *int `json:"reviewTextLines,omitempty"`
 	SliceBudget            *int `json:"sliceBudget,omitempty"`
 	ContextBackstopTokensK *int `json:"contextBackstopTokensK,omitempty"`
 	TaskDocTokensK         *int `json:"taskDocTokensK,omitempty"`
@@ -294,6 +295,7 @@ func (t *Thresholds) against(b *content.Thresholds) []field {
 		{"explorerHandoffTokensK", t.ExplorerHandoffTokensK, &b.ExplorerHandoffTokensK},
 		{"explorerMaxTurns", t.ExplorerMaxTurns, &b.ExplorerMaxTurns},
 		{"inlineWriteFloorLines", t.InlineWriteFloorLines, &b.InlineWriteFloorLines},
+		{"reviewTextLines", t.ReviewTextLines, &b.ReviewTextLines},
 		{"sliceBudget", t.SliceBudget, &b.SliceBudget},
 		{"contextBackstopTokensK", t.ContextBackstopTokensK, &b.ContextBackstopTokensK},
 		{"taskDocTokensK", t.TaskDocTokensK, &b.TaskDocTokensK},

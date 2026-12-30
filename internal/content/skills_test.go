@@ -45,8 +45,8 @@ func TestSkillsAreBushiPrefixedAndModelInvocable(t *testing.T) {
 		if s.Description == "" || strings.Contains(s.Description, "\n") {
 			t.Errorf("%s: description must be one non-empty line, got %q", s.Name, s.Description)
 		}
-		if manual := strings.Contains(entry.Content, "\ndisable-model-invocation: true\n"); manual != (s.Name == "bushi-review") {
-			t.Errorf("%s: disable-model-invocation = %v; only bushi-review waits for the user, the workflow invokes the rest through the model", s.Name, manual)
+		if strings.Contains(entry.Content, "\ndisable-model-invocation: true\n") {
+			t.Errorf("%s: disable-model-invocation is set, so the workflow cannot launch it", s.Name)
 		}
 		if strings.Contains(skillText(s), "{{") || strings.Contains(skillText(s), "}}") {
 			t.Errorf("%s keeps template syntax", s.Name)
@@ -797,6 +797,24 @@ func TestTheConversationOnlySettlesLaunchesAndRelaysAReview(t *testing.T) {
 	for _, gone := range []string{"🔴", "Refuter", "bushi-review-lens"} {
 		if strings.Contains(entry, gone) {
 			t.Errorf("SKILL.md holds %q, which only the reviewer needs", gone)
+		}
+	}
+}
+
+// Launched by the workflow, a review asks nothing, leaves its report out of the reply and ends in fixes.
+func TestTheWorkflowLaunchesAReviewWithoutAsking(t *testing.T) {
+	_, auto, found := strings.Cut(reviewFile(t, "SKILL.md"), "\n## Automatic launch\n")
+	if !found {
+		t.Fatal("SKILL.md has no Automatic launch section")
+	}
+	auto, _, _ = strings.Cut(auto, "\n## ")
+	for _, want := range []string{
+		"Ask nothing", "from the last `reviewed <base>..<head>`", "with no time estimate",
+		"pass `no spec` when a verifier will follow", "`reviewed <base>..<head>`", "pre-existing", "never reviewed again unless they replace the approach",
+		"in one batch", "the whole report only when the user asks", "blocks nothing",
+	} {
+		if !strings.Contains(auto, want) {
+			t.Errorf("the Automatic launch section lacks %q", want)
 		}
 	}
 }

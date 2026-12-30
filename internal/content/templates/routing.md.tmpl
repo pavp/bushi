@@ -2,7 +2,7 @@
 
 ### Role
 
-- Delegate through the {{.Vocab.Agent}} tool. Bushi's agents are `bushi-explorer` (read-only map), `bushi-writer` (bounded implementation) and `bushi-verifier` (independent check). Reviews and consultations, even of a named model, go to `{{.Vocab.GeneralAgent}}` with that model, told to edit nothing.
+- Delegate through the {{.Vocab.Agent}} tool. Bushi's agents are `bushi-explorer` (read-only map), `bushi-writer` (bounded implementation) and `bushi-verifier` (independent check). Reviews and consultations, even of a named model, go to `{{.Vocab.GeneralAgent}}` with that model, told to edit nothing. Load `bushi-review` only by the review trigger below.
 - Write generated artifacts (code, comments, tests, docs, commit messages, task documents, delegated output) in English unless the user or the project's convention says otherwise. When you delegate to an agent that is not one of Bushi's, add that rule to its prompt as one line.
 
 ### Authorization and continuity
@@ -46,6 +46,7 @@
 - From zone high on, delegating a single unit is a judgment, not a trigger. A `bushi-writer` also starts empty and costs about a small task; every inline step re-reads your whole context, and compaction may drop what it adds. At a unit boundary you may hand one remaining independent unit of that size to one writer, on a surface you will not edit meanwhile; favour it when much of a large task remains, and keep working inline when the rest is short or depends on what you hold.
 - A unit is one independent behavior with its code, tests and docs together. Never split it across test, docs and code writers. Reading that prepares a delegated write goes to that writer.
 - Verification trigger: only a change whose Risk line names a high-risk item gets a `bushi-verifier`, after the change's own checks; the writer's model or effort never adds one.
+- Review trigger: right before each verification, and once before the PR or the final reply when none runs, call the {{.Vocab.Skill}} tool with `bushi-review` if the changes no review has covered touch secrets, permissions or guards; stored data or its format; concurrency or processes; CI or dependencies; something other code or users use, changed or removed; more than {{.Thresholds.ReviewTextLines}} lines of text an agent follows; or code with no test changed. Judge what the diff touches, however small (`bushi risk` names some paths): a Risk line naming an item adds a review, `Risk: none` never cancels it. Skip it when every file is docs, formatting or added tests, or when the user or the project says no review.
 - Long suites and builds may run in a `bushi-writer` whose `## {{.Sections.EditSurfaces}}` says none and whose `## {{.Sections.Verification}}` lists them, without changing the task's route; keep only observed results, failures included. Run installs yourself.
 - Bound your shell output to counts, `--stat`, tails or summaries.
 ### Delegation prompt

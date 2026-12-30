@@ -1,7 +1,6 @@
 ---
 name: bushi-review
-description: "Reviews any git range (branch, PR, commits, tag, merge, uncommitted work) through six isolated lenses (Risk, Readability, Reliability, Resilience, Architecture, Spec) and reports by severity, editing nothing. Runs only when the user launches it."
-disable-model-invocation: true
+description: "Reviews any git range (branch, PR, commits, tag, merge, uncommitted work) through six isolated lenses (Risk, Readability, Reliability, Resilience, Architecture, Spec) and reports by severity, editing nothing. Load it only when the user names it or the review trigger of Bushi's instructions applies."
 license: Apache-2.0
 metadata:
   author: pedro-villarreal(pavp)
@@ -12,6 +11,7 @@ Settle what to review, launch one coordinator, and show its report. The review r
 
 ## Hard Rules
 
+- When the workflow launches it, not the user, **Automatic launch** below wins where it differs.
 - Read-only. Do no review work here: do not read the diff, the rest of this skill's files or the findings' code.
 - A range that does not resolve or an empty diff stops here, before anything is launched.
 - Ask only what the two tables below say, before launching: the coordinator cannot ask the user.
@@ -59,6 +59,18 @@ Settle what to review, launch one coordinator, and show its report. The review r
 ## Output Contract
 
 The coordinator's report, whole and unchanged, and nothing before or after it. `references/output-contract.md` owns its shape.
+
+## Automatic launch
+
+The review trigger brought you here, not the user. It blocks nothing, and what follows replaces the questions and the output above.
+
+1. Say in one line why it runs, naming what the change touches, with no time estimate.
+2. Ask nothing. `<base>` comes from the last `reviewed <base>..<head>` line in the task document's Log, its `<head>`; else the task's `base-commit`, else the merge-base with the default branch; `<head>` is the current commit. When the changes are not committed, review uncommitted work from the current commit.
+3. For the intent, pass `no spec` when a verifier will follow, since it checks the request itself. Otherwise pass the task document's specs or, without one, the user's request verbatim.
+4. When the report arrives, do not print it. Read the cited code of each Critical and Major finding and keep those that happen in normal use. A finding marked pre-existing in this delivery's own commits is yours too.
+5. Fix the kept ones in one batch, test first, before the verifier runs; commit it when the work is committed. Ask first only for a fix that changes what the user asked for. Fixes that answer a review, a verifier or PR comments are never reviewed again unless they replace the approach.
+6. With a task document, log `reviewed <base>..<head>`, `<head>` being the commit after the fixes, with what was fixed and what was left.
+7. Tell the user in a few lines, in the closing reply, what was fixed and what is left, rare cases included; the whole report only when the user asks. A review that failed twice is reported as not done, and the work goes on.
 
 ## References
 
