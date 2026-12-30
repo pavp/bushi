@@ -20,7 +20,7 @@ type Thresholds struct {
 	ExplorerHandoffTokensK int
 	ExplorerMaxTurns       int
 	InlineWriteFloorLines  int
-	// ReviewTextLines is how many changed lines of text an agent follows go without the review trigger.
+	// ReviewTextLines is the most changed lines of text an agent follows that start no review.
 	ReviewTextLines        int
 	SliceBudget            int
 	ContextBackstopTokensK int

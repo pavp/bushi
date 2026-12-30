@@ -811,7 +811,7 @@ func TestTheWorkflowLaunchesAReviewWithoutAsking(t *testing.T) {
 	for _, want := range []string{
 		"Ask nothing", "from the last `reviewed <base>..<head>`", "with no time estimate",
 		"pass `no spec` when a verifier will follow", "`reviewed <base>..<head>`", "pre-existing", "never reviewed again unless they replace the approach",
-		"in one batch", "the whole report only when the user asks", "blocks nothing",
+		"in one batch", "keep that `<base>`", "git merge-base --is-ancestor", "`review incomplete <base>..<head>: <Lens>`", "the whole report only when the user asks", "blocks nothing",
 	} {
 		if !strings.Contains(auto, want) {
 			t.Errorf("the Automatic launch section lacks %q", want)

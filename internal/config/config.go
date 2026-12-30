@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 9
+const SchemaVersion = 10
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -213,6 +213,7 @@ func (c *Config) newestKey() (string, int) {
 		{"thresholds.explorerMaxTurns", c.Thresholds.ExplorerMaxTurns != nil, 6},
 		{"agents.general-purpose", c.Agents["general-purpose"] != (AgentOverride{}), 7},
 		{"controls", len(c.Controls) > 0, 8},
+		{"thresholds.reviewTextLines", c.Thresholds.ReviewTextLines != nil, 10},
 		{"agents.bushi-reviewer", c.Agents["bushi-reviewer"] != (AgentOverride{}), 9},
 	} {
 		if k.set && k.schema > need {
