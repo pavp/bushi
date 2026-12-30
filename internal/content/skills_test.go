@@ -854,4 +854,9 @@ func TestReviewPromptsCarryTheWholeQuotingRule(t *testing.T) {
 		}
 		t.Errorf("dispatch.md lacks %q", want)
 	}
+	for _, want := range []string{"`git grep -e '<pattern>' <head>`", "every path and every pattern copied from the finding or the code goes"} {
+		if !strings.Contains(reviewFile(t, "references/refute.md"), want) {
+			t.Errorf("refute.md lacks %q", want)
+		}
+	}
 }
