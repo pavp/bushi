@@ -198,7 +198,10 @@ func TestGhPrMergeLooksUpThePullRequestInTheRepositoryItNames(t *testing.T) {
 		"gh pr -R o/r merge 206 -m":                               "206 o/r",
 		"gh pr --repo=o/r merge 206 -m":                           "206 o/r",
 		"GH_REPO=o/r gh pr merge 206 -m":                          "206 o/r",
-		"export GH_REPO=o/r; gh pr merge 206 -m":                  "206 o/r",
+		"export GH_REPO=a/b; gh pr merge 206 -R o/r":              "206 o/r",
+		"export GH_REPO=a/b; GH_REPO=o/r gh pr merge 206":         "206 o/r",
+		"gh pr merge feat/x -R o/r":                               "feat/x o/r",
+		"gh pr merge main -R o/r":                                 "main o/r",
 		"GH_REPO=a/b gh pr merge 206 --repo=o/r":                  "206 o/r",
 		`gh pr merge -sb "-R a/b" 206`:                            "206 ",
 		`gh pr merge --body=text -t "-h" --help=false -R o/r 206`: "206 o/r",
@@ -209,6 +212,12 @@ func TestGhPrMergeLooksUpThePullRequestInTheRepositoryItNames(t *testing.T) {
 		}
 		if len(asked) != 1 || asked[0] != want {
 			t.Errorf("%s asked gh for %q, want %q", cmd, asked, want)
+		}
+	}
+	for _, cmd := range []string{"GH_REPO=o/r; gh pr merge 206", "export GH_REPO=o/r; gh pr merge 206", "export GH_REPO=o/r; unset GH_REPO; gh pr merge main", "GH_REPO=o/r bash -c 'gh pr merge 206'"} {
+		asked = nil
+		if got := runPreToolUseBash(t, repo, cmd, ""); !strings.Contains(got, "add -R o/r") || len(asked) != 0 {
+			t.Errorf("%s may reach either repository: %q, asked %q", cmd, got, asked)
 		}
 	}
 	for _, cmd := range []string{"gh pr -R o/r view 206", "gh pr merge 206 -R o/r --help", "gh pr merge -h"} {

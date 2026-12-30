@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -701,7 +700,7 @@ func unknownDefaultBranch(input agents.Event, calls []commitCall) []problem {
 		}
 		if sub, _, d := gitSubcommand(w[1:], sc.dir); w[0] == "git" && sub == "push" {
 			tell(ruleMergeUnverified, d)
-		} else if _, merges := parseGhMerge(w[1:], sc.env); w[0] == "gh" && merges {
+		} else if _, merges := parseGhMerge(w[1:], sc); w[0] == "gh" && merges {
 			tell(ruleMergeUnverified, sc.dir)
 		}
 	}
@@ -833,6 +832,8 @@ type shellCommand struct {
 	// env is the environment the command runs in as far as the hook can tell: what an enclosing shell
 	// exported or assigned earlier, then the command's own leading assignments and env operands.
 	env map[string]string
+	// assigned are the command's own assignments in env, the ones it certainly gets.
+	assigned []string
 	// background is true when the command runs detached, ended by a lone &.
 	background bool
 }
@@ -868,7 +869,7 @@ func shellCommandsIn(command, cwd string, inherited map[string]string, whole boo
 				shellEnv[name] = value
 			}
 		}
-		sc := shellCommand{words: words, dir: at, writes: seg.writes, env: env, background: seg.background}
+		sc := shellCommand{words: words, dir: at, writes: seg.writes, env: env, assigned: assigned, background: seg.background}
 		switch {
 		case len(words) == 0:
 			maps.Copy(shellEnv, env)
@@ -1082,7 +1083,7 @@ func publishProblems(command, cwd, stateDir string, landing []int) (out []proble
 				}
 			}
 		case "gh":
-			if merge, ok := parseGhMerge(w[1:], sc.env); ok {
+			if merge, ok := parseGhMerge(w[1:], sc); ok {
 				settle(sc.dir)
 				ref, unread := mergedRef(sc.dir, merge)
 				add(problem{ruleMergeUnverified, unread})
@@ -1453,11 +1454,15 @@ var ghMergeValueFlags = []string{"--body", "--body-file", "--subject", "--match-
 const ghMergeValueLetters = "bFtAR"
 
 // ghMerge is what a gh pr merge names: its pull request and, when not the one gh finds itself, its repository.
-type ghMerge struct{ target, repo string }
+type ghMerge struct {
+	target, repo string
+	// maybeRepo is a GH_REPO an earlier command set, which this one may not get: it may be unset or never exported.
+	maybeRepo string
+}
 
 // parseGhMerge reads the words after gh as gh does, which takes an option anywhere, before pr and merge too, a value
 // joined to its option or not, and several short options in one word. ok is false when they merge nothing.
-func parseGhMerge(args []string, env map[string]string) (m ghMerge, ok bool) {
+func parseGhMerge(args []string, sc shellCommand) (m ghMerge, ok bool) {
 	var words []string
 	for i := 0; i < len(args); i++ {
 		a, next := args[i], ""
@@ -1507,12 +1512,19 @@ func parseGhMerge(args []string, env map[string]string) (m ghMerge, ok bool) {
 	if len(words) > 2 {
 		m.target = words[2]
 	}
-	m.repo = cmp.Or(m.repo, env["GH_REPO"])
+	if m.repo != "" {
+		return m, true
+	}
+	if slices.ContainsFunc(sc.assigned, func(a string) bool { return strings.HasPrefix(a, "GH_REPO=") }) {
+		m.repo = sc.env["GH_REPO"]
+	} else {
+		m.maybeRepo = sc.env["GH_REPO"]
+	}
 	return m, true
 }
 
-// mergedRef names what gh pr merge merges: the current branch without an argument, else the named local branch,
-// else the head commit gh reports for a number or URL; a lookup that fails gives the problem that denies it.
+// mergedRef names what gh pr merge merges: the current branch without an argument, else the named local branch when
+// no repository is named, else the head commit gh reports; a lookup that fails gives the problem that denies it.
 func mergedRef(dir string, m ghMerge) (ref, unread string) {
 	target := m.target
 	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
@@ -1520,9 +1532,12 @@ func mergedRef(dir string, m ghMerge) (ref, unread string) {
 		return "", ""
 	}
 	ref = "HEAD"
-	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); target != "" && target != branch {
+	if branch, _ := gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"); target != "" && (target != branch || m.repo != "" || m.maybeRepo != "") {
+		if m.maybeRepo != "" {
+			return "", fmt.Sprintf("gh pr merge %s runs after GH_REPO was set to %s, and this check cannot tell whether gh gets it: add -R %s, or -R with the repository you mean", target, m.maybeRepo, m.maybeRepo)
+		}
 		ref = "refs/heads/" + target
-		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err != nil {
+		if _, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref); err != nil || m.repo != "" {
 			short := lookupLeft() < probeTimeout
 			oid, err := prHead(root, target, m.repo)
 			if (err != nil || oid == "") && short {
