@@ -33,7 +33,7 @@ const counterEnv = "BUSHI_CONTEXT_COUNTER"
 const compactionReserve = 33_000
 
 // replyWait bounds how long the counter waits for Claude Code to write the reply whose calls just ended.
-const replyWait = 300 * time.Millisecond
+var replyWait = 300 * time.Millisecond
 
 // AfterBatch records the main thread's context zone and delivers a change to high or critical at once. With the
 // counter on, any other batch, a subagent's included, tells the agent what is left of its own context; a runtime whose

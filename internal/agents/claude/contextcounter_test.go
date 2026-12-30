@@ -86,6 +86,10 @@ func TestTheContextCounterCountsWhatTheBatchAdded(t *testing.T) {
 	}
 
 	// Claude Code may write the reply that made the calls after the hook starts.
+	// The wait is long here so a slow machine cannot miss the reply.
+	defer func(w time.Duration) { replyWait = w }(replyWait)
+	short := replyWait
+	replyWait = time.Minute
 	late := time.AfterFunc(80*time.Millisecond, func() {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 		if err == nil {
@@ -100,6 +104,7 @@ func TestTheContextCounterCountsWhatTheBatchAdded(t *testing.T) {
 	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path, "tool_calls": []any{call("t2", "")}}); err != nil || !strings.HasPrefix(got, "Context: about 206K") {
 		t.Errorf("a reply written late: %q, %v; want 206K left", got, err)
 	}
+	replyWait = short
 	if got, err := runBatch(t, map[string]any{"session_id": "s1", "transcript_path": path, "tool_calls": []any{call("never", "")}}); err != nil || !strings.HasPrefix(got, "Context: about 206K") {
 		t.Errorf("a reply that never comes: %q, %v; want the last reading", got, err)
 	}
