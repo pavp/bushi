@@ -38,6 +38,8 @@ func step() []int { return nil }
 var Unused = 1
 func init() { seed() }
 func seed() {}
+var _ = grow()
+func grow() int { return 1 }
 `,
 	"a/a_test.go": `package a_test
 
@@ -100,6 +102,13 @@ func TestHashChangesOnlyWithWhatTheTestReaches(t *testing.T) {
 		{"embedded file", "a/pages/one.txt", "one", "two", true},
 		{"opened file", "a/data/in.json", "{}", "[]", true},
 		{"new entry in a directory", "a/data/new.json", "", "{}", true},
+		{"method added to a type", "a/more.go", "", "package a\nfunc (Shape) String() string { return \"\" }\n", true},
+		{"method added to a test type", "a/more_test.go", "", "package a_test\nfunc (*fake) String() string { return \"\" }\n", true},
+		{"method added to another type", "lib/more.go", "", "package lib\ntype Other struct{}\nfunc (Other) String() string { return \"\" }\n", false},
+		{"new variable without a name that runs code", "c/c.go", "", "package c\nvar _ = grow()\nfunc grow() int { return 1 }\n", true},
+		{"new variable that only asserts a type", "c/c.go", "", "package c\ntype t struct{}\nvar _ any = (*t)(nil)\n", false},
+		{"function behind a variable without a name", "lib/lib.go", "func grow() int { return 1", "func grow() int { return 2", true},
+		{"new import for its effects", "c/c.go", "", "package c\nimport _ \"embed\"\n", true},
 	} {
 		if got := changed(t, reachModule, items, c.file, c.old, c.new); got != c.changes {
 			t.Errorf("%s: hash changed: %v, want %v; items %v", c.name, got, c.changes, items)

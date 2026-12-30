@@ -50,10 +50,68 @@ func (x *Index) Reach(dir, test string, profile, base, testlog io.Reader) ([]str
 		w.follow(declID(pkgDir, "init"), true)
 	}
 	w.follow(declID(dir, "TestMain"), true)
+	w.found[startupItem] = true
+	for id, decls := range x.decls {
+		if slices.ContainsFunc(decls, (*decl).runsUnnamed) {
+			w.follow(id, true)
+		}
+	}
+	for id, decls := range x.decls {
+		// A method can be called without a mention, as String is, so adding one to a reached type is a change.
+		if w.found[id] && slices.ContainsFunc(decls, func(d *decl) bool { return d.kind == token.TYPE }) {
+			w.found[methodsPrefix+strings.TrimPrefix(id, "decl:")] = true
+		}
+	}
 	if err := w.opened(testlog); err != nil {
 		return nil, err
 	}
 	return slices.Sorted(maps.Keys(w.found)), nil
+}
+
+// startupItem lists what a module runs at its start that no item names while it does not exist: the variables
+// without a name that run code, and the imports for their effects. methodsPrefix, before a type's directory and
+// name, makes the item that lists its methods.
+const startupItem, methodsPrefix = "startup:", "methods:"
+
+// runsUnnamed reports whether d is a variable without a name whose value is more than a conversion such as
+// (*T)(nil), which only asserts a type.
+func (d *decl) runsUnnamed() (runs bool) {
+	if d.test || d.kind != token.VAR || !strings.HasSuffix(d.id, ":_") {
+		return false
+	}
+	ast.Inspect(d.node, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			_, conversion := call.Fun.(*ast.ParenExpr)
+			runs = runs || !conversion
+		}
+		return !runs
+	})
+	return runs
+}
+
+// listed gives what startupItem or a methods item lists.
+func (x *Index) listed(id string) (names []string) {
+	if typ, ok := strings.CutPrefix(id, methodsPrefix); ok {
+		dir, name, _ := strings.Cut(typ, ":")
+		return slices.Clone(x.methods[dir+":("+name+")"])
+	}
+	if id != startupItem {
+		return nil
+	}
+	for _, f := range x.files {
+		for _, spec := range f.syntax.Imports {
+			if !f.test && spec.Name != nil && spec.Name.Name == "_" {
+				names = append(names, spec.Path.Value)
+			}
+		}
+		for _, d := range f.decls {
+			if d.runsUnnamed() {
+				names = append(names, d.id+" "+d.tokens())
+			}
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // follow reaches an item and what it mentions. startup says that it runs before any test, when coverage
