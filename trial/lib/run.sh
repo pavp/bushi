@@ -11,8 +11,8 @@
 # claude, recorded in the run's key.
 # claude's Bash runs /bin/bash with the driver's PATH (--check prints shell), so the user's ~/.zshrc aliases (ls=eza,
 # which waits on stdin) stay out of the session: Claude Code sources ~/.zshrc for zsh whatever ZDOTDIR says, and only
-# ~/.bashrc for bash. A turn ends when the terminal status leaves working or, since a Bash call moved to the
-# background keeps it working, once the session transcript records a turn end after that turn's prompt; an Agent call
+# ~/.bashrc for bash. A turn ends when the terminal leaves working and its turn count moves or, since a Bash call moved
+# to the background can hold back both, once the session transcript records a turn end after that turn's prompt; an Agent call
 # runs in the background too, so a turn also waits until every agent it launched has handed back
 # (run.sh --turn-ends <work> <config> <from line> <prompt> prints how many, --agents-pending how many agents still run).
 # Writes runs/r-<hex>/ (transcript.jsonl, engram.json, run.json, tasks/, driver.log) for bushi trial score and grade,
@@ -367,7 +367,15 @@ while IFS= read -r text || [[ -n $text ]]; do
         fi
         sleep 2
         ;;
-      *) if (($(turn_no) > before)) && (($(agents_pending "$work" "$config" "$from" "$text") == 0)); then break; fi; sleep 1 ;;
+      *)
+        if (($(turn_no) > before)) && (($(agents_pending "$work" "$config" "$from" "$text") == 0)); then break; fi
+        # The turn count can stay behind after a turn that ended while the status stayed working.
+        if (($(turn_ends "$work" "$config" "$from" "$text") > 0)); then
+          say "turn $turn: the transcript records its end while the turn count stays behind"
+          break
+        fi
+        sleep 1
+        ;;
     esac
   done
 done <"$here/turns.txt"

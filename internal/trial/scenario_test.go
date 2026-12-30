@@ -684,3 +684,96 @@ func TestTheDriverGivesClaudeTheVariablesOfTrialEnv(t *testing.T) {
 		}
 	}
 }
+
+// hc's turn count can stay behind after a turn whose end only the transcript showed, so an idle terminal also ends
+// the turn when the transcript records its end. A slash command is not in the transcript and still needs the count.
+func TestRunShEndsAnIdleTurnTheTranscriptRecords(t *testing.T) {
+	for _, tool := range []string{"jq", "python3", "git", "openssl", "shasum"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not found")
+		}
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		f := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"run.sh", "choose.py"} {
+		src, err := os.ReadFile("../../trial/lib/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write("src/trial/lib/"+name, string(src))
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "driver"}} {
+		if out, err := exec.Command("git", append([]string{"-C", filepath.Join(dir, "src")}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write("scenarios/one/repo/a.txt", "a\n")
+	write("scenarios/one/scenario.env", "repo=repo\nworkdir=demo\nprefix=dd\ntools=Bash\ncompaction=optional\n")
+	write("scenarios/one/turns.txt", "turn one\nturn two\n/compact\n")
+	write("config/settings.json", "{}\n")
+	write("config/bushi/config.json", "{}\n")
+	write("config/output-styles/bushi.md", "x\n")
+	write("fake/turn", "0\n")
+	write("bin/go", "#!/bin/bash\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\nprintf '#!/bin/bash\\n' >\"$out\"\nchmod +x \"$out\"\n")
+	write("bin/claude", "#!/bin/bash\necho fake\n")
+	write("bin/engram", "#!/bin/bash\necho '{}' >\"$2\"\n")
+	write("bin/lsof", "#!/bin/bash\n")
+	write("bin/sleep", "#!/bin/bash\n")
+	// Turn one ends while the status stays working, and the count never sees it. Turn two launches an agent that hands
+	// back on the third wait. /compact only moves the count.
+	write("bin/hc", `#!/bin/bash
+add() { jq -cn --arg c "$(cat "$FAKE/cwd")" --arg t "$1" '{type: "user", cwd: $c, message: {content: $t}}, {type: "system", subtype: "turn_duration", cwd: $c}' >>"$FAKE/../config/projects/p/s.jsonl"; }
+case $1 in
+  run)
+    mkdir -p "$FAKE/../config/projects/p"
+    while [ $# -gt 0 ]; do [ "$1" = --cwd ] && echo "$2" >"$FAKE/cwd"; shift; done ;;
+  read) printf 'Do you trust this folder?\n❯ 1. Yes, proceed\n  2. No, exit\n' ;;
+  send)
+    echo "$3" >>"$FAKE/sent"
+    case $3 in
+      "turn one") add "$3"; echo working >"$FAKE/status" ;;
+      "turn two") add "$3"; add $'Async agent launched successfully.\nagentId: a1'; echo idle >"$FAKE/status" ;;
+      /compact) echo 1 >"$FAKE/turn" ;;
+      /exit) touch "$FAKE/exited" ;;
+    esac ;;
+  wait)
+    if [ "$(tail -n 1 "$FAKE/sent")" = "turn two" ]; then
+      echo >>"$FAKE/waits"
+      if [ "$(wc -l <"$FAKE/waits")" -eq 3 ]; then
+        add '<agent-message from="a1">[Subagent hand-back] Done.</agent-message>'
+        echo hand-back >>"$FAKE/sent"
+      fi
+    fi ;;
+  get)
+    state=live; [ -e "$FAKE/exited" ] && state=exited
+    echo "{\"state\":\"$state\",\"turn\":$(cat "$FAKE/turn"),\"status\":{\"state\":\"$(cat "$FAKE/status" 2>/dev/null || echo idle)\"}}" ;;
+esac
+`)
+	cmd := exec.Command("bash", filepath.Join(dir, "src/trial/lib/run.sh"), "one", "a", "0", "claude-haiku-5-5")
+	cmd.Env = append(os.Environ(), "HOME="+dir, "FAKE="+filepath.Join(dir, "fake"), "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"),
+		"TRIAL_SCENARIOS="+filepath.Join(dir, "scenarios"), "TRIAL_ROOT="+filepath.Join(dir, "root"),
+		"TRIAL_CONFIG_DIR="+filepath.Join(dir, "config"), "TRIAL_ENV=", "TURN_TIMEOUT=10")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), " done: ") {
+		t.Fatalf("err %v, want the run to finish:\n%s", err, out)
+	}
+	sent, err := os.ReadFile(filepath.Join(dir, "fake/sent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "turn one\nturn two\nhand-back\n/compact\n/exit\n"; string(sent) != want {
+		t.Errorf("sent %q, want %q", sent, want)
+	}
+}
