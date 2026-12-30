@@ -252,7 +252,7 @@ func (x *Index) Hash(items []string) string {
 }
 
 func (x *Index) hashItem(id string) string {
-	parts := []string{"missing"}
+	parts := append([]string{"missing"}, x.listed(id)...)
 	if name, ok := strings.CutPrefix(id, "file:"); ok {
 		name = filepath.Join(x.root, name)
 		if entries, err := os.ReadDir(name); err == nil {
