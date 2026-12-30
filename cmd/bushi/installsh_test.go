@@ -62,6 +62,10 @@ func goodSums(name string, arc []byte) string {
 func runInstallSh(t *testing.T, srv *httptest.Server, dir string, args ...string) (string, error) {
 	t.Helper()
 	script, _ := filepath.Abs("../../install.sh")
+	// Reading the script makes it an input of the test, which does not see what sh reads.
+	if _, err := os.ReadFile(script); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("sh", append([]string{script}, args...)...)
 	cmd.Env = append(os.Environ(), "BUSHI_RELEASE_BASE="+srv.URL, "BUSHI_INSTALL_DIR="+dir)
 	out, err := cmd.CombinedOutput()
