@@ -78,21 +78,16 @@ func TestRenderCapsOnlyAnAgentWithATurnLimit(t *testing.T) {
 	}
 }
 
-func TestTheReviewerGetsOnlyReadingToolsAndStillAsksForEnvFiles(t *testing.T) {
+// The last matching rule wins and an agent's rules come after the user's, so a rule here on what the reviewer may use
+// would undo the user's own.
+func TestTheReviewerLosesToolsByNameAndLeavesTheUsersRulesForTheRest(t *testing.T) {
 	front, _ := agentParts(t, render(t, desiredState(t, Adapter{}.Features())), "bushi-reviewer")
 	_, got, _ := strings.Cut(front, "permissions:\n")
-	want := strings.Join([]string{
-		`  - { action: "*", resource: "*", effect: deny }`,
-		`  - { action: read, resource: "*", effect: allow }`,
-		`  - { action: read, resource: "*.env", effect: ask }`,
-		`  - { action: read, resource: "*.env.*", effect: ask }`,
-		`  - { action: read, resource: "*.env.example", effect: allow }`,
-		`  - { action: glob, resource: "*", effect: allow }`,
-		`  - { action: grep, resource: "*", effect: allow }`,
-		`  - { action: shell, resource: "*", effect: allow }`,
-		`  - { action: external_directory, resource: "*", effect: allow }`,
-	}, "\n")
-	if got != want {
-		t.Errorf("permissions:\n%s\nwant:\n%s", got, want)
+	var want []string
+	for _, action := range []string{"edit", "subagent", "question", "skill", "execute", "webfetch", "websearch"} {
+		want = append(want, `  - { action: `+action+`, resource: "*", effect: deny }`)
+	}
+	if got != strings.Join(want, "\n") {
+		t.Errorf("permissions:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
 	}
 }
