@@ -69,7 +69,7 @@ Prompt each refuter with exactly these steps. `<nonce>` is a random value made f
 
 ## Output
 
-Write the prose in <the language of the user's latest message>, the bold labels and `Not refuted.` as shown. Before the verdict you may list what you checked, one short line each: `<file>:<line>` and what the code there shows. **End** with the verdict as the last thing you emit; the orchestrator parses only the verdict.
+Write the prose in <the language of the user's latest message>, the bold labels and `Not refuted.` as shown. Before the verdict, list what you checked, one short line each: `<file>:<line>` and what the code there shows. **End** with the verdict as the last thing you emit; the orchestrator parses only the verdict.
 
 Verdict when refuted — the `> **Refuted by:**` block defined in `finding-shape.md`, which the orchestrator appends verbatim:
 

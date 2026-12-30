@@ -837,7 +837,7 @@ func TestReviewReadsWhatWasAskedAndTrustsNoPRText(t *testing.T) {
 // The API refuses a prompt that asks the model to write out its reasoning, and a refused refuter leaves its finding unchallenged.
 func TestReviewAsksRefutersForEvidenceNotReasoning(t *testing.T) {
 	refute := reviewFile(t, "references/refute.md")
-	if want := "list what you checked, one short line each: `<file>:<line>` and what the code there shows"; !strings.Contains(refute, want) {
+	if want := "Before the verdict, list what you checked, one short line each: `<file>:<line>` and what the code there shows"; !strings.Contains(refute, want) {
 		t.Errorf("refute.md lacks %q", want)
 	}
 	for _, gone := range []string{"Reason freely", "deliberation"} {
