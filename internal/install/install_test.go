@@ -74,6 +74,17 @@ var wantIDs = []string{
 	"skill.bushi-slice-plan/SKILL.md",
 	"skill.bushi-slice-plan/references/placement.md",
 	"skill.bushi-ui/SKILL.md",
+	"skill.bushi-review/SKILL.md",
+	"skill.bushi-review/references/dispatch.md",
+	"skill.bushi-review/references/finding-shape.md",
+	"skill.bushi-review/references/output-contract.md",
+	"skill.bushi-review/references/refute.md",
+	"skill.bushi-review/references/review-architecture.md",
+	"skill.bushi-review/references/review-readability.md",
+	"skill.bushi-review/references/review-reliability.md",
+	"skill.bushi-review/references/review-resilience.md",
+	"skill.bushi-review/references/review-risk.md",
+	"skill.bushi-review/references/review-spec.md",
 	"skill.bushi-work-unit-commits/SKILL.md",
 }
 

@@ -166,7 +166,10 @@ func TestStartupContentFitsTheBudget(t *testing.T) {
 		chars += len(a.Description)
 	}
 	for _, s := range skills {
-		chars += len(s.Name) + len(s.Description)
+		// The runtime keeps a skill only the user launches out of the model's listing.
+		if !strings.Contains(s.Files[len(s.Files)-1].Content, "\ndisable-model-invocation: true\n") {
+			chars += len(s.Name) + len(s.Description)
+		}
 	}
 	t.Logf("start-up content: about %d estimated tokens", chars/4)
 	if tokens := chars / 4; tokens > startupBudgetEstimate {

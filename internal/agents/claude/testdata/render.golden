@@ -180,6 +180,116 @@
     "Content": ""
   },
   {
+    "ID": "skill.bushi-review/references/dispatch.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/dispatch.md",
+    "Match": "",
+    "Hash": "e790d5ed158f63a65666c88aef1386ec6315b983e0408acf16c61918b48adf0b",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/finding-shape.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/finding-shape.md",
+    "Match": "",
+    "Hash": "b92f1d7769651893807a2ddc4f6279065523b4cc303d95c9aa970d0086edfaf7",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/output-contract.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/output-contract.md",
+    "Match": "",
+    "Hash": "d30713ec14d7e13ae43528fafe6ada598a548f95946816909bde844f7443def1",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/refute.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/refute.md",
+    "Match": "",
+    "Hash": "4158adda4f34c4f18f9c47440cff0325b95d35419a401e67801f1d3280dd1016",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/review-architecture.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/review-architecture.md",
+    "Match": "",
+    "Hash": "b8f7dcd50bce128b2ce87d482690c4632bcec431a0613f8583508013884170c5",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/review-readability.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/review-readability.md",
+    "Match": "",
+    "Hash": "778d37c7f23965a8f4414615610599dd651adeee7c0a8768a7989fddaca2c700",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/review-reliability.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/review-reliability.md",
+    "Match": "",
+    "Hash": "4680ff98129edd6e39333878c5e288980a01a7a6d2ab396738d35d191968eef5",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/review-resilience.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/review-resilience.md",
+    "Match": "",
+    "Hash": "6d0cc6b9a4c4908b06bbf1fbabc57a9b92eeea1b2920d2673a19af59be12708a",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/review-risk.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/review-risk.md",
+    "Match": "",
+    "Hash": "725ddfb4d0c0271f4151cc8ce172987a3de0b2d8dc52609bbe3db60be846af4e",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/references/review-spec.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/references/review-spec.md",
+    "Match": "",
+    "Hash": "9681a4d9cf56da4c15207286cb4538e3d8c1f55fc2838e3f5ba9da41bc35acda",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
+    "ID": "skill.bushi-review/SKILL.md",
+    "Kind": "file",
+    "File": "/cfg/skills/bushi-review/SKILL.md",
+    "Match": "",
+    "Hash": "55b4aee06855dd1fdaa17babfa21ed5d5e976a15f61162c8ba0705068d7b7439",
+    "OnForeign": "",
+    "JSONPath": null,
+    "Content": ""
+  },
+  {
     "ID": "skill.bushi-slice-diff/references/slicing-details.md",
     "Kind": "file",
     "File": "/cfg/skills/bushi-slice-diff/references/slicing-details.md",

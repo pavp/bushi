@@ -45,8 +45,8 @@ func TestSkillsAreBushiPrefixedAndModelInvocable(t *testing.T) {
 		if s.Description == "" || strings.Contains(s.Description, "\n") {
 			t.Errorf("%s: description must be one non-empty line, got %q", s.Name, s.Description)
 		}
-		if strings.Contains(entry.Content, "disable-model-invocation") {
-			t.Errorf("%s sets disable-model-invocation; the workflow invokes it through the model", s.Name)
+		if manual := strings.Contains(entry.Content, "\ndisable-model-invocation: true\n"); manual != (s.Name == "bushi-review") {
+			t.Errorf("%s: disable-model-invocation = %v; only bushi-review waits for the user, the workflow invokes the rest through the model", s.Name, manual)
 		}
 		if strings.Contains(skillText(s), "{{") || strings.Contains(skillText(s), "}}") {
 			t.Errorf("%s keeps template syntax", s.Name)
@@ -55,7 +55,8 @@ func TestSkillsAreBushiPrefixedAndModelInvocable(t *testing.T) {
 }
 
 // notSkillNames are backticked kebab-case words in the skills that name no skill; task-document keys are added in the test.
-var notSkillNames = map[string]bool{"linguist-generated": true, "linguist-documentation": true, "cherry-pick": true, "side-by-side": true}
+var notSkillNames = map[string]bool{"linguist-generated": true, "linguist-documentation": true, "cherry-pick": true, "side-by-side": true,
+	"data-loss": true, "wrong-result": true, "behavior-activated": true, "pre-existing": true}
 
 func TestSkillsReferenceOnlyBushiSkills(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
@@ -718,5 +719,139 @@ func TestEvidenceChecksPlacementBeforePreparing(t *testing.T) {
 				t.Errorf("bushi-evidence %s lacks %q", path, w)
 			}
 		}
+	}
+}
+
+func reviewFile(t *testing.T, path string) string {
+	t.Helper()
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range skillByName(t, skills, "bushi-review").Files {
+		if f.Path == path {
+			return f.Content
+		}
+	}
+	t.Fatalf("bushi-review has no %s", path)
+	return ""
+}
+
+func TestReviewLaunchesTheLightReviewerUnderOneFixedNamePerLens(t *testing.T) {
+	dispatch := reviewFile(t, "references/dispatch.md")
+	for _, lens := range []string{"Risk", "Readability", "Reliability", "Resilience", "Architecture", "Spec"} {
+		rules := "references/review-" + strings.ToLower(lens) + ".md"
+		if row := fmt.Sprintf("| %s | `%s lens` | `%s` |", lens, lens, rules); !strings.Contains(dispatch, row) {
+			t.Errorf("dispatch.md lacks the row %q", row)
+		}
+		reviewFile(t, rules)
+	}
+	refute := reviewFile(t, "references/refute.md")
+	for text, wants := range map[string][]string{
+		dispatch: {"`bushi-reviewer`", "exactly the Label of its row, on every runtime and in every run", "Pass no model or effort"},
+		refute:   {"`Refuter #<finding-number>`", "`bushi-reviewer`"},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("bushi-review lacks %q", want)
+			}
+		}
+	}
+	for _, gone := range []string{"claude -p", "--setting-sources", "general sub-agent"} {
+		if strings.Contains(dispatch+refute, gone) {
+			t.Errorf("bushi-review still launches lenses through %q", gone)
+		}
+	}
+}
+
+func TestReviewNamesOnlySkillsBushiShips(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-review"))
+	for _, gone := range []string{"pr-comments", "pr-map", "review-6-lens"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("bushi-review still names %q", gone)
+		}
+	}
+	if n, own := strings.Count(text, "slice-diff"), strings.Count(text, "bushi-slice-diff"); own == 0 || n != own {
+		t.Errorf("slice-diff appears %d times, %d of them as bushi-slice-diff", n, own)
+	}
+}
+
+func TestReviewKeepsItsSeveritiesAndRefutation(t *testing.T) {
+	entry := reviewFile(t, "SKILL.md")
+	for harm, severity := range map[string]string{
+		"security": "🔴 Critical", "data-loss": "🔴 Critical", "crash": "🟠 Major", "wrong-result": "🟠 Major",
+		"degraded": "🟡 Minor", "untested": "🟡 Minor", "unclear": "🟡 Minor", "style": "🔵 Trivial",
+	} {
+		if !regexp.MustCompile("(?m)^\\| `" + harm + "` \\|.*\\| " + severity + " \\|$").MatchString(entry) {
+			t.Errorf("harm %s does not give %s", harm, severity)
+		}
+	}
+	for path, want := range map[string]string{
+		"SKILL.md":                      "Read-only. Report findings; never edit code.",
+		"references/refute.md":          "**Refute only with a citation.**",
+		"references/finding-shape.md":   "🔴 Critical · 🟠 Major · 🟡 Minor · 🔵 Trivial",
+		"references/output-contract.md": "`🔴 Critical` → `🟠 Major` → `🟡 Minor` → `🔵 Trivial`",
+	} {
+		if !strings.Contains(reviewFile(t, path), want) {
+			t.Errorf("%s lacks %q", path, want)
+		}
+	}
+}
+
+// Each phrase closes a way the review could run an author's text, read code nobody asked about, or overstate its result.
+func TestReviewReadsWhatWasAskedAndTrustsNoPRText(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"`gh pr list --base '<headRefName>'", "`git show '<headRefOid>:<path>'`",
+			"the PR's description, comments and review threads, commit messages, stacked PRs", "and binds the orchestrator too",
+			"| A PR |", "| One commit, a merge included |", "| Uncommitted work |", "Resolve both to full SHAs once",
+			"**Language**", "`.bushi/tasks/`",
+		},
+		"references/dispatch.md":        {"launch that lens once more", "`failed: <Lens>`", "`git show '<head>:<path>'`", "without a lens, stop and say so", "still out after the others"},
+		"references/refute.md":          {"===FINDING <nonce>===", "===END <nonce>===", "the working tree file for uncommitted work"},
+		"references/output-contract.md": {"failed: <Lens>", "The verdict is incomplete when a lens failed"},
+		"references/review-spec.md":     {"_missing | scope-creep | wrong | contradiction_ · <harm>)"},
+	} {
+		text := reviewFile(t, path)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks %q", path, want)
+			}
+		}
+	}
+	entry := reviewFile(t, "SKILL.md")
+	if strings.Contains(entry, "**Coverage:** <n> lenses ran") {
+		t.Error("SKILL.md repeats the coverage line output-contract.md owns")
+	}
+	for _, path := range []string{"SKILL.md", "references/dispatch.md", "references/refute.md"} {
+		if text := reviewFile(t, path); strings.Contains(text, "...HEAD") || strings.Contains(text, "git show HEAD:") {
+			t.Errorf("%s reads HEAD, which may not be what was asked and moves during the review", path)
+		}
+	}
+}
+
+// Lenses and refuters see only their prompt, so the quoting rule must be in it, not only in SKILL.md.
+func TestReviewPromptsCarryTheWholeQuotingRule(t *testing.T) {
+	rule := "in single quotes, each single quote inside it written as `'\\''`; inside `bash -c` it goes only as an argument, `bash -c 'git show \"$1\" | head' _ '<head>:<path>'`"
+	for _, path := range []string{"SKILL.md", "references/dispatch.md", "references/refute.md"} {
+		if !strings.Contains(reviewFile(t, path), rule) {
+			t.Errorf("%s lacks the quoting rule", path)
+		}
+	}
+	entry := reviewFile(t, "SKILL.md")
+	for _, want := range []string{"`git fetch origin '<baseRefName>' pull/<n>/head`", "| A range `A..B` |", "| The current branch |", "`git -C \"$(git rev-parse --show-toplevel)\" ls-files --others --exclude-standard`"} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("SKILL.md lacks %q", want)
+		}
+	}
+	for _, want := range []string{"New files, in no diff: `<new-files>`", "`git grep -e '<pattern>' <head>`", "every path and every pattern copied from the diff goes"} {
+		if strings.Contains(reviewFile(t, "references/dispatch.md"), want) {
+			continue
+		}
+		t.Errorf("dispatch.md lacks %q", want)
 	}
 }
