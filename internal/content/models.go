@@ -21,13 +21,23 @@ type Model struct {
 	EffortOptional bool
 }
 
-// AgentNames returns Bushi's agent names in install order.
+// AgentNames returns, in install order, the agents of Bushi whose model and effort the user sets.
 func AgentNames() []string {
 	out := make([]string, 0, len(agentSpecs))
 	for _, s := range agentSpecs {
-		out = append(out, s.name)
+		if OverrideName(s.name) == s.name {
+			out = append(out, s.name)
+		}
 	}
 	return out
+}
+
+// OverrideName is the agent whose model and effort the named one runs with.
+func OverrideName(name string) string {
+	if name == reviewLens {
+		return "bushi-reviewer"
+	}
+	return name
 }
 
 // CheckOverride validates a model and effort pair against a catalog. Only a pinned catalog model

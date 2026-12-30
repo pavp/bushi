@@ -62,7 +62,7 @@ Each lens sweeps its OWN review material with its OWN rules — never another le
 
 ## Dispatch mechanism
 
-Launch each lens as its own `bushi-reviewer` through the {{.Vocab.Agent}} tool, all in one turn, then wait until every one has reported. It is read-only, sees nothing but its prompt, and starts without the user's instructions, tools and skills: inherited context is most of a reviewer's cost (on a 773-line PR a reviewer that inherited it cost about three times as much and found no more).
+Launch each lens as its own `bushi-review-lens` through the {{.Vocab.Agent}} tool, all in one turn, then wait until every one has reported. It is read-only, sees nothing but its prompt, and starts without the user's instructions, tools and skills: inherited context is most of a reviewer's cost (on a 773-line PR a reviewer that inherited it cost about three times as much and found no more).
 
 - The Label is the launch's description and nothing is added to it. The prompt says which files to read; never paste a rules file into it.
 - Pass no model or effort: the user sets both for `bushi-reviewer` in Bushi's menu, and until then it runs on the session's.

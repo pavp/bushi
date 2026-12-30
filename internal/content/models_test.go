@@ -1,6 +1,7 @@
 package content
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,18 @@ func TestCheckOverride(t *testing.T) {
 				t.Errorf("warnings = %q, want %q", got, tc.wantWarn)
 			}
 		})
+	}
+}
+
+// The lens agent takes the reviewer's model and effort, so the user sets one agent for a whole review.
+func TestTheReviewersModelIsTheWholeReviews(t *testing.T) {
+	for name, want := range map[string]string{"bushi-review-lens": "bushi-reviewer", "bushi-reviewer": "bushi-reviewer", "bushi-writer": "bushi-writer"} {
+		if got := OverrideName(name); got != want {
+			t.Errorf("OverrideName(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if slices.Contains(AgentNames(), "bushi-review-lens") {
+		t.Error("the lens agent has a model of its own to set")
 	}
 }
 

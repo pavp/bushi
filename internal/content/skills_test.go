@@ -748,8 +748,8 @@ func TestReviewLaunchesTheLightReviewerUnderOneFixedNamePerLens(t *testing.T) {
 	}
 	refute := reviewFile(t, "references/refute.md")
 	for text, wants := range map[string][]string{
-		dispatch: {"`bushi-reviewer`", "exactly the Label of its row, on every runtime and in every run", "Pass no model or effort"},
-		refute:   {"`Refuter #<finding-number>`", "`bushi-reviewer`"},
+		dispatch: {"`bushi-review-lens`", "exactly the Label of its row, on every runtime and in every run", "Pass no model or effort"},
+		refute:   {"`Refuter #<finding-number>`", "`bushi-review-lens`"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(text, want) {
