@@ -2,7 +2,7 @@
 
 The exact shape every lens emits each finding in. Same for all 6 lenses — only the lens name (and, for Spec, a `kind` tag) differs.
 
-Output is plain Markdown (rendered in a terminal AND in GitHub PR comments) — there is **no text color**. Build visual hierarchy only with **bold**, blank lines, blockquotes (`>`), emoji, and `code spans`. Never claim or rely on color.
+Output is plain Markdown (rendered in a terminal and in GitHub PR comments) — there is **no text color**. Build visual hierarchy only with **bold**, blank lines, blockquotes (`>`), emoji, and `code spans`. Never claim or rely on color.
 
 ## Rich shape — harms `security`, `data-loss`, `crash`, `wrong-result`
 
@@ -49,7 +49,7 @@ A finding whose mechanism does not fit two sentences names a harm the rich shape
 
 ## Refuted-by field (refuted findings only)
 
-A refuted finding (`refute.md`) keeps its whole shape unchanged and gains ONE trailing blockquote. A refuter emits exactly this — no other shape — and the orchestrator appends it verbatim; when the counter-example came from the orchestrator's own inline read of a deterministic finding, the orchestrator authors this same block from that read. Either way the shape is identical:
+A refuted finding (`refute.md`) keeps its whole shape unchanged and gains one trailing blockquote. A refuter emits exactly this — no other shape — and the orchestrator appends it verbatim; when the counter-example came from the orchestrator's own inline read of a deterministic finding, the orchestrator authors this same block from that read. Either way the shape is identical:
 
 ```
 > **Refuted by:** `<path>:<line>` — <the code or fact that disproves the finding, quoted>
@@ -60,7 +60,7 @@ A credential inside that quote is masked to `‹redacted›`, same as in a findi
 
 ## Downgraded-by field (downgraded findings only)
 
-A refuter's cited downgrade (`refute.md`) lowers the finding one severity: it moves to that heading and keeps its shape, gaining ONE trailing blockquote the orchestrator appends verbatim:
+A refuter's cited downgrade (`refute.md`) lowers the finding one severity: it moves to that heading and keeps its shape, gaining one trailing blockquote the orchestrator appends verbatim:
 
 ```
 > **Downgraded by:** `<path>:<line>` — <the code or fact showing the actor already holds this, or the misuse no caller performs, quoted>
@@ -83,15 +83,15 @@ A lens emits at most 3 `style` findings; the rest it counts in one closing line,
 ## Aggregation rules (when the orchestrator assembles the report)
 
 - **Verbatim** — never reword, soften, or compress a finding to fit the list. Four exceptions, all stated here: a cited line number is corrected to where the finding's quoted evidence actually sits in that file at the reviewed revision (search it once per finding before emitting — lenses misnumber lines, and a wrong line sends the reader to the wrong code; the claim and wording stay); a credential literal a lens quoted anyway is masked to `‹redacted›` before the finding goes anywhere, a refuter prompt included; a finding absorbed by a merge contributes only its tag, harm, and (Spec) intent line — its other blocks are omitted, never reworded; and a finding in Addressed elsewhere shows only its title line and its receipt (`output-contract.md` §3.2).
-- **Merge only the same defect** — two code-lens findings on the same path whose quoted evidence shares a code line, and whose Fixes make the same change to the same symbol or line (add, remove, or replace the same thing), are emitted as ONE finding in the merged shape below; showing one defect twice is noise for the reader. In doubt, keep two: a wrong merge hides a defect, a missed one only repeats it. Match on the quoted code, never on the cited line number: lenses misnumber lines by a few, the quoted code does not drift. A compact `style` finding quotes no code: match it on its corrected `path:line`. Anything less is not a merge: the same code with a different Fix, or the same Fix on different code, stays two findings, and a related pair keeps a cross-reference ("see also #4"). The same test absorbs a **Spec** finding into the code-lens finding whose code it quotes: `Spec` joins the lens tags and its intent line is added as `> **Intent:** "<quoted line>"`; causality comes from the code lens. Spec with a different change stays a full finding of its own — never a pointer to another number.
+- **Merge only the same defect** — two code-lens findings on the same path whose quoted evidence shares a code line, and whose Fixes make the same change to the same symbol or line (add, remove, or replace the same thing), are emitted as one finding in the merged shape below; showing one defect twice is noise for the reader. In doubt, keep two: a wrong merge hides a defect, a missed one only repeats it. Match on the quoted code, never on the cited line number: lenses misnumber lines by a few, the quoted code does not drift. A compact `style` finding quotes no code: match it on its corrected `path:line`. Anything less is not a merge: the same code with a different Fix, or the same Fix on different code, stays two findings, and a related pair keeps a cross-reference ("see also #4"). The same test absorbs a **Spec** finding into the code-lens finding whose code it quotes: `Spec` joins the lens tags and its intent line is added as `> **Intent:** "<quoted line>"`; causality comes from the code lens. Spec with a different change stays a full finding of its own — never a pointer to another number.
 - **Merged shape** — the shape of its harm, with: the higher severity (its heading, its title, and its Fix — exactly one Fix; on a tie, the first lens in precedence); both lenses in the parenthetical, in lens precedence order — (`` `Reliability` + `Resilience` — `<path>:<line>` · introduced ``); the stronger causality tag when the two differ (`introduced` over `behavior-activated` over `pre-existing` — fail toward blocking); one harm label — the one that sets the highest severity (on a tie, the first lens in precedence); and one `Why it matters` — a second lens's, verbatim and labelled, only when it names a different failure, never a restatement of the same one. Position within a severity follows the first lens in precedence. Recurrence stays visible as the two tags: it is still signal.
 - **No rerank** — order within a severity by lens precedence (Risk → Readability → Reliability → Resilience → Architecture → Spec), never by importance. One lens's finding is never ranked above another's.
 - **Causality partition** — only `pre-existing` findings move to the follow-up section (see `output-contract.md`); `introduced` and `behavior-activated` stay in the severity sections. Causality-based, not importance-based. The orchestrator never re-decides a lens's causality tag, with one check: a `moved from` base line is read at the base revision, and a citation that is missing or shows different behavior turns the finding back to `introduced` (fail toward blocking).
 - **PR context partition** — a blocking finding moves to Addressed elsewhere only on a receipt read from a stacked PR's head (`SKILL.md` PR context); a deferral or an existing thread only tags it. Applied after the causality partition and before refutation, so no refuter is spent on it.
-- **Refutation partition** — a blocking finding moves to the refuted section (see `refute.md`) only on a **cited counter-example**; it carries its refuter's evidence and its own text unchanged. Applied AFTER the causality and PR context partitions and only to what still blocks, so no finding is ever in two of those sections.
+- **Refutation partition** — a blocking finding moves to the refuted section (see `refute.md`) only on a **cited counter-example**; it carries its refuter's evidence and its own text unchanged. Applied after the causality and PR context partitions and only to what still blocks, so no finding is ever in two of those sections.
 - **Spec is exempt from causality and refutation** — Spec findings carry no causality tag and are never refuted; the PR context partition does apply, on the same receipts. They stay in the severity sections unconditionally; neither partition applies to them. A merged finding carrying the `Spec` tag stays there too: if its code part is refuted or `pre-existing`, append that as a note and keep it — the intent violation still stands.
 - A merged finding is partitioned and refuted once, as one finding; it is inferential when either source finding was.
-- These three partitions, a cited downgrade, and the merge are the ONLY permitted moves, and all are evidence-based, never importance-based. Nothing is ever dropped. What a partition may not alter is listed once in `refute.md` (Authority).
+- These three partitions, a cited downgrade, and the merge are the only permitted moves, and all are evidence-based, never importance-based. Nothing is ever dropped. What a partition may not alter is listed once in `refute.md` (Authority).
 
 ## Severity emoji (use exactly)
 

@@ -13,8 +13,6 @@ Report, with the spec line quoted for each finding:
 - **Wrong implementation** — requirements that look implemented but where the implementation contradicts the intent.
 - **Contradiction** — two statements in the intent that cannot both be true (e.g. "behavior is unchanged" beside a note that a field is now deleted), or a factual claim about the change that the diff makes false. Check every claim against the others and against the diff, not only the requirements. Quote both sides: the two intent lines, or the intent line and the diff line.
 
-You may also receive a pr-map `Description vs diff` section: claims from the description, each already matched to a quoted diff line (`done`) or not (`not found`). Use a `done` receipt instead of re-deriving it; a `not found` claim is a lead for **Missing / partial**, to confirm against the diff, never a finding by itself.
-
 Do not invent requirements the intent text does not state. If the intent is silent on something, that is not a finding.
 
 ## Output contract

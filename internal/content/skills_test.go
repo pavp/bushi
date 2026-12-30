@@ -45,8 +45,8 @@ func TestSkillsAreBushiPrefixedAndModelInvocable(t *testing.T) {
 		if s.Description == "" || strings.Contains(s.Description, "\n") {
 			t.Errorf("%s: description must be one non-empty line, got %q", s.Name, s.Description)
 		}
-		if strings.Contains(entry.Content, "disable-model-invocation") {
-			t.Errorf("%s sets disable-model-invocation; the workflow invokes it through the model", s.Name)
+		if manual := strings.Contains(entry.Content, "\ndisable-model-invocation: true\n"); manual != (s.Name == "bushi-review") {
+			t.Errorf("%s: disable-model-invocation = %v; only bushi-review waits for the user, the workflow invokes the rest through the model", s.Name, manual)
 		}
 		if strings.Contains(skillText(s), "{{") || strings.Contains(skillText(s), "}}") {
 			t.Errorf("%s keeps template syntax", s.Name)
@@ -55,7 +55,8 @@ func TestSkillsAreBushiPrefixedAndModelInvocable(t *testing.T) {
 }
 
 // notSkillNames are backticked kebab-case words in the skills that name no skill; task-document keys are added in the test.
-var notSkillNames = map[string]bool{"linguist-generated": true, "linguist-documentation": true, "cherry-pick": true, "side-by-side": true}
+var notSkillNames = map[string]bool{"linguist-generated": true, "linguist-documentation": true, "cherry-pick": true, "side-by-side": true,
+	"data-loss": true, "wrong-result": true, "behavior-activated": true, "pre-existing": true}
 
 func TestSkillsReferenceOnlyBushiSkills(t *testing.T) {
 	skills, err := Skills(DefaultThresholds)
@@ -717,6 +718,86 @@ func TestEvidenceChecksPlacementBeforePreparing(t *testing.T) {
 			if !strings.Contains(text, w) {
 				t.Errorf("bushi-evidence %s lacks %q", path, w)
 			}
+		}
+	}
+}
+
+func reviewFile(t *testing.T, path string) string {
+	t.Helper()
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range skillByName(t, skills, "bushi-review").Files {
+		if f.Path == path {
+			return f.Content
+		}
+	}
+	t.Fatalf("bushi-review has no %s", path)
+	return ""
+}
+
+func TestReviewLaunchesTheLightReviewerUnderOneFixedNamePerLens(t *testing.T) {
+	dispatch := reviewFile(t, "references/dispatch.md")
+	for _, lens := range []string{"Risk", "Readability", "Reliability", "Resilience", "Architecture", "Spec"} {
+		rules := "references/review-" + strings.ToLower(lens) + ".md"
+		if row := fmt.Sprintf("| %s | `%s lens` | `%s` |", lens, lens, rules); !strings.Contains(dispatch, row) {
+			t.Errorf("dispatch.md lacks the row %q", row)
+		}
+		reviewFile(t, rules)
+	}
+	refute := reviewFile(t, "references/refute.md")
+	for text, wants := range map[string][]string{
+		dispatch: {"`bushi-reviewer`", "exactly the Label of its row, on every runtime and in every run", "Pass no model or effort"},
+		refute:   {"`Refuter #<finding-number>`", "`bushi-reviewer`"},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("bushi-review lacks %q", want)
+			}
+		}
+	}
+	for _, gone := range []string{"claude -p", "--setting-sources", "general sub-agent"} {
+		if strings.Contains(dispatch+refute, gone) {
+			t.Errorf("bushi-review still launches lenses through %q", gone)
+		}
+	}
+}
+
+func TestReviewNamesOnlySkillsBushiShips(t *testing.T) {
+	skills, err := Skills(DefaultThresholds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := skillText(skillByName(t, skills, "bushi-review"))
+	for _, gone := range []string{"pr-comments", "pr-map", "review-6-lens"} {
+		if strings.Contains(text, gone) {
+			t.Errorf("bushi-review still names %q", gone)
+		}
+	}
+	if n, own := strings.Count(text, "slice-diff"), strings.Count(text, "bushi-slice-diff"); own == 0 || n != own {
+		t.Errorf("slice-diff appears %d times, %d of them as bushi-slice-diff", n, own)
+	}
+}
+
+func TestReviewKeepsItsSeveritiesAndRefutation(t *testing.T) {
+	entry := reviewFile(t, "SKILL.md")
+	for harm, severity := range map[string]string{
+		"security": "🔴 Critical", "data-loss": "🔴 Critical", "crash": "🟠 Major", "wrong-result": "🟠 Major",
+		"degraded": "🟡 Minor", "untested": "🟡 Minor", "unclear": "🟡 Minor", "style": "🔵 Trivial",
+	} {
+		if !regexp.MustCompile("(?m)^\\| `" + harm + "` \\|.*\\| " + severity + " \\|$").MatchString(entry) {
+			t.Errorf("harm %s does not give %s", harm, severity)
+		}
+	}
+	for path, want := range map[string]string{
+		"SKILL.md":                      "Read-only. Report findings; never edit code.",
+		"references/refute.md":          "**Refute only with a citation.**",
+		"references/finding-shape.md":   "🔴 Critical · 🟠 Major · 🟡 Minor · 🔵 Trivial",
+		"references/output-contract.md": "`🔴 Critical` → `🟠 Major` → `🟡 Minor` → `🔵 Trivial`",
+	} {
+		if !strings.Contains(reviewFile(t, path), want) {
+			t.Errorf("%s lacks %q", path, want)
 		}
 	}
 }
