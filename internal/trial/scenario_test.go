@@ -2,6 +2,7 @@ package trial
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -600,8 +601,8 @@ func TestRunShTurnEndsWaitsForAgentHandBack(t *testing.T) {
 }
 
 // The driver ends a turn whose status went idle once no agent launched after its prompt still runs. A slash command
-// such as /compact never appears as a user record nor records a turn end, so it has no agents pending.
-func TestRunShAgentsPending(t *testing.T) {
+// such as /compact never appears as a user record nor records a turn end, so all its numbers are 0.
+func TestRunShTurnState(t *testing.T) {
 	dir := t.TempDir()
 	work, config := filepath.Join(dir, "work"), filepath.Join(dir, "config")
 	main := filepath.Join(config, "projects", "p", "s.jsonl")
@@ -615,23 +616,23 @@ func TestRunShAgentsPending(t *testing.T) {
 	if err := os.WriteFile(main, []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pending := func(text string) string {
+	state := func(text string) string {
 		t.Helper()
-		out, _ := exec.Command("bash", "../../trial/lib/run.sh", "--agents-pending", work, config, "0", text).CombinedOutput()
+		out, _ := exec.Command("bash", "../../trial/lib/run.sh", "--turn-state", work, config, "0", text).CombinedOutput()
 		return string(out)
 	}
-	if got := pending("map it"); got != "1\n" {
-		t.Errorf("agent running: %q, want 1", got)
+	if got := state("map it"); got != "1 0 1\n" {
+		t.Errorf("agent running: %q, want 1 0 1", got)
 	}
-	if got := pending("/compact"); got != "0\n" {
-		t.Errorf("slash command: %q, want 0", got)
+	if got := state("/compact"); got != "0 0 0\n" {
+		t.Errorf("slash command: %q, want 0 0 0", got)
 	}
 	lines += user(`"Another Claude session sent a message:\n<agent-message from=\"a1\">\n[Subagent hand-back] Done.\n</agent-message>"`)
 	if err := os.WriteFile(main, []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := pending("map it"); got != "0\n" {
-		t.Errorf("agent handed back: %q, want 0", got)
+	if got := state("map it"); got != "0 0 1\n" {
+		t.Errorf("agent handed back: %q, want 0 0 1", got)
 	}
 }
 
@@ -685,8 +686,8 @@ func TestTheDriverGivesClaudeTheVariablesOfTrialEnv(t *testing.T) {
 	}
 }
 
-// hc's turn count can stay behind after a turn whose end only the transcript showed, so an idle terminal also ends
-// the turn when the transcript records its end. A slash command is not in the transcript and still needs the count.
+// hc's turn count can stay behind after a turn whose end only the transcript showed, and move during the next one, so
+// the transcript decides for every prompt it holds. A slash command or a queued prompt is not in it and needs the count.
 func TestRunShEndsAnIdleTurnTheTranscriptRecords(t *testing.T) {
 	for _, tool := range []string{"jq", "python3", "git", "openssl", "shasum"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -721,7 +722,7 @@ func TestRunShEndsAnIdleTurnTheTranscriptRecords(t *testing.T) {
 	}
 	write("scenarios/one/repo/a.txt", "a\n")
 	write("scenarios/one/scenario.env", "repo=repo\nworkdir=demo\nprefix=dd\ntools=Bash\ncompaction=optional\n")
-	write("scenarios/one/turns.txt", "turn one\nturn two\n/compact\n")
+	write("scenarios/one/turns.txt", "turn one\nturn two\nturn three\nturn four\nturn five\n/compact\n")
 	write("config/settings.json", "{}\n")
 	write("config/bushi/config.json", "{}\n")
 	write("config/output-styles/bushi.md", "x\n")
@@ -731,10 +732,15 @@ func TestRunShEndsAnIdleTurnTheTranscriptRecords(t *testing.T) {
 	write("bin/engram", "#!/bin/bash\necho '{}' >\"$2\"\n")
 	write("bin/lsof", "#!/bin/bash\n")
 	write("bin/sleep", "#!/bin/bash\n")
-	// Turn one ends while the status stays working, and the count never sees it. Turn two launches an agent that hands
-	// back on the third wait. /compact only moves the count.
+	// Turn one ends while the status stays working, and the count sees it only on turn two's first wait, before the
+	// transcript holds turn two's prompt. Turn two launches an agent that hands back on the third wait. Turn three
+	// waits in claude's queue, so only the count shows its end. Turn four's record precedes its end, with the count
+	// already moved. Turn five never records an end. /compact only moves the count, on its third wait, after a late
+	// move for the turn before on its first.
 	write("bin/hc", `#!/bin/bash
-add() { jq -cn --arg c "$(cat "$FAKE/cwd")" --arg t "$1" '{type: "user", cwd: $c, message: {content: $t}}, {type: "system", subtype: "turn_duration", cwd: $c}' >>"$FAKE/../config/projects/p/s.jsonl"; }
+user() { jq -cn --arg c "$(cat "$FAKE/cwd")" --arg t "$1" '{type: "user", cwd: $c, message: {content: $t}}' >>"$FAKE/../config/projects/p/s.jsonl"; }
+end() { jq -cn --arg c "$(cat "$FAKE/cwd")" '{type: "system", subtype: "turn_duration", cwd: $c}' >>"$FAKE/../config/projects/p/s.jsonl"; }
+add() { user "$1"; end; }
 case $1 in
   run)
     mkdir -p "$FAKE/../config/projects/p"
@@ -744,17 +750,26 @@ case $1 in
     echo "$3" >>"$FAKE/sent"
     case $3 in
       "turn one") add "$3"; echo working >"$FAKE/status" ;;
-      "turn two") add "$3"; add $'Async agent launched successfully.\nagentId: a1'; echo idle >"$FAKE/status" ;;
-      /compact) echo 1 >"$FAKE/turn" ;;
+      "turn two") echo idle >"$FAKE/status" ;;
+      "turn three") echo 2 >"$FAKE/turn" ;;
+      "turn four") user "$3"; echo 3 >"$FAKE/turn" ;;
+      "turn five") user "$3"; echo 4 >"$FAKE/turn" ;;
       /exit) touch "$FAKE/exited" ;;
     esac ;;
   wait)
-    if [ "$(tail -n 1 "$FAKE/sent")" = "turn two" ]; then
-      echo >>"$FAKE/waits"
-      if [ "$(wc -l <"$FAKE/waits")" -eq 3 ]; then
-        add '<agent-message from="a1">[Subagent hand-back] Done.</agent-message>'
-        echo hand-back >>"$FAKE/sent"
-      fi
+    last=$(tail -n 1 "$FAKE/sent")
+    if [ "$last" = "turn two" ] || [ "$last" = "turn four" ] || [ "$last" = /compact ]; then
+      echo >>"$FAKE/waits-${last#/}"
+      case "$last $(wc -l <"$FAKE/waits-${last#/}" | tr -d ' ')" in
+        "turn two 1") echo 1 >"$FAKE/turn" ;;
+        "turn two 2") add "$last"; add $'Async agent launched successfully.\nagentId: a1' ;;
+        "turn two 3")
+          add '<agent-message from="a1">[Subagent hand-back] Done.</agent-message>'
+          echo hand-back >>"$FAKE/sent" ;;
+        "turn four 8") end; echo ended >>"$FAKE/sent" ;;
+        "/compact 1") echo 5 >"$FAKE/turn" ;;
+        "/compact 3") echo 6 >"$FAKE/turn"; echo compacted >>"$FAKE/sent" ;;
+      esac
     fi ;;
   get)
     state=live; [ -e "$FAKE/exited" ] && state=exited
@@ -764,7 +779,7 @@ esac
 	cmd := exec.Command("bash", filepath.Join(dir, "src/trial/lib/run.sh"), "one", "a", "0", "claude-haiku-5-5")
 	cmd.Env = append(os.Environ(), "HOME="+dir, "FAKE="+filepath.Join(dir, "fake"), "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"),
 		"TRIAL_SCENARIOS="+filepath.Join(dir, "scenarios"), "TRIAL_ROOT="+filepath.Join(dir, "root"),
-		"TRIAL_CONFIG_DIR="+filepath.Join(dir, "config"), "TRIAL_ENV=", "TURN_TIMEOUT=10")
+		"TRIAL_CONFIG_DIR="+filepath.Join(dir, "config"), "TRIAL_ENV=", "TURN_TIMEOUT=60")
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), " done: ") {
 		t.Fatalf("err %v, want the run to finish:\n%s", err, out)
@@ -773,7 +788,12 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "turn one\nturn two\nhand-back\n/compact\n/exit\n"; string(sent) != want {
+	if want := "turn one\nturn two\nhand-back\nturn three\nturn four\nended\nturn five\n/compact\ncompacted\n/exit\n"; string(sent) != want {
 		t.Errorf("sent %q, want %q", sent, want)
+	}
+	for n, want := range []bool{false, false, true, false, true, true} {
+		if got := strings.Contains(string(out), fmt.Sprintf("turn %d: ended by the turn count", n+1)); got != want {
+			t.Errorf("turn %d logged as ended by the count: %v, want %v", n+1, got, want)
+		}
 	}
 }
