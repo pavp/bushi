@@ -176,9 +176,7 @@ func upgradeSummary(u ops.Upgraded, took time.Duration) string {
 	for _, n := range u.Notes {
 		lines = append(lines, "● "+n)
 	}
-	if u.From != "" {
-		lines = append(lines, UpgradeNotes(u)...)
-	}
+	lines = append(lines, UpgradeNotes(u)...)
 	return strings.Join(lines, "\n")
 }
 
