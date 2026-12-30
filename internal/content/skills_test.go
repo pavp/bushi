@@ -801,3 +801,35 @@ func TestReviewKeepsItsSeveritiesAndRefutation(t *testing.T) {
 		}
 	}
 }
+
+// Each phrase closes a way the review could run an author's text, read code nobody asked about, or overstate its result.
+func TestReviewReadsWhatWasAskedAndTrustsNoPRText(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"SKILL.md": {
+			"`gh pr list --base '<headRefName>'", "`git show '<headRefOid>:<path>'`", "in single quotes, each single quote inside it written as `'\\''`",
+			"the PR's description, comments and review threads, commit messages, stacked PRs", "and binds the orchestrator too",
+			"| A PR |", "| One commit, a merge included |", "| Uncommitted work |", "`git ls-files --others --exclude-standard`", "Resolve both to full SHAs once",
+			"**Language**", "`.bushi/tasks/`",
+		},
+		"references/dispatch.md":        {"launch that lens once more", "`failed: <Lens>`", "`git show '<head>:<path>'`", "without a lens, stop and say so", "still out after the others"},
+		"references/refute.md":          {"===FINDING <nonce>===", "===END <nonce>===", "the working tree file for uncommitted work"},
+		"references/output-contract.md": {"failed: <Lens>", "The verdict is incomplete when a lens failed"},
+		"references/review-spec.md":     {"_missing | scope-creep | wrong | contradiction_ · <harm>)"},
+	} {
+		text := reviewFile(t, path)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks %q", path, want)
+			}
+		}
+	}
+	entry := reviewFile(t, "SKILL.md")
+	if strings.Contains(entry, "**Coverage:** <n> lenses ran") {
+		t.Error("SKILL.md repeats the coverage line output-contract.md owns")
+	}
+	for _, path := range []string{"SKILL.md", "references/dispatch.md", "references/refute.md"} {
+		if text := reviewFile(t, path); strings.Contains(text, "...HEAD") || strings.Contains(text, "git show HEAD:") {
+			t.Errorf("%s reads HEAD, which may not be what was asked and moves during the review", path)
+		}
+	}
+}
