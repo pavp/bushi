@@ -20,7 +20,7 @@ A `## 📝 Pre-existing (follow-up)` section for findings tagged `pre-existing` 
 
 ## 3.2 Addressed elsewhere (optional)
 
-A `## 🔗 Addressed elsewhere` section for blocking findings a PR stacked on this one already fixes (`SKILL.md` PR context). Lead line: "Answered later in this stack — does not block unless this PR merges without it." Each finding is its title line only, with its **real severity emoji inline** and its parenthetical, then its receipt — its mechanism and Fix are already answered:
+A `## 🔗 Addressed elsewhere` section for blocking findings a PR stacked on this one already fixes (`references/coordinate.md` PR context). Lead line: "Answered later in this stack — does not block unless this PR merges without it." Each finding is its title line only, with its **real severity emoji inline** and its parenthetical, then its receipt — its mechanism and Fix are already answered:
 
 ```
 **<n>. 🟠 <title>** (`<Lens>` — `<path>:<line>` · introduced · <harm>)
@@ -45,7 +45,7 @@ One line, literally one — never a heading, a list, or an explanation — and n
 
 `**Coverage:** <n> lenses ran · clean: <Lens>, … · skipped: <Lens> (<reason>) · failed: <Lens> · refutation <challenged M of M: N by refuter, K inline | challenged N of M: … — unrefuted: #a, #b> · <k> trivial findings omitted (<Lens>) · PR context: <checked #m, #p | not checked (<reason>)> · <B> blocking findings: consider bushi-slice-diff`
 
-`<n> lenses ran` and the refutation part always appear; every other part only when it applies — `clean` when a lens returned `No findings.`, `skipped` when the applicability gate skipped a lens or there was no spec (`Spec (no spec)`), `failed` when a lens returned nothing twice, `trivial findings omitted` when a lens hit the 🔵 cap, `PR context` when the range is a PR, the `bushi-slice-diff` part above the split gate (`SKILL.md` step 5). Keep clean and skipped apart: a clean lens looked and found nothing, a skipped lens never looked. The refutation part keeps the two kinds of challenge apart — a refuter searched for counter-evidence, an inline check only confirmed the cited lines say what the finding claims — and names by number each blocking finding never challenged, since those are the findings to trust less. Refutation that never ran reads `refutation skipped — unrefuted: #a, …`.
+`<n> lenses ran` and the refutation part always appear; every other part only when it applies — `clean` when a lens returned `No findings.`, `skipped` when the applicability gate skipped a lens or there was no spec (`Spec (no spec)`), `failed` when a lens returned nothing twice, `trivial findings omitted` when a lens hit the 🔵 cap, `PR context` when the range is a PR, the `bushi-slice-diff` part above the split gate (`references/coordinate.md` step 5). Keep clean and skipped apart: a clean lens looked and found nothing, a skipped lens never looked. The refutation part keeps the two kinds of challenge apart — a refuter searched for counter-evidence, an inline check only confirmed the cited lines say what the finding claims — and names by number each blocking finding never challenged, since those are the findings to trust less. Refutation that never ran reads `refutation skipped — unrefuted: #a, …`.
 
 Merges and line corrections are not reported: a merged finding shows its lens tags, and a corrected line is just the line.
 
