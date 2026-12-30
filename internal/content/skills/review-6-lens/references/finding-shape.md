@@ -67,7 +67,7 @@ A refuter's cited downgrade (`refute.md`) lowers the finding one severity: it mo
 > <one sentence: why the harm is one step smaller than labelled>
 ```
 
-## Compact shape — harm `style` (🔵 SUGGESTION)
+## Compact shape — harm `style` (🔵 Trivial)
 
 `style` findings are nits; the full blockquote shape is overkill. Emit them compact — title line + a one-line `→ Fix`, no blockquote, no evidence:
 
@@ -78,7 +78,7 @@ A refuter's cited downgrade (`refute.md`) lowers the finding one severity: it mo
 
 If a finding truly needs a mechanism or evidence to make sense, it is **not** `style` — name the harm that mechanism shows and use the rich shape.
 
-A lens emits at most 3 `style` findings; the rest it counts in one closing line, `Omitted: <k> suggestions over the cap.` A finding relabelled away from `style` must show that other harm in its own `Why it matters` — never relabel one to escape the cap.
+A lens emits at most 3 `style` findings; the rest it counts in one closing line, `Omitted: <k> trivial findings over the cap.` A finding relabelled away from `style` must show that other harm in its own `Why it matters` — never relabel one to escape the cap.
 
 ## Aggregation rules (when the orchestrator assembles the report)
 
@@ -95,6 +95,6 @@ A lens emits at most 3 `style` findings; the rest it counts in one closing line,
 
 ## Severity emoji (use exactly)
 
-🔴 BLOCKER · 🟠 CRITICAL · 🟡 WARNING · 🔵 SUGGESTION
+🔴 Critical · 🟠 Major · 🟡 Minor · 🔵 Trivial
 
 If a lens has nothing to report, it says exactly `No findings.`

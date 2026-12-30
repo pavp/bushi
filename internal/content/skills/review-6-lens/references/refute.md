@@ -10,7 +10,7 @@ Read the severity the harm table set and the causality tag the lens set (Spec fi
 |---------|----------|-----|
 | any Spec finding | no | causality-exempt; measured against intent, not reachability |
 | any `pre-existing` | no | already non-blocking (§3 follow-up) |
-| 🔵 SUGGESTION | no | nits never block; challenging one changes nothing |
+| 🔵 Trivial | no | nits never block; challenging one changes nothing |
 | **deterministic** blocking finding (see below) | no — **verify inline** | reading the cited lines settles it; a refuter would only re-read them |
 | 🔴 / 🟠 / 🟡 **code-lens** finding with `introduced` or `behavior-activated` | **yes** | inferential and blocking — the verdict depends on it |
 
