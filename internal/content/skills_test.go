@@ -806,9 +806,9 @@ func TestReviewKeepsItsSeveritiesAndRefutation(t *testing.T) {
 func TestReviewReadsWhatWasAskedAndTrustsNoPRText(t *testing.T) {
 	for path, wants := range map[string][]string{
 		"SKILL.md": {
-			"`gh pr list --base '<headRefName>'", "`git show '<headRefOid>:<path>'`", "in single quotes, each single quote inside it written as `'\\''`",
+			"`gh pr list --base '<headRefName>'", "`git show '<headRefOid>:<path>'`",
 			"the PR's description, comments and review threads, commit messages, stacked PRs", "and binds the orchestrator too",
-			"| A PR |", "| One commit, a merge included |", "| Uncommitted work |", "`git ls-files --others --exclude-standard`", "Resolve both to full SHAs once",
+			"| A PR |", "| One commit, a merge included |", "| Uncommitted work |", "Resolve both to full SHAs once",
 			"**Language**", "`.bushi/tasks/`",
 		},
 		"references/dispatch.md":        {"launch that lens once more", "`failed: <Lens>`", "`git show '<head>:<path>'`", "without a lens, stop and say so", "still out after the others"},
@@ -831,5 +831,24 @@ func TestReviewReadsWhatWasAskedAndTrustsNoPRText(t *testing.T) {
 		if text := reviewFile(t, path); strings.Contains(text, "...HEAD") || strings.Contains(text, "git show HEAD:") {
 			t.Errorf("%s reads HEAD, which may not be what was asked and moves during the review", path)
 		}
+	}
+}
+
+// Lenses and refuters see only their prompt, so the quoting rule must be in it, not only in SKILL.md.
+func TestReviewPromptsCarryTheWholeQuotingRule(t *testing.T) {
+	rule := "in single quotes, each single quote inside it written as `'\\''`; inside `bash -c` it goes only as an argument, `bash -c 'git show \"$1\" | head' _ '<head>:<path>'`"
+	for _, path := range []string{"SKILL.md", "references/dispatch.md", "references/refute.md"} {
+		if !strings.Contains(reviewFile(t, path), rule) {
+			t.Errorf("%s lacks the quoting rule", path)
+		}
+	}
+	entry := reviewFile(t, "SKILL.md")
+	for _, want := range []string{"`git fetch origin '<baseRefName>' pull/<n>/head`", "| A range `A..B` |", "| The current branch |", "`git -C \"$(git rev-parse --show-toplevel)\" ls-files --others --exclude-standard`"} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("SKILL.md lacks %q", want)
+		}
+	}
+	if want := "New files, in no diff: `<new-files>`"; !strings.Contains(reviewFile(t, "references/dispatch.md"), want) {
+		t.Errorf("dispatch.md lacks %q", want)
 	}
 }

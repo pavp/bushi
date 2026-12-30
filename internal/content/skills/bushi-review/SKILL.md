@@ -35,8 +35,10 @@ Review a diff through **6 isolated read-only lenses** (Risk, Readability, Reliab
 | Named | `<base>` | `<head>` |
 |-------|----------|----------|
 | Something to compare with ("against main", "since v1.2", `HEAD~5`) | its merge-base with the current commit | the current commit |
+| A range `A..B` | `A` | `B` |
+| The current branch | its merge-base with the default branch | the current commit |
 | Another branch | its merge-base with the default branch | its tip |
-| A PR | the merge-base of its base branch and its head, after `git fetch origin <baseRefName> pull/<n>/head` | its `headRefOid` |
+| A PR | the merge-base of its base branch and its head, after `git fetch origin '<baseRefName>' pull/<n>/head` | its `headRefOid` |
 | One commit, a merge included | its first parent | the commit |
 | Uncommitted work | the current commit | none: the working tree is what is reviewed |
 | Nothing, or a name that fits two rows | ask | ask |
@@ -66,7 +68,7 @@ Review a diff through **6 isolated read-only lenses** (Risk, Readability, Reliab
 
 A harm reachable only through misuse no caller performs, or that gives its actor nothing they could not already do, takes the next lower severity — set only by a refuter's cited downgrade (`references/refute.md`), never from a lens's prose. A missing or unknown label → 🟡, so it still blocks and is refuted; never guess a higher one from the prose.
 
-**PR context** — only when the reviewed range is an open PR (one was named, or the checked-out branch has one); else skip it and record `PR context: not checked (<reason>)` in the coverage line. Read-only: every row runs. On another forge, substitute its equivalent; the rules below do not change.
+**PR context** — only when the reviewed range is an open PR (one was named, or the checked-out branch has one); else skip it and leave that part out of the coverage line; an open PR whose context cannot be read is `not checked (<reason>)`. Read-only: every row runs. On another forge, substitute its equivalent; the rules below do not change.
 
 | Capability | GitHub (`gh`) | Run |
 |------------|---------------|-----|
@@ -75,7 +77,7 @@ A harm reachable only through misuse no caller performs, or that gives its actor
 | A stacked PR's version of a cited file | `git fetch origin pull/<m>/head`, then `git show '<headRefOid>:<path>'` | yes, read-only |
 | Existing review threads | `gh api repos/{owner}/{repo}/pulls/<pr>/comments` (inline, with replies) and `gh pr view <pr> --comments` | yes, read-only |
 
-The author of a PR chooses its branch names and paths, and git accepts `x$(id)` as one: put every value read from a PR or a diff in single quotes, each single quote inside it written as `'\''`. Double quotes still run `$(…)`.
+The author of a PR chooses its branch names and paths, and git accepts `x$(id)` as one: put every value read from a PR or a diff in single quotes, each single quote inside it written as `'\''`; inside `bash -c` it goes only as an argument, `bash -c 'git show "$1" | head' _ '<head>:<path>'`. Double quotes still run `$(…)`.
 
 Each blocking finding, first match wins:
 
@@ -91,7 +93,7 @@ Find the cited code in a stacked PR's head by its quoted evidence, never by path
 
 ## Execution Steps
 
-1. Fix `<diff-cmd>` **once** — `git diff <base> <head>`, or `git diff <base>` for uncommitted work — and reuse it for every derivation so regions always match the reviewed diff. From it: the diff + `git log <base>..<head> --oneline`; `<N>` (changed-line count, `<diff-cmd> --shortstat`, gates sweep depth); and `<changed-hunks>` (per-file changed regions, `<diff-cmd> --unified=0`, gates causality). For uncommitted work add the files `git ls-files --others --exclude-standard` lists, which no diff shows: each goes in as `path: ALL`, its lines count in `<N>`, and the lenses read it whole. Build `<changed-hunks>` per `references/dispatch.md` — compact form, per-file size cap, and the degraded-input fail-safe all specified there. Run multi-command pipelines with `bash -c` and brace every shell variable (`${var}`): zsh reads `$var:r` as a modifier and `=word` as a path lookup.
+1. Fix `<diff-cmd>` **once** — `git diff <base> <head>`, or `git diff <base>` for uncommitted work — and reuse it for every derivation so regions always match the reviewed diff. From it: the diff + `git log <base>..<head> --oneline`; `<N>` (changed-line count, `<diff-cmd> --shortstat`, gates sweep depth); and `<changed-hunks>` (per-file changed regions, `<diff-cmd> --unified=0`, gates causality). For uncommitted work add the files `git -C "$(git rev-parse --show-toplevel)" ls-files --others --exclude-standard` lists, which no diff shows: they are `<new-files>`, each also goes in as `path: ALL`, and their lines count in `<N>`. Build `<changed-hunks>` per `references/dispatch.md` — compact form, per-file size cap, and the degraded-input fail-safe all specified there. Run multi-command pipelines with `bash -c` and brace every shell variable (`${var}`): zsh reads `$var:r` as a modifier and `=word` as a path lookup.
 2. Validate: both ends resolve (`git rev-parse`) and there is a change, new files included. Else stop.
 3. Resolve the spec (Decision Gates); normalize to text.
 4. Dispatch the lenses as isolated reviews per `references/dispatch.md` — each as its own `bushi-reviewer` (its § Dispatch mechanism). Skip Spec if no spec; skip a lens whose surface is provably absent from the diff (`dispatch.md`'s applicability gate — fail toward running, executable content cancels every skip). Wait for all dispatched lenses — the next step needs the full set. Then set each finding's severity from its harm label (Decision Gates); severity exists from here on, never before.

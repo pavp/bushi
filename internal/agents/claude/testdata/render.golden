@@ -184,7 +184,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/dispatch.md",
     "Match": "",
-    "Hash": "ae52256e4d68f998dbf530086552e4f4cf55d2a7f50002f74ab4a7c1748866ca",
+    "Hash": "b5a87d9992ff0692a8a6c4d96427cc2f943f9a5f8b37b55c6982a0a629b45735",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -214,7 +214,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/references/refute.md",
     "Match": "",
-    "Hash": "846fa328c4167cb60de08c68f5ad018de56b4f08580a51418a3b35ff55beb0fe",
+    "Hash": "4158adda4f34c4f18f9c47440cff0325b95d35419a401e67801f1d3280dd1016",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
@@ -284,7 +284,7 @@
     "Kind": "file",
     "File": "/cfg/skills/bushi-review/SKILL.md",
     "Match": "",
-    "Hash": "bea915d2d11495f2791e97991a5827e9a6dac5d6f74ff439a2c14eadbf1a7751",
+    "Hash": "55b4aee06855dd1fdaa17babfa21ed5d5e976a15f61162c8ba0705068d7b7439",
     "OnForeign": "",
     "JSONPath": null,
     "Content": ""
