@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"fmt"
 	"image"
 	"image/draw"
 	"regexp"
@@ -23,8 +24,10 @@ type CallCard struct {
 	code   []Line
 	result []Line
 	mark   Band
-	cols   int
-	rows   int
+	// exit is the code the program failed with, 0 when it ended well or its code was not saved.
+	exit int
+	cols int
+	rows int
 	// lines is how many lines the result has, before a pair evens them out.
 	lines int
 }
@@ -68,6 +71,9 @@ func newCallCard(c Call, named bool) CallCard {
 		}
 		out.result = append(out.result, append(lead, l...))
 	}
+	if exit := SavedExit(c.Result); exit != nil {
+		out.exit = *exit
+	}
 	out.lines = len(out.result)
 	out.rows = out.height()
 	return out
@@ -77,7 +83,7 @@ func newCallCard(c Call, named bool) CallCard {
 func NewCallPair(before, after Call) (b, a CallCard, side bool) {
 	named := before.namesSecret() || after.namesSecret()
 	b, a = newCallCard(before, named), newCallCard(after, named)
-	if xOnly, yOnly := diffLines(Parse(before.Result).Lines, Parse(after.Result).Lines); len(bands(xOnly, Removed))+len(bands(yOnly, Added)) > 0 {
+	if xOnly, yOnly := diffLines(Parse(before.Result).Lines, Parse(after.Result).Lines); len(bands(xOnly, Removed))+len(bands(yOnly, Added)) > 0 || b.exit != a.exit {
 		b.mark, a.mark = Removed, Added
 	}
 	if side = b.width() <= pairColumns && a.width() <= pairColumns; side {
@@ -100,10 +106,13 @@ func (c CallCard) Describe() string {
 	if c.lines > 1 {
 		first += " and " + strconv.Itoa(c.lines-1) + " more"
 	}
+	if c.exit != 0 {
+		first += fmt.Sprintf(", exit %d", c.exit)
+	}
 	return c.file + " prints " + first
 }
 
-// Marked reports whether the result differs from the other side's.
+// Marked reports whether the result or the exit code differs from the other side's.
 func (c CallCard) Marked() bool { return c.mark != Unmarked }
 
 func (c CallCard) width() int {
@@ -175,6 +184,15 @@ func colorCode(code string, named bool) []Line {
 	return lines
 }
 
+// label is what the bar of c says.
+func (c CallCard) label() barLabel {
+	b := barLabel{icon: codeIcon, name: c.file, nameInk: palette.path, fill: palette.badTag, tagInk: palette.badText}
+	if c.exit != 0 {
+		b.tag = fmt.Sprintf("exit %d", c.exit)
+	}
+	return b
+}
+
 // Render draws the code over its result in a window.
 func (c CallCard) Render() *image.NRGBA {
 	l, line := newLayout(Card{}), borderPx*scale
@@ -184,7 +202,7 @@ func (c CallCard) Render() *image.NRGBA {
 		width = 2*pad + c.cols*l.cellW - 2*line
 	}
 	codeRows := outputRows(Grid{c.code}, c.cols-numberCols)
-	img, body := newWindow(width, 4*pad+line+c.rows*l.lineH, barLabel{icon: codeIcon, name: c.file, nameInk: palette.path})
+	img, body := newWindow(width, 4*pad+line+c.rows*l.lineH, c.label())
 	fs := faces(fontSize * scale)
 	x, y := body.Min.X+pad-line, body.Min.Y+pad
 	for i, text := range c.code {
