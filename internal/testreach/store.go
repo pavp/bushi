@@ -27,11 +27,16 @@ type Store struct {
 	// Setup is what every result depends on beside the module's own files, such as the Go version.
 	Setup string
 	// IDs holds each item id once; Passed refers to them by position.
-	IDs    []string
-	Passed map[string]Pass
+	IDs []string
+	// Passed holds the last passes of each test, newest first, each on other content.
+	Passed map[string][]Pass
 }
 
-// Pass is the last pass of a test.
+// keptPasses is how many passes of a test are kept, so that switching branches or undoing a change does not run
+// again what passed there.
+const keptPasses = 4
+
+// Pass is one pass of a test.
 type Pass struct {
 	Items   []int
 	Hash    string
@@ -43,7 +48,7 @@ func OpenStore(path, setup string) *Store {
 	s := &Store{}
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, s) != nil || s.Setup != setup || s.Passed == nil {
-		s = &Store{Setup: setup, Passed: map[string]Pass{}}
+		s = &Store{Setup: setup, Passed: map[string][]Pass{}}
 	}
 	return s
 }
@@ -72,13 +77,18 @@ func (s *Store) items(p Pass) []string {
 	return ids
 }
 
-// Changed keeps the tests with no recorded pass or whose dependencies changed since it. The ones known to
+// holds reports whether what p depended on is now as it was then.
+func (s *Store) holds(x *Index, p Pass) bool {
+	ids := s.items(p)
+	return len(ids) > 0 && x.Hash(ids) == p.Hash
+}
+
+// Changed keeps the tests with no recorded pass whose dependencies are now as they were then. The ones known to
 // take longest come first, after the unknown ones, so that none is left running alone at the end.
 func (s *Store) Changed(x *Index, tests []Test) []Test {
 	var changed []Test
 	for _, t := range tests {
-		p, ok := s.Passed[t.key()]
-		if ids := s.items(p); !ok || len(ids) == 0 || x.Hash(ids) != p.Hash {
+		if !slices.ContainsFunc(s.Passed[t.key()], func(p Pass) bool { return s.holds(x, p) }) {
 			changed = append(changed, t)
 		}
 	}
@@ -89,8 +99,8 @@ func (s *Store) Changed(x *Index, tests []Test) []Test {
 // SlowestFirst orders tests by the time their last pass took, unknown ones first.
 func (s *Store) SlowestFirst(tests []Test) {
 	seconds := func(t Test) float64 {
-		if p, ok := s.Passed[t.key()]; ok {
-			return p.Seconds
+		if passes := s.Passed[t.key()]; len(passes) > 0 {
+			return passes[0].Seconds
 		}
 		return 1e9
 	}
@@ -101,15 +111,15 @@ var passLine = regexp.MustCompile(`(?m)^--- PASS: (\S+) \((\d+\.\d+)s\)$`)
 
 // Record stores the pass of each test whose run left its files in logs: <name>.log with the output, .cover with
 // the cover profile and .opened with the test log, beside <base of the directory>.base, the profile of a run of
-// no test. A test that did not pass, that skipped or whose dependencies cannot be told keeps no pass, so it runs
-// again.
+// no test. A test that did not pass, that skipped or whose dependencies cannot be told keeps no pass on this
+// content, so it runs again; its passes on other content stay, for when a change is undone.
 func (s *Store) Record(x *Index, logs string, tests []Test) error {
 	position := map[string]int{}
 	for i, id := range s.IDs {
 		position[id] = i
 	}
 	for _, t := range tests {
-		delete(s.Passed, t.key())
+		s.Passed[t.key()] = slices.DeleteFunc(s.Passed[t.key()], func(p Pass) bool { return s.holds(x, p) })
 		pkg := filepath.Base(t.Dir)
 		prefix := filepath.Join(logs, pkg+"."+t.Name)
 		out, err := os.ReadFile(prefix + ".log")
@@ -136,7 +146,8 @@ func (s *Store) Record(x *Index, logs string, tests []Test) error {
 			}
 			p.Items = append(p.Items, position[id])
 		}
-		s.Passed[t.key()] = p
+		passes := slices.Insert(s.Passed[t.key()], 0, p)
+		s.Passed[t.key()] = passes[:min(len(passes), keptPasses)]
 	}
 	return nil
 }
