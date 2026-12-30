@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 9
+const SchemaVersion = 10
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -66,6 +66,7 @@ type Thresholds struct {
 	ExplorerHandoffTokensK *int `json:"explorerHandoffTokensK,omitempty"`
 	ExplorerMaxTurns       *int `json:"explorerMaxTurns,omitempty"`
 	InlineWriteFloorLines  *int `json:"inlineWriteFloorLines,omitempty"`
+	ReviewTextLines        *int `json:"reviewTextLines,omitempty"`
 	SliceBudget            *int `json:"sliceBudget,omitempty"`
 	ContextBackstopTokensK *int `json:"contextBackstopTokensK,omitempty"`
 	TaskDocTokensK         *int `json:"taskDocTokensK,omitempty"`
@@ -212,6 +213,7 @@ func (c *Config) newestKey() (string, int) {
 		{"thresholds.explorerMaxTurns", c.Thresholds.ExplorerMaxTurns != nil, 6},
 		{"agents.general-purpose", c.Agents["general-purpose"] != (AgentOverride{}), 7},
 		{"controls", len(c.Controls) > 0, 8},
+		{"thresholds.reviewTextLines", c.Thresholds.ReviewTextLines != nil, 10},
 		{"agents.bushi-reviewer", c.Agents["bushi-reviewer"] != (AgentOverride{}), 9},
 	} {
 		if k.set && k.schema > need {
@@ -294,6 +296,7 @@ func (t *Thresholds) against(b *content.Thresholds) []field {
 		{"explorerHandoffTokensK", t.ExplorerHandoffTokensK, &b.ExplorerHandoffTokensK},
 		{"explorerMaxTurns", t.ExplorerMaxTurns, &b.ExplorerMaxTurns},
 		{"inlineWriteFloorLines", t.InlineWriteFloorLines, &b.InlineWriteFloorLines},
+		{"reviewTextLines", t.ReviewTextLines, &b.ReviewTextLines},
 		{"sliceBudget", t.SliceBudget, &b.SliceBudget},
 		{"contextBackstopTokensK", t.ContextBackstopTokensK, &b.ContextBackstopTokensK},
 		{"taskDocTokensK", t.TaskDocTokensK, &b.TaskDocTokensK},

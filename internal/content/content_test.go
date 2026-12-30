@@ -50,7 +50,8 @@ import (
 // (plan-gate-alignment, 2026-12-18).
 // Raised by 7 for the edit-surfaces wording that writes one path per line and a new-file directory as a path entry,
 // which the launch guard reads, instead of a prose line it refuses (edit-surfaces-wording, 2026-12-18).
-const startupBudgetEstimate = 7205
+// Raised by 153 for the review trigger and the bushi-review description, which the workflow now launches (auto-review, 2026-12-30).
+const startupBudgetEstimate = 7358
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -148,6 +149,27 @@ func TestThePlanAnnouncementNamesCheckKinds(t *testing.T) {
 	}
 }
 
+func TestReviewsLaunchByWhatTheDiffTouches(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rule, found := strings.Cut(style, "- Review trigger: ")
+	if !found {
+		t.Fatal("the instructions have no review trigger")
+	}
+	rule, _, _ = strings.Cut(rule, "\n")
+	for _, want := range []string{
+		"right before each verification", "`bushi-review`", "no review has covered", "secrets, permissions or guards", "stored data or its format",
+		"concurrency or processes", "CI or dependencies", "changed or removed", "more than 10 lines of text an agent follows", "no test changed",
+		"`Risk: none` never cancels it", "docs no agent follows, formatting or added tests", "says no review",
+	} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the review trigger lacks %q", want)
+		}
+	}
+}
+
 func TestStartupContentFitsTheBudget(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
 	if err != nil {
@@ -166,10 +188,7 @@ func TestStartupContentFitsTheBudget(t *testing.T) {
 		chars += len(a.Description)
 	}
 	for _, s := range skills {
-		// The runtime keeps a skill only the user launches out of the model's listing.
-		if !strings.Contains(s.Files[len(s.Files)-1].Content, "\ndisable-model-invocation: true\n") {
-			chars += len(s.Name) + len(s.Description)
-		}
+		chars += len(s.Name) + len(s.Description)
 	}
 	t.Logf("start-up content: about %d estimated tokens", chars/4)
 	if tokens := chars / 4; tokens > startupBudgetEstimate {
@@ -245,6 +264,7 @@ func TestTemplatesHaveNoThresholdLiterals(t *testing.T) {
 		DefaultThresholds.SequentialLookups,
 		DefaultThresholds.ExplorerHandoffTokensK,
 		DefaultThresholds.InlineWriteFloorLines,
+		DefaultThresholds.ReviewTextLines,
 		DefaultThresholds.SliceBudget,
 		DefaultThresholds.ContextBackstopTokensK,
 	}

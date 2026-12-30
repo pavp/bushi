@@ -20,6 +20,8 @@ type Thresholds struct {
 	ExplorerHandoffTokensK int
 	ExplorerMaxTurns       int
 	InlineWriteFloorLines  int
+	// ReviewTextLines is the most changed lines of text an agent follows that start no review.
+	ReviewTextLines        int
 	SliceBudget            int
 	ContextBackstopTokensK int
 	TaskDocTokensK         int
@@ -35,6 +37,7 @@ var DefaultThresholds = Thresholds{
 	ExplorerHandoffTokensK: 2,
 	ExplorerMaxTurns:       150,
 	InlineWriteFloorLines:  100,
+	ReviewTextLines:        10,
 	SliceBudget:            400,
 	ContextBackstopTokensK: 150,
 	TaskDocTokensK:         6,
