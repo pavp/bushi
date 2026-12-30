@@ -95,6 +95,8 @@ store=
 if [ "$parts" -eq 1 ] && common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
 	store="$common/bushi/test-passes.json"
 	setup="$(go version) $(git --version) $(node --version 2>/dev/null || true) $(shasum go.mod go.sum)"
+	# Passes picked by other rules may miss a dependency these rules see.
+	setup="$setup $(find internal/testreach scripts/testpick -name '*.go' ! -name '*_test.go' -print0 | LC_ALL=C sort -z | xargs -0 cat | shasum)"
 	go build -o "$work/testpick" ./scripts/testpick
 fi
 tree() {
