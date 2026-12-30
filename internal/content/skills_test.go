@@ -834,6 +834,19 @@ func TestReviewReadsWhatWasAskedAndTrustsNoPRText(t *testing.T) {
 	}
 }
 
+// The API refuses a prompt that asks the model to write out its reasoning, and a refused refuter leaves its finding unchallenged.
+func TestReviewAsksRefutersForEvidenceNotReasoning(t *testing.T) {
+	refute := reviewFile(t, "references/refute.md")
+	if want := "list what you checked, one short line each: `<file>:<line>` and what the code there shows"; !strings.Contains(refute, want) {
+		t.Errorf("refute.md lacks %q", want)
+	}
+	for _, gone := range []string{"Reason freely", "deliberation"} {
+		if strings.Contains(refute, gone) {
+			t.Errorf("refute.md asks for reasoning with %q", gone)
+		}
+	}
+}
+
 // Lenses and refuters see only their prompt, so the quoting rule must be in it, not only in SKILL.md.
 func TestReviewPromptsCarryTheWholeQuotingRule(t *testing.T) {
 	rule := "in single quotes, each single quote inside it written as `'\\''`; inside `bash -c` it goes only as an argument, `bash -c 'git show \"$1\" | head' _ '<head>:<path>'`"
