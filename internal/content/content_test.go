@@ -293,7 +293,7 @@ func TestOutputStyleTeachesTheTranslatedRiskLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Before writing none, check whether the diff changes code"}
+	wants := []string{"in the user's language", "`Risk: security [R2], delivery [R5] (reason)`", "Riesgo", "Risque", "R1 irreversible data", "R6 untested", "Before writing none, check whether the diff changes code", "Write it only in the reply that delivers new or changed code, or when the risk changes", "never in progress updates, answers, CI or verifier results, PRs, merges or releases"}
 	for _, want := range wants {
 		if !strings.Contains(got, want) {
 			t.Errorf("output style lacks %q", want)
