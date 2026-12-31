@@ -26,6 +26,8 @@ const maxReviews = 50
 type review struct {
 	Tree   string `json:"tree"`
 	Commit string `json:"commit"`
+	// replayed marks the code of another review moved onto a later base, which is never stored.
+	replayed bool
 }
 
 type store struct {
@@ -53,15 +55,16 @@ func Next(root string) (Range, error) {
 	if err != nil {
 		return Range{}, err
 	}
-	known := slices.ContainsFunc(s.Reviews, func(r review) bool { return r.Tree == tree })
 	fork, sure, err := forkPoint(root, s, head)
 	if err != nil {
 		return Range{}, err
 	}
+	s = withReplays(root, s, fork)
+	known := slices.ContainsFunc(s.Reviews, func(r review) bool { return r.Tree == tree })
 	if !known && !sure && fork == head {
 		return Range{}, errors.New("cannot tell which commits of the default branch are new, with no copy of origin's and no recorded review")
 	}
-	base, err := start(root, s, fork, head)
+	base, _, err := start(root, s, fork, head)
 	return Range{base, head, known}, err
 }
 
@@ -98,11 +101,11 @@ func Mark(root, base, head string) error {
 	if err != nil {
 		return err
 	}
-	from, err := start(root, s, fork, r.Commit)
+	from, inHistory, err := start(root, withReplays(root, s, fork), fork, r.Commit)
 	if err != nil {
 		return err
 	}
-	if !isAncestor(root, base, from) {
+	if !isAncestor(root, base, from) && !isAncestor(root, base, inHistory) {
 		return fmt.Errorf("no review has covered the code between %s and %s: nothing recorded", from, base)
 	}
 	s.Reviews = append(slices.DeleteFunc(s.Reviews, func(o review) bool { return o == r }), r)
@@ -115,12 +118,38 @@ func Mark(root, base, head string) error {
 	return err
 }
 
+// withReplays adds to s, for each review of code that leaves the default branch before fork, that code moved onto fork,
+// as a rebase or a merge of the default branch moves it. One that conflicts there is left out: solving the conflict
+// writes code no review has seen. So is one that fork already holds, which would call a branch without changes reviewed.
+func withReplays(root string, s store, fork string) store {
+	held, err := git(root, nil, "rev-parse", fork+"^{tree}")
+	if err != nil {
+		return s
+	}
+	all := slices.Clone(s.Reviews)
+	for _, r := range s.Reviews {
+		if isAncestor(root, fork, r.Commit) {
+			continue
+		}
+		// It fails on a conflict, on a snapshot git pruned and before git 2.38, which has no --write-tree.
+		tree, err := git(root, nil, "merge-tree", "--write-tree", fork, r.Commit)
+		if err != nil || tree == held {
+			continue
+		}
+		if commit, err := unnamedCommit(root, tree, fork, "Reviewed code on a later base"); err == nil {
+			all = append(all, review{Tree: tree, Commit: commit, replayed: true})
+		}
+	}
+	return store{all}
+}
+
 // start is where the review of tip, a commit or a snapshot, begins: the reviewed code that tip differs least from,
-// else fork.
-func start(root string, s store, fork, tip string) (string, error) {
+// else fork. inHistory is the last commit of tip's history whose code is reviewed, else fork: all before it is covered
+// too, and a replayed start does not descend from it.
+func start(root string, s store, fork, tip string) (best, inHistory string, err error) {
 	log, err := git(root, nil, "log", "--format=%H %T", fork+".."+tip)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	from := fork
 	for _, line := range strings.Split(log, "\n") {
@@ -132,22 +161,22 @@ func start(root string, s store, fork, tip string) (string, error) {
 	}
 	least, err := changedLines(root, from, tip)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	// Reviewed code outside tip's history was uncommitted, or was amended, and tip may build on it or be a sibling:
 	// it does when the change since then is smaller. Any choice is safe, since the review shows all that differs.
-	best := from
+	best = from
 	for _, r := range slices.Backward(s.Reviews) {
 		parent := r.Commit + "^"
-		// git prunes an old snapshot, and then these fail.
-		if !isAncestor(root, from, parent) || !isAncestor(root, parent, tip) {
+		// git prunes an old snapshot, and then these fail. Replayed code starts at fork, also when from is later.
+		if !r.replayed && !isAncestor(root, from, parent) || !isAncestor(root, parent, tip) {
 			continue
 		}
 		if n, err := changedLines(root, r.Commit, tip); err == nil && n < least {
 			best, least = r.Commit, n
 		}
 	}
-	return best, nil
+	return best, from, nil
 }
 
 // changedLines counts the lines two commits differ in; a binary file counts as two.
@@ -237,13 +266,17 @@ func snapshot(root string) (commit, tree string, err error) {
 	if committed, err := git(root, nil, "rev-parse", "HEAD^{tree}"); err != nil || committed == tree {
 		return head, tree, err
 	}
-	// A fixed author and date give the same code the same snapshot every time.
+	commit, err = unnamedCommit(root, tree, head, "Snapshot of uncommitted work")
+	return commit, tree, err
+}
+
+// unnamedCommit makes a commit no ref names. A fixed author and date give the same code the same one every time.
+func unnamedCommit(root, tree, parent, message string) (string, error) {
 	who := []string{
 		"GIT_AUTHOR_NAME=bushi", "GIT_AUTHOR_EMAIL=bushi@localhost", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z",
 		"GIT_COMMITTER_NAME=bushi", "GIT_COMMITTER_EMAIL=bushi@localhost", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z",
 	}
-	commit, err = git(root, who, "commit-tree", tree, "-p", head, "-m", "Snapshot of uncommitted work")
-	return commit, tree, err
+	return git(root, who, "commit-tree", tree, "-p", parent, "-m", message)
 }
 
 func storePath(root string) (string, error) {

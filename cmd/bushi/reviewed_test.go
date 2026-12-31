@@ -369,3 +369,131 @@ func TestReviewedKeepsTheNewestRecords(t *testing.T) {
 		t.Errorf("%d records, %v:\n%s", n, err, b)
 	}
 }
+
+// movedMain is a branch with two reviewed commits, and a main that has moved since in one of the same files.
+func movedMain(t *testing.T) reviewRepo {
+	t.Helper()
+	r := newReviewRepo(t)
+	r.commit("a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	start := r.git("rev-parse", "HEAD")
+	r.git("switch", "-q", "-c", "feat/x")
+	r.commit("b.txt", "b\n")
+	r.commit("a.txt", "1\n2\n3\n4\n5\n6\n7\n8\nnine\n")
+	r.reviewed(0, "--mark", start)
+	r.git("switch", "-q", "main")
+	r.commit("a.txt", "one\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	r.commit("others.txt", "o\n")
+	r.git("switch", "-q", "feat/x")
+	return r
+}
+
+func TestReviewedKnowsReviewedCodeOnAMovedDefaultBranch(t *testing.T) {
+	for name, move := range map[string]func(r reviewRepo){
+		"rebased": func(r reviewRepo) { r.git("rebase", "-q", "main") },
+		"merged":  func(r reviewRepo) { r.git("merge", "-q", "--no-edit", "main") },
+		"squashed and rebased": func(r reviewRepo) {
+			r.git("reset", "-q", "--soft", "HEAD~2")
+			r.git("commit", "-q", "-m", "one commit")
+			r.git("rebase", "-q", "main")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := movedMain(t)
+			move(r)
+			if out := r.reviewed(0); out != alreadyReviewed {
+				t.Errorf("with nothing added: %q", out)
+			}
+			moved := r.git("rev-parse", "HEAD")
+			last := r.commit("c.txt", "c\n")
+			if b, h := r.due(); b != moved || h != last {
+				t.Errorf("after a new commit %s..%s, want %s..%s", b, h, moved, last)
+			}
+		})
+	}
+}
+
+func TestReviewedCoversOnlyWhatWasAmendedAfterARebase(t *testing.T) {
+	r := movedMain(t)
+	r.git("rebase", "-q", "main")
+	r.write("b.txt", "b\nadded\n")
+	r.git("commit", "-q", "-a", "--amend", "--no-edit")
+	base, head := r.due()
+	if changed := r.git("diff", "--numstat", base, head); changed != "1\t0\tb.txt" {
+		t.Errorf("the range from %s holds %q", base, changed)
+	}
+	r.reviewed(0, "--mark", base+".."+head)
+	if out := r.reviewed(0); out != alreadyReviewed {
+		t.Errorf("after the mark: %q", out)
+	}
+}
+
+// Solving a conflict writes code no review has seen.
+func TestReviewedCoversTheWholeBranchAfterAConflict(t *testing.T) {
+	r := movedMain(t)
+	r.git("switch", "-q", "main")
+	main := r.commit("a.txt", "one\n2\n3\n4\n5\n6\n7\n8\nNINE\n")
+	r.git("switch", "-q", "feat/x")
+	if out, err := exec.Command("git", "-C", r.dir, "rebase", "main").CombinedOutput(); err == nil {
+		t.Fatalf("the rebase had no conflict: %s", out)
+	}
+	r.write("a.txt", "one\n2\n3\n4\n5\n6\n7\n8\nnine, NINE\n")
+	r.git("add", "-A")
+	r.git("-c", "core.editor=true", "rebase", "--continue")
+	if b, h := r.due(); b != main || h != r.git("rev-parse", "HEAD") {
+		t.Errorf("range %s..%s, want it to start at %s", b, h, main)
+	}
+}
+
+// Once main holds the reviewed code, a new branch has nothing of its own, reviewed or not.
+func TestReviewedOnANewBranchAfterASquashMerge(t *testing.T) {
+	r := movedMain(t)
+	r.git("switch", "-q", "main")
+	r.git("merge", "-q", "--squash", "feat/x")
+	r.git("commit", "-q", "-m", "squashed")
+	main := r.git("rev-parse", "HEAD")
+	r.git("switch", "-q", "-c", "feat/y")
+	if out := r.reviewed(0); out != "nothing to review: no change since "+main+"\n" {
+		t.Errorf("without changes: %q", out)
+	}
+	last := r.commit("c.txt", "c\n")
+	if b, h := r.due(); b != main || h != last {
+		t.Errorf("after a commit %s..%s, want %s..%s", b, h, main, last)
+	}
+}
+
+// Slices are reviewed one by one, so a branch often holds several reviewed commits when main moves.
+func TestReviewedCoversOnlyWhatWasAmendedAfterARebaseOfTwoReviews(t *testing.T) {
+	r := movedMain(t)
+	second := r.commit("c.txt", "c1\nc2\nc3\n")
+	r.reviewed(0, "--mark", second+"^.."+second)
+	r.git("rebase", "-q", "main")
+	first := r.git("rev-parse", "HEAD^")
+	r.write("c.txt", "c1\nc2\nc3\nadded\n")
+	r.git("commit", "-q", "-a", "--amend", "--no-edit")
+	base, head := r.due()
+	if changed := r.git("diff", "--numstat", base, head); changed != "1\t0\tc.txt" {
+		t.Errorf("the range from %s holds %q", base, changed)
+	}
+	r.reviewed(0, "--mark", first+".."+head)
+	if out := r.reviewed(0); out != alreadyReviewed {
+		t.Errorf("after a mark from the first reviewed commit: %q", out)
+	}
+}
+
+func TestReviewedKeepsTheReviewedCommitsBeforeAConflict(t *testing.T) {
+	r := movedMain(t)
+	second := r.commit("c.txt", "c\n")
+	r.reviewed(0, "--mark", second+"^.."+second)
+	r.git("switch", "-q", "main")
+	r.commit("c.txt", "main's\n")
+	r.git("switch", "-q", "feat/x")
+	if out, err := exec.Command("git", "-C", r.dir, "rebase", "main").CombinedOutput(); err == nil {
+		t.Fatalf("the rebase had no conflict: %s", out)
+	}
+	r.write("c.txt", "main's and c\n")
+	r.git("add", "-A")
+	r.git("-c", "core.editor=true", "rebase", "--continue")
+	if b, h := r.due(); b != r.git("rev-parse", "HEAD^") || h != r.git("rev-parse", "HEAD") {
+		t.Errorf("range %s..%s, want only the commit that conflicted", b, h)
+	}
+}
