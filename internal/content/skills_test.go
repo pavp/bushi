@@ -809,14 +809,19 @@ func TestTheWorkflowLaunchesAReviewWithoutAsking(t *testing.T) {
 	}
 	auto, _, _ = strings.Cut(auto, "\n## ")
 	for _, want := range []string{
-		"Ask nothing", "from the last `reviewed <base>..<head>`", "with no time estimate",
-		"pass `no spec` when a verifier will follow", "`reviewed <base>..<head>`", "pre-existing", "never reviewed again unless they replace the approach",
-		"in one batch", "a `note` entry", "the archived log its L1 names", "a merge of the default branch", "keep that `<base>`", "git merge-base --is-ancestor", "`review incomplete <base>..<head>: <Lens>`",
-		"**Without a task document**, `bushi reviewed` prints it", "`nothing new` means another review covered this code: launch none, say so in one line", "`bushi risk --unverified`", "before any fix: `bushi reviewed --mark <base>..<head>`, the range you launched it with", "shows only your fixes", "with `failed:`, record nothing", "the whole report only when the user asks", "blocks nothing",
+		"Ask nothing", "with no time estimate",
+		"pass `no spec` when a verifier will follow", "pre-existing", "Leave Minor and Trivial findings unfixed", "never at the same time",
+		"When the first review's batch fixes a Critical, review that batch once more", "The fixes of that second review follow the next line, whatever it found", "is never reviewed again unless it replaces the approach",
+		"in one batch", "a `note` entry", "a merge of the default branch",
+		"`bushi reviewed` prints it, with a task document or without", "`nothing new` means another review covered this code: launch none, say so in one line", "`bushi risk --unverified`", "before any fix: `bushi reviewed --mark <base>..<head>`, the range you launched it with", "shows only your fixes", "With `failed:`, record nothing", "the whole report only when the user asks", "blocks nothing",
 	} {
 		if !strings.Contains(auto, want) {
 			t.Errorf("the Automatic launch section lacks %q", want)
 		}
+	}
+	// A Log line nothing checks was the second record, and no agent wrote it.
+	if gone := "from the last `reviewed"; strings.Contains(auto, gone) {
+		t.Errorf("the Automatic launch section still holds %q", gone)
 	}
 }
 
