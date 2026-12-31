@@ -77,11 +77,12 @@ var providerModel = regexp.MustCompile(`^[^/#]+/[^#]+$`)
 // ValidModel reports whether model has the provider/model form.
 func ValidModel(model string) bool { return providerModel.MatchString(model) }
 
-// CheckOverride refuses what an agent file cannot say: OpenCode drops the whole agent over a model it cannot parse.
+// CheckOverride refuses what an agent cannot be given: OpenCode drops the whole agent over a model it cannot parse.
 func (a Adapter) CheckOverride(agent, model, effort string) error {
+	names := append(content.AgentNames(), vocabulary.GeneralAgent)
 	switch {
-	case !slices.Contains(content.AgentNames(), agent):
-		return fmt.Errorf("%s is an agent of Claude Code; on OpenCode set one of %s", agent, strings.Join(content.AgentNames(), ", "))
+	case !slices.Contains(names, agent):
+		return fmt.Errorf("%s is an agent of Claude Code; on OpenCode set one of %s", agent, strings.Join(names, ", "))
 	case model == "":
 		return fmt.Errorf("%s: effort %q needs a model on OpenCode, where it is a variant of the model", agent, effort)
 	case !ValidModel(model):

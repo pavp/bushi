@@ -112,7 +112,7 @@ func TestOpeningAnInstallSelectsItsRuntime(t *testing.T) {
 		"Agents        writer    claude-agent/sonnet",
 		"              explorer  opencode/deepseek·low",
 		"              verifier  session model",
-		"Model and effort for writer, explorer, verifier and reviewer on OpenCode",
+		"Model and effort for each agent on OpenCode, general included",
 	} {
 		if !strings.Contains(view, want) {
 			t.Errorf("home lacks %q:\n%s", want, view)

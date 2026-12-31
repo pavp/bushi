@@ -155,7 +155,8 @@ Commands:
                                 previous override, and apply it like install; a model that supports
                                 effort needs --effort; on OpenCode a model is provider/model, as
                                 opencode models lists it, its effort is optional and may follow a #,
-                                and general-purpose is not there
+                                and the built-in is general instead of general-purpose; a model your
+                                own OpenCode config gives general wins
   config reset <agent> [--dry-run] [--runtime <runtime>]
                                 Remove an agent's override so it inherits the session model again.
                                 What a hook control does is set by hand in bushi/config.json of the

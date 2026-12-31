@@ -29,8 +29,8 @@ func TestConfigSetAndResetGeneralPurpose(t *testing.T) {
 		t.Errorf("config set output lacks the result:\n%s", stdout.String())
 	}
 	cfg, _ := os.ReadFile(filepath.Join(dir, "bushi", "config.json"))
-	if !bytes.Contains(cfg, []byte(`"general-purpose": {`)) || !bytes.Contains(cfg, []byte(`"schema": 10`)) {
-		t.Errorf("config lacks the general-purpose override at schema 10:\n%s", cfg)
+	if !bytes.Contains(cfg, []byte(`"general-purpose": {`)) || !bytes.Contains(cfg, []byte(`"schema": 11`)) {
+		t.Errorf("config lacks the general-purpose override at schema 11:\n%s", cfg)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "agents", "general-purpose.md")); err == nil {
 		t.Error("config set wrote an agent file for the built-in general-purpose")
@@ -169,6 +169,8 @@ func TestConfigSetForOneRuntimeLeavesTheOtherAsItWas(t *testing.T) {
 	}{
 		{[]string{"set", "writer", "--runtime", "opencode", "--model", "opus", "--effort", "high"}, 1, "provider/model"},
 		{[]string{"set", "general-purpose", "--runtime", "opencode", "--model", "acme/x"}, 1, "Claude Code"},
+		{[]string{"set", "general", "--runtime", "opencode", "--model", "opus", "--effort", "high"}, 1, "provider/model"},
+		{[]string{"set", "general", "--model", "opus", "--effort", "high"}, 1, "general-purpose"},
 		{[]string{"set", "writer", "--runtime", "opencode", "--model", "acme/x#high", "--effort", "high"}, 2, "config set"},
 		{[]string{"set", "writer", "--runtime", "other", "--model", "acme/x"}, 1, "unknown runtime"},
 		{[]string{"set", "writer", "--model", "acme/x", "--effort", "minimal"}, 1, "unknown effort"},
@@ -232,5 +234,77 @@ func TestAnEffortTheOpenCodeModelLacksIsNotWritten(t *testing.T) {
 	bushi("config", "set", "writer", "--runtime", "opencode", "--model", "acme/typed", "--effort", "high")
 	if got := read(agent); !strings.Contains(got, "\nmodel: acme/typed#high\n") {
 		t.Errorf("a model OpenCode does not list lost its effort:\n%s", got)
+	}
+}
+
+func TestConfigSetGeneralReachesTheOpenCodePlugin(t *testing.T) {
+	dir := fakeOpenCode(t)
+	bushi := func(args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := run(append(args, "--runtime", "opencode"), &stdout, &stderr); code != 0 {
+			t.Fatalf("%v: exit %d, %s", args, code, stderr.String())
+		}
+		return stdout.String()
+	}
+	settings := func() string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "plugins", "bushi", "settings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	want := `"general":{"providerID":"acme","id":"x","variant":"minimal"}`
+	if out := bushi("config", "set", "general", "--model", "acme/x#minimal"); !strings.Contains(out, "general: model acme/x, effort minimal") {
+		t.Errorf("config set reports %s", out)
+	}
+	if got := settings(); !strings.Contains(got, want) {
+		t.Errorf("config set left the plugin's settings as %s, want %s", got, want)
+	}
+	bushi("install")
+	if got := settings(); !strings.Contains(got, want) {
+		t.Errorf("an install dropped the model: %s", got)
+	}
+	bushi("config", "set", "general", "--model", "acme/y/z")
+	if got := settings(); !strings.Contains(got, `"general":{"providerID":"acme","id":"y/z"}`) {
+		t.Errorf("a model ID with a slash left the plugin's settings as %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agents", "general.md")); err == nil {
+		t.Error("config set wrote an agent file for OpenCode's own agent")
+	}
+	if out := bushi("config", "reset", "general"); !strings.Contains(out, "general: inherits the session model") {
+		t.Errorf("config reset reports %s", out)
+	}
+	if got := settings(); strings.Contains(got, "general") {
+		t.Errorf("config reset left the plugin's settings as %s", got)
+	}
+}
+
+func TestConfigSetGeneralSaysWhenAHandEditedPluginKeepsTheOldModel(t *testing.T) {
+	dir := fakeOpenCode(t)
+	settings := filepath.Join(dir, "plugins", "bushi", "settings.json")
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(data), "{", "{ ", 1)
+	writeFile(t, settings, edited)
+	set := func(agent string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"config", "set", agent, "--runtime", "opencode", "--model", "acme/x"}, &stdout, &stderr); code != 0 {
+			t.Fatalf("config set %s: exit %d, %s", agent, code, stderr.String())
+		}
+		return stdout.String()
+	}
+	if out := set("writer"); strings.Contains(out, "override not applied") {
+		t.Errorf("the writer has its own file, yet:\n%s", out)
+	}
+	if out := set("general"); !strings.Contains(out, "general override not applied: ") || !strings.Contains(out, settings+" was changed by hand") {
+		t.Errorf("config set does not say the plugin keeps the old model:\n%s", out)
+	}
+	if got, _ := os.ReadFile(settings); string(got) != edited {
+		t.Errorf("the hand-edited file was rewritten: %s", got)
 	}
 }

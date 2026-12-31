@@ -45,15 +45,15 @@ func TestTheMenuReachesAnInstallOfEachRuntime(t *testing.T) {
 		t.Errorf("after Select: %+v, %v; want OpenCode 2.6.7 current in %s", s, err, dir)
 	}
 	agents, err := operations.Agents()
-	if err != nil || len(agents) != 4 {
-		t.Errorf("agents on OpenCode %+v, %v; want Bushi's four", agents, err)
+	if err != nil || len(agents) != 5 || agents[4].Name != "general" || !strings.HasPrefix(agents[4].Role, "OpenCode's built-in") {
+		t.Errorf("agents on OpenCode %+v, %v; want Bushi's four and OpenCode's general", agents, err)
 	}
-	if m, err := operations.Models(); err != nil || m.CatalogErr != nil || len(m.Agents) != 4 || len(m.Catalog) != 1 || m.Catalog[0].ID != "acme/x" {
+	if m, err := operations.Models(); err != nil || m.CatalogErr != nil || len(m.Agents) != 5 || len(m.Catalog) != 1 || m.Catalog[0].ID != "acme/x" {
 		t.Errorf("models on OpenCode %+v, %v; want its own list", m, err)
 	}
 	path := os.Getenv("PATH")
 	os.Setenv("PATH", t.TempDir())
-	if m, err := operations.Models(); err != nil || m.CatalogErr == nil || len(m.Agents) != 4 {
+	if m, err := operations.Models(); err != nil || m.CatalogErr == nil || len(m.Agents) != 5 {
 		t.Errorf("models without OpenCode %+v, %v; want the agents and why the list is missing", m, err)
 	}
 	os.Setenv("PATH", path)

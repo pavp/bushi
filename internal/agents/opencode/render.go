@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 
 	"github.com/pavp/bushi/internal/content"
 	"github.com/pavp/bushi/internal/manifest"
@@ -22,6 +23,15 @@ type pluginSettings struct {
 	ConfigDir string      `json:"configDir"`
 	Docs      *docsServer `json:"docs,omitempty"`
 	Engram    bool        `json:"engram,omitempty"`
+	// General is the model of OpenCode's built-in general agent, which has no agent file of Bushi's.
+	General *modelRef `json:"general,omitempty"`
+}
+
+// modelRef is a model as OpenCode's plugin API names it.
+type modelRef struct {
+	ProviderID string `json:"providerID"`
+	ID         string `json:"id"`
+	Variant    string `json:"variant,omitempty"`
 }
 
 type docsServer struct {
@@ -51,6 +61,9 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	if docs := state.DocsLookup; docs != nil {
 		settings.Docs = &docsServer{Name: docs.Name, URL: docs.URL}
 	}
+	if provider, id, ok := strings.Cut(state.BuiltinModel, "/"); ok {
+		settings.General = &modelRef{ProviderID: provider, ID: id, Variant: state.BuiltinEffort}
+	}
 	settingsJSON, err := json.Marshal(settings)
 	if err != nil {
 		return nil, err
@@ -61,7 +74,7 @@ func (a Adapter) Render(state content.DesiredState, bushiPath string) ([]plan.De
 	dir := a.pluginDir()
 	out := []plan.Desired{
 		file("instructions", filepath.Join(dir, "instructions.md"), instructions),
-		file("plugin.settings", filepath.Join(dir, "settings.json"), string(settingsJSON)+"\n"),
+		file(content.PluginSettingsID, filepath.Join(dir, "settings.json"), string(settingsJSON)+"\n"),
 		file("plugin.tui", filepath.Join(dir, "tui.js"), tuiPlugin),
 		file("plugin", filepath.Join(dir, "index.js"), plugin+reads),
 	}

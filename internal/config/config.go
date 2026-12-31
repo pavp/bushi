@@ -18,7 +18,7 @@ import (
 	"github.com/pavp/bushi/internal/content"
 )
 
-const SchemaVersion = 10
+const SchemaVersion = 11
 
 var (
 	ErrNewerSchema = errors.New("config was written by a newer bushi: upgrade bushi")
@@ -80,9 +80,10 @@ type Thresholds struct {
 // where Claude Code compacted a native 1M window before 2.1.334 (model-config docs).
 const DefaultAutoCompactWindowK = 967
 
-// BuiltinAgents are the runtime's own agents an override may name; Bushi renders no file for them, so
-// their override is applied when they are launched instead.
-var BuiltinAgents = []string{"general-purpose"}
+// BuiltinAgents are the runtimes' own agents an override may name, Claude Code's and OpenCode's; each adapter
+// refuses the other's. Bushi renders no agent file for them: Claude Code's gets its override when it is
+// launched, OpenCode's from Bushi's plugin.
+var BuiltinAgents = []string{"general-purpose", "general"}
 
 // OverridableAgents lists Bushi's agents, then the built-in ones.
 func OverridableAgents() []string {
@@ -214,6 +215,7 @@ func (c *Config) newestKey() (string, int) {
 		{"agents.general-purpose", c.Agents["general-purpose"] != (AgentOverride{}), 7},
 		{"controls", len(c.Controls) > 0, 8},
 		{"thresholds.reviewTextLines", c.Thresholds.ReviewTextLines != nil, 10},
+		{"agents.general", c.Agents["general"] != (AgentOverride{}), 11},
 		{"agents.bushi-reviewer", c.Agents["bushi-reviewer"] != (AgentOverride{}), 9},
 	} {
 		if k.set && k.schema > need {

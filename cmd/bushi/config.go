@@ -44,7 +44,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
-// parseAgentChange accepts an agent's short name (verifier), its full name (bushi-verifier) or a built-in's name (general-purpose).
+// parseAgentChange accepts an agent's short name (verifier), its full name (bushi-verifier) or a built-in's name (general-purpose, general).
 func parseAgentChange(args []string, set bool) (change install.AgentChange, runtimeID string, dryRun, ok bool) {
 	for i := 0; i < len(args); i++ {
 		switch {

@@ -1,6 +1,12 @@
 package claude
 
-import "github.com/pavp/bushi/internal/content"
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/pavp/bushi/internal/content"
+)
 
 var (
 	allEfforts = content.EffortLevels
@@ -33,8 +39,28 @@ var models = []content.Model{
 	{ID: "claude-opus-4-1"},
 }
 
-// CheckOverride refuses nothing: the config already refuses what Claude Code cannot take.
-func (a Adapter) CheckOverride(_, _, _ string) error { return nil }
+// CheckOverride refuses OpenCode's built-in agent, and a model for Claude Code's own that is not an alias: its
+// override reaches Claude Code as the launch's model parameter, which takes an alias only.
+func (a Adapter) CheckOverride(agent, model, _ string) error {
+	builtin := a.Features().Vocabulary.BuiltinAgent()
+	names := append(content.AgentNames(), builtin)
+	switch {
+	case !slices.Contains(names, agent):
+		return fmt.Errorf("%s is an agent of OpenCode; on Claude Code set one of %s", agent, strings.Join(names, ", "))
+	case agent != builtin || model == "":
+		return nil
+	}
+	var aliases []string
+	for _, m := range models {
+		if m.Alias {
+			aliases = append(aliases, m.ID)
+		}
+	}
+	if !slices.Contains(aliases, model) {
+		return fmt.Errorf("%s: model %q is not a model alias; use one of %s", agent, model, strings.Join(aliases, ", "))
+	}
+	return nil
+}
 
 // Models returns the model catalog the override is checked against.
 func (a Adapter) Models() []content.Model { return models }

@@ -25,6 +25,12 @@ function addInstructions(agents, text) {
   }
 }
 
+// setGeneral gives OpenCode's own general agent the model chosen in Bushi. One the user's config names stays: OpenCode
+// reads it before it runs plugins.
+function setGeneral(agents, model) {
+  if (agents.get('general')) agents.update('general', (agent) => { agent.model ??= model })
+}
+
 // addDocs leaves a server the user configured as it is; OpenCode reads their config before it runs plugins.
 function addDocs(servers, docs) {
   if (servers.list().some(([name, server]) => name === docs.name || server.url === docs.url)) return
@@ -481,6 +487,7 @@ export default {
       const instructions = beside('instructions.md')
       await ctx.agent.transform((agents) => attempt(() => addInstructions(agents, instructions)))
     })
+    if (settings.general) await attempt(() => ctx.agent.transform((agents) => attempt(() => setGeneral(agents, settings.general))))
     await attempt(() => relayPrompts(ctx, settings, sentBack, waiting))
     await attempt(() => watchSteps(ctx, settings))
     await attempt(() => keepTasks(ctx, settings))

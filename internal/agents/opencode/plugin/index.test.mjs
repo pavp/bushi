@@ -106,6 +106,20 @@ test('build and plan say in the agent list that they work with Bushi', async () 
   assert.deepEqual(h.agents.general, { description: 'Helper.' })
 })
 
+test('the general agent runs with the model chosen in Bushi, unless the user configured one', async () => {
+  const general = { providerID: 'acme', id: 'x', variant: 'high' }
+  const own = { providerID: 'mine', id: 'y' }
+  const after = async (agents, settings) => {
+    const h = host({ agents })
+    await (await load(settings)).setup(h.ctx)
+    return h.agents
+  }
+  assert.deepEqual(await after({ general: { description: 'Helper.' } }, { general }), { general: { description: 'Helper.', model: general } })
+  assert.deepEqual(await after({ general: { model: own } }, { general }), { general: { model: own } })
+  assert.deepEqual(await after({ general: {} }), { general: {} })
+  assert.deepEqual(await after({}, { general }), {})
+})
+
 test('an agent the user removed is not brought back', async () => {
   const h = host({ agents: { build: {} } })
   await (await load()).setup(h.ctx)

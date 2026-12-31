@@ -98,6 +98,8 @@ func TestCheckOverrideTakesOnlyWhatAnAgentFileCanSay(t *testing.T) {
 		{"bushi-writer", "/sonnet", "", "provider/model"},
 		{"bushi-writer", "acme/", "", "provider/model"},
 		{"bushi-writer", "", "high", "needs a model"},
+		{"general", "acme/x", "minimal", ""},
+		{"general", "", "high", "needs a model"},
 		{"general-purpose", "acme/x", "", "Claude Code"},
 	} {
 		err := Adapter{}.CheckOverride(tt.agent, tt.model, tt.effort)
