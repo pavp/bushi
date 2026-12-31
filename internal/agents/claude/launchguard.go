@@ -49,7 +49,7 @@ var definitionRules = map[string][2]definitionRule{
 	},
 	"bushi-verifier": {
 		{"bushi-verifier builds its copies with git archive and never uses git checkout, git stash or a git worktree command other than list", "build each copy with git archive <commit> | tar -x -C <a fresh mktemp -d directory>"},
-		{"bushi-verifier reports every scratch directory it created and never deletes one; you remove them", "list every scratch directory you created in your report"},
+		{"bushi-verifier reports every scratch directory it created and never deletes one; you remove them when the task closes", "list every scratch directory you created in your report"},
 	},
 }
 

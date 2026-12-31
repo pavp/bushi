@@ -127,6 +127,19 @@ func TestVerifierDerivesProbesFromTheDiffToo(t *testing.T) {
 	}
 }
 
+func TestVerifierNeverWritesFromALostScratchDirectory(t *testing.T) {
+	body := agentByName(t, "bushi-verifier").Body
+	for _, want := range []string{
+		"Start every script that writes with `set -e`", "would write in the workspace",
+		"never joined with `&&`", "`rc=0; <command> || rc=$?`",
+		"Whatever you are resumed for, make a new scratch directory with fresh copies before any probe", "never reuse a path from an earlier report",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier body lacks %q", want)
+		}
+	}
+}
+
 func TestVerifierRecheckStaysOnBlockersAndTheirFix(t *testing.T) {
 	body := agentByName(t, "bushi-verifier").Body
 	for _, want := range []string{"run only the probes behind your open blockers and what the fix's diff touches", "also their sibling cases", "a new finding outside the fix blocks only under 2 or 3", "`<base>` stays the baseline of that first report"} {

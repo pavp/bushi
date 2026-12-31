@@ -51,7 +51,9 @@ import (
 // Raised by 7 for the edit-surfaces wording that writes one path per line and a new-file directory as a path entry,
 // which the launch guard reads, instead of a prose line it refuses (edit-surfaces-wording, 2026-12-18).
 // Raised by 153 for the review trigger and the bushi-review description, which the workflow now launches (auto-review, 2026-12-30).
-const startupBudgetEstimate = 7358
+// Raised by 54 for fixes that are never reviewed again, the review before the verifier and how long a verifier's scratch is kept,
+// which the skill alone did not get followed (review-repeats, 2026-12-31).
+const startupBudgetEstimate = 7412
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -162,11 +164,23 @@ func TestReviewsLaunchByWhatTheDiffTouches(t *testing.T) {
 	for _, want := range []string{
 		"right before each verification", "`bushi-review`", "no review has covered", "secrets, permissions or guards", "stored data or its format",
 		"concurrency or processes", "CI or dependencies", "changed or removed", "more than 10 lines of text an agent follows", "no test changed",
-		"`Risk: none` never cancels it", "docs no agent follows, formatting or added tests", "says no review",
+		"`Risk: none` never cancels it", "its fixes committed before the verifier starts",
+		"Fixes of a review, verifier or PR comment count as covered, even of a Critical or with a new approach", "docs no agent follows, formatting or added tests", "says no review",
 	} {
 		if !strings.Contains(rule, want) {
 			t.Errorf("the review trigger lacks %q", want)
 		}
+	}
+}
+
+// A resumed verifier whose scratch directory was gone wrote its probes in the workspace.
+func TestAVerifiersScratchOutlivesItsReport(t *testing.T) {
+	style, err := OutputStyle(DefaultThresholds, Features{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Remove scratch paths workers report, a verifier's only when the task closes, since it may be resumed"; !strings.Contains(style, want) {
+		t.Errorf("the instructions lack %q", want)
 	}
 }
 
