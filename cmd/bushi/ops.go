@@ -251,19 +251,16 @@ func (cliOps) Agents() ([]ops.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := config.OverridableAgents()
-	if adapter.RuntimeID() != claude.RuntimeID {
-		names = content.AgentNames()
+	builtin := ops.Agent{Name: adapter.Features().Vocabulary.BuiltinAgent(), Role: "Claude Code's built-in agent; a launch that names no model or effort gets these."}
+	if adapter.RuntimeID() == opencode.RuntimeID {
+		builtin.Role = "OpenCode's built-in agent; a model your OpenCode config gives it wins."
 	}
 	var agents []ops.Agent
-	for _, name := range names {
-		role := content.AgentRole(name)
-		if role == "" {
-			role = "Claude Code's built-in agent; a launch that names no model or effort gets these."
-		}
-		agents = append(agents, ops.Agent{Name: name, Override: cfg.Agents[name], Role: role})
+	for _, name := range content.AgentNames() {
+		agents = append(agents, ops.Agent{Name: name, Override: cfg.Agents[name], Role: content.AgentRole(name)})
 	}
-	return agents, nil
+	builtin.Override = cfg.Agents[builtin.Name]
+	return append(agents, builtin), nil
 }
 
 // Models reads the overrides and reuses doctor's model-override finding for the warning.

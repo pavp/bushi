@@ -90,7 +90,7 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 		"unknown opt":   {`{"schema": 1, "optOuts": ["engram-typo"]}`, ErrInvalid, "engram-typo"},
 		"no schema":     {`{"optOuts": ["context7"]}`, ErrInvalid, "schema"},
 		"trailing data": {`{"schema": 1} {}`, ErrInvalid, "after top-level value"},
-		"newer schema":  {`{"schema": 11, "future": true}`, ErrNewerSchema, ""},
+		"newer schema":  {`{"schema": 12, "future": true}`, ErrNewerSchema, ""},
 		"unknown mode":  {`{"schema": 5, "permissionMode": "yolo"}`, ErrInvalid, "yolo"},
 		"bad control":   {`{"schema": 8, "controls": {"commit-typo": "notice"}}`, ErrInvalid, "commit-typo"},
 		"bad level":     {`{"schema": 8, "controls": {"plan-gate": "warn"}}`, ErrInvalid, "block, notice, off"},
@@ -115,9 +115,9 @@ func TestLoadRejectsWhatItCannotUnderstand(t *testing.T) {
 }
 
 func TestNewerSchemaNamesTheFileAndTheSchemas(t *testing.T) {
-	dir := writeConfig(t, `{"schema": 11}`)
+	dir := writeConfig(t, `{"schema": 12}`)
 	_, err := Load(dir)
-	want := Path(dir) + " has schema 11, this bushi reads up to 10"
+	want := Path(dir) + " has schema 12, this bushi reads up to 11"
 	if !errors.Is(err, ErrNewerSchema) || !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %v, want it to mention %q", err, want)
 	}
@@ -186,8 +186,8 @@ func TestAgentOverridePersistsAndResets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Schema != 10 || got.Agents["bushi-verifier"] != want {
-		t.Fatalf("reloaded = %+v, want schema 10 and %+v", got, want)
+	if got.Schema != 11 || got.Agents["bushi-verifier"] != want {
+		t.Fatalf("reloaded = %+v, want schema 11 and %+v", got, want)
 	}
 
 	if err := got.ResetAgent("bushi-verifier"); err != nil {
@@ -219,8 +219,8 @@ func TestBuiltinAgentOverridePersistsAndResets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Schema != 10 || got.Agents["general-purpose"] != want {
-		t.Fatalf("reloaded = %+v, want schema 10 and %+v", got, want)
+	if got.Schema != 11 || got.Agents["general-purpose"] != want {
+		t.Fatalf("reloaded = %+v, want schema 11 and %+v", got, want)
 	}
 	if err := got.ResetAgent("general-purpose"); err != nil {
 		t.Fatal(err)
@@ -299,13 +299,14 @@ func TestAutoCompactWindowFallback(t *testing.T) {
 
 func TestLoadRejectsAKeyNewerThanTheDeclaredSchema(t *testing.T) {
 	cases := map[string]struct{ body, msg string }{
-		"M7 threshold at schema 1":     {`{"schema": 1, "thresholds": {"taskLogEntries": 50}}`, "thresholds.taskLogEntries needs schema 2 or later, but the file declares schema 1; set \"schema\": 10"},
+		"M7 threshold at schema 1":     {`{"schema": 1, "thresholds": {"taskLogEntries": 50}}`, "thresholds.taskLogEntries needs schema 2 or later, but the file declares schema 1; set \"schema\": 11"},
 		"agents at schema 2":           {`{"schema": 2, "agents": {"bushi-writer": {"model": "opus"}}}`, "agents needs schema 3 or later, but the file declares schema 2"},
 		"M13 threshold at schema 3":    {`{"schema": 3, "thresholds": {"autoCompactWindowTokensK": 200}}`, "thresholds.autoCompactWindowTokensK needs schema 4 or later, but the file declares schema 3"},
 		"permissionMode at schema 4":   {`{"schema": 4, "permissionMode": "auto"}`, "permissionMode needs schema 5 or later, but the file declares schema 4"},
 		"explorerMaxTurns at schema 5": {`{"schema": 5, "thresholds": {"explorerMaxTurns": 80}}`, "thresholds.explorerMaxTurns needs schema 6 or later, but the file declares schema 5"},
 		"bushi-reviewer at schema 8":   {`{"schema": 8, "agents": {"bushi-reviewer": {"model": "sonnet"}}}`, "agents.bushi-reviewer needs schema 9 or later, but the file declares schema 8"},
 		"reviewTextLines at schema 9":  {`{"schema": 9, "thresholds": {"reviewTextLines": 20}}`, "thresholds.reviewTextLines needs schema 10 or later, but the file declares schema 9"},
+		"general at schema 10":         {`{"schema": 10, "agents": {"general": {"model": "acme/x"}}}`, "agents.general needs schema 11 or later, but the file declares schema 10"},
 		"general-purpose at schema 6":  {`{"schema": 6, "agents": {"general-purpose": {"model": "sonnet"}}}`, "agents.general-purpose needs schema 7 or later, but the file declares schema 6"},
 	}
 	for name, tc := range cases {

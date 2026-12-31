@@ -233,6 +233,8 @@ func desiredFor(a Adapter, bushiPath string, cfg *config.Config) ([]plan.Desired
 		o := cfg.Agents[content.OverrideName(ag.Name)]
 		state.Agents[i].Model, state.Agents[i].Effort = o.Model, o.Effort
 	}
+	builtin := cfg.Agents[f.Vocabulary.BuiltinAgent()]
+	state.BuiltinModel, state.BuiltinEffort = builtin.Model, builtin.Effort
 	desired, err := a.Render(state, bushiPath)
 	if err != nil {
 		return nil, err
@@ -298,9 +300,6 @@ func checkOverrides(a Adapter, cfg *config.Config) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if err := builtinModel(a.Models(), name, o.Model); err != nil {
-			return nil, err
-		}
 		for _, w := range ws {
 			warnings = append(warnings, name+": "+w)
 		}
@@ -308,28 +307,13 @@ func checkOverrides(a Adapter, cfg *config.Config) ([]string, error) {
 	return warnings, nil
 }
 
-// builtinModel refuses a built-in agent's model unless it is a catalog alias: its override reaches the
-// runtime as the launch's model parameter, which takes an alias only.
-func builtinModel(catalog []content.Model, name, model string) error {
-	if model == "" || !slices.Contains(config.BuiltinAgents, name) {
-		return nil
-	}
-	var aliases []string
-	for _, m := range catalog {
-		if m.Alias {
-			aliases = append(aliases, m.ID)
-		}
-	}
-	if !slices.Contains(aliases, model) {
-		return fmt.Errorf("%s: model %q is not a model alias; use one of %s", name, model, strings.Join(aliases, ", "))
-	}
-	return nil
-}
-
 func overridesNotApplied(a Adapter, decisions []plan.Decision, cfg *config.Config, changes []AgentChange) []string {
 	var out []string
 	for _, d := range decisions {
 		name, ok := strings.CutPrefix(d.ID(), "agent.")
+		if d.ID() == content.PluginSettingsID {
+			name, ok = a.Features().Vocabulary.BuiltinAgent(), true
+		}
 		if !ok || d.State != plan.Modified {
 			continue
 		}

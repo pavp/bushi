@@ -23,6 +23,9 @@ var claudeCode = Vocabulary{
 	GeneralAgent: "general-purpose",
 }
 
+// BuiltinAgent is GeneralAgent with the zero value resolved, for whoever handles its override.
+func (v Vocabulary) BuiltinAgent() string { return v.resolved().GeneralAgent }
+
 func (v Vocabulary) resolved() Vocabulary {
 	if v == (Vocabulary{}) {
 		return claudeCode

@@ -205,7 +205,7 @@ func (m Model) restartLine() string {
 }
 
 // restartNeeded is whether a saved change reaches an agent file, which Claude Code reads at start; a
-// built-in agent's override is read on each launch instead.
+// built-in agent's override is read on each launch instead, or by OpenCode's plugin, which reloads itself.
 func (m Model) restartNeeded() bool {
 	return slices.ContainsFunc(m.changes(), func(c install.AgentChange) bool { return !slices.Contains(config.BuiltinAgents, c.Name) })
 }
