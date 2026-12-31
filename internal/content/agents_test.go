@@ -131,6 +131,7 @@ func TestVerifierNeverWritesFromALostScratchDirectory(t *testing.T) {
 	body := agentByName(t, "bushi-verifier").Body
 	for _, want := range []string{
 		"Start every script that writes with `set -e`", "would write in the workspace",
+		"never joined with `&&`", "`rc=0; <command> || rc=$?`",
 		"Whatever you are resumed for, make a new scratch directory with fresh copies before any probe", "never reuse a path from an earlier report",
 	} {
 		if !strings.Contains(body, want) {

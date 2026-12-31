@@ -51,9 +51,9 @@ import (
 // Raised by 7 for the edit-surfaces wording that writes one path per line and a new-file directory as a path entry,
 // which the launch guard reads, instead of a prose line it refuses (edit-surfaces-wording, 2026-12-18).
 // Raised by 153 for the review trigger and the bushi-review description, which the workflow now launches (auto-review, 2026-12-30).
-// Raised by 70 for which fixes are reviewed again, the review before the verifier and how long a verifier's scratch is kept,
+// Raised by 73 for which fixes are reviewed again, the review before the verifier and how long a verifier's scratch is kept,
 // which the skill alone did not get followed (review-repeats, 2026-12-31).
-const startupBudgetEstimate = 7428
+const startupBudgetEstimate = 7431
 
 func TestTestingRuleReachesOldCodeThroughABaseCopy(t *testing.T) {
 	got, err := OutputStyle(DefaultThresholds, Features{})
@@ -165,7 +165,7 @@ func TestReviewsLaunchByWhatTheDiffTouches(t *testing.T) {
 		"right before each verification", "`bushi-review`", "no review has covered", "secrets, permissions or guards", "stored data or its format",
 		"concurrency or processes", "CI or dependencies", "changed or removed", "more than 10 lines of text an agent follows", "no test changed",
 		"`Risk: none` never cancels it", "its fixes committed before the verifier starts",
-		"The fixes of a review that found a Critical are reviewed once more", "counts as covered unless it replaces the approach", "docs no agent follows, formatting or added tests", "says no review",
+		"When the first review's fixes include a Critical, they are reviewed once more", "counts as covered unless it replaces the approach", "docs no agent follows, formatting or added tests", "says no review",
 	} {
 		if !strings.Contains(rule, want) {
 			t.Errorf("the review trigger lacks %q", want)

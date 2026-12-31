@@ -810,7 +810,7 @@ func TestTheWorkflowLaunchesAReviewWithoutAsking(t *testing.T) {
 	auto, _, _ = strings.Cut(auto, "\n## ")
 	for _, want := range []string{
 		"Ask nothing", "with no time estimate",
-		"pass `no spec` when a verifier will follow", "pre-existing", "Leave Minor and Trivial findings unfixed", "never at the same time",
+		"pass `no spec` when a verifier will follow", "pre-existing", "Leave Minor and Trivial findings unfixed", "The verifier starts only when no review is pending and the last fixes are committed",
 		"When the first review's batch fixes a Critical, review that batch once more", "The fixes of that second review follow the next line, whatever it found", "is never reviewed again unless it replaces the approach",
 		"in one batch", "a `note` entry", "a merge of the default branch",
 		"`bushi reviewed` prints it, with a task document or without", "`nothing new` means another review covered this code: launch none, say so in one line", "`bushi risk --unverified`", "before any fix: `bushi reviewed --mark <base>..<head>`, the range you launched it with", "shows only your fixes", "With `failed:`, record nothing", "the whole report only when the user asks", "blocks nothing",
