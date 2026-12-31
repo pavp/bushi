@@ -174,7 +174,8 @@ Commands:
                                 or that nothing is new. It starts at the last reviewed code the current
                                 one builds on, else where the branch leaves the default one, and ends at the
                                 current code: uncommitted and new files count, through a commit no
-                                branch holds. --mark records a review of <base> to <head>, any commit
+                                branch holds. Reviewed code stays reviewed after a rebase onto a newer
+                                default branch, or a merge of it, that had no conflicts (git 2.38 or later). --mark records a review of <base> to <head>, any commit
                                 or that one, or to the current code, and answers "nothing recorded"
                                 when unreviewed code would be left before <base>. The record is
                                 <git common dir>/bushi/reviewed.json, one for all worktrees; exit 1
