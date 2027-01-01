@@ -1051,13 +1051,14 @@ func inBranchLog(root, branch, head string) bool {
 
 // verifierReason asks for a bushi-verifier once the high-risk commits of session since the last passing verdict
 // reach the bound, or at once when one names item 1 or 2, once per session and branch until its next verdict. With
-// background tasks pending it waits for a verifier started on HEAD, without spending that reminder. Commits a blocked
+// background tasks pending it waits for a verifier started on HEAD, and with pending for the session's other work, without
+// spending that reminder, and waits says so. Commits a blocked
 // verdict on HEAD covers wait for the next commit, since checking them again would find the same.
-func verifierReason(root string, input agents.Event) string {
+func verifierReason(root string, input agents.Event, pending bool) (reason string, waits bool) {
 	dir, session := input.StateDir, input.SessionID
 	file, ok := verifierFile(root)
 	if !ok {
-		return ""
+		return "", false
 	}
 	defer lockState(file)()
 	st := loadVerifier(file)
@@ -1089,25 +1090,25 @@ func verifierReason(root string, input agents.Event) string {
 			!slices.ContainsFunc(keys, func(k string) bool { return slices.Contains(reminded, k) })
 	}
 	if !due() {
-		return ""
+		return "", false
 	}
 	timingLine := "Before launching, " + verifierTiming
 	if !inRepository(input.Cwd) {
 		timingLine = "Name " + root + " in its prompt, or its verdict is not recorded. " + timingLine
 	}
-	if verifierRunning(root, st, input) {
-		return ""
+	if pending || verifierRunning(root, st, input) {
+		return "", true
 	}
 	changed, cure := askOrigin(root)
 	if changed && !due() || !addSessionLines(dir, sessionReminded, session, keys...) {
-		return ""
+		return "", false
 	}
 	timingLine = rangeLine(root, boundary, "HEAD") + timingLine + cure + "\n"
 	if len(commits) < verifierBound {
 		plural := map[bool]string{true: "s", false: ""}[len(commits) > 1]
-		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
+		return stamp("%d high-risk work-unit commit%s since the last passing bushi-verifier verdict, and one naming item 1 or 2 is due at its slice's close; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), plural, listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits)), false
 	}
-	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits))
+	return stamp("%d high-risk work-unit commits since the last passing bushi-verifier verdict; launch a bushi-verifier on them before finishing:\n%s%s%s", len(commits), listCommits(commits, "- "), timingLine, uncreditedHint(st)+unreadLine(commits)), false
 }
 
 // rejectedAtHead tells the commits that the last verdict on root's HEAD, a blocked one, covers.

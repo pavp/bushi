@@ -40,13 +40,25 @@ type Event struct {
 	// StopActive reports that the session is already continuing because a stop hook blocked.
 	StopActive      bool
 	LastMessage     string
-	BackgroundTasks []any
+	BackgroundTasks []BackgroundTask
 	// StateDir is the directory that holds Bushi's state for the install the event came from, empty when
 	// it cannot be located.
 	StateDir string
 	// Host is what the handlers need to know of the runtime; nil is Claude Code.
 	Host *Host
 }
+
+// BackgroundTask is work a session still has running when its turn ends. Type is TaskSubagent, TaskWorkflow, TaskShell
+// or another name the runtime gives, empty when it gives none.
+type BackgroundTask struct {
+	Type string `json:"type"`
+}
+
+const (
+	TaskSubagent = "subagent"
+	TaskWorkflow = "workflow"
+	TaskShell    = "shell"
+)
 
 // Usage is how much of its context a session uses, in tokens.
 type Usage struct {

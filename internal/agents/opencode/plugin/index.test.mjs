@@ -831,6 +831,9 @@ test("a subagent's turn, or one that waits for the session's own subagent, is no
   assert.equal(bushi.ran(), false)
   await idle(h, { background: [{ kind: 'shell', sessionID: 's1' }, { kind: 'subagent', sessionID: 's2' }] })
   assert.equal(bushi.ran(), true)
+  assert.equal(bushi.asked().commandRunning, true)
+  await idle(h, { background: [{ kind: 'shell', sessionID: 's2' }] })
+  assert.equal('commandRunning' in bushi.asked(), false)
 })
 
 test('a bushi that cannot answer never holds the end of a turn, and the session is told once', async () => {
