@@ -26,6 +26,9 @@ type wireEvent struct {
 	// LastMessage is the reply a turn ends with, and StopActive says that Bushi already sent that turn back.
 	LastMessage string `json:"lastMessage"`
 	StopActive  bool   `json:"stopActive"`
+	// CommandRunning says that a command of the session runs in the background. A turn that ends while its subagent
+	// runs is never sent.
+	CommandRunning bool `json:"commandRunning"`
 	// Usage is the last reply's prompt, with the largest prompt its model takes, zero when unknown.
 	Usage *struct {
 		Tokens int `json:"tokens"`
@@ -108,6 +111,9 @@ func decode(name string, in io.Reader) (wireEvent, agents.Event, error) {
 	e := agents.Event{Name: name, Cwd: w.Cwd, SessionID: w.SessionID, ToolUseID: w.CallID, Prompt: w.Prompt, Source: w.Source, LastMessage: w.LastMessage, StopActive: w.StopActive, Added: w.Added, StateDir: w.ConfigDir, Host: &Host}
 	if w.ParentID != "" {
 		e.SessionID, e.AgentID, e.AgentType = w.ParentID, w.SessionID, w.Agent
+	}
+	if w.CommandRunning {
+		e.BackgroundTasks = []agents.BackgroundTask{{Type: agents.TaskShell}}
 	}
 	if w.Usage != nil {
 		e.Usage = &agents.Usage{Tokens: w.Usage.Tokens, Window: compactsAt(w.Usage.Limit)}

@@ -43,8 +43,8 @@ func OnStop(input agents.Event) (agents.Decision, error) {
 // when the high-risk work-unit commits since the last passing bushi-verifier verdict reach the bound, unless
 // a bushi-verifier started on HEAD still runs in the background. Both read only the session's own work. It also blocks once per session when a
 // finished substack waits for the user's answer, deliver now or later; a missing declaration only tells the user,
-// because Stop additionalContext would make Claude reply once more. Pending background tasks skip nothing,
-// since most delegated turns end with one.
+// because Stop additionalContext would make Claude reply once more. Pending background tasks never skip the Risk line,
+// since most delegated turns end with one; the other two blocks wait for them as workPending says.
 func checkWork(input agents.Event) (agents.Decision, error) {
 	if !inRepository(input.Cwd) {
 		return checkFolderWork(input)
@@ -67,7 +67,7 @@ func checkWork(input agents.Event) (agents.Decision, error) {
 	if block != "" {
 		problems = append(problems, problem{ruleStopRisk, block})
 	}
-	reminders, waiting, told := remindersOf(root, input)
+	reminders, waiting, told, _ := remindersOf(root, input)
 	problems, notices := byLevel(input.StateDir, append(problems, reminders...))
 	told = joinNotices(told, notify(input, "stop", notices))
 	if len(problems) > 0 {
@@ -80,24 +80,29 @@ func checkWork(input agents.Event) (agents.Decision, error) {
 }
 
 // remindersOf is what waits in root besides the Risk line: a due verifier and a finished substack for the model, and
-// for the user a waiting plan and a run of blocked verdicts.
-func remindersOf(root string, input agents.Event) (problems []problem, waiting, blocked string) {
-	if v := verifierReason(root, input); v != "" {
-		problems = append(problems, problem{ruleStopVerifier, v})
+// for the user a waiting plan and a run of blocked verdicts. While the session waits for its own work those for the
+// model are left, unspent, for the turn the end of that work starts; held says a due verifier is.
+func remindersOf(root string, input agents.Event) (problems []problem, waiting, blocked string, held bool) {
+	pending := workPending(root, input)
+	reason, held := verifierReason(root, input, pending)
+	if reason != "" {
+		problems = append(problems, problem{ruleStopVerifier, reason})
 	}
-	// A broken gate state must not cost the blocks already built.
-	ask, err := substackAsk(root, input.StateDir, input.SessionID)
+	if !pending {
+		// A broken gate state must not cost the blocks already built.
+		ask, err := substackAsk(root, input.StateDir, input.SessionID)
+		if err != nil {
+			logGate("stop", err)
+		}
+		if ask != "" {
+			problems = append(problems, problem{ruleStopSubstack, stamp("%s", ask)})
+		}
+	}
+	waiting, err := planNotice(root, input)
 	if err != nil {
 		logGate("stop", err)
 	}
-	if ask != "" {
-		problems = append(problems, problem{ruleStopSubstack, stamp("%s", ask)})
-	}
-	waiting, err = planNotice(root, input)
-	if err != nil {
-		logGate("stop", err)
-	}
-	return problems, waiting, blockedNotice(root)
+	return problems, waiting, blockedNotice(root), held
 }
 
 // checkFolderWork is checkWork for a session in no repository: it checks each one the session worked in, throwaway ones
@@ -130,12 +135,12 @@ func checkFolderWork(input agents.Event) (agents.Decision, error) {
 		if block != "" {
 			problems = append(problems, problem{ruleStopRisk, placed(root, block)})
 		}
-		reminders, waiting, blocked := remindersOf(root, input)
+		reminders, waiting, blocked, waits := remindersOf(root, input)
 		for _, p := range reminders {
 			problems = append(problems, problem{p.rule, placed(root, p.text)})
 		}
 		told = append(told, placed(root, notice), placed(root, waiting), placed(root, blocked))
-		if file, ok := verifierFile(root); ok && verifierRunning(root, loadVerifier(file), input) {
+		if file, ok := verifierFile(root); waits || ok && verifierRunning(root, loadVerifier(file), input) {
 			held = append(held, root)
 		}
 	}
@@ -158,7 +163,7 @@ func checkFolderWork(input agents.Event) (agents.Decision, error) {
 const folderReposChecked = 5
 
 // sortForStop puts roots, the one worked in last first, in the order Stop takes them: those in the queue, those held for
-// a verifier, then the others.
+// a verifier or for the session's own work, then the others.
 func sortForStop(roots []string, input agents.Event) {
 	queue, held := sessionLines(input.StateDir, sessionQueue, input.SessionID), sessionLines(input.StateDir, sessionHeld, input.SessionID)
 	rank := func(root string) int {
@@ -297,6 +302,29 @@ func riskLine(root string, input agents.Event) (block, notice string, err error)
 	return block, notice, err
 }
 
+// ownPaths keeps of paths, uncommitted ones of root, those the session itself changed.
+func ownPaths(root string, paths []string, input agents.Event) []string {
+	mine := ownChange(input)
+	return slices.DeleteFunc(paths, func(p string) bool { return !mine(filepath.Join(root, unquoted(p))) })
+}
+
+// workPending says whether the session's turn ended to wait for its own work, whose end starts another turn: a
+// subagent or a workflow, or a command while changes of the session in root are uncommitted, as a test run before a
+// commit. A command alone does not count, since a server left running never ends.
+func workPending(root string, input agents.Event) bool {
+	runs := func(types ...string) bool {
+		return slices.ContainsFunc(input.BackgroundTasks, func(t agents.BackgroundTask) bool { return slices.Contains(types, t.Type) })
+	}
+	if runs(agents.TaskSubagent, agents.TaskWorkflow) {
+		return true
+	}
+	if !runs(agents.TaskShell) {
+		return false
+	}
+	paths, err := risk.ChangedPaths(root, headOrEmpty(root))
+	return err == nil && len(ownPaths(root, paths, input)) > 0
+}
+
 // undeclaredRisk is riskLine's answer for the work since base, whether or not it changed, with the lines that record
 // it as told.
 func undeclaredRisk(root, base string, input agents.Event) (block, notice string, told []string, err error) {
@@ -305,8 +333,7 @@ func undeclaredRisk(root, base string, input agents.Event) (block, notice string
 	if err != nil {
 		return "", "", nil, err
 	}
-	mine := ownChange(input)
-	uncommitted = slices.DeleteFunc(uncommitted, func(p string) bool { return !mine(filepath.Join(root, unquoted(p))) })
+	uncommitted = ownPaths(root, uncommitted, input)
 	replyItems, replyFound := risk.Declared(input.LastMessage)
 	own := sessionLines(input.StateDir, sessionCommits, input.SessionID)
 	var committed []string

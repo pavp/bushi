@@ -18,7 +18,7 @@ func TestDecodeEventReadsEveryField(t *testing.T) {
 	stateDir, _ = filepath.EvalSymlinks(stateDir)
 	payload := `{"cwd":"/w","agent_type":"bushi-writer","agent_id":"a1","session_id":"s1","transcript_path":"/t.jsonl",
 		"tool_use_id":"tu1","source":"compact","prompt":"hi","stop_hook_active":true,"last_assistant_message":"done",
-		"background_tasks":[{"id":"b1"}],
+		"background_tasks":[{"id":"b1","type":"shell"}],
 		"tool_input":{"file_path":"/w/a.go","notebook_path":"/w/n.ipynb","command":"ls","run_in_background":true,
 		"subagent_type":"bushi-explorer","prompt":"map it","description":"kept"}}`
 	e, err := DecodeEvent(agents.Stop, strings.NewReader(payload))
@@ -30,7 +30,7 @@ func TestDecodeEventReadsEveryField(t *testing.T) {
 		TranscriptPath: "/t.jsonl", ToolUseID: "tu1", Source: "compact", Prompt: "hi",
 		Tool: agents.ToolInput{FilePath: "/w/a.go", NotebookPath: "/w/n.ipynb", Command: "ls", RunInBackground: true,
 			SubagentType: "bushi-explorer", Prompt: "map it"},
-		StopActive: true, LastMessage: "done", BackgroundTasks: []any{map[string]any{"id": "b1"}},
+		StopActive: true, LastMessage: "done", BackgroundTasks: []agents.BackgroundTask{{Type: agents.TaskShell}},
 		StateDir: stateDir,
 	}
 	raw := e.RawTool

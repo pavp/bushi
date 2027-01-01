@@ -60,7 +60,7 @@ func TestTheVerifierMessagesSayWhenToResumeAndWhenToStartFresh(t *testing.T) {
 	due := verifierDueNow(repo)
 	ownWork(t, repo, "s1")
 	dir, _ := configDir()
-	stop := verifierReason(repo, agents.Event{Cwd: repo, StateDir: dir, SessionID: "s1"})
+	stop, _ := verifierReason(repo, agents.Event{Cwd: repo, StateDir: dir, SessionID: "s1"}, false)
 	for name, got := range map[string]string{"due notice": due, "Stop": stop} {
 		for _, want := range []string{"commit before starting or resuming a bushi-verifier and name that commit in its prompt", "resume the same verifier to recheck its own blockers after a fix, to give it the output of a command it reported unverified, or after its pass to check only what changed since", "a fresh one for a different base branch or a new scope", "never a commit a rewrite left behind"} {
 			if !strings.Contains(got, want) {

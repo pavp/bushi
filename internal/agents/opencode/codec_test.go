@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,6 +39,18 @@ func TestDecodeEventReadsAShellCall(t *testing.T) {
 				t.Errorf("DecodeEvent = %+v, %v; want %+v", got, err, c.want)
 			}
 		})
+	}
+}
+
+func TestDecodeEventReadsACommandStillRunning(t *testing.T) {
+	for payload, want := range map[string][]agents.BackgroundTask{
+		`{"sessionID":"s1","commandRunning":true}`: {{Type: agents.TaskShell}},
+		`{"sessionID":"s1"}`:                       nil,
+	} {
+		e, err := DecodeEvent(agents.Stop, strings.NewReader(payload))
+		if err != nil || !slices.Equal(e.BackgroundTasks, want) {
+			t.Errorf("%s: %+v, %v; want %+v", payload, e.BackgroundTasks, err, want)
+		}
 	}
 }
 

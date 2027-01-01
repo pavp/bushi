@@ -428,11 +428,12 @@ async function checkTurns(ctx, { bin, configDir }, sentBack, waiting) {
       }
       // The hook runs again when the session's own subagent ends, with the work complete.
       if (background.some((work) => work.kind === 'subagent' && work.sessionID === sessionID)) return
+      const commandRunning = background.some((work) => work.kind === 'shell' && work.sessionID === sessionID) || undefined
       const history = await ctx.session.context({ sessionID })
       const lastMessage = lastReply(history)
       const stopActive = sentBack.delete(sessionID)
       const usage = await contextUse(ctx, history)
-      const answer = await ask(bin, 'stop', { configDir, sessionID, cwd: ctx.location.directory, lastMessage, stopActive, usage })
+      const answer = await ask(bin, 'stop', { configDir, sessionID, cwd: ctx.location.directory, lastMessage, stopActive, commandRunning, usage })
       if (answer?.block && !stopActive) {
         sentBack.add(sessionID)
         if (answer.notice) await ctx.session.synthetic({ sessionID, description: answer.notice, text: answer.notice, resume: false })
