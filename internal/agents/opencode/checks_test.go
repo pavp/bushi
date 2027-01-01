@@ -90,9 +90,10 @@ func TestDoctorReportsAVersionOutOfRange(t *testing.T) {
 	}{
 		{"missing", "", errors.New("not found"), check.Fail, []string{"not found", "npm install -g @opencode/cli@latest"}},
 		{"too old", "opencode v2.5.9", nil, check.Fail, []string{"2.5.9", MinVersion}},
-		{"a later patch", "opencode v2.6.99", nil, check.OK, nil},
-		{"a later minor", "opencode v2.7.0", nil, check.Warn, []string{"2.7.0", "2.6"}},
-		{"a later major", "opencode v3.0.0", nil, check.Warn, []string{"3.0.0", "2.6"}},
+		{"the line before", "opencode v2.6.7", nil, check.OK, nil},
+		{"a later patch", "opencode v2.7.99", nil, check.OK, nil},
+		{"a later minor", "opencode v2.8.0", nil, check.Warn, []string{"2.8.0", "2.7"}},
+		{"a later major", "opencode v3.0.0", nil, check.Warn, []string{"3.0.0", "2.7"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a := installed(t)

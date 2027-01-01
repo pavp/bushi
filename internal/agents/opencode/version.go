@@ -16,7 +16,7 @@ import (
 const MinVersion = "2.6.0"
 
 // testedLine is the newest release line Bushi was tried on; doctor and install warn above it.
-const testedLine = "2.6"
+const testedLine = "2.7"
 
 // InstallCommand installs or updates OpenCode.
 const InstallCommand = "npm install -g @opencode/cli@latest"
